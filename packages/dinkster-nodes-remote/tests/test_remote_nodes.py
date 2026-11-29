@@ -1016,6 +1016,258 @@ class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
 
 
+@pytest.mark.parametrize("seed", [0, 37])
+@pytest.mark.parametrize("mode", ["initial", "poll", "lost", "refresh"])
+def test_same_invocation_continuation_preserves_submission_and_refreshes_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int, mode: str
+) -> None:
+    async def scenario() -> None:
+        token_file = tmp_path / "session"
+        token_file.write_text("session-token", encoding="utf-8")
+        requests: list[tuple[dict[str, object], str, str, str | None]] = []
+        continuation_count = 0
+        completed = False
+
+        class ContinuationGateway(FakeGateway):
+            async def _submit(self, request: web.Request) -> web.Response:
+                nonlocal continuation_count, completed
+                body = await request.json()
+                requests.append(
+                    (
+                        body,
+                        request.headers["Idempotency-Key"],
+                        request.headers["Authorization"],
+                        request.headers.get("X-Dinkster-Job-Capabilities"),
+                    )
+                )
+                assert request.headers.get("X-Dinkster-Partner-Mode") == "fake"
+                assert request.headers.get("X-Dinkster-Fake-Outcome") == "slow"
+                if "expectedJobId" not in body:
+                    assert len(requests) == 1
+                    token_file.write_text("next-token", encoding="utf-8")
+                    return web.json_response(
+                        {
+                            "job": {
+                                "jobId": "original",
+                                "projectId": "film",
+                                "state": "queued",
+                                "continuationRequired": mode != "poll",
+                                "retryAfterSeconds": 0,
+                            }
+                        },
+                        status=202,
+                    )
+                continuation_count += 1
+                assert body == {**requests[0][0], "expectedJobId": "original"}
+                assert requests[-1][1] == requests[0][1]
+                assert request.headers["Authorization"] == (
+                    "Bearer refreshed-token"
+                    if continuation_count > 1 and mode == "refresh"
+                    else "Bearer next-token"
+                )
+                if mode == "refresh" and continuation_count == 1:
+                    token_file.write_text("refreshed-token", encoding="utf-8")
+                    return web.json_response(
+                        {"error": {"code": "unauthenticated", "retryable": True}}, status=401
+                    )
+                if not completed:
+                    completed = True
+                    if mode == "lost":
+                        assert request.transport is not None
+                        request.transport.close()
+                        return web.Response()
+                return web.json_response(
+                    {
+                        "jobId": "original",
+                        "projectId": "film",
+                        "state": "succeeded",
+                        "outputs": {"value": "done"},
+                    }
+                )
+
+            async def _poll(self, request: web.Request) -> web.Response:
+                assert mode == "poll"
+                assert request.headers["Authorization"] == "Bearer next-token"
+                return web.json_response(
+                    {
+                        "jobId": "original",
+                        "projectId": "film",
+                        "state": "running",
+                        "continuationRequired": True,
+                    }
+                )
+
+        async with ContinuationGateway() as gateway:
+            selected = replace(
+                config(gateway.base_url, tmp_path / "catalog"),
+                token_file=token_file,
+                partner_mode="fake",
+                fake_outcome="slow",
+            )
+            runtime = await asyncio.to_thread(RemoteRuntime, selected)
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            result = await runtime.invoke(
+                runtime.snapshot.schemas[0],
+                {"prompt": "same input", "seed": seed, "source": input_asset(tmp_path / "input")},
+            )
+            assert result == {"value": "done"}
+            assert continuation_count == (2 if mode in ("lost", "refresh") else 1)
+            assert len(gateway.uploads) == 1
+            assert all(row[3] == "same-job-continuation-v1" for row in requests)
+            assert cast(Mapping[str, object], requests[0][0]["inputs"])["seed"] == seed
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_error"),
+    [
+        ("absent", None),
+        ("false", None),
+        ("truthy", None),
+        ("terminal", None),
+        ("failed", "partner_failed"),
+        ("cancelled", "job_cancelled"),
+        ("job", "job_identity_mismatch"),
+        ("project", "job_identity_mismatch"),
+        ("binding", "job_binding_unavailable"),
+        ("auth", "unauthenticated"),
+        ("forbidden", "policy_denied"),
+        ("budget", "qa_real_partner_budget_reached"),
+        ("repeat", "continuation_exhausted"),
+        ("delay", "malformed_response"),
+    ],
+)
+def test_continuation_signal_cannot_bypass_identity_terminal_or_retry_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected_error: str | None
+) -> None:
+    async def scenario() -> None:
+        posts: list[dict[str, object]] = []
+        polls = 0
+
+        class BoundaryGateway(FakeGateway):
+            async def _submit(self, request: web.Request) -> web.Response:
+                body = await request.json()
+                posts.append(body)
+                if len(posts) > 1:
+                    assert body == {**posts[0], "expectedJobId": "original"}
+                    errors = {
+                        "binding": (409, "job_binding_unavailable"),
+                        "auth": (401, "unauthenticated"),
+                        "forbidden": (403, "policy_denied"),
+                        "budget": (429, "qa_real_partner_budget_reached"),
+                    }
+                    if mode in errors:
+                        status, code = errors[mode]
+                        return web.json_response(
+                            {"error": {"code": code, "retryable": True}}, status=status
+                        )
+                    if mode != "repeat":
+                        return web.json_response(
+                            {
+                                "jobId": "changed" if mode == "job" else "original",
+                                "projectId": "changed" if mode == "project" else "film",
+                                "state": "succeeded",
+                                "outputs": {"value": 7},
+                            }
+                        )
+                job: dict[str, object] = {
+                    "jobId": "original",
+                    "projectId": "film",
+                    "state": "running",
+                }
+                if mode != "absent":
+                    job["continuationRequired"] = {"false": False, "truthy": 1}.get(mode, True)
+                if mode == "delay":
+                    job["retryAfterSeconds"] = -1
+                if mode in ("terminal", "failed", "cancelled"):
+                    job.update(
+                        state={
+                            "terminal": "succeeded",
+                            "failed": "failed",
+                            "cancelled": "cancelled",
+                        }[mode],
+                        outputs={"value": 7},
+                        error={"code": "partner_failed"},
+                    )
+                return web.json_response({"job": job}, status=202)
+
+            async def _poll(self, request: web.Request) -> web.Response:
+                nonlocal polls
+                polls += 1
+                return web.json_response(
+                    {
+                        "jobId": "original",
+                        "projectId": "film",
+                        "state": "succeeded",
+                        "outputs": {"value": 7},
+                    }
+                )
+
+        async with BoundaryGateway() as gateway:
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog")
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            if expected_error is None:
+                assert await runtime.invoke(
+                    runtime.snapshot.schemas[0], {"prompt": "unchanged"}
+                ) == {"value": 7}
+            else:
+                with pytest.raises(GatewayError) as error:
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "unchanged"})
+                assert error.value.code == expected_error
+                assert error.value.job_id == "original"
+            assert polls == (1 if mode in ("absent", "false", "truthy") else 0)
+            assert len(posts) == (
+                4
+                if mode == "repeat"
+                else 1
+                if mode in ("absent", "false", "truthy", "terminal", "failed", "cancelled", "delay")
+                else 2
+            )
+
+    asyncio.run(scenario())
+
+
+def test_cancellation_at_continuation_readiness_deletes_only_original_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        cancelled = asyncio.Event()
+        posts = 0
+        deletions: list[str] = []
+
+        class CancelGateway(FakeGateway):
+            async def _submit(self, request: web.Request) -> web.Response:
+                nonlocal posts
+                posts += 1
+                cancelled.set()
+                return web.json_response(
+                    {"jobId": "original", "state": "running", "continuationRequired": True},
+                    status=202,
+                )
+
+            async def _cancel(self, request: web.Request) -> web.Response:
+                deletions.append(request.match_info["job_id"])
+                return web.json_response({"jobId": "original", "state": "cancelled"})
+
+        async with CancelGateway() as gateway:
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog")
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            with use_execution_context(
+                ExecutionContext("native", None, cancelled=cancelled.is_set)
+            ):
+                with pytest.raises(RuntimeError, match="cancelled by the client"):
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "cancel"})
+            assert posts == 1
+            assert deletions == ["original"]
+
+    asyncio.run(scenario())
+
+
 def test_project_run_credentials_isolate_concurrent_jobs_and_refresh_before_polling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
