@@ -60,7 +60,9 @@ def test_mask_preview_passes_through_mask_and_reports_png() -> None:
 def test_preview_any_returns_and_reports_the_formatted_value(source: object, expected: str) -> None:
     reports: list[dict[str, object]] = []
     with use_reporter(lambda _name, data, _blob: reports.append(dict(data))):
-        assert PreviewAny.execute(source=source) == {"STRING": expected}
+        result = PreviewAny.execute(source=source)
+        assert result["STRING"] == expected
+        assert result["source"] is source
     assert reports == [{"step": 1, "total": 1, "text": expected}]
 
 
@@ -69,7 +71,9 @@ def test_preview_any_formats_tensor_edges_and_unserializable_objects() -> None:
     expected = "tensor([ 0,  1,  2,  3,  4,  5,  ..., 44, 45, 46, 47, 48, 49])"
     torch.set_printoptions(threshold=20)
     try:
-        assert PreviewAny.execute(source=tensor) == {"STRING": expected}
+        result = PreviewAny.execute(source=tensor)
+        assert result["STRING"] == expected
+        assert result["source"] is tensor
     finally:
         torch.set_printoptions(profile="default")
 
@@ -77,9 +81,10 @@ def test_preview_any_formats_tensor_edges_and_unserializable_objects() -> None:
         def __str__(self) -> str:
             raise ValueError("cannot stringify")
 
-    assert PreviewAny.execute(source=BrokenString()) == {
-        "STRING": "source exists, but could not be serialized."
-    }
+    source = BrokenString()
+    result = PreviewAny.execute(source=source)
+    assert result["STRING"] == "source exists, but could not be serialized."
+    assert result["source"] is source
 
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
