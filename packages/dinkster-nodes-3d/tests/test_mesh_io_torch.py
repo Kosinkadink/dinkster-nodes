@@ -132,7 +132,7 @@ def test_save_glb_skips_empty_item_and_preserves_metadata(
     mesh.face_counts[0] = 0
     submitted = ExportSnapshot(prompt={}, extra_pnginfo={"workflow": {"id": 73}})
     with use_export_snapshot(submitted), capture_saved_artifacts() as claims:
-        assert SaveGLB.execute(mesh=mesh, filename_prefix="batch/model") == {}
+        assert SaveGLB.execute(mesh=mesh, filename_prefix="batch/model")["mesh"] is mesh
     assert len(claims) == 1
     path = output / "batch/model_00001_.glb"
     assert path.is_file() and "skipping empty mesh at batch index 0" in caplog.text
@@ -174,8 +174,9 @@ def test_save_glb_copies_primary_file_bytes_and_requires_mount_authority(
     table.select_output_mount("output")
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(tmp_path / "mounts.json"))
     source = AssetRef(digest, "source.gltf", len(payload), "model/gltf+json", resolver=vault)
+    mesh = {"format": "gltf", "source": source}
     with capture_saved_artifacts() as claims:
-        SaveGLB.execute(mesh={"format": "gltf", "source": source}, mount="alternate")
+        assert SaveGLB.execute(mesh=mesh, mount="alternate")["mesh"] is mesh
     assert (alternate / "3d/ComfyUI_00001_.gltf").read_bytes() == payload
     assert len(claims) == 1 and claims[0]["digest"] == digest
     assert not list(output.rglob("*.gltf"))
