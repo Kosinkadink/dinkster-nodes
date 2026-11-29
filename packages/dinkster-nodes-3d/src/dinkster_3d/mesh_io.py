@@ -93,32 +93,32 @@ class MeshToFile3D(Node):
 class SaveGLB(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        mesh_type = TypeExpr.variable(
+            "mesh_type",
+            (
+                MESH_TYPE,
+                FILE_3D_GLB_TYPE,
+                FILE_3D_GLTF_TYPE,
+                FILE_3D_OBJ_TYPE,
+                FILE_3D_FBX_TYPE,
+                FILE_3D_STL_TYPE,
+                FILE_3D_USDZ_TYPE,
+                FILE_3D_PLY_TYPE,
+                FILE_3D_SPLAT_TYPE,
+                FILE_3D_SPZ_TYPE,
+                FILE_3D_KSPLAT_TYPE,
+                FILE_3D_SPLAT_ANY_TYPE,
+                FILE_3D_POINT_CLOUD_ANY_TYPE,
+                FILE_3D_TYPE,
+            ),
+        )
         schema = NodeSchema(
             node_type="dinkster.3d.save_glb",
             display_name="Save 3D Model",
             category="3d",
             search_terms=("export 3d model", "save mesh"),
             inputs=(
-                InputSpec(
-                    "mesh",
-                    TypeExpr.union(
-                        MESH_TYPE,
-                        FILE_3D_GLB_TYPE,
-                        FILE_3D_GLTF_TYPE,
-                        FILE_3D_OBJ_TYPE,
-                        FILE_3D_FBX_TYPE,
-                        FILE_3D_STL_TYPE,
-                        FILE_3D_USDZ_TYPE,
-                        FILE_3D_PLY_TYPE,
-                        FILE_3D_SPLAT_TYPE,
-                        FILE_3D_SPZ_TYPE,
-                        FILE_3D_KSPLAT_TYPE,
-                        FILE_3D_SPLAT_ANY_TYPE,
-                        FILE_3D_POINT_CLOUD_ANY_TYPE,
-                        FILE_3D_TYPE,
-                    ),
-                    doc="Mesh or 3D file to save",
-                ),
+                InputSpec("mesh", mesh_type, doc="Mesh or 3D file to save"),
                 InputSpec(
                     "filename_prefix",
                     TypeExpr.concrete(CORE_STRING),
@@ -134,6 +134,7 @@ class SaveGLB(Node):
                     adjacent_to="filename_prefix",
                 ),
             ),
+            outputs=(OutputSpec("mesh", mesh_type),),
             output_node=True,
             idempotent=False,
         )
@@ -192,7 +193,7 @@ class SaveGLB(Node):
             )
         for ref in refs:
             attach_saved_artifact(ref.to_wire())
-        return cls.outputs()
+        return cls.outputs(mesh=cast(object, mesh))
 
 
 def _sniff_format(data: bytes) -> str:

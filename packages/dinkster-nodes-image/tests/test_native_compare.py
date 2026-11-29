@@ -3,11 +3,12 @@
 from dinkster_image import NODES as IMAGE_NODES
 
 
-def test_exact_image_compare_has_no_outputs_and_previews_each_nonempty_side() -> None:
+def test_image_compare_passes_original_sides_and_previews_each_nonempty_side() -> None:
     from collections.abc import Mapping
     from io import BytesIO
 
     import numpy as np
+    from dinkster_api.v1 import ABSENT
     from dinkster_image.ported.compare import NativeImageCompare
     from dinkster_schema import schema_from_wire, schema_to_wire, use_reporter
     from PIL import Image
@@ -27,8 +28,11 @@ def test_exact_image_compare_has_no_outputs_and_previews_each_nonempty_side() ->
         reports.append((data, blob))
 
     with use_reporter(capture):
-        assert NativeImageCompare.execute(image_a=a, image_b=b) == {}
-        assert NativeImageCompare.execute(image_a=np.empty((0, 2, 3, 3))) == {}
+        result = NativeImageCompare.execute(image_a=a, image_b=b)
+        assert result["image_a"] is a and result["image_b"] is b
+        empty = np.empty((0, 2, 3, 3))
+        result = NativeImageCompare.execute(image_a=empty)
+        assert result["image_a"] is empty and result["image_b"] is ABSENT
     assert [(data["stream"], data["frameIndex"], data["frameCount"]) for data, _ in reports] == [
         ("image_a", 0, 2),
         ("image_a", 1, 2),

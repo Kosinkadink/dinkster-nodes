@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     MountWidget,
     Node,
     NodeSchema,
+    OutputSpec,
     TypeExpr,
     attach_saved_artifact,
     initialize_inference_process,
@@ -54,7 +55,11 @@ class ImageOnlyCheckpointSave(Node):
                     adjacent_to="filename_prefix",
                 ),
             ),
-            outputs=(),
+            outputs=(
+                OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
+                OutputSpec("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
+                OutputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
+            ),
             idempotent=False,
             output_node=True,
         )
@@ -156,4 +161,4 @@ class ImageOnlyCheckpointSave(Node):
                 limit=sys.maxsize,
             )
             attach_saved_artifact(ref.to_wire())
-        return cls.outputs()
+        return cls.outputs(model=model, clip_vision=clip_vision, vae=vae)

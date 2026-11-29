@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     InputSpec,
     Node,
     NodeSchema,
+    OutputSpec,
     TypeExpr,
     copy_media_semantics,
     report_preview,
@@ -60,6 +61,9 @@ class NativeImageCompare(Node):
                     widget=CustomWidgetDescriptor("IMAGECOMPARE"),
                 ),
             ),
+            outputs=tuple(
+                OutputSpec(name, IMAGE, optional=True) for name in ("image_a", "image_b")
+            ),
             output_node=True,
             emits_previews=True,
             idempotent=False,
@@ -88,7 +92,10 @@ class NativeImageCompare(Node):
                     frame_index=index,
                     frame_count=int(batch.shape[0]),
                 )
-        return cls.outputs()
+        return cls.outputs(
+            image_a=image_a if image_a is not None else ABSENT,
+            image_b=image_b if image_b is not None else ABSENT,
+        )
 
 
 __all__ = ["NativeImageCompare"]
