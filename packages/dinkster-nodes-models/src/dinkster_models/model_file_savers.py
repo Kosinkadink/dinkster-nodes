@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     MountWidget,
     Node,
     NodeSchema,
+    OutputSpec,
     TypeExpr,
     attach_saved_artifact,
     current_export_snapshot,
@@ -155,6 +156,11 @@ class CheckpointSave(Node):
                     InputSpec("filename_prefix", _STRING, default="checkpoints/ComfyUI"),
                     _MOUNT,
                 ),
+                outputs=(
+                    OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
+                    OutputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    OutputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
+                ),
                 output_node=True,
                 idempotent=False,
                 search_terms=("save model", "export checkpoint", "merge save"),
@@ -173,7 +179,7 @@ class CheckpointSave(Node):
         mount: str | None = None,
     ) -> Mapping[str, object]:
         _save_checkpoint(model, clip, vae, filename_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(model=model, clip=clip, vae=vae)
 
 
 class ModelSave(Node):
@@ -188,6 +194,7 @@ class ModelSave(Node):
                     InputSpec("filename_prefix", _STRING, default="diffusion_models/ComfyUI"),
                     _MOUNT,
                 ),
+                outputs=(OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),),
                 output_node=True,
                 idempotent=False,
                 search_terms=("export model", "checkpoint save"),
@@ -204,7 +211,7 @@ class ModelSave(Node):
         mount: str | None = None,
     ) -> Mapping[str, object]:
         _save_checkpoint(model, None, None, filename_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(model=model)
 
 
 class CLIPSave(Node):
@@ -219,6 +226,7 @@ class CLIPSave(Node):
                     InputSpec("filename_prefix", _STRING, default="clip/ComfyUI"),
                     _MOUNT,
                 ),
+                outputs=(OutputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),),
                 output_node=True,
                 idempotent=False,
             ),
@@ -260,7 +268,7 @@ class CLIPSave(Node):
                 else {"format": "pt"}
             )
             _save_tensors(selected, metadata, target_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(clip=clip)
 
 
 class VAESave(Node):
@@ -275,6 +283,7 @@ class VAESave(Node):
                     InputSpec("filename_prefix", _STRING, default="vae/ComfyUI_vae"),
                     _MOUNT,
                 ),
+                outputs=(OutputSpec("vae", TypeExpr.concrete(VAE_TYPE)),),
                 output_node=True,
                 idempotent=False,
             ),
@@ -287,4 +296,4 @@ class VAESave(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         _save_tensors(vae.get_sd(), {}, filename_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(vae=vae)

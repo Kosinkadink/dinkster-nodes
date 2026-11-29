@@ -17,7 +17,7 @@ def test_sam3_preview_public_schema_and_manifest() -> None:
     schema = SAM3_TrackPreview.define_schema()
     assert schema.node_type == "dinkster.vision.sam3.sam3_track_preview"
     assert schema.display_name == "SAM3 Track Preview" and schema.category == "image/detection"
-    assert schema.output_node and schema.emits_previews and schema.outputs == ()
+    assert schema.output_node and schema.emits_previews
     assert [item.id for item in schema.inputs] == ["track_data", "images", "opacity", "fps"]
     assert [item.type for item in schema.inputs] == [
         TypeExpr.concrete(SAM3_TRACK_DATA_TYPE),

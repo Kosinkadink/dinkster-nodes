@@ -23,6 +23,8 @@ from dinkster_api.v1 import (
     CORE_STRING,
     FILE_3D_GLB_TYPE,
     FILE_3D_GLTF_TYPE,
+    FILE_3D_POINT_CLOUD_ANY_TYPE,
+    FILE_3D_SPLAT_ANY_TYPE,
     FILE_3D_TYPE,
     LOAD_3D_TYPE,
     InputSpec,
@@ -808,11 +810,12 @@ class Preview3DFileSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "preview-3d-source.make",
-            outputs=tuple(
-                OutputSpec(node.__name__, TypeExpr.concrete(node.output_type))
-                for node in (Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud)
-            )
-            + (OutputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),),
+            outputs=(
+                OutputSpec("Preview3DAdvanced", TypeExpr.concrete(FILE_3D_TYPE)),
+                OutputSpec("PreviewGaussianSplat", TypeExpr.concrete(FILE_3D_SPLAT_ANY_TYPE)),
+                OutputSpec("PreviewPointCloud", TypeExpr.concrete(FILE_3D_POINT_CLOUD_ANY_TYPE)),
+                OutputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),
+            ),
         )
 
     @classmethod

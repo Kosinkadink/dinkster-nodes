@@ -10,6 +10,7 @@ from fractions import Fraction
 from typing import Any, ClassVar, cast
 
 from dinkster_api.v1 import (
+    ABSENT,
     CORE_FLOAT,
     IMAGE_TYPE,
     SAM3_TRACK_DATA_TYPE,
@@ -17,6 +18,7 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     NumberWidget,
+    OutputSpec,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -70,6 +72,10 @@ class SAM3_TrackPreview(Node):
                     default=24.0,
                     widget=NumberWidget(min=1.0, max=120.0, step=1.0),
                 ),
+            ),
+            outputs=(
+                OutputSpec("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
+                OutputSpec("images", TypeExpr.concrete(IMAGE_TYPE), optional=True),
             ),
             output_node=True,
             emits_previews=True,
@@ -153,6 +159,7 @@ class SAM3_TrackPreview(Node):
         av = importlib.import_module("av")
         management = importlib.import_module("dinkster_inference.model_management")
         tracker = importlib.import_module("dinkster_inference.ldm.sam3.tracker")
+        original_track_data, original_images = track_data, images
         track_data = materialize_latent(track_data)
         images = materialize_image(images) if images is not None else None
         packed: Any = track_data["packed_masks"]
@@ -239,4 +246,7 @@ class SAM3_TrackPreview(Node):
             name=f"sam3_track_preview_{uuid.uuid4().hex[:8]}.mp4",
             media_type="video/mp4",
         )
-        return cls.outputs()
+        return cls.outputs(
+            track_data=original_track_data,
+            images=original_images if original_images is not None else ABSENT,
+        )

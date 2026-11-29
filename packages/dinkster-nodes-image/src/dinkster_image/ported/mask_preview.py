@@ -46,11 +46,11 @@ class MaskPreview(Node):
 
     @classmethod
     def execute(cls, *, mask: Any) -> Mapping[str, object]:
-        mask = materialize_image(mask)
+        batch = materialize_image(mask)
         report_preview(
-            render_mask_png(mask),
+            render_mask_png(batch),
             mime="image/png",
-            width=int(mask.shape[2]),
-            height=int(mask.shape[1]),
+            width=int(batch.shape[2]),
+            height=int(batch.shape[1]),
         )
         return cls.outputs(mask=mask)
