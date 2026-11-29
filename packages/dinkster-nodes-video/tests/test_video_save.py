@@ -54,7 +54,7 @@ def _video() -> object:
     return CreateVideo.execute(images=_images(), fps=4.0)["video"]
 
 
-def _tags(path: Path) -> tuple[dict[str, object], Any, int]:
+def _tags(path: Path) -> tuple[dict[str, object], tuple[str, int, int, float], int]:
     with av.open(path) as container:
         tags = {
             name: json.loads(container.metadata[name])
@@ -62,7 +62,8 @@ def _tags(path: Path) -> tuple[dict[str, object], Any, int]:
             if name in container.metadata
         }
         stream = container.streams.video[0]
-        return tags, stream, len(list(container.decode(stream)))
+        facts = (stream.codec_context.name, stream.width, stream.height, float(stream.average_rate))
+        return tags, facts, len(list(container.decode(stream)))
 
 
 def test_save_video_writes_selected_mount_metadata_and_original_video(
@@ -100,9 +101,7 @@ def test_save_video_writes_selected_mount_metadata_and_original_video(
         "prompt": prompt,
         "workflow": workflow,
     }
-    assert stream.codec_context.name == "h264"
-    assert (stream.width, stream.height) == (24, 16)
-    assert float(stream.average_rate) == 4.0
+    assert stream == ("h264", 24, 16, 4.0)
     assert frame_count == 3
 
 
@@ -136,8 +135,7 @@ def test_save_video_accepts_flat_dynamic_native_values(
     assert result["video"] is video
     path = next(default.glob(f"flat/{extension}_*.{extension}"))
     _, stream, frame_count = _tags(path)
-    assert stream.codec_context.name == "h264"
-    assert (stream.width, stream.height) == (24, 16)
+    assert stream == ("h264", 24, 16, 4.0)
     assert frame_count == 3
 
 
