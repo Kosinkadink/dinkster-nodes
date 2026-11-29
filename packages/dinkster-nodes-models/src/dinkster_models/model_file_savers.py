@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     MountWidget,
     Node,
     NodeSchema,
+    Output,
     Row,
     SaveTargetWidget,
     TypeExpr,
@@ -153,8 +154,11 @@ class CheckpointSave(Node):
                 category="model/merging",
                 body=(
                     Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                    Output("model", TypeExpr.concrete(MODEL_TYPE)),
                     Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Output("clip", TypeExpr.concrete(CLIP_TYPE)),
                     Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Output("vae", TypeExpr.concrete(VAE_TYPE)),
                     Row(
                         rows=(
                             Input("filename_prefix", _STRING, default="checkpoints/ComfyUI"),
@@ -184,7 +188,7 @@ class CheckpointSave(Node):
         mount: str | None = None,
     ) -> Mapping[str, object]:
         _save_checkpoint(model, clip, vae, filename_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(model=model, clip=clip, vae=vae)
 
 
 class ModelSave(Node):
@@ -196,6 +200,7 @@ class ModelSave(Node):
                 category="model/merging",
                 body=(
                     Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                    Output("model", TypeExpr.concrete(MODEL_TYPE)),
                     Row(
                         rows=(
                             Input("filename_prefix", _STRING, default="diffusion_models/ComfyUI"),
@@ -223,7 +228,7 @@ class ModelSave(Node):
         mount: str | None = None,
     ) -> Mapping[str, object]:
         _save_checkpoint(model, None, None, filename_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(model=model)
 
 
 class CLIPSave(Node):
@@ -235,6 +240,7 @@ class CLIPSave(Node):
                 category="model/merging",
                 body=(
                     Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Output("clip", TypeExpr.concrete(CLIP_TYPE)),
                     Row(
                         rows=(
                             Input("filename_prefix", _STRING, default="clip/ComfyUI"),
@@ -287,7 +293,7 @@ class CLIPSave(Node):
                 else {"format": "pt"}
             )
             _save_tensors(selected, metadata, target_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(clip=clip)
 
 
 class VAESave(Node):
@@ -299,6 +305,7 @@ class VAESave(Node):
                 category="model/merging",
                 body=(
                     Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Output("vae", TypeExpr.concrete(VAE_TYPE)),
                     Row(
                         rows=(
                             Input("filename_prefix", _STRING, default="vae/ComfyUI_vae"),
@@ -322,4 +329,4 @@ class VAESave(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         _save_tensors(vae.get_sd(), {}, filename_prefix, mount)
-        return cls.outputs()
+        return cls.outputs(vae=vae)

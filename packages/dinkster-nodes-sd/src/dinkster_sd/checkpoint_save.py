@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     MountWidget,
     Node,
     NodeSchema,
+    Output,
     Row,
     SaveTargetWidget,
     TypeExpr,
@@ -44,8 +45,11 @@ class ImageOnlyCheckpointSave(Node):
             category="model/merging",
             body=(
                 Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                Output("model", TypeExpr.concrete(MODEL_TYPE)),
                 Input("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
+                Output("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
                 Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Output("vae", TypeExpr.concrete(VAE_TYPE)),
                 Row(
                     rows=(
                         Input(
@@ -167,4 +171,4 @@ class ImageOnlyCheckpointSave(Node):
                 limit=sys.maxsize,
             )
             attach_saved_artifact(ref.to_wire())
-        return cls.outputs()
+        return cls.outputs(model=model, clip_vision=clip_vision, vae=vae)
