@@ -24,7 +24,6 @@ def test_encoder_savers_keep_model_inputs_and_append_the_public_mount() -> None:
         assert schema.inputs[2].widget == MountWidget()
         assert beside(schema.body) == {"mount": "filename_prefix"}
         assert schema.inputs[2].default is None and not schema.inputs[2].required
-        assert schema.outputs == ()
         assert schema.output_node and not schema.idempotent
 
 
@@ -54,7 +53,7 @@ def test_checkpoint_savers_keep_core_inputs_and_pack_registration() -> None:
         assert schema.inputs[-1].widget == MountWidget()
         assert beside(schema.body) == {"mount": "filename_prefix"}
         assert schema.inputs[-1].default is None and not schema.inputs[-1].required
-        assert schema.outputs == () and schema.output_node and not schema.idempotent
+        assert schema.output_node and not schema.idempotent
     manifest = load_manifest("packages/dinkster-nodes-models/dinkster-pack.toml")
     assert all(
         any(claim_covers(claim, node.schema().node_type) for claim in manifest.namespaces)

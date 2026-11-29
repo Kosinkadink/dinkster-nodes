@@ -410,7 +410,13 @@ void main() { fragColor0 = texture(u_image0, v_texCoord); }
                 actual = materialize_image(result.outputs["shader"]["IMAGE0"].resolve())
                 expected = torch.tensor([32 / 255, 96 / 255, 208 / 255, 1], dtype=torch.float32)
                 torch.testing.assert_close(actual, expected.expand(1, 2, 3, 4), rtol=0, atol=1e-6)
-                assert result.outputs["compare"] == {}
+                for side, pixels in (("image_a", expected[:3]), ("image_b", expected)):
+                    torch.testing.assert_close(
+                        materialize_image(result.outputs["compare"][side].resolve()),
+                        pixels.expand(1, 2, 3, len(pixels)),
+                        rtol=0,
+                        atol=1e-6,
+                    )
         finally:
             await composer.close()
 

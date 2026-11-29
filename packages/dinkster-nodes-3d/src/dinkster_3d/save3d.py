@@ -56,7 +56,6 @@ class _Save3D(Node):
     node_type: str
     source_type: str
     formats: ClassVar[tuple[str, ...]]
-    output_type: ClassVar[str]
     label: ClassVar[str]
     aliases: ClassVar[tuple[str, ...]]
     model_description: ClassVar[str]
@@ -64,6 +63,7 @@ class _Save3D(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         detailed = cls.__name__ == "Save3DAdvanced"
+        model_type = TypeExpr.variable("model_type", cls.formats)
         schema = NodeSchema(
             node_type=cls.node_type,
             display_name=cls.label,
@@ -72,7 +72,8 @@ class _Save3D(Node):
             output_node=True,
             idempotent=False,
             body=(
-                Input("model_3d", TypeExpr.union(*cls.formats), tooltip=cls.model_description),
+                Input("model_3d", model_type, tooltip=cls.model_description),
+                Output("model_3d", model_type, preview=True),
                 Row(
                     rows=(
                         Input(
@@ -149,9 +150,8 @@ class _Save3D(Node):
                     ),
                 ),
                 *tuple(
-                    Output(name, TypeExpr.concrete(type_id), preview=name == "model_3d")
+                    Output(name, TypeExpr.concrete(type_id))
                     for name, type_id in (
-                        ("model_3d", cls.output_type),
                         ("model_3d_info", LOAD3D_MODEL_INFO_TYPE),
                         ("camera_info", LOAD3D_CAMERA_TYPE),
                         ("width", CORE_INT),
@@ -237,7 +237,6 @@ class Save3DAdvanced(_Save3D):
         FILE_3D_USDZ_TYPE,
         FILE_3D_TYPE,
     )
-    output_type = FILE_3D_TYPE
     label = "Save 3D (Advanced)"
     aliases = ("save 3d", "export 3d model", "save mesh advanced")
     model_description = "3D model file from an upstream 3D node."
@@ -253,7 +252,6 @@ class SaveGaussianSplat(_Save3D):
         FILE_3D_SPZ_TYPE,
         FILE_3D_KSPLAT_TYPE,
     )
-    output_type = FILE_3D_SPLAT_ANY_TYPE
     label = "Save Splat"
     aliases = ("save splat", "save gaussian splat", "export gaussian", "export splat")
     model_description = "A gaussian splat 3D file."
@@ -263,7 +261,6 @@ class SavePointCloud(_Save3D):
     node_type = "dinkster.3d.save_point_cloud"
     source_type = "SavePointCloud"
     formats = (FILE_3D_POINT_CLOUD_ANY_TYPE, FILE_3D_PLY_TYPE)
-    output_type = FILE_3D_POINT_CLOUD_ANY_TYPE
     label = "Save Point Cloud"
     aliases = ("save point cloud", "save pointcloud", "export point cloud")
     model_description = "Point cloud file (.ply)"

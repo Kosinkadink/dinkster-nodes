@@ -93,13 +93,16 @@ def test_empty_tracks_preserve_images_and_use_black_after_short_batch(
         "orig_size": (2, 8),
         "n_frames": 3,
     }
+    track_value = _portable(SAM3_TRACK_DATA_TYPE, tracks) if portable else tracks
+    image_value = _portable(IMAGE_TYPE, images) if portable else images
     with capture_preview_artifacts() as artifacts:
         result = SAM3_TrackPreview.execute(
-            track_data=_portable(SAM3_TRACK_DATA_TYPE, tracks) if portable else tracks,
-            images=_portable(IMAGE_TYPE, images) if portable else images,
+            track_data=track_value,
+            images=image_value,
             fps=23.976,
         )
-    assert result == {} and len(artifacts) == 1
+    assert result["track_data"] is track_value and result["images"] is image_value
+    assert len(artifacts) == 1
     assert artifacts[0].media_type == "video/mp4" and artifacts[0].data == b"controlled mp4"
     assert artifacts[0].name.startswith("sam3_track_preview_")
     assert artifacts[0].name.endswith(".mp4")

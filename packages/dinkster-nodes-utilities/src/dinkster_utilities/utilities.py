@@ -104,14 +104,16 @@ class SeedNode(Node):
 class PreviewAny(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        source_type = TypeExpr.variable("source_type")
         schema = NodeSchema(
             node_type="dinkster.utilities.preview_any",
             display_name="Preview as Text",
             category="utilities",
             description="Preview any input value as text.",
             body=(
-                Input("source", TypeExpr.wildcard()),
                 Output("STRING", TypeExpr.concrete(CORE_STRING), preview=True),
+                Input("source", source_type),
+                Output("source", source_type),
             ),
             output_node=True,
             search_terms=(
@@ -145,4 +147,4 @@ class PreviewAny(Node):
                     value = "source exists, but could not be serialized."
         torch.set_printoptions()
         report_progress(1, 1, text=value)
-        return cls.outputs(STRING=value)
+        return cls.outputs(STRING=value, source=source)
