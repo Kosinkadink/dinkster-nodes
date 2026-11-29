@@ -232,23 +232,40 @@ def published_api(root: Path) -> dict:
     pin = unquote(project["tool"]["uv"]["sources"]["dinkster-api"]["url"])
     match = re.fullmatch(
         r"https://github.com/Kosinkadink/Dinkster/releases/download/([^/]+)/"
-        r"dinkster_api-([^/]+)\+g([0-9a-f]{40})-py3-none-any.whl",
+        r"dinkster_api-([^/]+)-py3-none-any.whl",
         pin,
     )
     if match is None:
-        raise ValueError("node proposals require a commit-bound published API pin")
-    _, version, commit = match.groups()
-    version += "+g" + commit
+        raise ValueError("node proposals require a published API release pin")
+    tag, version = match.groups()
     index = json.loads(read_public("https://releases.dinkster.org/engine/index.json"))
-    matches = [row for row in index if row["commit"] == commit]
+    matches = [
+        row
+        for row in index
+        if tag
+        == (
+            f"v{row['version']}"
+            if tag.startswith("v")
+            else f"main-{row['label']}-{row['sha256'][:8]}"
+            if row.get("label") is not None
+            else f"main-{row['commit']}"
+        )
+    ]
     if len(matches) != 1:
         raise ValueError("pinned API requires one indexed engine publication")
     selected = matches[0]
+    commit = selected["commit"]
     data = read_public(f"https://releases.dinkster.org/{selected['path']}/release-manifest.json")
     if hashlib.sha256(data).hexdigest() != selected["sha256"]:
         raise ValueError("published engine manifest SHA256 differs")
     manifest = json.loads(data)
-    if manifest["commit"] != commit or manifest["repository"] != "Kosinkadink/Dinkster":
+    if (
+        re.fullmatch("[0-9a-f]{40}", commit) is None
+        or manifest["commit"] != commit
+        or manifest["repository"] != "Kosinkadink/Dinkster"
+        or manifest["version"] != selected["version"]
+        or manifest["version"] != version
+    ):
         raise ValueError("published engine source identity differs")
     artifacts = [row for row in manifest["artifacts"] if row["name"] == pin.rsplit("/", 1)[1]]
     if len(artifacts) != 1:
