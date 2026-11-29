@@ -32,11 +32,16 @@ jobs:
       - run: uv run --no-sync pyright --pythonplatform Windows
 
   published-inputs:
-    name: ${{ (github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration') && 'Published source check skipped - declaration branch is not published' || 'Verified published engine and pack sources' }}
+    name: >-
+      ${{ (github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
+           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration') &&
+          'Published source check skipped - declaration branch is not published' ||
+          'Verified published engine and pack sources' }}
     if: >-
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
-      github.base_ref != 'feature/node-declaration' && github.ref_name != 'feature/node-declaration'
+      github.base_ref != 'feature/node-declaration' && github.ref_name != 'feature/node-declaration' &&
+      github.event.merge_group.base_ref != 'refs/heads/feature/node-declaration'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
