@@ -147,7 +147,7 @@ class PrimitiveString(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         # ComfyUI's multiline text node is this node with the multiline representation.
-        return _primitive_schema(
+        schema = _primitive_schema(
             "dinkster.utilities.primitive_string",
             "Text",
             Output(CORE_STRING, TypeExpr.concrete(CORE_STRING)),
@@ -156,6 +156,7 @@ class PrimitiveString(_Primitive):
             ("string",),
             ("PrimitiveString", "PrimitiveStringMultiline"),
         )
+        return replace(schema, preview_section=False)
 
 
 class PrimitiveBoolean(_Primitive):
