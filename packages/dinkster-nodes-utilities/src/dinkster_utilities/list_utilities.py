@@ -7,10 +7,12 @@ from typing import cast
 
 from dinkster_api.v1 import (
     CORE_INT,
+    Formula,
     Group,
     Input,
     Item,
     Members,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -48,6 +50,7 @@ class CreateList(Node):
             node_type="dinkster.utilities.create_list",
             display_name="Create List",
             category="utilities",
+            mirror_bindings={"held": MirrorBinding("inputs", shape="list", members=True)},
             body=(
                 Group(
                     "inputs",
@@ -56,7 +59,7 @@ class CreateList(Node):
                     optional_after_minimum=True,
                     keys=Numbered("input", start=0),
                 ),
-                Output("list", TypeExpr.list_of(_JOINED)),
+                Output("list", TypeExpr.list_of(_JOINED), mirror=Formula("held")),
             ),
             search_terms=(
                 "Image Iterator",

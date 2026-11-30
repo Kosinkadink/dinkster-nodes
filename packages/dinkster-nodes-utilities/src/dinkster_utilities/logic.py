@@ -10,10 +10,12 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
     Members,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -35,9 +37,10 @@ class ComfyNotNode(Node):
                 "Logical NOT operation. Returns true if the value is falsy. "
                 "Uses Python's rules for truthiness."
             ),
+            mirror_bindings={"held": MirrorBinding("value")},
             body=(
                 Input("value", TypeExpr.wildcard()),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("not held")),
             ),
         )
         return with_identity_replacement(schema, "ComfyNotNode")
@@ -58,6 +61,7 @@ class ComfyAndNode(Node):
                 "Logical AND operation. Returns true if all of the values are truthy. "
                 "Uses Python's rules for truthiness."
             ),
+            mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
                 Group(
                     "values",
@@ -67,7 +71,7 @@ class ComfyAndNode(Node):
                     optional_after_minimum=True,
                     keys=Numbered("value", start=0),
                 ),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("all(held)")),
             ),
         )
         return with_identity_replacement(schema, "ComfyAndNode")
@@ -88,6 +92,7 @@ class ComfyOrNode(Node):
                 "Logical OR operation. Returns true if any of the values are truthy. "
                 "Uses Python's rules for truthiness."
             ),
+            mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
                 Group(
                     "values",
@@ -97,7 +102,7 @@ class ComfyOrNode(Node):
                     optional_after_minimum=True,
                     keys=Numbered("value", start=0),
                 ),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("any(held)")),
             ),
         )
         return with_identity_replacement(schema, "ComfyOrNode")
@@ -119,6 +124,10 @@ class CustomCombo(Node):
             node_type="dinkster.utilities.custom_combo",
             display_name="Custom Combo",
             category="utilities",
+            mirror_bindings={
+                "held_choice": MirrorBinding("choice"),
+                "held_options": MirrorBinding("options", shape="list"),
+            },
             body=(
                 Input(
                     "choice",
@@ -136,7 +145,11 @@ class CustomCombo(Node):
                     TypeExpr.concrete(CORE_STRING),
                     known_value=OutputKnownValue("choice"),
                 ),
-                Output("INDEX", TypeExpr.concrete(CORE_INT)),
+                Output(
+                    "INDEX",
+                    TypeExpr.concrete(CORE_INT),
+                    mirror=Formula("position(held_options, held_choice)"),
+                ),
             ),
             additional_inputs=TypeExpr.wildcard(),
         )
