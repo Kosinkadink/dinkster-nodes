@@ -693,7 +693,7 @@ class LoadImage(Node):
                 Output(
                     "IMAGE",
                     _IMAGE,
-                    represents=OutputRepresents(input="image", rendition="decoded-image"),
+                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
                 ),
                 Output("MASK", _MASK),
             ),
