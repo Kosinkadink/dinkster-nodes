@@ -78,14 +78,14 @@ class ComfyMathExpression(Node):
             category="utilities",
             mirror=MirrorSpec(
                 kind="expression",
-                grammar_version=2,
+                # Grammar 2 matches CPython 3.14's compensated float/int sum.
+                # Grammar 3 abstains on float sums without that runtime contract.
+                grammar_version=2
+                if sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14)
+                else 3,
                 precision="bounded",
                 tolerance=MirrorTolerance(relative=1e-12),
-            )
-            # Grammar 2 mirrors CPython 3.14's compensated float/int summation.
-            # Other runtimes execute normally without claiming a local result.
-            if sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14)
-            else None,
+            ),
             body=(
                 Input(
                     "expression",
