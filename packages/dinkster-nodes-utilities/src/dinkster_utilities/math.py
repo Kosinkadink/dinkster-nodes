@@ -22,6 +22,8 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     StringWidget,
+    TextCompletionItem,
+    TextCompletions,
     TypeExpr,
     with_identity_replacement,
 )
@@ -76,7 +78,20 @@ class ComfyMathExpression(Node):
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
                     default="a + b",
-                    widget=StringWidget(multiline=True),
+                    widget=StringWidget(
+                        multiline=True,
+                        completions=TextCompletions(
+                            tuple(
+                                TextCompletionItem(name, detail="Function")
+                                for name in MATH_FUNCTIONS
+                            )
+                            + (TextCompletionItem("values", detail="Inputs in order"),)
+                            + tuple(
+                                TextCompletionItem(name, detail="Input")
+                                for name in string.ascii_lowercase
+                            )
+                        ),
+                    ),
                 ),
                 Group(
                     "values",
