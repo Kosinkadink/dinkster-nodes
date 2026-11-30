@@ -120,6 +120,7 @@ class _Preview3D(Node):
         schema = NodeSchema(
             node_type=cls.node_type,
             display_name=cls.label,
+            preview_section=False,
             search_terms=cls.aliases,
             category="3d",
             description=cls.description,

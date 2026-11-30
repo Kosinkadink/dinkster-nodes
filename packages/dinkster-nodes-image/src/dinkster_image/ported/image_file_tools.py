@@ -562,6 +562,7 @@ class Painter(Node):
         schema = NodeSchema(
             node_type="dinkster.image.painter",
             display_name="Painter",
+            preview_section=False,
             category="image",
             body=(
                 Input("image", _IMAGE, required=False, default=None),
