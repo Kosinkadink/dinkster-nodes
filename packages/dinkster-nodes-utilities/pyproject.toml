@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-utilities"
-version = "0.0.11"
+version = "0.0.12"
 description = "Dinkster primitive, logic, list and loop nodes"
 requires-python = ">=3.12"
 dependencies = [
