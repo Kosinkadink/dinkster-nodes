@@ -564,7 +564,7 @@ class NativeGlslShader(Node):
                 )
             elif isinstance(row, Output):
                 index = len(outputs)
-                outputs.append(replace(row, id=f"IMAGE{index}", label=f"IMAGE{index}"))
+                outputs.append(replace(row, id=f"IMAGE{index}", label=f"image{index}"))
         assert fragment is not None and size_mode is not None
         schema = replace(
             schema,

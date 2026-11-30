@@ -140,7 +140,6 @@ class RTDETR_detect(Node):
                 Input(
                     "max_detections",
                     TypeExpr.concrete(CORE_INT),
-                    label="max_detections",
                     default=100,
                     tooltip=(
                         "Maximum number of detections to return per image. "

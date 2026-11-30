@@ -44,7 +44,7 @@ class LTXVAudioVAELoader(Node):
             category="model/loaders",
             body=(
                 _asset("ckpt_name", "model/checkpoint", doc="Audio VAE checkpoint to load."),
-                Output("VAE", _VAE, label="Audio VAE"),
+                Output("VAE", _VAE, label="audio vae"),
             ),
         )
         return with_identity_replacement(schema, "LTXVAudioVAELoader")

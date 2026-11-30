@@ -84,7 +84,7 @@ class LTXVPreprocess(Node):
                     widget=NumberWidget(min=0, max=100),
                     tooltip="Amount of compression to apply on image.",
                 ),
-                Output("IMAGE", _IMAGE, label="output_image"),
+                Output("IMAGE", _IMAGE, label="output image"),
             ),
         )
         return with_identity_replacement(schema, "LTXVPreprocess")

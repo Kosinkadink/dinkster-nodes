@@ -77,7 +77,6 @@ class SAM3_VideoTrack(Node):
                 Input(
                     "initial_mask",
                     TypeExpr.concrete(MASK_TYPE),
-                    label="initial_mask",
                     required=False,
                     tooltip="Mask(s) for the first frame to track (one per object)",
                 ),
@@ -91,7 +90,6 @@ class SAM3_VideoTrack(Node):
                 Input(
                     "detection_threshold",
                     TypeExpr.concrete(CORE_FLOAT),
-                    label="detection_threshold",
                     default=0.5,
                     widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     tooltip="Score threshold for text-prompted detection.",
@@ -99,7 +97,6 @@ class SAM3_VideoTrack(Node):
                 Input(
                     "max_objects",
                     TypeExpr.concrete(CORE_INT),
-                    label="max_objects",
                     default=4,
                     widget=NumberWidget(min=0, max=64),
                     tooltip=(
@@ -110,13 +107,12 @@ class SAM3_VideoTrack(Node):
                 Input(
                     "detect_interval",
                     TypeExpr.concrete(CORE_INT),
-                    label="detect_interval",
                     default=1,
                     widget=NumberWidget(min=1),
                     tooltip="Run detection every N frames (1=every frame). Higher values save "
                     "compute.",
                 ),
-                Output("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE), label="track_data"),
+                Output("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "SAM3_VideoTrack")
@@ -179,11 +175,10 @@ class SAM3_TrackToMask(Node):
             display_name="SAM3 Track to Mask",
             category="image/detection",
             body=(
-                Input("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE), label="track_data"),
+                Input("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
                 Input(
                     "object_indices",
                     TypeExpr.concrete(CORE_STRING),
-                    label="object_indices",
                     default="",
                     widget=StringWidget(multiline=False),
                     tooltip=(

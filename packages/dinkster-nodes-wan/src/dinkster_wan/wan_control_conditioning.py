@@ -252,7 +252,7 @@ class WanVaceToVideo(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
-                Output("trim_latent", _INT, label="trim_latent"),
+                Output("trim_latent", _INT),
             ),
         )
         return with_identity_replacement(schema, "WanVaceToVideo")
@@ -361,8 +361,8 @@ class WanPhantomSubjectToVideo(Node):
                 _integer("batch_size", 1, 1, 4096),
                 Input("images", _IMAGE, required=False),
                 Output("positive", _CONDITIONING, label="positive"),
-                Output("negative_text", _CONDITIONING, label="negative_text"),
-                Output("negative_img_text", _CONDITIONING, label="negative_img_text"),
+                Output("negative_text", _CONDITIONING),
+                Output("negative_img_text", _CONDITIONING),
                 Output("latent", _LATENT, label="latent"),
             ),
         )

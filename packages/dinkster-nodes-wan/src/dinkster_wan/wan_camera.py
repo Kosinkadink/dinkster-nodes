@@ -166,7 +166,6 @@ class WanCameraEmbedding(Node):
                 Output(
                     "camera_embedding",
                     TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE),
-                    label="camera_embedding",
                 ),
                 Output("width", TypeExpr.concrete(CORE_INT), label="width"),
                 Output("height", TypeExpr.concrete(CORE_INT), label="height"),

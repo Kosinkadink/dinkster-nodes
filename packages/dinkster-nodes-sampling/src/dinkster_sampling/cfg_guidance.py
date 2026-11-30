@@ -44,7 +44,7 @@ class CFGZeroStar(Node):
                 category="advanced/guidance",
                 body=(
                     Input("model", _MODEL),
-                    Output("MODEL", _MODEL, label="patched_model"),
+                    Output("MODEL", _MODEL, label="patched model"),
                 ),
             ),
             "CFGZeroStar",
@@ -86,7 +86,7 @@ class CFGNorm(Node):
                     Input(
                         "pre_cfg", TypeExpr.concrete(CORE_BOOLEAN), default=False, required=False
                     ),
-                    Output("MODEL", _MODEL, label="patched_model"),
+                    Output("MODEL", _MODEL, label="patched model"),
                 ),
             ),
             "CFGNorm",
@@ -247,7 +247,7 @@ class TCFG(Node):
                 category="advanced/guidance",
                 body=(
                     Input("model", _MODEL),
-                    Output("MODEL", _MODEL, label="patched_model"),
+                    Output("MODEL", _MODEL, label="patched model"),
                 ),
             ),
             "TCFG",
@@ -279,7 +279,7 @@ class Mahiro(Node):
                 category="experimental",
                 body=(
                     Input("model", _MODEL),
-                    Output("MODEL", _MODEL, label="patched_model"),
+                    Output("MODEL", _MODEL, label="patched model"),
                 ),
                 search_terms=(
                     "mahiro",

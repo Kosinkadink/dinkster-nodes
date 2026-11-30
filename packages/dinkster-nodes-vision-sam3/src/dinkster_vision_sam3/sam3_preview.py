@@ -52,7 +52,7 @@ class SAM3_TrackPreview(Node):
             display_name="SAM3 Track Preview",
             category="image/detection",
             body=(
-                Input("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE), label="track_data"),
+                Input("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
                 Output("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
                 Input("images", TypeExpr.concrete(IMAGE_TYPE), label="images", required=False),
                 Output("images", TypeExpr.concrete(IMAGE_TYPE), optional=True),
