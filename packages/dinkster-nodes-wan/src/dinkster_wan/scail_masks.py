@@ -165,7 +165,7 @@ class SCAIL2ColoredMask(Node):
                     "ref_track_data",
                     _REFERENCE_MASKS,
                     required=False,
-                    label="reference_masks",
+                    label="reference masks",
                     tooltip=(
                         "SAM3 track of the reference image(s), or a plain MASK of the reference "
                         "subject rendered as a single identity."

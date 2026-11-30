@@ -285,7 +285,6 @@ class WanSCAILToVideo(Node):
                 Output(
                     "video_frame_offset",
                     _INT,
-                    label="video_frame_offset",
                     tooltip="Adjusted offset + length. Wire into the next chunk.",
                 ),
             ),

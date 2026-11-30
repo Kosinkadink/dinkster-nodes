@@ -25,7 +25,7 @@ class unCLIPConditioning(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.sd.un_clip_conditioning",
-            display_name="unCLIPConditioning",
+            display_name="UnCLIPConditioning",
             category="model/conditioning",
             body=(
                 Input("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),

@@ -120,7 +120,7 @@ class TextGenerate(Node):
                         ),
                         Option("off"),
                     ),
-                    label="Sampling Mode",
+                    label="sampling mode",
                 ),
                 Input(
                     "thinking",
@@ -181,7 +181,7 @@ class TextGenerate(Node):
                         ),
                     ),
                 ),
-                Output("generated_text", _STRING, label="generated_text"),
+                Output("generated_text", _STRING),
                 Output("thinking", _STRING, label="thinking"),
             ),
         )

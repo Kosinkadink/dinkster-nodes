@@ -270,7 +270,6 @@ class MediaPipeFaceLandmarker(Node):
                 Output(
                     "face_landmarks",
                     TypeExpr.concrete(FACE_LANDMARKS_TYPE),
-                    label="face_landmarks",
                 ),
                 Output("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE)),
             ),

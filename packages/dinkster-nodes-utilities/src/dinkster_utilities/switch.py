@@ -75,7 +75,6 @@ class Switch(Node):
                 Input(
                     "pick",
                     TypeExpr.union(CORE_INT, CORE_BOOLEAN, CORE_STRING, CORE_COMBO),
-                    label="Pick",
                     required=False,
                 ),
                 Input(
@@ -92,7 +91,7 @@ class Switch(Node):
                     min_members=1,
                     reorderable=True,
                 ),
-                Output("value", value_type, label="Value"),
+                Output("value", value_type),
             ),
             selector=SelectorSpec("pick", "branch", names="names"),
             search_terms=("If/Else Switch", "If", "Else", "Select", "Route"),

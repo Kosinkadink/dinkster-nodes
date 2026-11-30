@@ -22,6 +22,7 @@ class wanBlockSwap(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.wan.wan_block_swap",
+            display_name="WanBlockSwap",
             description=(
                 "Intercept wanBlockSwap custom node that causes major instability "
                 "and make it no-op."

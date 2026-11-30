@@ -625,7 +625,7 @@ class ImageResize(Node):
                 required=False,
                 default=512,
                 widget=NumberWidget(min=0, max=MAX_DIMENSION, step=1),
-                label="Width",
+                label="width",
             ),
             Input(
                 "height",
@@ -633,7 +633,7 @@ class ImageResize(Node):
                 required=False,
                 default=512,
                 widget=NumberWidget(min=0, max=MAX_DIMENSION, step=1),
-                label="Height",
+                label="height",
             ),
             Input(
                 "size",
@@ -641,7 +641,7 @@ class ImageResize(Node):
                 required=False,
                 default=512,
                 widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1),
-                label="Size",
+                label="size",
             ),
             Input(
                 "factor",
@@ -649,7 +649,7 @@ class ImageResize(Node):
                 required=False,
                 default=1.0,
                 widget=NumberWidget(min=0.01, max=64.0, step=0.01),
-                label="Scale factor",
+                label="scale factor",
             ),
             Input(
                 "megapixels",
@@ -657,7 +657,7 @@ class ImageResize(Node):
                 required=False,
                 default=1.0,
                 widget=NumberWidget(min=0.001, max=268.0, step=0.01),
-                label="Megapixels",
+                label="megapixels",
             ),
             Input(
                 "multiple_of",
@@ -665,7 +665,7 @@ class ImageResize(Node):
                 required=False,
                 default=8,
                 widget=NumberWidget(min=0, max=1024, step=1),
-                label="Multiple of",
+                label="multiple of",
             ),
             Input(
                 "resolution_steps",
@@ -673,7 +673,7 @@ class ImageResize(Node):
                 required=False,
                 default=1,
                 widget=NumberWidget(min=1, max=1024, step=1),
-                label="Resolution steps",
+                label="resolution steps",
             ),
             Input(
                 "pad_value",
@@ -681,7 +681,7 @@ class ImageResize(Node):
                 required=False,
                 default=0.0,
                 widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                label="Value",
+                label="value",
             ),
             Input(
                 "pad_color",
@@ -689,20 +689,20 @@ class ImageResize(Node):
                 required=False,
                 default="",
                 widget=StringWidget(multiline=False),
-                label="Color override",
+                label="color override",
             ),
             Input(
                 "reference",
                 IMAGE_OR_MASK,
                 required=False,
                 default=None,
-                label="Reference image or mask",
+                label="reference image or mask",
             ),
             _combo(
                 "mode_anchor",
                 ("center", "top", "bottom", "left", "right"),
                 "center",
-                display_name="Anchor",
+                display_name="anchor",
             ),
             Input(
                 "final_pad_value",
@@ -710,7 +710,7 @@ class ImageResize(Node):
                 required=False,
                 default=0.0,
                 widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                label="Value",
+                label="value",
             ),
             Input(
                 "final_pad_color",
@@ -718,13 +718,13 @@ class ImageResize(Node):
                 required=False,
                 default="",
                 widget=StringWidget(multiline=False),
-                label="Color override",
+                label="color override",
             ),
             _combo(
                 "final_anchor",
                 ("center", "top", "bottom", "left", "right"),
                 "center",
-                display_name="Final anchor",
+                display_name="final anchor",
             ),
         )
         by_id = {item.id: item for item in dynamic_inputs}
@@ -747,7 +747,7 @@ class ImageResize(Node):
                     option("multiple_cover", "multiple_of"),
                 ),
                 default="dimensions",
-                label="Target",
+                label="target",
             ),
             by_id,
         )
@@ -761,7 +761,7 @@ class ImageResize(Node):
                     option("blurred_background"),
                 ),
                 default="constant",
-                label="Padding style",
+                label="padding style",
             ),
             by_id,
         )
@@ -775,7 +775,7 @@ class ImageResize(Node):
                     Option("pad", rows=(Use("mode_anchor"), mode_padding)),
                 ),
                 default="stretch",
-                label="Mode",
+                label="mode",
             ),
             by_id,
         )
@@ -789,7 +789,7 @@ class ImageResize(Node):
                     option("blurred_background"),
                 ),
                 default="constant",
-                label="Final pad",
+                label="final pad",
             ),
             by_id,
         )
@@ -803,7 +803,7 @@ class ImageResize(Node):
                     Option("pad", rows=(Use("multiple_of"), Use("final_anchor"), final_padding)),
                 ),
                 default="none",
-                label="Divisibility finalization",
+                label="divisibility finalization",
             ),
             by_id,
         )
@@ -840,13 +840,13 @@ class ImageResize(Node):
                                     "only_if_smaller_area",
                                 ),
                                 "always",
-                                display_name="Apply condition",
+                                display_name="apply condition",
                             ),
                             _combo(
                                 "interpolation",
                                 _INTERPOLATION_OPTIONS,
                                 "bilinear",
-                                display_name="Interpolation",
+                                display_name="interpolation",
                             ),
                         ),
                     ),

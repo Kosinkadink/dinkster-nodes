@@ -289,7 +289,7 @@ class CreateCameraInfo(Node):
                         ),
                     ),
                 ),
-                Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE), label="camera_info"),
+                Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "CreateCameraInfo")
