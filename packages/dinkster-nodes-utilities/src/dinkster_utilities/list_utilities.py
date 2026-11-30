@@ -7,10 +7,12 @@ from typing import cast
 
 from dinkster_api.v1 import (
     CORE_INT,
+    Formula,
     Group,
     Input,
     Item,
     Members,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -48,6 +50,7 @@ class CreateList(Node):
             node_type="dinkster.utilities.create_list",
             display_name="Create List",
             category="utilities",
+            mirror_bindings={"held": MirrorBinding("inputs", shape="list", members=True)},
             body=(
                 Group(
                     "inputs",
@@ -56,7 +59,7 @@ class CreateList(Node):
                     optional_after_minimum=True,
                     keys=Numbered("input", start=0),
                 ),
-                Output("list", TypeExpr.list_of(_JOINED)),
+                Output("list", TypeExpr.list_of(_JOINED), mirror=Formula("held")),
             ),
             search_terms=(
                 "Image Iterator",
@@ -88,6 +91,12 @@ class GetItemFromList(Node):
             node_type="dinkster.utilities.get_item_from_list",
             display_name="Get Item From List",
             category="utilities",
+            mirror_bindings={
+                "held_list": MirrorBinding("list", shape="list"),
+                "held_scalar": MirrorBinding("list"),
+                "held_index": MirrorBinding("index"),
+                "held_indexes": MirrorBinding("index", shape="list"),
+            },
             body=(
                 Input("list", _ITEM),
                 Input(
@@ -96,7 +105,15 @@ class GetItemFromList(Node):
                     default=0,
                     accepts_list=True,
                 ),
-                Output("item", _ITEM, label="*"),
+                Output(
+                    "item",
+                    _ITEM,
+                    label="*",
+                    mirror=Formula(
+                        "(held_list if known(held_list) else [held_scalar])"
+                        "[held_index if known(held_index) else held_indexes[0]]"
+                    ),
+                ),
             ),
             input_values=True,
         )

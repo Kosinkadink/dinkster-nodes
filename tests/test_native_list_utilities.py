@@ -164,4 +164,4 @@ def test_whole_list_admission_binds_the_declared_element_type() -> None:
     assert bind_type_variables(
         [Input("item", TypeExpr.variable("T"), accepts_list=True)],
         {"item": "list<INT>"},
-    ) == {"T": "INT"}
+    ) == {"T": TypeExpr.concrete("INT")}

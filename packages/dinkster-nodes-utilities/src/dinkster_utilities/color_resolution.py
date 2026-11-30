@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     Formula,
     Input,
+    MirrorBinding,
     Node,
     NodeSchema,
     Note,
@@ -38,7 +39,7 @@ _ASPECT_RATIOS = {
 
 
 def _side_formula(side: int) -> Formula:
-    """The width (0) or height (1) execute gives, for the Note that shows it."""
+    """The width (0) or height (1) execute gives, for local output previews."""
     return Formula(
         f"round(aspect_ratios[aspect_ratio][{side}] * sqrt(megapixels * 1024 * 1024"
         " / (aspect_ratios[aspect_ratio][0] * aspect_ratios[aspect_ratio][1]))"
@@ -59,11 +60,34 @@ class ColorToRGBInt(Node):
             display_name="Color Picker",
             category="utilities",
             description="Return a color RGB integer value and hexadecimal representation.",
+            mirror_bindings={"held_color": MirrorBinding("color")},
+            tables={"hex_digits": {digit: value for value, digit in enumerate("0123456789abcdef")}},
+            derived={
+                "rgb_value": Formula(
+                    "sum([hex_digits[lower(held_color[digit + 1])] * 16 ** (5 - digit)"
+                    " for digit in range(6)])"
+                ),
+                "alpha_value": Formula(
+                    "(hex_digits[lower(held_color[7])] * 16 + hex_digits[lower(held_color[8])])"
+                    " / 255 if len(held_color) == 9 else 1.0"
+                ),
+                "valid_color": Formula(
+                    "len(held_color) in [7, 9] and held_color[0] == '#'"
+                    " and known(rgb_value) and known(alpha_value)"
+                ),
+            },
             body=(
                 Input("color", _COLOR, default="#ffffff", widget=ColorWidget(alpha=True)),
-                Output("rgb_int", _INT),
-                Output("hex", _COLOR),
-                Output("alpha", _FLOAT),
+                Output("rgb_int", _INT, mirror=Formula("rgb_value if valid_color else 1 / 0")),
+                Output(
+                    "hex",
+                    _COLOR,
+                    mirror=Formula(
+                        "(join('', [held_color[digit] for digit in range(7)])"
+                        " if alpha_value == 1.0 else held_color) if valid_color else 1 / 0"
+                    ),
+                ),
+                Output("alpha", _FLOAT, mirror=Formula("alpha_value if valid_color else 1 / 0")),
             ),
         )
         return with_identity_replacement(schema, "ColorToRGBInt")
@@ -142,11 +166,13 @@ class ResolutionSelector(Node):
                     "width",
                     _INT,
                     tooltip="Calculated width in pixels multiplied by the selected multiple.",
+                    mirror=Formula("width"),
                 ),
                 Output(
                     "height",
                     _INT,
                     tooltip="Calculated height in pixels multiplied by the selected multiple.",
+                    mirror=Formula("height"),
                 ),
             ),
         )
