@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "dinkster-text"
-version = "0.0.6"
+version = "0.0.7"
 source = { editable = "packages/dinkster-nodes-text" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1577,7 +1577,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-utilities"
-version = "0.0.15"
+version = "0.0.16"
 source = { editable = "packages/dinkster-nodes-utilities" }
 dependencies = [
     { name = "dinkster-api" },
