@@ -49,10 +49,10 @@ class NativeImageCompare(Node):
             display_name="Compare Images",
             category="image",
             body=(
-                Input("image_a", IMAGE, required=False, default=None),
-                Output("image_a", IMAGE, optional=True),
-                Input("image_b", IMAGE, required=False, default=None),
-                Output("image_b", IMAGE, optional=True),
+                Input("image_a", IMAGE, required=False, default=None, label="Image A"),
+                Output("image_a", IMAGE, optional=True, label="Image A"),
+                Input("image_b", IMAGE, required=False, default=None, label="Image B"),
+                Output("image_b", IMAGE, optional=True, label="Image B"),
                 Editor(
                     "comparison",
                     CustomWidgetDescriptor(
