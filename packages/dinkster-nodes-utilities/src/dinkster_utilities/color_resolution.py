@@ -58,6 +58,7 @@ class ColorToRGBInt(Node):
             "dinkster.utilities.color_to_rgb_int",
             display_name="Color Picker",
             category="utilities",
+            preview_section=False,
             description="Return a color RGB integer value and hexadecimal representation.",
             body=(
                 Input("color", _COLOR, default="#ffffff", widget=ColorWidget(alpha=True)),
@@ -96,6 +97,7 @@ class ResolutionSelector(Node):
             "dinkster.utilities.resolution_selector",
             display_name="Resolution Selector",
             category="utilities",
+            preview_section=False,
             description=(
                 "Calculate width and height from aspect ratio and megapixel target. Useful for "
                 "setting up Empty Latent Image dimensions."
