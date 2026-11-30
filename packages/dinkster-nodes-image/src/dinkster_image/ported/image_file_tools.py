@@ -691,7 +691,8 @@ class LoadImage(Node):
             body=(
                 _asset_input("input"),
                 Output(
-                    "IMAGE", _IMAGE,
+                    "IMAGE",
+                    _IMAGE,
                     represents=OutputRepresents(input="image", rendition="decoded-image"),
                 ),
                 Output("MASK", _MASK),
