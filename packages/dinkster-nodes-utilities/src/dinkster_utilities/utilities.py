@@ -99,6 +99,7 @@ class SeedNode(Node):
             node_type="dinkster.utilities.seed_node",
             display_name="Seed",
             category="utilities",
+            preview_section=False,
             mirror_bindings={"held": MirrorBinding("seed")},
             body=(
                 Input(
