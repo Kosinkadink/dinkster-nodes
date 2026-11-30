@@ -13,7 +13,6 @@ node.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Mapping
 from dataclasses import replace
 
@@ -39,8 +38,8 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
-_INT_WIDGET = NumberWidget(min=-sys.maxsize, max=sys.maxsize)
-_FLOAT_WIDGET = NumberWidget(min=-float(sys.maxsize), max=float(sys.maxsize), step=0.1)
+_INT_WIDGET = NumberWidget(step=1)
+_FLOAT_WIDGET = NumberWidget(step=0.1)
 _TEXT_WIDGET = StringWidget(multiline=False)
 _TEXT_REPRESENTATIONS = WidgetRepresentations(
     representations=(
@@ -101,7 +100,7 @@ class _Primitive(Node):
 
 
 def _number_limits(type_id: str, widget: NumberWidget) -> tuple[Input, ...]:
-    step = NumberWidget(min=1, max=sys.maxsize) if type_id == CORE_INT else NumberWidget(min=0.0)
+    step = NumberWidget(min=1) if type_id == CORE_INT else NumberWidget(min=0.0)
     return (
         _limit("minimum", "Minimum", type_id, widget),
         _limit("maximum", "Maximum", type_id, widget),
@@ -117,7 +116,13 @@ class PrimitiveInt(_Primitive):
             "dinkster.utilities.primitive_int",
             "Int",
             Output(CORE_INT, TypeExpr.concrete(CORE_INT)),
-            Input("value", TypeExpr.concrete(CORE_INT), widget=_INT_WIDGET, after_run="fixed"),
+            Input(
+                "value",
+                TypeExpr.concrete(CORE_INT),
+                default=0,
+                widget=_INT_WIDGET,
+                after_run="fixed",
+            ),
             _number_limits(CORE_INT, _INT_WIDGET),
             ("integer", "number"),
             ("PrimitiveInt",),
@@ -131,7 +136,7 @@ class PrimitiveFloat(_Primitive):
             "dinkster.utilities.primitive_float",
             "Float",
             Output(CORE_FLOAT, TypeExpr.concrete(CORE_FLOAT)),
-            Input("value", TypeExpr.concrete(CORE_FLOAT), widget=_FLOAT_WIDGET),
+            Input("value", TypeExpr.concrete(CORE_FLOAT), default=0.0, widget=_FLOAT_WIDGET),
             _number_limits(CORE_FLOAT, _FLOAT_WIDGET),
             ("number", "decimal"),
             ("PrimitiveFloat",),
