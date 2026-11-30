@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     DICT_TYPE,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
@@ -35,6 +36,9 @@ STRING = TypeExpr.concrete(CORE_STRING)
 INT = TypeExpr.concrete(CORE_INT)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 COMBO = TypeExpr.concrete(CORE_COMBO)
+
+_ASCII_CHARACTERS = {chr(code): True for code in range(128)}
+_ASCII_WHITESPACE = " \t\n\r\v\f\x1c\x1d\x1e\x1f"
 
 
 def _text(name: str, *, multiline: bool = True, default: str | None = None) -> Input:
@@ -101,7 +105,7 @@ class StringConcatenate(Node):
                 _text("string_a"),
                 _text("string_b"),
                 _text("delimiter", multiline=False, default=""),
-                Output("STRING", STRING),
+                Output("STRING", STRING, mirror=Formula("string_a + delimiter + string_b")),
             ),
         )
         return with_identity_replacement(schema, "StringConcatenate")
@@ -118,11 +122,22 @@ class StringSubstring(Node):
             node_type="dinkster.text.string_substring",
             display_name="Substring",
             category="text",
+            derived={
+                "slice_start": Formula("max(0, len(string) + start) if start < 0 else start"),
+                "slice_end": Formula("max(0, len(string) + end) if end < 0 else end"),
+            },
             body=(
                 _text("string"),
                 Input("start", INT),
                 Input("end", INT),
-                Output("STRING", STRING),
+                Output(
+                    "STRING",
+                    STRING,
+                    mirror=Formula(
+                        "join('', [string[offset] for offset in range(len(string))"
+                        " if slice_start <= offset < slice_end])"
+                    ),
+                ),
             ),
         )
         return with_identity_replacement(schema, "StringSubstring")
@@ -141,7 +156,7 @@ class StringLength(Node):
             category="text",
             body=(
                 _text("string"),
-                Output("length", INT),
+                Output("length", INT, mirror=Formula("len(string)")),
             ),
         )
         return with_identity_replacement(schema, "StringLength")
@@ -158,10 +173,34 @@ class CaseConverter(Node):
             node_type="dinkster.text.case_converter",
             display_name="Convert Text Case",
             category="text",
+            tables={"ascii_characters": _ASCII_CHARACTERS},
+            derived={
+                "ascii_text": Formula(
+                    "all([string[offset] in ascii_characters for offset in range(len(string))])"
+                ),
+                "first_upper": Formula(
+                    "join('', [upper(string[offset]) if offset == 0 else lower(string[offset])"
+                    " for offset in range(len(string))])"
+                ),
+                "title_text": Formula(
+                    "join('', [upper(string[offset]) if offset == 0 or string[offset - 1]"
+                    f" not in '{string.ascii_letters}' else lower(string[offset])"
+                    " for offset in range(len(string))])"
+                ),
+            },
             body=(
                 _text("string"),
                 _combo("mode", ("UPPERCASE", "lowercase", "Capitalize", "Title Case")),
-                Output("STRING", STRING),
+                Output(
+                    "STRING",
+                    STRING,
+                    mirror=Formula(
+                        "(upper(string) if mode == 'UPPERCASE' else lower(string)"
+                        " if mode == 'lowercase' else first_upper if mode == 'Capitalize'"
+                        " else title_text if mode == 'Title Case' else string)"
+                        " if ascii_text else 1 / 0"
+                    ),
+                ),
             ),
         )
         return with_identity_replacement(schema, "CaseConverter")
@@ -188,10 +227,38 @@ class StringTrim(Node):
             node_type="dinkster.text.string_trim",
             display_name="Trim Text",
             category="text",
+            tables={
+                "ascii_characters": _ASCII_CHARACTERS,
+                "whitespace": {character: True for character in _ASCII_WHITESPACE},
+            },
+            derived={
+                "ascii_text": Formula(
+                    "all([string[offset] in ascii_characters for offset in range(len(string))])"
+                ),
+                "spaces": Formula(
+                    "[string[offset] in whitespace for offset in range(len(string))]"
+                ),
+                "first_text": Formula(
+                    "position(spaces, False) if not all(spaces) else len(string)"
+                ),
+                "last_text": Formula(
+                    "len(string) - position([spaces[len(string) - offset - 1]"
+                    " for offset in range(len(string))], False) if not all(spaces) else 0"
+                ),
+            },
             body=(
                 _text("string"),
                 _combo("mode", ("Both", "Left", "Right")),
-                Output("STRING", STRING),
+                Output(
+                    "STRING",
+                    STRING,
+                    mirror=Formula(
+                        "join('', [string[offset] for offset in range(len(string))"
+                        " if (mode not in ['Both', 'Left'] or offset >= first_text)"
+                        " and (mode not in ['Both', 'Right'] or offset < last_text)])"
+                        " if ascii_text else 1 / 0"
+                    ),
+                ),
             ),
         )
         return with_identity_replacement(schema, "StringTrim")
@@ -220,7 +287,7 @@ class StringReplace(Node):
                 _text("string"),
                 _text("find"),
                 _text("replace"),
-                Output("STRING", STRING),
+                Output("STRING", STRING, mirror=Formula("replace(string, find, replace)")),
             ),
         )
         return with_identity_replacement(schema, "StringReplace")
@@ -237,6 +304,14 @@ class StringContains(Node):
             node_type="dinkster.text.string_contains",
             display_name="Contains Text",
             category="text",
+            tables={"ascii_characters": _ASCII_CHARACTERS},
+            derived={
+                "ascii_text": Formula(
+                    "all([string[offset] in ascii_characters for offset in range(len(string))])"
+                    " and all([substring[offset] in ascii_characters"
+                    " for offset in range(len(substring))])"
+                ),
+            },
             body=(
                 _text("string"),
                 _text("substring"),
@@ -252,7 +327,15 @@ class StringContains(Node):
                         ),
                     ),
                 ),
-                Output("contains", BOOLEAN),
+                Output(
+                    "contains",
+                    BOOLEAN,
+                    mirror=Formula(
+                        "substring in string if case_sensitive"
+                        " else lower(substring) in lower(string)"
+                        " if ascii_text else 1 / 0"
+                    ),
+                ),
             ),
         )
         return with_identity_replacement(schema, "StringContains")
@@ -271,6 +354,16 @@ class StringCompare(Node):
             node_type="dinkster.text.string_compare",
             display_name="Compare Text",
             category="text",
+            tables={"ascii_characters": _ASCII_CHARACTERS},
+            derived={
+                "ascii_text": Formula(
+                    "all([string_a[offset] in ascii_characters for offset in range(len(string_a))])"
+                    " and all([string_b[offset] in ascii_characters"
+                    " for offset in range(len(string_b))])"
+                ),
+                "left_text": Formula("string_a if case_sensitive else lower(string_a)"),
+                "right_text": Formula("string_b if case_sensitive else lower(string_b)"),
+            },
             body=(
                 _text("string_a"),
                 _text("string_b"),
@@ -287,7 +380,16 @@ class StringCompare(Node):
                         ),
                     ),
                 ),
-                Output("BOOLEAN", BOOLEAN),
+                Output(
+                    "BOOLEAN",
+                    BOOLEAN,
+                    mirror=Formula(
+                        "(left_text == right_text if mode == 'Equal'"
+                        " else startswith(left_text, right_text) if mode == 'Starts With'"
+                        " else endswith(left_text, right_text) if mode == 'Ends With' else 1 / 0)"
+                        " if case_sensitive or ascii_text else 1 / 0"
+                    ),
+                ),
             ),
         )
         return with_identity_replacement(schema, "StringCompare")
