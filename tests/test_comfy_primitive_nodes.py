@@ -8,12 +8,20 @@ from typing import cast
 
 import pytest
 from dinkster_api.v1 import schema_to_wire
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode
+from dinkster_schema import build_node_types, build_schemas
 from dinkster_utilities.primitive import (
     PrimitiveBoolean,
     PrimitiveFloat,
     PrimitiveInt,
     PrimitiveString,
 )
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
+
+from tests.async_scenarios import run_scenario
 
 
 @pytest.mark.parametrize("value", ["", "  text\r\nnext\t", "\U0001f600e\u0301"])
@@ -94,16 +102,31 @@ def test_boolean_remains_boolean(value: bool) -> None:
     assert type(result["BOOLEAN"]) is bool
 
 
-@pytest.mark.parametrize("node", [PrimitiveInt, PrimitiveFloat])
-def test_numeric_controller_and_bounds_survive_serialization(
-    node: type[PrimitiveInt] | type[PrimitiveFloat],
-) -> None:
-    wire = schema_to_wire(node.schema())
-    body = cast(list[dict[str, object]], wire["body"])
-    assert body[0]["widget"] == {
-        "type": "NUMBER",
-        "min": "-9223372036854775807" if node is PrimitiveInt else -9.223372036854776e18,
-        "max": "9223372036854775807" if node is PrimitiveInt else 9.223372036854776e18,
-        **({} if node is PrimitiveInt else {"step": 0.1}),
-    }
-    assert body[0].get("afterRun") == ("fixed" if node is PrimitiveInt else None)
+def test_numeric_primitives_run_zero_when_new_and_preserve_values_without_limits() -> None:
+    async def scenario() -> None:
+        nodes = (PrimitiveInt, PrimitiveFloat)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = Graph(
+            nodes={
+                "new_int": GraphNode("dinkster.utilities.primitive_int", {}),
+                "new_float": GraphNode("dinkster.utilities.primitive_float", {}),
+                "zero": GraphNode("dinkster.utilities.primitive_int", {"value": 0}),
+                "negative": GraphNode("dinkster.utilities.primitive_int", {"value": -17}),
+                "large_float": GraphNode("dinkster.utilities.primitive_float", {"value": 1e100}),
+            }
+        )
+        result = await engine.run(graph, list(graph.nodes))
+        assert result.outputs["new_int"]["INT"].resolve() == 0
+        assert result.outputs["new_float"]["FLOAT"].resolve() == 0.0
+        assert result.outputs["zero"]["INT"].resolve() == 0
+        assert result.outputs["negative"]["INT"].resolve() == -17
+        assert result.outputs["large_float"]["FLOAT"].resolve() == 1e100
+
+    run_scenario(scenario())
