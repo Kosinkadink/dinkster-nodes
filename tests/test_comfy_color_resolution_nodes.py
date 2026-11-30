@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import cast
 
 import pytest
-from dinkster_api.v1 import ComboOption, ComboWidget, Formula, Input, Note
+from dinkster_api.v1 import ComboOption, ComboWidget, Input, Output
 from dinkster_schema.formula import UNKNOWN, FormulaScope, FormulaValues, parse_formula
 from dinkster_utilities.color_resolution import ColorToRGBInt, ResolutionSelector
 
@@ -56,21 +56,20 @@ def test_resolution_rounds_to_requested_multiple() -> None:
         ResolutionSelector.execute(aspect_ratio="unrecognized", megapixels=1, multiple=8)
 
 
-def test_resolution_note_shows_the_size_execute_gives() -> None:
+def test_resolution_previews_show_the_size_execute_gives() -> None:
     schema = ResolutionSelector.schema()
     rows = scope(schema.body)
-    note = next(row for row in rows if isinstance(row, Note))
-    assert (note.id, note.unknown) == ("preview", "Not known until a run")
-    assert isinstance(note.text, Formula)
-    text = parse_formula(
-        note.text.text,
-        FormulaScope(
-            names={"aspect_ratio": "choice", "megapixels": "float", "multiple": "int"},
-            inputs=frozenset({"aspect_ratio", "megapixels", "multiple"}),
-            tables=dict(schema.tables),
-            derived={name: formula.text for name, formula in schema.derived.items()},
-        ),
+    formula_scope = FormulaScope(
+        names={"aspect_ratio": "choice", "megapixels": "float", "multiple": "int"},
+        inputs=frozenset({"aspect_ratio", "megapixels", "multiple"}),
+        tables=dict(schema.tables),
+        derived={name: formula.text for name, formula in schema.derived.items()},
     )
+    previews = {
+        row.id: parse_formula(row.mirror.text, formula_scope)
+        for row in rows
+        if isinstance(row, Output) and row.mirror is not None
+    }
     ratio_input = next(row for row in rows if isinstance(row, Input) and row.id == "aspect_ratio")
     ratios = [
         cast(str, option.value)
@@ -89,22 +88,22 @@ def test_resolution_note_shows_the_size_execute_gives() -> None:
         size = ResolutionSelector.execute(
             aspect_ratio=ratio, megapixels=megapixels, multiple=multiple
         )
-        shown = text.evaluate(
-            FormulaValues(
-                values={"aspect_ratio": ratio, "megapixels": megapixels, "multiple": multiple}
-            )
+        values = FormulaValues(
+            values={"aspect_ratio": ratio, "megapixels": megapixels, "multiple": multiple}
         )
-        assert shown == f"{size['width']} x {size['height']} pixels", (ratio, megapixels, multiple)
+        shown = {name: formula.evaluate(values) for name, formula in previews.items()}
+        assert shown == size, (ratio, megapixels, multiple)
     assert ResolutionSelector.execute(
         aspect_ratio="1:1 (Square)", megapixels=(129 / 256) ** 2, multiple=8
     ) == {"width": 512, "height": 512}
-    assert (
-        text.evaluate(
+    assert {
+        name: formula.evaluate(
             FormulaValues(values={"aspect_ratio": "1:1 (Square)", "megapixels": 1.0, "multiple": 8})
         )
-        == "1024 x 1024 pixels"
-    )
-    assert (
-        text.evaluate(FormulaValues(values={"aspect_ratio": "1:1 (Square)", "multiple": 8}))
+        for name, formula in previews.items()
+    } == {"width": 1024, "height": 1024}
+    assert all(
+        formula.evaluate(FormulaValues(values={"aspect_ratio": "1:1 (Square)", "multiple": 8}))
         is UNKNOWN
+        for formula in previews.values()
     )
