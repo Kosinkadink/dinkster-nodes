@@ -115,13 +115,19 @@ class HasValue(Node):
             display_name="Has value",
             category="utilities/flow",
             description="Yes when the input has a value, No when it is nothing.",
-            mirror_bindings={"held": MirrorBinding("value")},
+            mirror_bindings={
+                "held": MirrorBinding("value"),
+                "held_list": MirrorBinding("value", shape="list"),
+            },
             body=(
                 Input("value", T, required=False, on_absent="accept"),
                 Output(
                     "has_value",
                     BOOLEAN,
-                    mirror=Formula("True if known(held) else False if not linked(value) else held"),
+                    mirror=Formula(
+                        "True if known(held) or known(held_list)"
+                        " else False if not linked(value) else held"
+                    ),
                 ),
             ),
             search_terms=("is empty", "is nothing", "exists", "is set"),
@@ -149,7 +155,10 @@ class OnlyIf(Node):
             display_name="Only if",
             category="utilities/flow",
             description="Passes Value on when Condition is Yes, and gives nothing when it is No.",
-            mirror_bindings={"held": MirrorBinding("value")},
+            mirror_bindings={
+                "held": MirrorBinding("value"),
+                "held_list": MirrorBinding("value", shape="list"),
+            },
             body=(
                 Input(
                     "value",
@@ -164,7 +173,12 @@ class OnlyIf(Node):
                     default=True,
                     widget=BooleanWidget(label_on="Yes", label_off="No"),
                 ),
-                Output("value", T, optional=True, mirror=Formula("held if condition else 1 / 0")),
+                Output(
+                    "value",
+                    T,
+                    optional=True,
+                    mirror=Formula("(held if known(held) else held_list) if condition else 1 / 0"),
+                ),
             ),
             search_terms=("gate", "when", "if", "condition"),
             input_values=True,

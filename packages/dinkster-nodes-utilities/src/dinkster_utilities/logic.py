@@ -37,10 +37,17 @@ class ComfyNotNode(Node):
                 "Logical NOT operation. Returns true if the value is falsy. "
                 "Uses Python's rules for truthiness."
             ),
-            mirror_bindings={"held": MirrorBinding("value")},
+            mirror_bindings={
+                "held": MirrorBinding("value"),
+                "held_list": MirrorBinding("value", shape="list"),
+            },
             body=(
                 Input("value", TypeExpr.wildcard()),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("not held")),
+                Output(
+                    "BOOLEAN",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    mirror=Formula("not (held if known(held) else held_list)"),
+                ),
             ),
         )
         return with_identity_replacement(schema, "ComfyNotNode")
