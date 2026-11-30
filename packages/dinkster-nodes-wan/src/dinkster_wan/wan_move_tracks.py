@@ -93,7 +93,7 @@ class WanMoveTracksFromCoords(Node):
                 ),
                 Input("track_mask", _MASK, required=False),
                 Output("TRACKS", _TRACKS),
-                Output("track_length", _INT, label="track_length"),
+                Output("track_length", _INT),
             ),
         )
         return with_identity_replacement(schema, "WanMoveTracksFromCoords")
@@ -213,7 +213,7 @@ class GenerateTracks(Node):
                     tooltip="Optional mask to indicate visible frames.",
                 ),
                 Output("TRACKS", _TRACKS),
-                Output("track_length", _INT, label="track_length"),
+                Output("track_length", _INT),
             ),
         )
         return with_identity_replacement(schema, "GenerateTracks")

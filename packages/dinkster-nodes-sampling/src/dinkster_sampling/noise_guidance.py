@@ -116,7 +116,7 @@ class TemporalScoreRescaling(Node):
                             ),
                         ),
                     ),
-                    Output("MODEL", _MODEL, label="patched_model"),
+                    Output("MODEL", _MODEL, label="patched model"),
                 ),
             ),
             "TemporalScoreRescaling",

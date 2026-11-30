@@ -111,9 +111,9 @@ class WanAnimateToVideo(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
-                Output("trim_latent", _INT, label="trim_latent"),
-                Output("trim_image", _INT, label="trim_image"),
-                Output("video_frame_offset", _INT, label="video_frame_offset"),
+                Output("trim_latent", _INT),
+                Output("trim_image", _INT),
+                Output("video_frame_offset", _INT),
             ),
         )
         return with_identity_replacement(schema, "WanAnimateToVideo")
@@ -400,19 +400,16 @@ class WanAnimate2ToVideo(Node):
                 Output(
                     "trim_latent",
                     _INT,
-                    label="trim_latent",
                     tooltip="Number of latent frames that should be trimmed before decoding.",
                 ),
                 Output(
                     "trim_image",
                     _INT,
-                    label="trim_image",
                     tooltip="Number of overlapping image frames when extending a video.",
                 ),
                 Output(
                     "video_frame_offset",
                     _INT,
-                    label="video_frame_offset",
                     tooltip="Frames to seek into the pose video.",
                 ),
             ),

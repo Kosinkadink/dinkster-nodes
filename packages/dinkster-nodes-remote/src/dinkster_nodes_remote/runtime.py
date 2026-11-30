@@ -463,9 +463,11 @@ class RemoteRuntime:
         extra_headers: Mapping[str, str] | None = None,
         accepted: Sequence[int] = (200,),
     ) -> httpx.Response:
+        authentication_retried = False
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
-            headers = {"Authorization": f"Bearer {token()}", **dict(extra_headers or {})}
+            bearer = token()
+            headers = {"Authorization": f"Bearer {bearer}", **dict(extra_headers or {})}
             try:
                 response = await client.request(
                     method,
@@ -487,9 +489,25 @@ class RemoteRuntime:
             if response.status_code in accepted:
                 return response
             error = _gateway_error(response)
+            if response.status_code == 401:
+                if (
+                    not authentication_retried
+                    and attempt < self.config.max_retries
+                    and token() != bearer
+                ):
+                    authentication_retried = True
+                    continue
+                raise error
+            if response.status_code == 403 or error.code == "qa_real_partner_budget_reached":
+                raise error
             if error.code in ("schema_version_unsupported", "schema_signature_mismatch"):
                 await self._refresh_after_schema_error()
-            if not error.retryable or attempt >= self.config.max_retries:
+            if (
+                not error.retryable
+                or attempt >= self.config.max_retries
+                or 400 <= response.status_code < 500
+                and response.status_code != 429
+            ):
                 raise error
             delay = error.retry_after
             if delay is None:
@@ -852,12 +870,8 @@ class RemoteRuntime:
                 False,
                 "No remote gateway base URL is configured.",
             )
-        initial_token = self.config.auth_token()
-        token = (
-            self.config.auth_token
-            if self.config.run_token_directory is not None
-            else lambda: initial_token
-        )
+        token = self.config.auth_token
+        token()
         vault_root = os.environ.get("DINKSTER_ASSET_VAULT", "")
         if not vault_root:
             raise GatewayError(
@@ -878,31 +892,36 @@ class RemoteRuntime:
         async with async_http_client(timeout=self.config.request_timeout) as client:
             try:
                 prepared = await self._prepare_inputs(client, token, inputs)
+                submission: dict[str, object] = {
+                    "nodeType": remote.schema.node_type,
+                    "schemaVersion": remote.schema.version,
+                    "schemaSignature": remote.signature,
+                    "inputs": prepared,
+                    "routing": {"mode": "pooled"},
+                    "resultDelivery": "client",
+                    "waitSeconds": 0 if is_video else 30,
+                }
+                headers = {
+                    "Idempotency-Key": invocation_key,
+                    "X-Dinkster-Job-Capabilities": "same-job-continuation-v1",
+                    **{
+                        name: value
+                        for name, value in (
+                            ("X-Dinkster-Partner-Mode", self.config.partner_mode),
+                            ("X-Dinkster-Fake-Outcome", self.config.fake_outcome),
+                        )
+                        if value is not None
+                    },
+                }
+                continuations = 0
+                project_id: object = None
                 response = await self._request(
                     client,
                     "POST",
                     f"{self.config.gateway_base}/v1/jobs",
                     token,
-                    json_body={
-                        "nodeType": remote.schema.node_type,
-                        "schemaVersion": remote.schema.version,
-                        "schemaSignature": remote.signature,
-                        "inputs": prepared,
-                        "routing": {"mode": "pooled"},
-                        "resultDelivery": "client",
-                        "waitSeconds": 0 if is_video else 30,
-                    },
-                    extra_headers={
-                        "Idempotency-Key": invocation_key,
-                        **{
-                            name: value
-                            for name, value in (
-                                ("X-Dinkster-Partner-Mode", self.config.partner_mode),
-                                ("X-Dinkster-Fake-Outcome", self.config.fake_outcome),
-                            )
-                            if value is not None
-                        },
-                    },
+                    json_body=submission,
+                    extra_headers=headers,
                     accepted=(200, 202),
                 )
                 document = _json(response, "job submission response")
@@ -914,12 +933,22 @@ class RemoteRuntime:
                 job = raw_job
                 while True:
                     identifier = job.get("jobId")
-                    if isinstance(identifier, str) and identifier:
-                        job_id = identifier
-                    if job_id is None:
+                    if not isinstance(identifier, str) or not identifier:
                         raise GatewayError(
                             "malformed_response", "gateway", False, "Remote job has no jobId."
                         )
+                    if job_id is None:
+                        job_id = identifier
+                        project_id = job.get("projectId")
+                    elif identifier != job_id or job.get("projectId") != project_id:
+                        raise GatewayError(
+                            "job_identity_mismatch",
+                            "gateway",
+                            False,
+                            "Remote response changed the original job or project.",
+                            job_id=job_id,
+                        )
+                    _ensure_running()
                     previous_progress = await self._forward_status(
                         client, job, previous_progress, seen_previews
                     )
@@ -956,6 +985,53 @@ class RemoteRuntime:
                             False,
                             f"Remote job has unknown state {state!r}.",
                         )
+                    if job.get("continuationRequired") is True:
+                        if continuations >= self.config.max_retries + 1:
+                            raise GatewayError(
+                                "continuation_exhausted",
+                                "gateway",
+                                False,
+                                "Remote job exceeded the same-job continuation retry budget.",
+                                job_id=job_id,
+                            )
+                        delay = job.get("retryAfterSeconds", poll_interval)
+                        if (
+                            not isinstance(delay, (int, float))
+                            or isinstance(delay, bool)
+                            or delay < 0
+                            or delay > self.config.max_retry_after
+                            or not math.isfinite(delay)
+                        ):
+                            raise GatewayError(
+                                "malformed_response",
+                                "gateway",
+                                False,
+                                "Remote job has an invalid continuation retry delay.",
+                                job_id=job_id,
+                            )
+                        await _sleep_running(max(poll_interval, delay))
+                        continuations += 1
+                        response = await self._request(
+                            client,
+                            "POST",
+                            f"{self.config.gateway_base}/v1/jobs",
+                            token,
+                            json_body={**submission, "expectedJobId": job_id},
+                            extra_headers=headers,
+                            accepted=(200, 202),
+                        )
+                        document = _json(response, "job continuation response")
+                        raw_job = document.get("job", document)
+                        if not _is_string_mapping(raw_job):
+                            raise GatewayError(
+                                "malformed_response",
+                                "gateway",
+                                False,
+                                "Job continuation returned no job.",
+                                job_id=job_id,
+                            )
+                        job = raw_job
+                        continue
                     await _sleep_running(poll_interval)
                     polled = await self._request(
                         client,
@@ -964,6 +1040,10 @@ class RemoteRuntime:
                         token,
                     )
                     job = _json(polled, "job poll response")
+            except GatewayError as exc:
+                if job_id is not None:
+                    exc.job_id = job_id
+                raise
             except (asyncio.CancelledError, RemoteCancelled):
                 if job_id is not None:
                     task = asyncio.create_task(self._cancel_job(client, token, job_id))

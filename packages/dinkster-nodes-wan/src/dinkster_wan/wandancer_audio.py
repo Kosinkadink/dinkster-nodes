@@ -46,12 +46,10 @@ class WanDancerEncodeAudio(Node):
                 Output(
                     "audio_encoder_output",
                     TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE),
-                    label="audio_encoder_output",
                 ),
                 Output(
                     "fps_string",
                     TypeExpr.concrete(CORE_STRING),
-                    label="fps_string",
                     tooltip="The calculated fps based on the audio length and the number of video "
                     "frames. Used in the prompt.",
                 ),

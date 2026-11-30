@@ -41,10 +41,9 @@ class LTXVAudioVAEEncode(Node):
                 Input(
                     "audio_vae",
                     _VAE,
-                    label="Audio VAE",
                     tooltip="The Audio VAE model to use for encoding.",
                 ),
-                Output("LATENT", _LATENT, label="Audio Latent"),
+                Output("LATENT", _LATENT, label="audio latent"),
             ),
         )
         return with_identity_replacement(schema, "LTXVAudioVAEEncode")
@@ -66,10 +65,9 @@ class LTXVAudioVAEDecode(Node):
                 Input(
                     "audio_vae",
                     _VAE,
-                    label="Audio VAE",
                     tooltip="The Audio VAE model used for decoding the latent.",
                 ),
-                Output("AUDIO", _AUDIO, label="Audio"),
+                Output("AUDIO", _AUDIO),
             ),
         )
         return with_identity_replacement(schema, "LTXVAudioVAEDecode")
@@ -121,10 +119,9 @@ class LTXVEmptyLatentAudio(Node):
                 Input(
                     "audio_vae",
                     _VAE,
-                    label="Audio VAE",
                     tooltip="The Audio VAE model to get configuration from.",
                 ),
-                Output("LATENT", _LATENT, label="Latent"),
+                Output("LATENT", _LATENT),
             ),
         )
         return with_identity_replacement(schema, "LTXVEmptyLatentAudio")

@@ -341,7 +341,7 @@ class TripoSplatSamplingPreview(Node):
                         ),
                     ),
                 ),
-                Output("model", TypeExpr.concrete(MODEL_TYPE), label="MODEL"),
+                Output("model", TypeExpr.concrete(MODEL_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "TripoSplatSamplingPreview")

@@ -204,7 +204,7 @@ class BakeNormalMapFromMesh(Node):
                     "crevices/enclosed spaces don't grab the opposite wall. "
                     "Disable only if the high-poly winding is inconsistent.",
                 ),
-                Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="normal_map"),
+                Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="normal map"),
             ),
         )
         return with_identity_replacement(schema, "BakeNormalMapFromMesh")

@@ -134,7 +134,6 @@ class SAM3_Detect(Node):
                     Input(
                         name,
                         TypeExpr.concrete(CORE_STRING),
-                        label=name,
                         required=False,
                         pin_first=True,
                         widget=StringWidget(multiline=False),
@@ -158,7 +157,6 @@ class SAM3_Detect(Node):
                 Input(
                     "refine_iterations",
                     TypeExpr.concrete(CORE_INT),
-                    label="refine_iterations",
                     default=2,
                     widget=NumberWidget(min=0, max=5),
                     tooltip="SAM decoder refinement passes (0=use raw detector masks)",
@@ -166,7 +164,6 @@ class SAM3_Detect(Node):
                 Input(
                     "individual_masks",
                     TypeExpr.concrete(CORE_BOOLEAN),
-                    label="individual_masks",
                     default=False,
                     tooltip="Output per-object masks instead of union",
                 ),
