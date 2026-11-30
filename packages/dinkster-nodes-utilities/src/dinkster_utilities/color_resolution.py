@@ -59,6 +59,7 @@ class ColorToRGBInt(Node):
             "dinkster.utilities.color_to_rgb_int",
             display_name="Color Picker",
             category="utilities",
+            preview_section=False,
             description="Return a color RGB integer value and hexadecimal representation.",
             mirror_bindings={"held_color": MirrorBinding("color")},
             tables={"hex_digits": {digit: value for value, digit in enumerate("0123456789abcdef")}},
@@ -120,6 +121,7 @@ class ResolutionSelector(Node):
             "dinkster.utilities.resolution_selector",
             display_name="Resolution Selector",
             category="utilities",
+            preview_section=False,
             description=(
                 "Calculate width and height from aspect ratio and megapixel target. Useful for "
                 "setting up Empty Latent Image dimensions."
