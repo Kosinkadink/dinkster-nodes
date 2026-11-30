@@ -17,6 +17,8 @@ from dinkster_api.v1 import (
     Input,
     Item,
     Members,
+    MirrorSpec,
+    MirrorTolerance,
     Named,
     Node,
     NodeSchema,
@@ -73,6 +75,12 @@ class ComfyMathExpression(Node):
             node_type="dinkster.utilities.comfy_math_expression",
             display_name="Math Expression",
             category="utilities",
+            mirror=MirrorSpec(
+                kind="expression",
+                grammar_version=2,
+                precision="bounded",
+                tolerance=MirrorTolerance(relative=1e-12),
+            ),
             body=(
                 Input(
                     "expression",
