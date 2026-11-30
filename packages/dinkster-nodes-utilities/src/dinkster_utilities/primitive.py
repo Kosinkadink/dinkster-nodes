@@ -102,10 +102,10 @@ class _Primitive(Node):
 def _number_limits(type_id: str, widget: NumberWidget) -> tuple[Input, ...]:
     step = NumberWidget(min=1) if type_id == CORE_INT else NumberWidget(min=0.0)
     return (
-        _limit("minimum", "Minimum", type_id, widget),
-        _limit("maximum", "Maximum", type_id, widget),
-        _limit("step", "Step", type_id, step),
-        _limit("default", "Default", type_id, widget),
+        _limit("minimum", "min", type_id, widget),
+        _limit("maximum", "max", type_id, widget),
+        _limit("step", "step", type_id, step),
+        _limit("default", "default", type_id, widget),
     )
 
 
@@ -152,7 +152,7 @@ class PrimitiveString(_Primitive):
             "Text",
             Output(CORE_STRING, TypeExpr.concrete(CORE_STRING)),
             Input("value", TypeExpr.concrete(CORE_STRING), widget=_TEXT_REPRESENTATIONS),
-            (_limit("default", "Default", CORE_STRING, _TEXT_WIDGET),),
+            (_limit("default", "default", CORE_STRING, _TEXT_WIDGET),),
             ("string",),
             ("PrimitiveString", "PrimitiveStringMultiline"),
         )
@@ -166,7 +166,7 @@ class PrimitiveBoolean(_Primitive):
             "Boolean",
             Output(CORE_BOOLEAN, TypeExpr.concrete(CORE_BOOLEAN)),
             Input("value", TypeExpr.concrete(CORE_BOOLEAN)),
-            (_limit("default", "Default", CORE_BOOLEAN, None),),
+            (_limit("default", "default", CORE_BOOLEAN, None),),
             ("bool", "toggle"),
             ("PrimitiveBoolean",),
         )
@@ -204,7 +204,7 @@ class PrimitiveChoice(_Primitive):
             "Choice",
             Output(CORE_COMBO, TypeExpr.concrete(CORE_COMBO)),
             Input("value", TypeExpr.concrete(CORE_COMBO)),
-            (_limit("default", "Default", CORE_COMBO, None),),
+            (_limit("default", "default", CORE_COMBO, None),),
             ("dropdown", "combo", "select", "options"),
         )
 
@@ -220,8 +220,8 @@ class Primitive(_Primitive):
         return _primitive_schema(
             "dinkster.utilities.primitive",
             "Primitive",
-            Output("value", value_type, label="Value"),
-            Input("value", value_type, label="Value"),
-            (_limit("default", "Default", value_type, None),),
+            Output("value", value_type, label="value"),
+            Input("value", value_type, label="value"),
+            (_limit("default", "default", value_type, None),),
             ("value", "constant"),
         )
