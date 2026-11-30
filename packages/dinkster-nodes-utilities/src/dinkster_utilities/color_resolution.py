@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     MirrorBinding,
     Node,
     NodeSchema,
+    Note,
     NumberWidget,
     Output,
     Section,
@@ -140,6 +141,11 @@ class ResolutionSelector(Node):
                     tooltip="Target total megapixels. 1.0 MP is approximately 1024x1024 for "
                     "square.",
                     widget=NumberWidget(min=0.1, max=16.0, step=0.1),
+                ),
+                Note(
+                    "preview",
+                    text=Formula('str(width) + " x " + str(height) + " pixels"'),
+                    unknown="Not known until a run",
                 ),
                 Section(
                     "advanced",

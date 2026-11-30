@@ -16,6 +16,8 @@ from dinkster_assets import (
     AssetVault,
     AssetWriter,
     LibraryStore,
+    LocalAssetLibrary,
+    MountSnapshotResolver,
     MountSnapshotWriter,
     digest_bytes,
 )
@@ -241,6 +243,13 @@ def test_save_text_executes_through_the_ordinary_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: bool
 ) -> None:
     roots = _snapshot(tmp_path, monkeypatch)
+    snapshot = json.loads(roots["snapshot"].read_text("utf-8"))
+    for mount in snapshot["mounts"]:
+        assets = LocalAssetLibrary(mount["root"])
+        assets.scan()
+        mount["index"] = str(assets.index_path)
+    roots["snapshot"].write_text(json.dumps(snapshot), "utf-8")
+    resolver = MountSnapshotResolver(roots["snapshot"])
 
     async def scenario() -> None:
         manifest = (
@@ -299,6 +308,8 @@ def test_save_text_executes_through_the_ordinary_manifest(
             library = ServerLibrary(
                 vault=AssetVault(tmp_path / "vault"),
                 store=LibraryStore(tmp_path / "library.sqlite"),
+                resolver=resolver,
+                local_resolver=resolver,
                 upload_writer=AssetWriter(MountSnapshotWriter(roots["snapshot"])),
                 project_folders_for=lambda _project: AssetFolderContext(
                     ("default", "alternate"), "default"
