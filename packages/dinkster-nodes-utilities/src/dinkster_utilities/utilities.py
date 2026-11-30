@@ -126,10 +126,23 @@ class PreviewAny(Node):
             display_name="Preview as Text",
             category="utilities",
             description="Preview any input value as text.",
+            mirror_bindings={
+                "held": MirrorBinding("source"),
+                "held_list": MirrorBinding("source", shape="list"),
+            },
             body=(
-                Output("STRING", TypeExpr.concrete(CORE_STRING), preview=True),
+                Output(
+                    "STRING",
+                    TypeExpr.concrete(CORE_STRING),
+                    preview=True,
+                    mirror=Formula("'None' if held == None else str(held)"),
+                ),
                 Input("source", source_type),
-                Output("source", source_type),
+                Output(
+                    "source",
+                    source_type,
+                    mirror=Formula("held if known(held) else held_list"),
+                ),
             ),
             output_node=True,
             search_terms=(
