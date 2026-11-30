@@ -56,7 +56,9 @@ class NativeImageCompare(Node):
                 Editor(
                     "comparison",
                     CustomWidgetDescriptor(
-                        "IMAGECOMPARE", reads={"image_a": "image_a", "image_b": "image_b"}
+                        "IMAGECOMPARE",
+                        params={"unfolded": True, "preview": True, "fromInputs": True},
+                        reads={"image_a": "image_a", "image_b": "image_b"},
                     ),
                 ),
             ),
