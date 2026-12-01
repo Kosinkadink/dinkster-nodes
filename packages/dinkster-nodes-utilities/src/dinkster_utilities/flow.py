@@ -217,6 +217,7 @@ class Unpack(Node):
             node_type="dinkster.utilities.unpack",
             display_name="Unpack",
             category="utilities/flow",
+            editor_role="list-unpack",
             description="Gives one item of a list on each output, using the count you set.",
             mirror_bindings={"held_list": MirrorBinding("list", shape="list")},
             body=(
