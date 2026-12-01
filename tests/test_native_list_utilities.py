@@ -20,8 +20,9 @@ from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, validate
 from dinkster_schema import bind_type_variables, build_node_types, build_schemas
 from dinkster_utilities.list_utilities import CreateList, GetItemFromList
+from dinkster_utilities.loop_lists import ListElement
 from dinkster_utilities.primitive import PrimitiveInt
-from dinkster_values import register_core_types
+from dinkster_values import is_absent, register_core_types
 from dinkster_workers import InProcessWorker
 
 from tests.async_scenarios import run_scenario
@@ -99,7 +100,7 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
     async def run() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
-        nodes = (CreateList, GetItemFromList, PrimitiveInt)
+        nodes = (CreateList, GetItemFromList, ListElement, PrimitiveInt)
         schemas = build_schemas(nodes)
         engine = Engine(
             schemas=schemas,
@@ -148,6 +149,29 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
         assert result.outputs["selected"]["item"].resolve() == 13
         assert result.outputs["linked"]["item"].resolve() == 7
         assert result.outputs["scalar"]["item"].resolve() == "singleton"
+        for node_type in (GetItemFromList.schema().node_type, ListElement.schema().node_type):
+            for index in (0, 7, -5):
+                empty = Graph(
+                    {
+                        "selected": GraphNode(
+                            node_type,
+                            {"list": TypedLiteral("list<INT>", []), "index": index},
+                        ),
+                        "consumer": GraphNode(
+                            "dinkster.utilities.primitive_int",
+                            {"value": Link("selected", "item")},
+                        ),
+                        "independent": GraphNode(
+                            "dinkster.utilities.primitive_int", {"value": 203}
+                        ),
+                    }
+                )
+                for _ in range(2):
+                    empty_result = await engine.run(empty, ["selected", "consumer", "independent"])
+                    assert is_absent(empty_result.outputs["selected"]["item"])
+                    assert empty_result.skipped == ("consumer",)
+                    assert empty_result.outputs["independent"]["INT"].resolve() == 203
+                    assert empty.nodes["selected"].inputs["index"] == index
         rejected = Graph(
             nodes={
                 "plain": GraphNode(

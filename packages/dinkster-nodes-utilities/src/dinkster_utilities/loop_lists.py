@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
+    ABSENT,
     CORE_INT,
     Group,
     Input,
@@ -55,7 +56,7 @@ class ListElement(Node):
             body=(
                 Input("list", LIST_T),
                 Input("index", INT, default=0),
-                Output("item", T),
+                Output("item", T, optional=True),
             ),
             input_values=True,
         )
@@ -64,6 +65,8 @@ class ListElement(Node):
     def execute(cls, *, index: int, input_values: Mapping[str, Value]) -> Mapping[str, object]:
         children = list_children(input_values["list"])
         assert children is not None
+        if not children:
+            return cls.outputs(item=ABSENT)
         try:
             item = children[index]
         except IndexError:

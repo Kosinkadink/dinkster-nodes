@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from dinkster_api.v1 import (
+    ABSENT,
     CORE_INT,
     Group,
     Input,
@@ -101,7 +102,7 @@ class GetItemFromList(Node):
                     default=0,
                     accepts_list=True,
                 ),
-                Output("item", _ITEM, label="*"),
+                Output("item", _ITEM, label="*", optional=True),
             ),
             input_values=True,
         )
@@ -111,8 +112,10 @@ class GetItemFromList(Node):
     def execute(
         cls, *, list: object, index: object, input_values: Mapping[str, Value]
     ) -> Mapping[str, object]:
+        children = _execution_items(input_values["list"])
+        if not children:
+            return cls.outputs(item=ABSENT)
         selected_index = _execution_items(input_values["index"])[0]
         if selected_index.type_id != CORE_INT:
             raise TypeError("index requires an INT or a list of INT values")
-        children = _execution_items(input_values["list"])
         return cls.outputs(item=children[cast("int", selected_index.resolve())])
