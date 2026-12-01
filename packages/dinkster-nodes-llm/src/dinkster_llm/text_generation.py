@@ -108,6 +108,7 @@ class TextGenerate(Node):
                                     TypeExpr.concrete(CORE_INT),
                                     default=0,
                                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                                    seed=True,
                                 ),
                                 Input(
                                     "presence_penalty",

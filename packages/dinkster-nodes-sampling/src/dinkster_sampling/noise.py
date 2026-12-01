@@ -96,6 +96,7 @@ class RandomNoise(Node):
                         default=0,
                         widget=NumberWidget(min=0, max=_MAX_SEED),
                         after_run="fixed",
+                        seed=True,
                     ),
                     Output("NOISE", _NOISE),
                 ),
