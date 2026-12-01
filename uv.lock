@@ -839,14 +839,15 @@ wheels = [
 
 [[package]]
 name = "dinkster"
-version = "0.0.18"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e#2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" }
+version = "0.0.20.dev1496"
+source = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster-0.0.20.dev1496-py3-none-any.whl" }
 dependencies = [
     { name = "aiohttp" },
     { name = "blake3" },
     { name = "comfy-aimdo" },
     { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'" },
     { name = "comfy-kitchen" },
+    { name = "cryptography" },
     { name = "dinkster-api" },
     { name = "dinkster-engine" },
     { name = "dinkster-supervisor" },
@@ -862,6 +863,37 @@ dependencies = [
     { name = "yarl" },
     { name = "zeroconf" },
 ]
+wheels = [
+    { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster-0.0.20.dev1496-py3-none-any.whl", hash = "sha256:e880e0c2f2bf12528fe93c209078d6453d421b018412d8da3cb395d712499d05" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", specifier = ">=3.10" },
+    { name = "blake3", specifier = ">=0.4" },
+    { name = "comfy-aimdo", specifier = "==0.6.0" },
+    { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'", specifier = "==0.1.1" },
+    { name = "comfy-kitchen", specifier = "==0.2.41" },
+    { name = "cryptography", specifier = ">=44" },
+    { name = "dinkster-api", specifier = "==0.0.20.dev1496" },
+    { name = "dinkster-engine", specifier = "==0.0.20.dev1496" },
+    { name = "dinkster-inference", marker = "extra == 'inference'", specifier = "==0.1.3.dev6205" },
+    { name = "dinkster-supervisor", specifier = "==0.0.17.dev1496" },
+    { name = "dinkster-supervisor", marker = "extra == 'default'", specifier = "==0.0.17.dev1496" },
+    { name = "dinkster-supervisor", marker = "extra == 'supervisor'", specifier = "==0.0.17.dev1496" },
+    { name = "dinkster-token-verifier", specifier = "==0.1.2" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "opencv-contrib-python-headless", specifier = ">=5.0,<5.1" },
+    { name = "pillow", specifier = ">=10" },
+    { name = "pyobjc-framework-libdispatch", marker = "sys_platform == 'darwin'", specifier = ">=12.2.2" },
+    { name = "pyobjc-framework-network", marker = "sys_platform == 'darwin'", specifier = ">=12.2.2" },
+    { name = "pyopengl", specifier = ">=3.1.8,<4" },
+    { name = "scipy", specifier = ">=1.11" },
+    { name = "simpleeval", specifier = "==1.0.8" },
+    { name = "yarl", specifier = ">=1.17" },
+    { name = "zeroconf", specifier = ">=0.147" },
+]
+provides-extras = ["collab", "default", "inference", "supervisor"]
 
 [[package]]
 name = "dinkster-3d"
@@ -886,7 +918,7 @@ numba = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-image", editable = "packages/dinkster-nodes-image" },
     { name = "dinkster-inference" },
     { name = "numba", marker = "extra == 'numba'", specifier = ">=0.67" },
@@ -913,7 +945,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "pillow", specifier = ">=10" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -922,8 +954,8 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-api"
-version = "0.0.18"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e#2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" }
+version = "0.0.20.dev1496"
+source = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },
@@ -939,6 +971,27 @@ dependencies = [
     { name = "psutil" },
     { name = "pydantic" },
     { name = "sqlalchemy" },
+]
+wheels = [
+    { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl", hash = "sha256:4bafc1368cd7f5baf72444b6c33c2808e7cf4d28c479df7ddb34c60fc3d154ab" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", specifier = ">=3.10" },
+    { name = "alembic", specifier = ">=1.16,<2" },
+    { name = "av", specifier = "==18.1.1" },
+    { name = "blake3", specifier = ">=0.4" },
+    { name = "cryptography", specifier = ">=44" },
+    { name = "dinkster-opentimelineio", specifier = "==0.19.0" },
+    { name = "filelock", specifier = ">=4.2.4,<5" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "packaging", specifier = ">=24" },
+    { name = "pillow", specifier = ">=10" },
+    { name = "psd-tools", specifier = ">=1.14.3,<1.20" },
+    { name = "psutil", specifier = ">=5.9" },
+    { name = "pydantic", specifier = ">=2.10,<3" },
+    { name = "sqlalchemy", specifier = ">=2.0,<3" },
 ]
 
 [[package]]
@@ -957,7 +1010,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -978,7 +1031,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1001,7 +1054,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-latent", editable = "packages/dinkster-nodes-latent" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
@@ -1024,7 +1077,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1033,11 +1086,17 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-engine"
-version = "0.0.18"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-engine&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e#2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" }
+version = "0.0.20.dev1496"
+source = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_engine-0.0.20.dev1496-py3-none-any.whl" }
 dependencies = [
     { name = "dinkster-api" },
 ]
+wheels = [
+    { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_engine-0.0.20.dev1496-py3-none-any.whl", hash = "sha256:2a60ab556fda8678b9929c063b5c47cc79bbcb5b0d2ae3dd59129a15840a52b7" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "dinkster-api", specifier = "==0.0.20.dev1496" }]
 
 [[package]]
 name = "dinkster-flux"
@@ -1053,7 +1112,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1074,7 +1133,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1095,7 +1154,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1127,7 +1186,7 @@ dependencies = [
 requires-dist = [
     { name = "av", specifier = ">=18.1,<18.2" },
     { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'", specifier = "==0.1.1" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "kornia" },
     { name = "numpy", specifier = ">=1.26" },
@@ -1197,7 +1256,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "safetensors" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1216,7 +1275,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
 ]
@@ -1240,7 +1299,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-latent", editable = "packages/dinkster-nodes-latent" },
     { name = "dinkster-llm", editable = "packages/dinkster-nodes-llm" },
@@ -1264,7 +1323,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1286,7 +1345,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "dinkster-qwen", editable = "packages/dinkster-nodes-qwen" },
@@ -1310,7 +1369,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "comfy-kitchen" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1329,7 +1388,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "httpx", specifier = ">=0.28,<1" },
 ]
@@ -1360,9 +1419,9 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "dinkster", git = "https://github.com/Kosinkadink/Dinkster.git?rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
-    { name = "dinkster-engine", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-engine&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
-    { name = "dinkster-supervisor", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-supervisor&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster-0.0.20.dev1496-py3-none-any.whl" },
+    { name = "dinkster-engine", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_engine-0.0.20.dev1496-py3-none-any.whl" },
+    { name = "dinkster-supervisor", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_supervisor-0.0.17.dev1496-py3-none-any.whl" },
     { name = "hypothesis", specifier = ">=6" },
     { name = "numba", specifier = ">=0.67" },
     { name = "pyright", specifier = ">=1.1.390" },
@@ -1412,7 +1471,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pillow", specifier = ">=10" },
@@ -1434,7 +1493,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1457,7 +1516,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "numpy" },
@@ -1482,7 +1541,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-conditioning", editable = "packages/dinkster-nodes-conditioning" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
@@ -1505,7 +1564,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "numpy" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1514,8 +1573,8 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-supervisor"
-version = "0.0.15"
-source = { git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-supervisor&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e#2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" }
+version = "0.0.17.dev1496"
+source = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_supervisor-0.0.17.dev1496-py3-none-any.whl" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },
@@ -1533,6 +1592,28 @@ dependencies = [
     { name = "sqlalchemy" },
     { name = "zstandard" },
 ]
+wheels = [
+    { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_supervisor-0.0.17.dev1496-py3-none-any.whl", hash = "sha256:1ade5be1d8adfacd18767615b5abcc63f1c18495ef9146602aa6fafde7501d4e" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", specifier = ">=3.10" },
+    { name = "alembic", specifier = ">=1.16,<2" },
+    { name = "av", specifier = "==18.1.1" },
+    { name = "blake3", specifier = ">=1.0" },
+    { name = "cryptography", specifier = ">=44" },
+    { name = "dinkster-opentimelineio", specifier = "==0.19.0" },
+    { name = "filelock", specifier = ">=4.2.4,<5" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "packaging", specifier = ">=24" },
+    { name = "pillow", specifier = ">=10" },
+    { name = "psd-tools", specifier = ">=1.14.3,<1.20" },
+    { name = "pydantic", specifier = ">=2.10,<3" },
+    { name = "pygit2", specifier = "==1.21.0" },
+    { name = "sqlalchemy", specifier = ">=2.0,<3" },
+    { name = "zstandard", specifier = ">=0.25" },
+]
 
 [[package]]
 name = "dinkster-text"
@@ -1543,7 +1624,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" }]
+requires-dist = [{ name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" }]
 
 [[package]]
 name = "dinkster-token-verifier"
@@ -1574,7 +1655,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "spandrel" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1592,7 +1673,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "simpleeval", specifier = "==1.0.8" },
 ]
 
@@ -1614,7 +1695,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1636,7 +1717,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
@@ -1655,7 +1736,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
@@ -1674,7 +1755,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
@@ -1695,7 +1776,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pillow", specifier = ">=10" },
@@ -1716,7 +1797,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
@@ -1738,7 +1819,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "pillow", specifier = ">=10" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
@@ -1762,7 +1843,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=14" },
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },
@@ -1786,7 +1867,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "dinkster-vision-sam3", editable = "packages/dinkster-nodes-vision-sam3" },
@@ -1813,7 +1894,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-misc-models", editable = "packages/dinkster-nodes-misc-models" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
@@ -1838,7 +1919,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "dinkster-video", editable = "packages/dinkster-nodes-video" },
@@ -1866,7 +1947,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dinkster-api", git = "https://github.com/Kosinkadink/Dinkster.git?subdirectory=packages%2Fdinkster-api&rev=2cfaf3ca45f6c9b26cc68cae24973dd79487d08e" },
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-01-0.0.20.dev1496-296a7e82/dinkster_api-0.0.20.dev1496-py3-none-any.whl" },
     { name = "dinkster-inference" },
     { name = "dinkster-models", editable = "packages/dinkster-nodes-models" },
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
