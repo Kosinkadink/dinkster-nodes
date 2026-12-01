@@ -242,7 +242,7 @@ class Unpack(Node):
                     keys=Numbered("", start=0),
                     grows=Count(Formula("count")),
                     member_label=Formula('"item " + str(index())'),
-                    label="Items",
+                    label=Formula('"Items" if known(list_count(list)) else "Count unknown"'),
                 ),
                 Button(
                     "set_count",
