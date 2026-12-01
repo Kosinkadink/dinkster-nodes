@@ -107,6 +107,7 @@ class SeedNode(Node):
                     TypeExpr.concrete(CORE_INT),
                     widget=NumberWidget(min=0, max=sys.maxsize),
                     after_run="fixed",
+                    seed=True,
                 ),
                 Output("seed", TypeExpr.concrete(CORE_INT), mirror=Formula("held")),
             ),

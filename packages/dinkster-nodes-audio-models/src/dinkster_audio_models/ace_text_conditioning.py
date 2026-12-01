@@ -172,6 +172,7 @@ class TextEncodeAceStepAudio15(Node):
                     default=0,
                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
                     after_run="fixed",
+                    seed=True,
                 ),
                 Input("bpm", _INT, default=120, widget=NumberWidget(min=10, max=300)),
                 Input(

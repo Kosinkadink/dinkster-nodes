@@ -69,6 +69,7 @@ class YuE2GenerateABC(Node):
                     default=0,
                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
                     after_run="fixed",
+                    seed=True,
                 ),
                 Input("mode", _COMBO, widget=ComboWidget(_MODES), tooltip=_MODE_DOC),
                 Section(
@@ -190,6 +191,7 @@ class YuE2GenerateMusic(Node):
                     default=0,
                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
                     after_run="fixed",
+                    seed=True,
                 ),
                 Input("mode", _COMBO, widget=ComboWidget(_MODES), tooltip=_MODE_DOC),
                 Input(

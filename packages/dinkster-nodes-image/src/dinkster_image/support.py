@@ -112,6 +112,7 @@ def number_input(
     maximum: int | float | None = None,
     step: int | float | None = None,
     hidden: bool = False,
+    seed: bool = False,
 ) -> Input:
     return Input(
         id,
@@ -120,6 +121,7 @@ def number_input(
         default=default,
         widget=NumberWidget(min=minimum, max=maximum, step=step),
         hidden=hidden,
+        seed=seed,
     )
 
 
