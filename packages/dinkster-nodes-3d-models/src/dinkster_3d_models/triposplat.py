@@ -232,6 +232,7 @@ class VAEDecodeTripoSplat(Node):
                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
                     tooltip="Seeds the octree point sampler (global RNG) for deterministic "
                     "decodes.",
+                    seed=True,
                 ),
                 Output("splat", TypeExpr.concrete(SPLAT_TYPE)),
             ),

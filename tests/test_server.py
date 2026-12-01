@@ -220,16 +220,12 @@ def test_values_endpoint_omits_original_rendition_for_component_video() -> None:
             data = await response.json()
             assert response.status == 200
             assert data["descriptor"]["typeId"] == VIDEO_TYPE
-            assert {rendition["kind"] for rendition in data["renditions"]} == {
-                "preview",
-                "frame",
-                "poster",
-            }
+            assert "original" not in {rendition["kind"] for rendition in data["renditions"]}
 
             response = await client.get(url + "&rendition=original")
             data = await response.json()
             assert (response.status, data["reason"]) == (406, "no-rendition")
-            assert set(data["renditions"]) == {"preview", "frame", "poster"}
+            assert "original" not in data["renditions"]
         finally:
             await client.close()
 

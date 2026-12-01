@@ -55,6 +55,7 @@ class MiniMaxMusic3TextEncode(Node):
                     default=0,
                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
                     after_run="fixed",
+                    seed=True,
                 ),
                 Input(
                     "max_duration",

@@ -610,7 +610,7 @@ class ContentShufflePreprocessor(Node):
             category="image/preprocess",
             body=(
                 Input("image", IMAGE),
-                _number("seed", INT, 0, minimum=0, maximum=MAX_SEED, step=1),
+                _number("seed", INT, 0, minimum=0, maximum=MAX_SEED, step=1, seed=True),
                 _number(
                     "resolution",
                     INT,

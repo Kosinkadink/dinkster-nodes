@@ -317,6 +317,7 @@ class ImageFilter(Node):
                 required=False,
                 default=0,
                 widget=NumberWidget(min=0, max=MAX_SEED, step=1),
+                seed=True,
             ),
             Input(
                 "kernel_size",
