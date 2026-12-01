@@ -196,6 +196,95 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
         server.server_close()
 
 
+@pytest.mark.parametrize("status", ["active", "rejected", "review", "queued"])
+def test_publication_stops_before_later_packs_when_activation_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    from dinkster_registry import LockedPack, Lockfile, artifact_digest
+    from dinkster_workers.pack_lock import PackLock
+
+    from dinkster.registries import NamedRegistry, RegistryPublishError
+    from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
+    from scripts.publish_official_packs import publish_official_packs
+    from tests.registry_fixtures import _serve_artifacts, _wheel
+
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    engine, bases = _engine_and_base(tmp_path)
+    fixture = tmp_path / "fixture"
+    prepare_fixture(bases, fixture)
+    sources = fixture / "sources"
+    independent = "dinkster-dry-run-independent"
+    wheel = _wheel(sources, independent, "0.0.1", "independent", "VALUE = 91\n")
+    catalog_path = sources / "official-packs.lock"
+    catalog = Lockfile.from_record_json(catalog_path.read_text())
+    catalog_path.write_text(
+        Lockfile.of(
+            (
+                *catalog.packs,
+                LockedPack(
+                    independent,
+                    "0.0.1",
+                    artifact_digest((sources / wheel.filename).read_bytes()),
+                    "dinkster",
+                    (),
+                ),
+            )
+        ).record_json()
+    )
+    PackLock(independent, "linux-cpu", ">=3.12", (), (), ()).write(
+        fixture / "locks" / f"{independent}-0.0.1-linux-cpu.pack-lock.json"
+    )
+    submissions = []
+    files: dict[str, bytes | Callable[[], bytes]] = {}
+
+    def submit(pack: str) -> bytes:
+        submissions.append(pack)
+        archive = sources / f"{pack.replace('-', '_')}-0.0.1-py3-none-any.whl"
+        if status == "active":
+            files[f"/v1/packs/{pack}/versions/0.0.1"] = json.dumps(
+                {
+                    "state": "active",
+                    "packName": pack,
+                    "version": "0.0.1",
+                    "artifact": {"digest": artifact_digest(archive.read_bytes())},
+                }
+            ).encode()
+        files[f"/v1/publish/{pack}"] = json.dumps({"status": status}).encode()
+        return json.dumps({"status": "queued", "candidateId": pack}).encode()
+
+    for pack in (HELPER, independent, CONSUMER):
+        files[f"/v1/publish/{pack}/versions/0.0.1"] = lambda pack=pack: submit(pack)
+    server = _serve_artifacts(files, [])
+    output = tmp_path / "publication"
+    try:
+        registry = NamedRegistry("test", f"http://127.0.0.1:{server.server_port}")
+        inputs = (
+            engine,
+            sources,
+            list((fixture / "bases").glob("*/manifest.json")),
+            list((fixture / "locks").glob("*.pack-lock.json")),
+            output,
+        )
+        if status == "active":
+            result = publish_official_packs(*inputs, registry=registry)
+            assert submissions == [HELPER, independent, CONSUMER]
+            assert [row["state"] for row in result] == ["published"] * 3
+        else:
+            with pytest.raises(RegistryPublishError, match="activation (refused|timed out)"):
+                publish_official_packs(
+                    *inputs, registry=registry, activation_timeout=0 if status == "queued" else 5
+                )
+            assert submissions == [HELPER]
+            result = json.loads((output / "result.json").read_text())
+            assert len(result) == 1
+            assert result[0]["pack"] == HELPER
+            assert result[0]["state"] != "published"
+            assert "reason" in result[0]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_scanner_runtime_stages_unpublished_locked_candidate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
