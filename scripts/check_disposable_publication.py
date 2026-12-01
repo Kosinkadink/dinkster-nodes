@@ -102,6 +102,8 @@ def check_publication(
             if token:
                 message = message.replace(token, "<redacted>")
             raise RuntimeError(f"disposable command failed: {message}")
+        if arguments[0] == "logs":
+            return (stdout + stderr).strip()
         return stdout.strip()
 
     service_id = docker("image", "inspect", service_image, "--format", "{{.Id}}")
@@ -314,7 +316,26 @@ def check_publication(
                 'print(db.execute("SELECT count(*) FROM release_candidates '
                 "WHERE status IN ('queued','retrying')\").fetchone()[0])"
             )
+            snapshot = (
+                "import json,sqlite3; db=sqlite3.connect('/data/registry.sqlite'); "
+                "print(json.dumps({'candidates': db.execute("
+                "'SELECT pack_name,version,status,status_reason,attempt_count,"
+                "submitted_at,lease_expires_at FROM release_candidates "
+                "ORDER BY submitted_at').fetchall()}))"
+            )
+            next_snapshot = 0.0
             while not stopped.wait(0.5):
+                if time.monotonic() >= next_snapshot:
+                    diagnostic = docker("logs", "--tail", "500", scanner)
+                    diagnostic += "\n" + docker("exec", registry, "python", "-c", snapshot)
+                    diagnostic = diagnostic.replace(scanner_token, "<redacted>")
+                    if token:
+                        diagnostic = diagnostic.replace(token, "<redacted>")
+                    # Retain current progress before an outer job cancellation can interrupt us.
+                    (root / "disposable-scanner.log").write_text(
+                        diagnostic[-65536:] + "\n", encoding="utf-8"
+                    )
+                    next_snapshot = time.monotonic() + 5
                 state = json.loads(docker("inspect", "--format", "{{json .State}}", scanner))
                 if state["Running"]:
                     continue
