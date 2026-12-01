@@ -41,6 +41,7 @@ ITEM_SELECTION_RULES = (
         "The index is outside the list.",
         fix=(Set("index", Formula("list_count(list) - 1")),),
         fix_label="Use the last item",
+        automatic_fix="itemOutsideList",
         severity="warning",
     ),
     Rule(
@@ -48,6 +49,7 @@ ITEM_SELECTION_RULES = (
         "The index is outside the list.",
         fix=(Set("index", 0),),
         fix_label="Use the first item",
+        automatic_fix="itemOutsideList",
         severity="warning",
     ),
 )
