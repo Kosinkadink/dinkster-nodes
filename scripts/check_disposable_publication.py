@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -67,23 +67,42 @@ def check_publication(
     environment["DINKSTER_SCANNER_TOKEN"] = scanner_token
     stopped = threading.Event()
     scanner_executor = ThreadPoolExecutor(max_workers=1)
+    scanning: Future[None] | None = None
 
-    def docker(*arguments: str, token: str | None = None) -> str:
+    def docker(*arguments: str, token: str | None = None, monitor_scanner: bool = False) -> str:
         env = environment | ({"DINKSTER_REGISTRY_TOKEN": token} if token else {})
-        result = subprocess.run(
+        with subprocess.Popen(
             ["docker", *arguments],
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=max(1, deadline - time.monotonic()),
-            check=False,
-        )
-        if result.returncode:
-            message = result.stderr.replace(scanner_token, "<redacted>")
+        ) as process:
+            try:
+                while True:
+                    if monitor_scanner and scanning is not None and scanning.done():
+                        scanning.result()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(process.args, timeout)
+                    try:
+                        stdout, stderr = process.communicate(
+                            timeout=min(0.5, remaining) if monitor_scanner else remaining
+                        )
+                        break
+                    except subprocess.TimeoutExpired:
+                        if not monitor_scanner:
+                            raise
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+        if process.returncode:
+            message = stderr.replace(scanner_token, "<redacted>")
             if token:
                 message = message.replace(token, "<redacted>")
             raise RuntimeError(f"disposable command failed: {message}")
-        return result.stdout.strip()
+        return stdout.strip()
 
     service_id = docker("image", "inspect", service_image, "--format", "{{.Id}}")
     publisher_id = docker("image", "inspect", publisher_image, "--format", "{{.Id}}")
@@ -368,6 +387,7 @@ def check_publication(
                         "--output",
                         "/tmp/" + attempt,
                         token=token,
+                        monitor_scanner=True,
                     )
                 )
             )
@@ -385,6 +405,7 @@ def check_publication(
                 json.dumps(submissions[-1]),
                 str(max(1, deadline - time.monotonic())),
                 token=token,
+                monitor_scanner=True,
             )
         stopped.set()
         scanning.result()
@@ -399,6 +420,25 @@ def check_publication(
             "elapsedSeconds": time.monotonic() - start,
         }
     except Exception:
+        # Keep bounded worker output even after the publication deadline expires.
+        try:
+            result = subprocess.run(
+                ["docker", "logs", "--tail", "500", name + "-scanner"],
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            diagnostic = (result.stdout + result.stderr).replace(scanner_token, "<redacted>")
+            if token:
+                diagnostic = diagnostic.replace(token, "<redacted>")
+            diagnostic = diagnostic[-65536:]
+            with (root / "disposable-scanner.log").open("a") as stream:
+                stream.write(diagnostic + "\n")
+            print(diagnostic, file=sys.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         # Retain scanner diagnostics before deleting the disposable database.
         report = (
             "import json,sqlite3; db=sqlite3.connect('/data/registry.sqlite'); "
@@ -423,11 +463,10 @@ def check_publication(
                 check=False,
             )
             if result.returncode == 0:
-                diagnostic = result.stdout[-65536:]
-                print(
-                    diagnostic.replace(token, "<redacted>") if token else diagnostic,
-                    file=sys.stderr,
-                )
+                diagnostic = result.stdout.replace(scanner_token, "<redacted>")
+                if token:
+                    diagnostic = diagnostic.replace(token, "<redacted>")
+                print(diagnostic[-65536:], file=sys.stderr)
         except (OSError, subprocess.TimeoutExpired):
             pass
         raise

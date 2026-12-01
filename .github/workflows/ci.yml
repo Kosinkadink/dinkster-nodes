@@ -440,6 +440,7 @@ jobs:
           path: |
             disposable-controls.json
             disposable-publication.json
+            disposable-scanner.log
           if-no-files-found: error
           retention-days: 1
 
