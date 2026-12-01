@@ -254,6 +254,7 @@ class Unpack(Node):
                         ),
                         Set("count", Formula("new_count")),
                     ),
+                    visible=Formula("not known(list_count(list))"),
                 ),
             ),
             input_values=True,
