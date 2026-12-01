@@ -715,6 +715,32 @@ class LoadImage(Node):
         return cls.outputs(IMAGE=images, MASK=masks)
 
 
+class LoadImages(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.image.load_images",
+            display_name="Load Images",
+            category="image",
+            body=(
+                Input(
+                    "images",
+                    TypeExpr.list_of(_ASSET),
+                    widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
+                    source_filename=SourceFilenameSpec("media/image", "input"),
+                ),
+                Output("images", TypeExpr.list_of(_IMAGE)),
+            ),
+            search_terms=("open images", "import images", "image files", "image list"),
+        )
+
+    @classmethod
+    def execute(cls, *, images: list[AssetRef | LocalAssetRef]) -> Mapping[str, object]:
+        if not images:
+            raise ValueError("Choose at least one image file")
+        return cls.outputs(images=[_load_image(image)[0] for image in images])
+
+
 class LoadImageMask(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -766,6 +792,7 @@ class LoadImageOutput(LoadImage):
 
 __all__ = [
     "LoadImage",
+    "LoadImages",
     "LoadImageMask",
     "LoadImageOutput",
     "PreviewImage",
