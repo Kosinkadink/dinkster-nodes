@@ -1,7 +1,7 @@
 [pack]
 name = "dinkster-flux"
 version = "0.0.11"
-engine = ">=0.0.3,<0.1"
+engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.flux"]
 requires = ["dinkster-inference", "torch", "dinkster-pack-helpers>=0.0.2,<1"]
