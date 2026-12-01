@@ -222,6 +222,6 @@ def test_item_selection_warns_only_for_known_empty_lists_and_outside_indices() -
             assert [(d.severity, d.message.split(": ", 1)[-1]) for d in diagnostics] == (
                 [("warning", message)] if message is not None else []
             )
-            graph.nodes["source"] = GraphNode("unknown")
             if isinstance(source, Link):
-                assert validate(graph, schemas, ["selected"]) == []
+                unknown = Graph({**graph.nodes, "source": GraphNode("unknown")})
+                assert validate(unknown, schemas, ["selected"]) == []
