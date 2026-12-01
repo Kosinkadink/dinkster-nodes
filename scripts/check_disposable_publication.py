@@ -284,7 +284,7 @@ def check_publication(
             "DINKSTER_SCANNER_TOKEN",
             "--entrypoint",
             "python",
-            service_id,
+            publisher_id,
             "-c",
             worker,
         )
