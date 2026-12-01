@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import sys
@@ -169,6 +170,8 @@ class PreviewAny(Node):
             value = f"This input cannot be displayed as text ({envelope.type_id})."
             report_progress(1, 1, text=value)
             return cls.outputs(STRING=value, source=envelope)
+        torch = importlib.import_module("torch")
+        torch.set_printoptions(edgeitems=6)
         value = "None"
         if isinstance(source, str):
             value = source
@@ -182,5 +185,6 @@ class PreviewAny(Node):
                     value = str(source)
                 except Exception:
                     value = "source exists, but could not be serialized."
+        torch.set_printoptions()
         report_progress(1, 1, text=value)
         return cls.outputs(STRING=value, source=envelope)
