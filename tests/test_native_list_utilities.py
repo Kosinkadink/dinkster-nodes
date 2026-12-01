@@ -8,6 +8,7 @@ from dinkster_api.v1 import (
     Input,
     Item,
     Members,
+    NodeSchema,
     Numbered,
     Output,
     TypeExpr,
@@ -189,3 +190,38 @@ def test_whole_list_admission_binds_the_declared_element_type() -> None:
         [Input("item", TypeExpr.variable("T"), accepts_list=True)],
         {"item": "list<INT>"},
     ) == {"T": "INT"}
+
+
+def test_item_selection_warns_only_for_known_empty_lists_and_outside_indices() -> None:
+    items = TypeExpr.list_of(TypeExpr.concrete("INT"))
+    for node in (GetItemFromList, ListElement):
+        schemas = {
+            node.schema().node_type: node.schema(),
+            "known": NodeSchema("known", body=(Output("items", items, list_count=4),)),
+            "unknown": NodeSchema("unknown", body=(Output("items", items),)),
+        }
+        for source, index, message in (
+            (TypedLiteral("list<INT>", []), 0, "The list is empty. This node gives nothing."),
+            (TypedLiteral("list<INT>", []), 7, "The list is empty. This node gives nothing."),
+            (TypedLiteral("list<INT>", []), -5, "The list is empty. This node gives nothing."),
+            (Link("source", "items"), 4, "The index is outside the list."),
+            (Link("source", "items"), -5, "The index is outside the list."),
+            (Link("source", "items"), 3, None),
+            (Link("source", "items"), -4, None),
+            (Link("source", "items"), -1, None),
+        ):
+            graph = Graph(
+                {
+                    "source": GraphNode("known"),
+                    "selected": GraphNode(
+                        node.schema().node_type, {"list": source, "index": index}
+                    ),
+                }
+            )
+            diagnostics = validate(graph, schemas, ["selected"])
+            assert [(d.severity, d.message.split(": ", 1)[-1]) for d in diagnostics] == (
+                [("warning", message)] if message is not None else []
+            )
+            graph.nodes["source"] = GraphNode("unknown")
+            if isinstance(source, Link):
+                assert validate(graph, schemas, ["selected"]) == []

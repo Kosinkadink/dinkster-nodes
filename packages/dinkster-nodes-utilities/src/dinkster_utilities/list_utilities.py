@@ -8,6 +8,7 @@ from typing import cast
 from dinkster_api.v1 import (
     ABSENT,
     CORE_INT,
+    Formula,
     Group,
     Input,
     Item,
@@ -17,6 +18,8 @@ from dinkster_api.v1 import (
     Numbered,
     Output,
     OutputListCount,
+    Rule,
+    Set,
     TypeExpr,
     Value,
     list_children,
@@ -26,6 +29,28 @@ from dinkster_api.v1 import (
 
 _ITEM = TypeExpr.wildcard()
 _JOINED = TypeExpr.variable("T")
+
+ITEM_SELECTION_RULES = (
+    Rule(
+        Formula("list_count(list) != 0"),
+        "The list is empty. This node gives nothing.",
+        severity="warning",
+    ),
+    Rule(
+        Formula("list_count(list) == 0 or index < list_count(list)"),
+        "The index is outside the list.",
+        fix=(Set("index", Formula("list_count(list) - 1")),),
+        fix_label="Use the last item",
+        severity="warning",
+    ),
+    Rule(
+        Formula("list_count(list) == 0 or index >= -list_count(list)"),
+        "The index is outside the list.",
+        fix=(Set("index", 0),),
+        fix_label="Use the first item",
+        severity="warning",
+    ),
+)
 
 
 def _execution_items(value: Value) -> tuple[Value, ...]:
@@ -104,6 +129,7 @@ class GetItemFromList(Node):
                 ),
                 Output("item", _ITEM, label="*", optional=True),
             ),
+            validate=ITEM_SELECTION_RULES,
             input_values=True,
         )
         return with_identity_replacement(schema, "GetItemFromList")

@@ -16,6 +16,8 @@ from dinkster_api.v1 import (
     list_children,
 )
 
+from .list_utilities import ITEM_SELECTION_RULES
+
 INT = TypeExpr.concrete(CORE_INT)
 T = TypeExpr.variable("T")
 LIST_T = TypeExpr.list_of(T)
@@ -58,6 +60,7 @@ class ListElement(Node):
                 Input("index", INT, default=0),
                 Output("item", T, optional=True),
             ),
+            validate=ITEM_SELECTION_RULES,
             input_values=True,
         )
 
