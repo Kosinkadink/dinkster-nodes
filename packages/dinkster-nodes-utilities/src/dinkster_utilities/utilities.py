@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     TypeExpr,
+    Value,
     report_progress,
     with_identity_replacement,
 )
@@ -147,6 +148,7 @@ class PreviewAny(Node):
                 ),
             ),
             output_node=True,
+            input_values=True,
             search_terms=(
                 "preview",
                 "preview text",
@@ -160,7 +162,14 @@ class PreviewAny(Node):
         return with_identity_replacement(schema, "PreviewAny")
 
     @classmethod
-    def execute(cls, *, source: object = None) -> Mapping[str, object]:
+    def execute(cls, *, input_values: Mapping[str, Value]) -> Mapping[str, object]:
+        envelope = input_values["source"]
+        try:
+            source = envelope.resolve()
+        except Exception:
+            value = f"This input cannot be displayed as text ({envelope.type_id})."
+            report_progress(1, 1, text=value)
+            return cls.outputs(STRING=value, source=envelope)
         torch = importlib.import_module("torch")
         torch.set_printoptions(edgeitems=6)
         value = "None"
@@ -178,4 +187,4 @@ class PreviewAny(Node):
                     value = "source exists, but could not be serialized."
         torch.set_printoptions()
         report_progress(1, 1, text=value)
-        return cls.outputs(STRING=value, source=source)
+        return cls.outputs(STRING=value, source=envelope)

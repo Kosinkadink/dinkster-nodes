@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 import torch
 from dinkster_api.v1 import (
@@ -14,6 +16,8 @@ from dinkster_image.ported.image_tiles import ImageMergeTileList, SplitImageToTi
 from dinkster_image.ported.mask_preview import MaskPreview
 from dinkster_schema import use_reporter
 from dinkster_utilities.utilities import PreviewAny
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_values.model import PyObjPayload
 
 
 def test_split_and_merge_asymmetric_tiles_preserve_dtype_device_and_pixels() -> None:
@@ -58,22 +62,29 @@ def test_mask_preview_passes_through_mask_and_reports_png() -> None:
     ],
 )
 def test_preview_any_returns_and_reports_the_formatted_value(source: object, expected: str) -> None:
+    registry = TypeRegistry()
+    register_core_types(registry)
+    envelope = replace(registry.wrap("STRING", ""), payload=PyObjPayload(source))
     reports: list[dict[str, object]] = []
     with use_reporter(lambda _name, data, _blob: reports.append(dict(data))):
-        result = PreviewAny.execute(source=source)
+        result = PreviewAny.execute(input_values={"source": envelope})
         assert result["STRING"] == expected
-        assert result["source"] is source
+        assert result["source"] is envelope
     assert reports == [{"step": 1, "total": 1, "text": expected}]
 
 
 def test_preview_any_formats_tensor_edges_and_unserializable_objects() -> None:
+    registry = TypeRegistry()
+    register_core_types(registry)
+    donor = registry.wrap("STRING", "")
     tensor = torch.arange(50)
+    envelope = replace(donor, payload=PyObjPayload(tensor))
     expected = "tensor([ 0,  1,  2,  3,  4,  5,  ..., 44, 45, 46, 47, 48, 49])"
     torch.set_printoptions(threshold=20)
     try:
-        result = PreviewAny.execute(source=tensor)
+        result = PreviewAny.execute(input_values={"source": envelope})
         assert result["STRING"] == expected
-        assert result["source"] is tensor
+        assert result["source"] is envelope
     finally:
         torch.set_printoptions(profile="default")
 
@@ -82,9 +93,10 @@ def test_preview_any_formats_tensor_edges_and_unserializable_objects() -> None:
             raise ValueError("cannot stringify")
 
     source = BrokenString()
-    result = PreviewAny.execute(source=source)
+    envelope = replace(donor, payload=PyObjPayload(source))
+    result = PreviewAny.execute(input_values={"source": envelope})
     assert result["STRING"] == "source exists, but could not be serialized."
-    assert result["source"] is source
+    assert result["source"] is envelope
 
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
