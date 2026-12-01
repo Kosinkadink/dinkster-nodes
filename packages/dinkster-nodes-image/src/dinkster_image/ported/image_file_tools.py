@@ -39,6 +39,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    OutputRepresents,
     Row,
     SaveTargetWidget,
     Section,
@@ -687,7 +688,15 @@ class LoadImage(Node):
             node_type="dinkster.image.load_image",
             display_name="Load Image",
             category="image",
-            body=(_asset_input("input"), Output("IMAGE", _IMAGE), Output("MASK", _MASK)),
+            body=(
+                _asset_input("input"),
+                Output(
+                    "IMAGE",
+                    _IMAGE,
+                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
+                ),
+                Output("MASK", _MASK),
+            ),
             search_terms=(
                 "load image",
                 "open image",

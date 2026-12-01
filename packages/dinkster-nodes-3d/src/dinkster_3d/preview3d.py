@@ -110,22 +110,24 @@ class _Preview3D(Node):
     node_type: str
     source_type: str
     formats: ClassVar[tuple[str, ...]]
-    output_type: ClassVar[str]
     label: ClassVar[str]
     aliases: ClassVar[tuple[str, ...]]
     description: ClassVar[str]
 
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        model_type = TypeExpr.variable("model_type", cls.formats)
         schema = NodeSchema(
             node_type=cls.node_type,
             display_name=cls.label,
+            preview_section=False,
             search_terms=cls.aliases,
             category="3d",
             description=cls.description,
             output_node=True,
             body=(
-                Input("model_3d", TypeExpr.union(*cls.formats)),
+                Input("model_3d", model_type),
+                Output("model_3d", model_type, preview=True),
                 State("viewport_state", TypeExpr.concrete(LOAD_3D_TYPE)),
                 Editor(
                     "viewport",
@@ -168,9 +170,8 @@ class _Preview3D(Node):
                     ),
                 ),
                 *tuple(
-                    Output(name, TypeExpr.concrete(type_id), preview=name == "model_3d")
+                    Output(name, TypeExpr.concrete(type_id))
                     for name, type_id in (
-                        ("model_3d", cls.output_type),
                         ("model_3d_info", LOAD3D_MODEL_INFO_TYPE),
                         ("camera_info", LOAD3D_CAMERA_TYPE),
                         ("width", CORE_INT),
@@ -218,7 +219,6 @@ class Preview3DAdvanced(_Preview3D):
         FILE_3D_USDZ_TYPE,
         FILE_3D_TYPE,
     )
-    output_type = FILE_3D_TYPE
     label = "Preview 3D (Advanced)"
     aliases = ("preview", "preview 3d", "3d viewer", "view mesh", "frame 3d", "3d camera output")
     description = "Preview a 3D model file without saving it to the ComfyUI output directory."
@@ -234,7 +234,6 @@ class PreviewGaussianSplat(_Preview3D):
         FILE_3D_SPZ_TYPE,
         FILE_3D_KSPLAT_TYPE,
     )
-    output_type = FILE_3D_SPLAT_ANY_TYPE
     label = "Preview Splat"
     aliases = (
         "preview",
@@ -259,7 +258,6 @@ class PreviewPointCloud(_Preview3D):
     node_type = "dinkster.3d.preview_point_cloud"
     source_type = "PreviewPointCloud"
     formats = (FILE_3D_POINT_CLOUD_ANY_TYPE, FILE_3D_PLY_TYPE)
-    output_type = FILE_3D_POINT_CLOUD_ANY_TYPE
     label = "Preview Point Cloud"
     aliases = (
         "preview",

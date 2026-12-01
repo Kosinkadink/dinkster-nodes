@@ -108,6 +108,7 @@ class TextGenerate(Node):
                                     TypeExpr.concrete(CORE_INT),
                                     default=0,
                                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                                    seed=cls is TextGenerate,
                                 ),
                                 Input(
                                     "presence_penalty",
@@ -120,7 +121,7 @@ class TextGenerate(Node):
                         ),
                         Option("off"),
                     ),
-                    label="Sampling Mode",
+                    label="sampling mode",
                 ),
                 Input(
                     "thinking",
@@ -181,7 +182,7 @@ class TextGenerate(Node):
                         ),
                     ),
                 ),
-                Output("generated_text", _STRING, label="generated_text"),
+                Output("generated_text", _STRING),
                 Output("thinking", _STRING, label="thinking"),
             ),
         )

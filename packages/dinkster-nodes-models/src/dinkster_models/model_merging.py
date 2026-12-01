@@ -10,7 +10,6 @@ from dinkster_api.v1 import (
     CLIP_TYPE,
     CORE_FLOAT,
     MODEL_TYPE,
-    Formula,
     Group,
     Input,
     InputFamilyMapping,
@@ -160,7 +159,7 @@ class ModelMergeBlocks(Node):
 
     ``BLOCKS`` lists ComfyUI's input ids, which are the model key prefixes the
     ratios apply to. Each becomes a member of the fixed ``ratios`` group, in the
-    same order, labelled with its prefix."""
+    same order, with a display name derived from its member key."""
 
     NODE_TYPE: ClassVar[str] = "dinkster.models.model_merge_blocks"
     SOURCE: ClassVar[str] = "ModelMergeBlocks"
@@ -176,7 +175,6 @@ class ModelMergeBlocks(Node):
                 node_type=cls.NODE_TYPE,
                 category=cls.CATEGORY,
                 description=cls.DESCRIPTION,
-                tables={"blocks": dict(zip(keys, cls.BLOCKS, strict=True))},
                 body=(
                     Input("model1", TypeExpr.concrete(MODEL_TYPE)),
                     Input("model2", TypeExpr.concrete(MODEL_TYPE)),
@@ -187,7 +185,6 @@ class ModelMergeBlocks(Node):
                         min_members=len(keys),
                         max_members=len(keys),
                         label="Block ratios",
-                        member_label=Formula("blocks[key()]"),
                     ),
                     Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
                 ),

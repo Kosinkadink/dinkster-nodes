@@ -214,7 +214,7 @@ class MakeMask(Node):
             ),
             _combo("timing_function", ("linear", "in", "out", "in_out"), "linear"),
             _number("tile_size", INT, 32, minimum=1, maximum=MAX_DIMENSION, step=1),
-            _number("seed", INT, 0, minimum=0, maximum=0x1FFFFFFFFFFFFF, step=1),
+            _number("seed", INT, 0, minimum=0, maximum=0x1FFFFFFFFFFFFF, step=1, seed=True),
             _combo(
                 "noise_mode",
                 ("uniform", "binary"),

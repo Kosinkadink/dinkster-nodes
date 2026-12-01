@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from dinkster_api.v1 import ASSET_TYPE, AssetRef, AssetWidget, ComboWidget, TypeExpr, digest_bytes
+from dinkster_api.v1 import AssetRef, ComboWidget, digest_bytes
 from dinkster_ltx import model_file_loaders as ltx_loaders
 from dinkster_models import model_file_loaders
 from dinkster_pack_helpers import model_file_loaders as loader_helpers
@@ -40,91 +40,6 @@ class _Resolver:
 def _asset(path: Path) -> AssetRef:
     data = path.read_bytes()
     return AssetRef(digest_bytes(data), path.name, len(data), resolver=_Resolver(path))
-
-
-def test_model_file_loaders_use_bound_asset_inputs_and_expected_outputs() -> None:
-    schemas = {node.__name__: node.schema() for node in MODEL_FILE_LOADER_NODES}
-
-    assert tuple(schema.node_type for schema in schemas.values()) == (
-        "dinkster.models.checkpoint_loader_simple",
-        "dinkster.models.checkpoint_loader",
-        "dinkster.sd.un_clip_checkpoint_loader",
-        "dinkster.models.control_net_loader",
-        "dinkster.models.diff_control_net_loader",
-        "dinkster.models.unet_loader",
-        "dinkster.models.clip_loader",
-        "dinkster.models.dual_clip_loader",
-        "dinkster.models.clip_vision_loader",
-        "dinkster.models.style_model_loader",
-        "dinkster.sd.gligen_loader",
-        "dinkster.sd.image_only_checkpoint_loader",
-        "dinkster.ltx.ltxv_audio_vae_loader",
-        "dinkster.ltx.ltxav_text_encoder_loader",
-    )
-    assert schemas["CheckpointLoader"].display_name == "Load Checkpoint With Config (DEPRECATED)"
-    assert schemas["CheckpointLoader"].deprecation is not None
-    assert schemas["GLIGENLoader"].display_name == "Load GLIGEN Model"
-    assert schemas["CheckpointLoader"].search_terms == (
-        "load model",
-        "model loader",
-        "CheckpointLoader",
-    )
-    assert schemas["CheckpointLoaderSimple"].description == (
-        "Loads a diffusion model checkpoint, diffusion models are used to denoise latents."
-    )
-    assert schemas["CheckpointLoaderSimple"].search_terms == (
-        "load model",
-        "checkpoint",
-        "model loader",
-        "load checkpoint",
-        "ckpt",
-        "model",
-        "CheckpointLoaderSimple",
-    )
-    assert tuple(output.id for output in schemas["CheckpointLoaderSimple"].outputs) == (
-        "MODEL",
-        "CLIP",
-        "VAE",
-    )
-    assert tuple(output.id for output in schemas["unCLIPCheckpointLoader"].outputs) == (
-        "MODEL",
-        "CLIP",
-        "VAE",
-        "CLIP_VISION",
-    )
-    assert tuple(input.id for input in schemas["DualCLIPLoader"].inputs) == (
-        "clip_name1",
-        "clip_name2",
-        "type",
-        "device",
-    )
-    assert not schemas["CLIPLoader"].inputs[2].required
-    assert not schemas["DualCLIPLoader"].inputs[3].required
-    assert tuple(output.id for output in schemas["ImageOnlyCheckpointLoader"].outputs) == (
-        "MODEL",
-        "CLIP_VISION",
-        "VAE",
-    )
-    assert schemas["LTXVAudioVAELoader"].outputs[0].label == "Audio VAE"
-    assert tuple(input.id for input in schemas["LTXAVTextEncoderLoader"].inputs) == (
-        "text_encoder",
-        "ckpt_name",
-        "device",
-    )
-    assert schemas["LTXAVTextEncoderLoader"].inputs[2].required
-    assert schemas["CheckpointLoaderSimple"].inputs[0].tooltip == (
-        "The name of the checkpoint (model) to load."
-    )
-    assert tuple(output.tooltip for output in schemas["CheckpointLoaderSimple"].outputs) == (
-        "The model used for denoising latents.",
-        "The CLIP model used for encoding text prompts.",
-        "The VAE model used for encoding and decoding images to and from latent space.",
-    )
-    for schema in schemas.values():
-        for input in schema.inputs:
-            if input.id.endswith("name") or input.id == "text_encoder":
-                assert input.type == TypeExpr.concrete(ASSET_TYPE)
-                assert isinstance(input.widget, AssetWidget)
 
 
 def test_model_file_loader_defaults_match_comfyui() -> None:

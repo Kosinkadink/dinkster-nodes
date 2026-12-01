@@ -23,6 +23,8 @@ from dinkster_api.v1 import (
     CORE_STRING,
     FILE_3D_GLB_TYPE,
     FILE_3D_GLTF_TYPE,
+    FILE_3D_POINT_CLOUD_ANY_TYPE,
+    FILE_3D_SPLAT_ANY_TYPE,
     FILE_3D_TYPE,
     LOAD_3D_TYPE,
     Input,
@@ -811,11 +813,10 @@ class Preview3DFileSource(Node):
         return NodeSchema(
             "preview-3d-source.make",
             body=(
-                *tuple(
-                    Output(node.__name__, TypeExpr.concrete(node.output_type))
-                    for node in (Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud)
-                )
-                + (Output("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),),
+                Output("Preview3DAdvanced", TypeExpr.concrete(FILE_3D_TYPE)),
+                Output("PreviewGaussianSplat", TypeExpr.concrete(FILE_3D_SPLAT_ANY_TYPE)),
+                Output("PreviewPointCloud", TypeExpr.concrete(FILE_3D_POINT_CLOUD_ANY_TYPE)),
+                Output("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),
             ),
         )
 
@@ -1691,7 +1692,10 @@ def test_file3d_sources_and_sidecars_survive_workers_and_persistent_cache(
             if empty:
                 assert value.type_id == FILE_3D_GLTF_TYPE
                 assert value.resolve() is None
-                assert value.meta.entries == {"asset_refs": []}
+                assert value.meta.entries == {
+                    "asset_refs": [],
+                    "producer.pack": "file3d-consumer",
+                }
                 continue
             restored = cast(dict[str, object], value.resolve())
             source = cast(AssetRef, restored["source"])

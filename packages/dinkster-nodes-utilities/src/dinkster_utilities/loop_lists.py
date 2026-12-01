@@ -5,8 +5,10 @@ from collections.abc import Mapping
 from dinkster_api.v1 import (
     ABSENT,
     CORE_INT,
+    Formula,
     Group,
     Input,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -55,10 +57,14 @@ class ListElement(Node):
             node_type="dinkster.utilities.list_element",
             display_name="List Element",
             category="list",
+            mirror_bindings={
+                "held_list": MirrorBinding("list", shape="list"),
+                "held_index": MirrorBinding("index"),
+            },
             body=(
                 Input("list", LIST_T),
                 Input("index", INT, default=0),
-                Output("item", T, optional=True),
+                Output("item", T, optional=True, mirror=Formula("held_list[held_index]")),
             ),
             validate=ITEM_SELECTION_RULES,
             input_values=True,

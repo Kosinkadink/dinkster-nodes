@@ -36,6 +36,7 @@ class Load3DAdvanced(Node):
         schema = NodeSchema(
             node_type="dinkster.3d.load3_d_advanced",
             display_name="Load 3D (Advanced)",
+            preview_section=False,
             category="3d",
             search_terms=("load mesh", "load gltf", "load glb", "load obj", "load fbx", "load stl"),
             body=(

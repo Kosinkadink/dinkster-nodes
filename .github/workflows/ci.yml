@@ -32,8 +32,12 @@ jobs:
       - run: uv run --no-sync pyright --pythonplatform Windows
 
   published-inputs:
-    name: Verified published engine and pack sources
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    name: Verified published sources (unpublished declaration refs skip)
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
+      github.base_ref != 'feature/node-declaration' && github.ref_name != 'feature/node-declaration' &&
+      github.event.merge_group.base_ref != 'refs/heads/feature/node-declaration'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -296,7 +300,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-registry-service
-          ref: d5bbcfb6eb439b9a1defddaed507ac06049e3d12
+          ref: c18a919663cb92f4820e98d2edc7b3d43ab6a8f3
           persist-credentials: false
           path: .disposable-registry-source
       - uses: actions/download-artifact@v4

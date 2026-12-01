@@ -162,7 +162,7 @@ def test_encoded_comfy_image_renders_without_torch() -> None:
         meta=ValueMeta(dict(image_array_meta(array))),
         payload=EncodedPayload(COMFY_IMAGE_TYPE, spec.encode(array), spec.decode),
     )
-    rendition = registry.render(value, "png")
+    rendition = registry.render(value, "png", {"batch": "0"})
     assert (rendition.kind, rendition.mime) == ("png", "image/png")
     assert png_header(rendition.data) == (3, 2, 2)
 

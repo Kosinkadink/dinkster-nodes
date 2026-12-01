@@ -133,8 +133,8 @@ class LTXVSeparateAVLatent(Node):
             category="model/latent/ltxv",
             body=(
                 Input("av_latent", _LATENT),
-                Output("VIDEO_LATENT", _LATENT, label="video_latent"),
-                Output("AUDIO_LATENT", _LATENT, label="audio_latent"),
+                Output("VIDEO_LATENT", _LATENT),
+                Output("AUDIO_LATENT", _LATENT),
             ),
         )
         return with_identity_replacement(schema, "LTXVSeparateAVLatent")

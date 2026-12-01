@@ -29,6 +29,7 @@ class CurveEditor(Node):
             display_name="Curve Editor",
             category="utilities",
             editor_role="curve",
+            preview_section=False,
             body=(
                 Input(
                     "curve",

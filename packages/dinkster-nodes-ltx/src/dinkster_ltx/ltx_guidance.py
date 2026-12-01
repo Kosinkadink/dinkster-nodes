@@ -59,7 +59,7 @@ class LTXVReferenceAudio(Node):
                 Input("positive", _CONDITIONING),
                 Input("negative", _CONDITIONING),
                 Input("reference_audio", TypeExpr.concrete(AUDIO_TYPE)),
-                Input("audio_vae", TypeExpr.concrete(VAE_TYPE), label="Audio VAE"),
+                Input("audio_vae", TypeExpr.concrete(VAE_TYPE)),
                 Input(
                     "identity_guidance_scale",
                     TypeExpr.concrete(CORE_FLOAT),

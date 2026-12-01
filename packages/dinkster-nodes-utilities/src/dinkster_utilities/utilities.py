@@ -13,7 +13,9 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
+    Formula,
     Input,
+    MirrorBinding,
     Node,
     NodeSchema,
     NumberWidget,
@@ -31,6 +33,11 @@ class ComfyNumberConvert(Node):
             node_type="dinkster.utilities.comfy_number_convert",
             display_name="Convert Number",
             category="utilities",
+            mirror_bindings={"held": MirrorBinding("value")},
+            derived={
+                "numeric_value": Formula("float(held)"),
+                "text_value": Formula("number(strip(held))"),
+            },
             body=(
                 Input(
                     "value",
@@ -38,8 +45,16 @@ class ComfyNumberConvert(Node):
                     label="value",
                     pin_first=True,
                 ),
-                Output("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
-                Output("INT", TypeExpr.concrete(CORE_INT)),
+                Output(
+                    "FLOAT",
+                    TypeExpr.concrete(CORE_FLOAT),
+                    mirror=Formula("numeric_value if known(numeric_value) else float(text_value)"),
+                ),
+                Output(
+                    "INT",
+                    TypeExpr.concrete(CORE_INT),
+                    mirror=Formula("int(held) if known(numeric_value) else int(text_value)"),
+                ),
             ),
         )
         return with_identity_replacement(schema, "ComfyNumberConvert")
@@ -84,14 +99,17 @@ class SeedNode(Node):
             node_type="dinkster.utilities.seed_node",
             display_name="Seed",
             category="utilities",
+            preview_section=False,
+            mirror_bindings={"held": MirrorBinding("seed")},
             body=(
                 Input(
                     "seed",
                     TypeExpr.concrete(CORE_INT),
                     widget=NumberWidget(min=0, max=sys.maxsize),
                     after_run="fixed",
+                    seed=True,
                 ),
-                Output("seed", TypeExpr.concrete(CORE_INT)),
+                Output("seed", TypeExpr.concrete(CORE_INT), mirror=Formula("held")),
             ),
         )
         return with_identity_replacement(schema, "SeedNode")
@@ -104,14 +122,29 @@ class SeedNode(Node):
 class PreviewAny(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        source_type = TypeExpr.variable("source_type")
         schema = NodeSchema(
             node_type="dinkster.utilities.preview_any",
             display_name="Preview as Text",
             category="utilities",
             description="Preview any input value as text.",
+            mirror_bindings={
+                "held": MirrorBinding("source"),
+                "held_list": MirrorBinding("source", shape="list"),
+            },
             body=(
-                Input("source", TypeExpr.wildcard()),
-                Output("STRING", TypeExpr.concrete(CORE_STRING), preview=True),
+                Output(
+                    "STRING",
+                    TypeExpr.concrete(CORE_STRING),
+                    preview=True,
+                    mirror=Formula("'None' if held == None else str(held)"),
+                ),
+                Input("source", source_type),
+                Output(
+                    "source",
+                    source_type,
+                    mirror=Formula("held if known(held) else held_list"),
+                ),
             ),
             output_node=True,
             search_terms=(
@@ -145,4 +178,4 @@ class PreviewAny(Node):
                     value = "source exists, but could not be serialized."
         torch.set_printoptions()
         report_progress(1, 1, text=value)
-        return cls.outputs(STRING=value)
+        return cls.outputs(STRING=value, source=source)

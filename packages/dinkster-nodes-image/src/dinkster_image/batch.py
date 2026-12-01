@@ -71,7 +71,7 @@ def _edit_inputs(value_id: str, value_type: TypeExpr) -> tuple[Input, ...]:
         number_input("amount", INT, 1, minimum=1, maximum=4096, step=1),
         number_input("size", INT, 1, minimum=1, maximum=4096, step=1),
         combo_input("expansion", _EXPANSION_METHODS, "expand"),
-        number_input("seed", INT, 0, minimum=0, maximum=(1 << 53) - 1, step=1),
+        number_input("seed", INT, 0, minimum=0, maximum=(1 << 53) - 1, step=1, seed=True),
         combo_input(
             "range_end",
             ("clamp", "error"),

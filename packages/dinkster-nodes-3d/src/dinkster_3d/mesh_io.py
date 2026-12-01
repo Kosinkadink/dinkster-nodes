@@ -99,32 +99,33 @@ class MeshToFile3D(Node):
 class SaveGLB(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        mesh_type = TypeExpr.variable(
+            "mesh_type",
+            (
+                MESH_TYPE,
+                FILE_3D_GLB_TYPE,
+                FILE_3D_GLTF_TYPE,
+                FILE_3D_OBJ_TYPE,
+                FILE_3D_FBX_TYPE,
+                FILE_3D_STL_TYPE,
+                FILE_3D_USDZ_TYPE,
+                FILE_3D_PLY_TYPE,
+                FILE_3D_SPLAT_TYPE,
+                FILE_3D_SPZ_TYPE,
+                FILE_3D_KSPLAT_TYPE,
+                FILE_3D_SPLAT_ANY_TYPE,
+                FILE_3D_POINT_CLOUD_ANY_TYPE,
+                FILE_3D_TYPE,
+            ),
+        )
         schema = NodeSchema(
             node_type="dinkster.3d.save_glb",
             display_name="Save 3D Model",
             category="3d",
             search_terms=("export 3d model", "save mesh"),
             body=(
-                Input(
-                    "mesh",
-                    TypeExpr.union(
-                        MESH_TYPE,
-                        FILE_3D_GLB_TYPE,
-                        FILE_3D_GLTF_TYPE,
-                        FILE_3D_OBJ_TYPE,
-                        FILE_3D_FBX_TYPE,
-                        FILE_3D_STL_TYPE,
-                        FILE_3D_USDZ_TYPE,
-                        FILE_3D_PLY_TYPE,
-                        FILE_3D_SPLAT_TYPE,
-                        FILE_3D_SPZ_TYPE,
-                        FILE_3D_KSPLAT_TYPE,
-                        FILE_3D_SPLAT_ANY_TYPE,
-                        FILE_3D_POINT_CLOUD_ANY_TYPE,
-                        FILE_3D_TYPE,
-                    ),
-                    tooltip="Mesh or 3D file to save",
-                ),
+                Input("mesh", mesh_type, tooltip="Mesh or 3D file to save"),
+                Output("mesh", mesh_type),
                 Row(
                     rows=(
                         Input(
@@ -205,7 +206,7 @@ class SaveGLB(Node):
             )
         for ref in refs:
             attach_saved_artifact(ref.to_wire())
-        return cls.outputs()
+        return cls.outputs(mesh=cast(object, mesh))
 
 
 def _sniff_format(data: bytes) -> str:

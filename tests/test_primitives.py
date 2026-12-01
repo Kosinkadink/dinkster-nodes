@@ -85,6 +85,8 @@ def test_first_party_primitives_execute_and_feed_preview() -> None:
             assert actual.type_id == type_id
             assert actual.resolve() == value
         assert result.outputs["p"]["STRING"].resolve() == "7"
+        assert result.outputs["p"]["source"].type_id == "INT"
+        assert result.outputs["p"]["source"].resolve() == 7
         assert result.outputs["mount_copy"]["mount"].type_id == api.MOUNT_TYPE
         assert result.outputs["mount_copy"]["mount"].resolve() == "render-37"
 
@@ -101,21 +103,25 @@ def test_preview_text_formats_like_comfy_preview_any() -> None:
         ({"a": 1}, '{\n    "a": 1\n}'),
         ([1, 2], "[\n    1,\n    2\n]"),
     ):
-        assert PreviewAny.execute(source=source) == {"STRING": text}
+        result = PreviewAny.execute(source=source)
+        assert result["STRING"] == text and result["source"] is source
 
     class OnlyStr:
         def __str__(self) -> str:
             return "stringified"
 
-    assert PreviewAny.execute(source=OnlyStr()) == {"STRING": "stringified"}
+    source = OnlyStr()
+    result = PreviewAny.execute(source=source)
+    assert result["STRING"] == "stringified" and result["source"] is source
 
     class Hostile:
         def __str__(self) -> str:
             raise RuntimeError("no")
 
-    assert PreviewAny.execute(source=Hostile()) == {
-        "STRING": "source exists, but could not be serialized."
-    }
+    source = Hostile()
+    result = PreviewAny.execute(source=source)
+    assert result["STRING"] == "source exists, but could not be serialized."
+    assert result["source"] is source
 
 
 def test_unresolvable_payload_fails_as_node_error() -> None:

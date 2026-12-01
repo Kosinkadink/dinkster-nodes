@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 import string
+import sys
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
@@ -17,11 +18,15 @@ from dinkster_api.v1 import (
     Input,
     Item,
     Members,
+    MirrorSpec,
+    MirrorTolerance,
     Named,
     Node,
     NodeSchema,
     Output,
     StringWidget,
+    TextCompletionItem,
+    TextCompletions,
     TypeExpr,
     with_identity_replacement,
 )
@@ -71,12 +76,35 @@ class ComfyMathExpression(Node):
             node_type="dinkster.utilities.comfy_math_expression",
             display_name="Math Expression",
             category="utilities",
+            mirror=MirrorSpec(
+                kind="expression",
+                # Grammar 2 matches CPython 3.14's compensated float/int sum.
+                # Grammar 3 abstains on float sums without that runtime contract.
+                grammar_version=2
+                if sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14)
+                else 3,
+                precision="bounded",
+                tolerance=MirrorTolerance(relative=1e-12),
+            ),
             body=(
                 Input(
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
                     default="a + b",
-                    widget=StringWidget(multiline=True),
+                    widget=StringWidget(
+                        multiline=True,
+                        completions=TextCompletions(
+                            tuple(
+                                TextCompletionItem(name, detail="Function")
+                                for name in MATH_FUNCTIONS
+                            )
+                            + (TextCompletionItem("values", detail="Inputs in order"),)
+                            + tuple(
+                                TextCompletionItem(name, detail="Input")
+                                for name in string.ascii_lowercase
+                            )
+                        ),
+                    ),
                 ),
                 Group(
                     "values",
