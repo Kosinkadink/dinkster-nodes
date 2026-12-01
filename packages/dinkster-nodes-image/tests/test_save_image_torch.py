@@ -38,6 +38,7 @@ from dinkster_image.ported import image_file_tools
 from dinkster_image.ported.image_file_tools import (
     LoadImage,
     LoadImageMask,
+    LoadImages,
     Painter,
     SaveAnimatedPNG,
     SaveAnimatedWEBP,
@@ -48,6 +49,30 @@ from dinkster_schema.reporting import capture_saved_artifacts
 from PIL import Image
 
 from dinkster.compose import PackSpec, ServingComposer
+
+
+def test_load_images_preserves_file_order_and_different_sizes(tmp_path: Path) -> None:
+    assets = []
+    cases = [((7, 3), (19, 83, 211)), ((2, 9), (233, 29, 71)), ((5, 4), (11, 197, 53))]
+    for index, (size, color) in enumerate(cases):
+        path = tmp_path / f"image-{index}.png"
+        Image.new("RGB", size, color).save(path)
+        assets.append(
+            AssetRef(
+                digest_file(path),
+                path.name,
+                path.stat().st_size,
+                resolver=SimpleNamespace(resolve=lambda _digest, path=path: path),
+            )
+        )
+    result = LoadImages.execute(images=assets)["images"]
+    assert isinstance(result, list)
+    for image, (size, color) in zip(result, cases, strict=True):
+        expected = np.empty((1, size[1], size[0], 3), dtype=np.float32)
+        expected[:] = np.array(color, dtype=np.float32) / 255
+        np.testing.assert_array_equal(image.numpy(), expected)
+    with pytest.raises(ValueError, match="Choose at least one image file"):
+        LoadImages.execute(images=[])
 
 
 def test_image_loader_preserves_sixteen_bit_samples(tmp_path: Path) -> None:
