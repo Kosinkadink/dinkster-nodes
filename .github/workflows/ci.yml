@@ -299,7 +299,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-registry-service
-          ref: c18a919663cb92f4820e98d2edc7b3d43ab6a8f3
+          ref: e89a4d6a7fe23a21902332c284f9dc50ea902298
           persist-credentials: false
           path: .disposable-registry-source
       - uses: actions/download-artifact@v4
