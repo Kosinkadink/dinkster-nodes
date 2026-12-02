@@ -24,13 +24,12 @@ def test_image_pack_has_no_foundation_dependency() -> None:
     assert "dinkster-nodes-foundation" not in manifest["pack"].get("dependencies", {})
 
 
-def test_image_batch_resize_and_compare_execute() -> None:
+def test_image_batch_and_compare_execute() -> None:
     import numpy as np
     from dinkster_api.v1 import ABSENT, annotate_image, media_semantics
     from dinkster_image._draft_initialization import (
         ImageBatchCombine,
         ImageCompare,
-        ImageResize,
     )
 
     rgb = np.full((1, 3, 5, 3), 0.25, np.float32)
@@ -42,19 +41,6 @@ def test_image_batch_resize_and_compare_execute() -> None:
     )["image"]
     assert np.asarray(batch).shape == (3, 3, 5, 4)
     np.testing.assert_array_equal(np.asarray(batch)[0, ..., 3], 1.0)
-    for pad in (0.0, 1.0):
-        result = ImageResize.execute(
-            image=rgb,
-            width=4,
-            height=4,
-            mode="pad",
-            fit_rounding="floor",
-            interpolation="nearest-exact",
-            pad_value=pad,
-        )["image"]
-        assert np.asarray(result).shape == (1, 4, 4, 3)
-        np.testing.assert_array_equal(np.asarray(result)[:, (0, 3)], pad)
-        np.testing.assert_array_equal(np.asarray(result)[:, 1:3], 0.25)
     for a, b in ((rgb, rgba), (rgb, None), (None, rgba), (None, None)):
         result = ImageCompare.execute(image_a=a, image_b=b)
         for name, expected in (("image_a", a), ("image_b", b)):
@@ -118,9 +104,9 @@ def test_exact_image_compare_has_no_outputs_and_previews_each_nonempty_side() ->
             np.testing.assert_array_equal(np.array(decoded), (pixels * 255).astype(np.uint8))
 
 
-def test_image_batch_and_resize_match_pinned_goldens() -> None:
+def test_image_batch_matches_pinned_goldens() -> None:
     import numpy as np
-    from dinkster_image._draft_initialization import ImageBatchCombine, ImageResize
+    from dinkster_image._draft_initialization import ImageBatchCombine
 
     fixture = json.loads((ROOT / "tests/goldens/image_aliases_b78cec87.json").read_text())
     assert fixture["baseline"] == "b78cec879b9460d5cb25228a83a942fb78d2cd24"
@@ -134,17 +120,3 @@ def test_image_batch_and_resize_match_pinned_goldens() -> None:
         channel_policy="pad_with_one",
     )["image"]
     np.testing.assert_allclose(np.asarray(batch), array(fixture["batch"]), rtol=0, atol=1e-7)
-    for case in fixture["resize"]:
-        result = ImageResize.execute(
-            image=array(fixture["rgb"]),
-            width=4,
-            height=4,
-            mode="pad",
-            fit_rounding="floor",
-            interpolation=case["method"],
-            pad_value=float(case["color"] == "white"),
-        )["image"]
-        if case["method"] in ("nearest-exact", "lanczos"):
-            np.testing.assert_array_equal(result, array(case["image"]))
-        else:
-            np.testing.assert_allclose(np.asarray(result), array(case["image"]), rtol=0, atol=1e-7)

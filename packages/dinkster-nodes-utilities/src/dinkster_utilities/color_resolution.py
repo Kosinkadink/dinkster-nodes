@@ -7,9 +7,11 @@ from collections.abc import Mapping
 
 from dinkster_api.v1 import (
     COLOR_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
+    BooleanWidget,
     ColorWidget,
     ComboOption,
     ComboWidget,
@@ -36,6 +38,54 @@ _ASPECT_RATIOS = {
     "16:9 (Widescreen)": (16, 9),
     "21:9 (Ultrawide)": (21, 9),
 }
+
+_MODEL_SIZES = {
+    "SD 1.5": (
+        (512, 512),
+        (416, 624),
+        (624, 416),
+        (448, 576),
+        (576, 448),
+        (384, 672),
+        (672, 384),
+        (768, 320),
+    ),
+    "SDXL": (
+        (1024, 1024),
+        (832, 1216),
+        (1216, 832),
+        (896, 1152),
+        (1152, 896),
+        (768, 1344),
+        (1344, 768),
+        (1536, 640),
+    ),
+    "Flux": (
+        (1024, 1024),
+        (832, 1216),
+        (1216, 832),
+        (896, 1152),
+        (1152, 896),
+        (768, 1344),
+        (1344, 768),
+        (1536, 640),
+    ),
+    "SD 3": (
+        (1024, 1024),
+        (832, 1216),
+        (1216, 832),
+        (896, 1152),
+        (1152, 896),
+        (768, 1344),
+        (1344, 768),
+        (1536, 640),
+    ),
+}
+
+
+def _model_side_formula(side: int) -> Formula:
+    custom = _side_formula(side).text
+    return Formula(f"({custom}) if model == 'custom' else model_sizes[model][aspect_ratio][{side}]")
 
 
 def _side_formula(side: int) -> Formula:
@@ -119,22 +169,37 @@ class ResolutionSelector(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             "dinkster.utilities.resolution_selector",
-            display_name="Resolution Selector",
+            display_name="Resolution",
             category="utilities",
             preview_section=False,
-            description=(
-                "Calculate width and height from aspect ratio and megapixel target. Useful for "
-                "setting up Empty Latent Image dimensions."
-            ),
-            tables={"aspect_ratios": {name: list(sides) for name, sides in _ASPECT_RATIOS.items()}},
-            derived={"width": _side_formula(0), "height": _side_formula(1)},
+            description="Choose a model's size list or a custom megapixel target, and swap sides.",
+            tables={
+                "aspect_ratios": {name: list(sides) for name, sides in _ASPECT_RATIOS.items()},
+                "model_sizes": {
+                    model: {
+                        ratio: list(size) for ratio, size in zip(_ASPECT_RATIOS, sizes, strict=True)
+                    }
+                    for model, sizes in _MODEL_SIZES.items()
+                },
+            },
+            derived={"width": _model_side_formula(0), "height": _model_side_formula(1)},
             body=(
+                Input(
+                    "model",
+                    TypeExpr.concrete(CORE_COMBO),
+                    label="for",
+                    default="custom",
+                    widget=ComboWidget(("custom", *_MODEL_SIZES)),
+                ),
                 Input(
                     "aspect_ratio",
                     TypeExpr.concrete(CORE_COMBO),
+                    label="ratio",
                     default="1:1 (Square)",
                     tooltip="The aspect ratio for the output dimensions.",
-                    widget=ComboWidget(tuple(ComboOption(value) for value in _ASPECT_RATIOS)),
+                    widget=ComboWidget(
+                        tuple(ComboOption(value) for value in _ASPECT_RATIOS), fit_options=True
+                    ),
                 ),
                 Input(
                     "megapixels",
@@ -143,21 +208,34 @@ class ResolutionSelector(Node):
                     tooltip="Target total megapixels. 1.0 MP is approximately 1024x1024 for "
                     "square.",
                     widget=NumberWidget(min=0.1, max=16.0, step=0.1),
+                    visible=Formula("model == 'custom'"),
+                ),
+                Input(
+                    "swap",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Note(
                     "preview",
-                    text=Formula('str(width) + " x " + str(height) + " pixels"'),
+                    text=Formula(
+                        'str(height if swap else width) + " x "'
+                        ' + str(width if swap else height) + " pixels"'
+                    ),
                     unknown="Not known until a run",
                 ),
                 Section(
                     "advanced",
                     label="Advanced",
                     collapsed=True,
+                    visible=Formula("model == 'custom'"),
                     rows=(
                         Input(
                             "multiple",
                             _INT,
                             default=8,
+                            label="multiple of",
+                            visible=Formula("model == 'custom'"),
                             tooltip="Nearest multiple of the result to set the selected resolution "
                             "to.",
                             widget=NumberWidget(min=8, max=128, step=4),
@@ -168,13 +246,13 @@ class ResolutionSelector(Node):
                     "width",
                     _INT,
                     tooltip="Calculated width in pixels multiplied by the selected multiple.",
-                    mirror=Formula("width"),
+                    mirror=Formula("height if swap else width"),
                 ),
                 Output(
                     "height",
                     _INT,
                     tooltip="Calculated height in pixels multiplied by the selected multiple.",
-                    mirror=Formula("height"),
+                    mirror=Formula("width if swap else height"),
                 ),
             ),
         )
@@ -182,11 +260,19 @@ class ResolutionSelector(Node):
 
     @classmethod
     def execute(
-        cls, *, aspect_ratio: str, megapixels: float, multiple: int
+        cls,
+        *,
+        aspect_ratio: str,
+        megapixels: float = 1.0,
+        multiple: int = 8,
+        model: str = "custom",
+        swap: bool = False,
     ) -> Mapping[str, object]:
         width_ratio, height_ratio = _ASPECT_RATIOS[aspect_ratio]
-        scale = math.sqrt(megapixels * 1024.0 * 1024.0 / (width_ratio * height_ratio))
-        return cls.outputs(
-            width=round(width_ratio * scale / multiple) * multiple,
-            height=round(height_ratio * scale / multiple) * multiple,
-        )
+        if model == "custom":
+            scale = math.sqrt(megapixels * 1024.0 * 1024.0 / (width_ratio * height_ratio))
+            width = round(width_ratio * scale / multiple) * multiple
+            height = round(height_ratio * scale / multiple) * multiple
+        else:
+            width, height = _MODEL_SIZES[model][tuple(_ASPECT_RATIOS).index(aspect_ratio)]
+        return cls.outputs(width=height if swap else width, height=width if swap else height)

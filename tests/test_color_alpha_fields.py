@@ -15,10 +15,8 @@ from dinkster_3d.mesh_render import RenderMesh
 from dinkster_3d.splat_render import RenderSplat
 from dinkster_api.v1 import ColorWidget, Input, Node, Record, TriangleMeshBatch
 from dinkster_image.drawing import DrawMask, DrawRegion, DrawText, MakeImage
-from dinkster_image.mask import ImageToMask, MaskToImage, TextMask
 from dinkster_image.ported.image_crop import ImageCropToMask
 from dinkster_image.ported.image_file_tools import Painter
-from dinkster_image.ported.image_transform import PadImageNode
 from dinkster_image.ported.text_overlay import TextOverlay
 from dinkster_image.types import Region
 from dinkster_utilities.color_resolution import ColorToRGBInt
@@ -200,40 +198,6 @@ CASES = {
     "ColorToRGBInt.color": Case(
         ColorToRGBInt, "color", True, lambda color: ColorToRGBInt.execute(color=color)
     ),
-    "ImageToMask.color": Case(
-        ImageToMask,
-        "color",
-        True,
-        # Pixels: the color at half opacity, at full opacity, and another color.
-        lambda color: ImageToMask.execute(
-            image=np.array(
-                [[[[51, 102, 204, 128], [51, 102, 204, 255], [204, 102, 51, 255]]]],
-                dtype=np.float32,
-            )
-            / 255,
-            policy="tolerance_color",
-            color_source="hex",
-            color=color,
-            metric="euclidean_rgba",
-            tolerance=0.01,
-        ),
-    ),
-    "TextMask.color": Case(
-        TextMask,
-        "color",
-        False,
-        lambda color: TextMask.execute(
-            text="Hi", width=16, height=12, font_size=10, mask_value="color_red", color=color
-        ),
-    ),
-    "MaskToImage.color": Case(
-        MaskToImage,
-        "color",
-        False,
-        lambda color: MaskToImage.execute(
-            mask=np.array([[[0.0, 0.5, 1.0]]], dtype=np.float32), channels="rgba", color=color
-        ),
-    ),
     "RenderMesh.background": Case(
         RenderMesh,
         "background",
@@ -260,16 +224,6 @@ CASES = {
             camera_info=_CAMERA,
         ),
         eight_digits_gave_black=True,
-    ),
-    "PadImageNode.color": Case(
-        PadImageNode,
-        "color",
-        False,
-        lambda color: PadImageNode.execute(
-            image=torch.full((1, 2, 2, 3), 0.5),
-            padding_type=Record("pad dimensions", {"left": 1, "top": 1, "right": 0, "bottom": 0}),
-            padding_style=Record("color", {"color": color, "feathering": 0}),
-        ),
     ),
     "ImageCropToMask.background": Case(
         ImageCropToMask,

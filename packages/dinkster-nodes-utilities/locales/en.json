@@ -10,7 +10,7 @@
       "displayName": "Color Picker"
     },
     "dinkster.utilities.resolution_selector": {
-      "displayName": "Resolution Selector"
+      "displayName": "Resolution"
     },
     "dinkster.utilities.curve_editor": {
       "displayName": "Curve Editor"
@@ -27,13 +27,13 @@
     "dinkster.utilities.get_item_from_list": {
       "displayName": "Get Item From List"
     },
-    "dinkster.utilities.comfy_not_node": {
+    "dinkster.utilities.not": {
       "displayName": "Not"
     },
-    "dinkster.utilities.comfy_and_node": {
+    "dinkster.utilities.and": {
       "displayName": "And"
     },
-    "dinkster.utilities.comfy_or_node": {
+    "dinkster.utilities.or": {
       "displayName": "Or"
     },
     "dinkster.utilities.custom_combo": {
@@ -54,7 +54,7 @@
     "dinkster.utilities.end_loop": {
       "displayName": "End Loop"
     },
-    "dinkster.utilities.comfy_math_expression": {
+    "dinkster.utilities.math_expression": {
       "displayName": "Math Expression"
     },
     "dinkster.utilities.primitive_string": {
@@ -78,10 +78,10 @@
     "dinkster.utilities.switch": {
       "displayName": "Switch"
     },
-    "dinkster.utilities.comfy_number_convert": {
+    "dinkster.utilities.convert_number": {
       "displayName": "Convert Number"
     },
-    "dinkster.utilities.seed_node": {
+    "dinkster.utilities.seed": {
       "displayName": "Seed"
     },
     "dinkster.utilities.preview_any": {
@@ -123,13 +123,13 @@
     "dinkster.utilities.get_item_from_list": [
       "GetItemFromList"
     ],
-    "dinkster.utilities.comfy_not_node": [
+    "dinkster.utilities.not": [
       "ComfyNotNode"
     ],
-    "dinkster.utilities.comfy_and_node": [
+    "dinkster.utilities.and": [
       "ComfyAndNode"
     ],
-    "dinkster.utilities.comfy_or_node": [
+    "dinkster.utilities.or": [
       "ComfyOrNode"
     ],
     "dinkster.utilities.custom_combo": [
@@ -150,7 +150,7 @@
     "dinkster.utilities.end_loop": [
       "EndLoop"
     ],
-    "dinkster.utilities.comfy_math_expression": [
+    "dinkster.utilities.math_expression": [
       "ComfyMathExpression"
     ],
     "dinkster.utilities.primitive_string": [
@@ -190,10 +190,10 @@
       "Select",
       "Route"
     ],
-    "dinkster.utilities.comfy_number_convert": [
+    "dinkster.utilities.convert_number": [
       "ComfyNumberConvert"
     ],
-    "dinkster.utilities.seed_node": [
+    "dinkster.utilities.seed": [
       "SeedNode"
     ],
     "dinkster.utilities.preview_any": [

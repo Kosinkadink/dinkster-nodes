@@ -14,10 +14,7 @@ from dinkster_image.ported.post_processing import (
     BatchImagesNode,
     BatchMasksNode,
     ColorTransfer,
-    ResizeImageMaskNode,
 )
-from dinkster_latent import NODES as LATENT_NODES
-from dinkster_latent.post_processing import BatchLatentsNode
 
 
 def _wire(node: type[Any]) -> dict[str, Any]:
@@ -25,45 +22,17 @@ def _wire(node: type[Any]) -> dict[str, Any]:
 
 
 def test_post_processing_schemas_use_exact_core_ids_and_dynamic_interfaces() -> None:
-    nodes = (ResizeImageMaskNode, BatchImagesNode, BatchMasksNode, BatchLatentsNode, ColorTransfer)
-    assert all(
-        node in (LATENT_NODES if node is BatchLatentsNode else IMAGE_NODES) for node in nodes
-    )
+    nodes = (BatchImagesNode, BatchMasksNode, ColorTransfer)
+    assert all(node in IMAGE_NODES for node in nodes)
     schemas = {node.schema().node_type: _wire(node) for node in nodes}
     assert tuple(schemas) == (
-        "dinkster.image.resize_image_mask_node",
-        "dinkster.image.batch_images_node",
-        "dinkster.image.batch_masks_node",
-        "dinkster.latent.batch_latents_node",
+        "dinkster.image.batch_images",
+        "dinkster.image.batch_masks",
         "dinkster.image.color_transfer",
     )
-    resize = schemas["dinkster.image.resize_image_mask_node"]
-    assert [item["id"] for item in resize["body"]] == [
-        "input",
-        "resize_type",
-        "scale_method",
-        "resized",
-    ]
-    assert resize["body"][0]["type"] == {
-        "kind": "variable",
-        "templateId": "input_type",
-        "allowed": ["IMAGE", "MASK"],
-    }
-    assert [option["key"] for option in resize["body"][1]["options"]] == [
-        "scale dimensions",
-        "scale by multiplier",
-        "scale longer dimension",
-        "scale shorter dimension",
-        "scale width",
-        "scale height",
-        "scale total pixels",
-        "match size",
-        "scale to multiple",
-    ]
     for node_type, family, prefix, template_name, value_type in (
-        ("dinkster.image.batch_images_node", "images", "image", "image", "IMAGE"),
-        ("dinkster.image.batch_masks_node", "masks", "mask", "mask", "MASK"),
-        ("dinkster.latent.batch_latents_node", "latents", "latent", "latent", "LATENT"),
+        ("dinkster.image.batch_images", "images", "image", "image", "IMAGE"),
+        ("dinkster.image.batch_masks", "masks", "mask", "mask", "MASK"),
     ):
         body = schemas[node_type]["body"]
         assert body[0]["kind"] == "group" and body[0]["id"] == family

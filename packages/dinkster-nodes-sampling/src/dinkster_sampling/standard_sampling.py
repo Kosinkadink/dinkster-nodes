@@ -27,7 +27,7 @@ from dinkster_api.v1 import (
     prepare_sampling_model,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
+from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -130,8 +130,7 @@ def _sample(
         seed=seed,
     )
     output = dict(source)
-    output.pop("downscale_ratio_spacial", None)
-    output.pop("downscale_ratio_temporal", None)
+    sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
     return output
 

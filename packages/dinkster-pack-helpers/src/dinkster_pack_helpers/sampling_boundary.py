@@ -8,6 +8,13 @@ from typing import Any, cast
 from dinkster_api.v1 import LatentStream, MultiStreamLatent
 
 
+def sampled_scale(latent: dict[str, Any], model: Any) -> None:
+    """Empty-latent preparation may have changed the model's spatial scale."""
+    latent_format = model.get_model_object("latent_format")
+    latent["downscale_ratio_spacial"] = latent_format.spacial_downscale_ratio
+    latent["downscale_ratio_temporal"] = latent_format.temporal_downscale_ratio
+
+
 def to_runtime(value: object) -> object:
     if type(value) is not MultiStreamLatent:
         return value

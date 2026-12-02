@@ -14,7 +14,7 @@ from typing import Any, cast
 import av
 import numpy as np
 import pytest
-from dinkster_api.v1 import AudioWindowReader
+from dinkster_api.v1 import AudioWindowReader, Record
 from dinkster_assets import AssetRef, AssetVault, digest_bytes
 from dinkster_audio.audio_save import SaveAudio
 from dinkster_values import (
@@ -233,7 +233,7 @@ def test_aac_consumers_close_decoder_on_failure_or_cancellation(
                         yield frame
 
             monkeypatch.setattr(audio_lazy, "_decode_frames", failing_decode)
-            SaveAudio.execute(audio=aac_audio)
+            SaveAudio.execute(audio=aac_audio, format=Record("flac", {}))
         else:
             monkeypatch.setattr(video_runtime, "AudioWindowReader", FailingReader)
             save_video_stream(video, io.BytesIO(), container="mp4", codec="h264")

@@ -99,56 +99,6 @@ class JoinAudioChannels(Node):
         )
 
 
-class AudioConcat(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.audio.audio_concat",
-            display_name="Concatenate Audio",
-            description="Concatenates the audio1 to audio2 in the specified direction.",
-            category="audio",
-            body=(
-                Input("audio1", _AUDIO),
-                Input("audio2", _AUDIO),
-                Input(
-                    "direction",
-                    _COMBO,
-                    default="after",
-                    widget=ComboWidget((ComboOption("after"), ComboOption("before"))),
-                ),
-                Output("AUDIO", _AUDIO),
-            ),
-        )
-        return with_identity_replacement(schema, "AudioConcat")
-
-    @classmethod
-    def execute(
-        cls, *, audio1: object | None, audio2: object | None, direction: Literal["after", "before"]
-    ) -> Mapping[str, object]:
-        if audio1 is None and audio2 is None:
-            return cls.outputs(AUDIO=None)
-        if audio1 is None:
-            return cls.outputs(AUDIO=audio2)
-        if audio2 is None:
-            return cls.outputs(AUDIO=audio1)
-        waveform_1, sample_rate_1, waveform_2, sample_rate_2 = _audio_pair(audio1, audio2)
-        if waveform_1.shape[1] == 1:
-            waveform_1 = waveform_1.repeat(1, 2, 1)
-        if waveform_2.shape[1] == 1:
-            waveform_2 = waveform_2.repeat(1, 2, 1)
-        waveform_1, waveform_2, sample_rate = _match_audio_sample_rates(
-            waveform_1, sample_rate_1, waveform_2, sample_rate_2
-        )
-        torch = importlib.import_module("torch")
-        if direction == "after":
-            waveforms = (waveform_1, waveform_2)
-        elif direction == "before":
-            waveforms = (waveform_2, waveform_1)
-        return cls.outputs(
-            AUDIO={"waveform": torch.cat(waveforms, dim=2), "sample_rate": sample_rate}
-        )
-
-
 class AudioMerge(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -225,4 +175,4 @@ class AudioMerge(Node):
         return cls.outputs(AUDIO={"waveform": waveform, "sample_rate": sample_rate})
 
 
-AUDIO_COMBINE_NODES = (JoinAudioChannels, AudioConcat, AudioMerge)
+AUDIO_COMBINE_NODES = (JoinAudioChannels, AudioMerge)
