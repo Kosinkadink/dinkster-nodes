@@ -40,7 +40,6 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    OutputRepresents,
     Row,
     SaveTargetWidget,
     Section,
@@ -103,7 +102,7 @@ def image_batch(images: Any) -> Any:
     return batch
 
 
-def _load_image(asset: object) -> tuple[Any, Any]:
+def load_image(asset: object) -> tuple[Any, Any]:
     if not isinstance(asset, (AssetRef, LocalAssetRef)):
         batch = image_batch(asset)
         torch = importlib.import_module("torch")
@@ -728,121 +727,7 @@ class Painter(Node):
         return cls.outputs(IMAGE=out_image, MASK=mask_tensor)
 
 
-class LoadImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image",
-            display_name="Load Image",
-            category="image",
-            body=(
-                _asset_input("input"),
-                Output(
-                    "IMAGE",
-                    _IMAGE,
-                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
-                ),
-                Output("MASK", _MASK),
-            ),
-            search_terms=(
-                "load image",
-                "open image",
-                "import image",
-                "image input",
-                "upload image",
-                "read image",
-                "image loader",
-            ),
-        )
-        return with_identity_replacement(schema, "LoadImage")
-
-    @classmethod
-    def execute(cls, *, image: object) -> Mapping[str, object]:
-        images, masks = _load_image(image)
-        return cls.outputs(IMAGE=images, MASK=masks)
-
-
-class LoadImages(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.image.load_images",
-            display_name="Load Images",
-            category="image",
-            body=(
-                Input(
-                    "images",
-                    TypeExpr.list_of(TypeExpr.union(ASSET_TYPE, IMAGE_TYPE)),
-                    widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
-                    source_filename=SourceFilenameSpec("media/image", "input"),
-                    file_reader=FileReader("dinkster.image.load_images", "images", "images"),
-                ),
-                Output("images", TypeExpr.list_of(_IMAGE)),
-            ),
-            search_terms=("open images", "import images", "image files", "image list"),
-        )
-
-    @classmethod
-    def execute(cls, *, images: list[object]) -> Mapping[str, object]:
-        if not images:
-            raise ValueError("Choose at least one image file")
-        return cls.outputs(images=[_load_image(image)[0] for image in images])
-
-
-class LoadImageMask(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image_mask",
-            display_name="Load Image (as Mask)",
-            category="image",
-            body=(
-                _asset_input("input"),
-                Input(
-                    "channel",
-                    _COMBO,
-                    widget=ComboWidget(options=("alpha", "red", "green", "blue")),
-                ),
-                Output("MASK", _MASK),
-            ),
-            search_terms=("import mask", "alpha mask", "channel mask"),
-        )
-        return with_identity_replacement(schema, "LoadImageMask")
-
-    @classmethod
-    def execute(cls, *, image: object, channel: str) -> Mapping[str, object]:
-        images, alpha = _load_image(image)
-        if channel == "alpha":
-            return cls.outputs(MASK=alpha)
-        channels = {"red": 0, "green": 1, "blue": 2}
-        if channel not in channels:
-            raise ValueError("channel must be alpha, red, green or blue")
-        return cls.outputs(MASK=images[..., channels[channel]].clone())
-
-
-class LoadImageOutput(LoadImage):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image_output",
-            display_name="Load Image (from Outputs)",
-            category="image",
-            description=(
-                "Load an image from the output folder. When the refresh button is clicked, the "
-                "node will update the image list and automatically select the first image, "
-                "allowing for easy iteration."
-            ),
-            body=(_asset_input("output"), Output("IMAGE", _IMAGE), Output("MASK", _MASK)),
-            search_terms=("output image", "previous generation"),
-        )
-        return with_identity_replacement(schema, "LoadImageOutput")
-
-
 __all__ = [
-    "LoadImage",
-    "LoadImages",
-    "LoadImageMask",
-    "LoadImageOutput",
     "PreviewImage",
     "SaveAnimatedPNG",
     "SaveAnimatedWEBP",

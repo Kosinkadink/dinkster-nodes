@@ -25,12 +25,17 @@ from dinkster_api.v1 import (
 
 from .bounding_boxes import CreateBoundingBoxes
 from .image_compositor import ImageCompositor
+from .image_files import LoadImage, LoadImages, SaveAnimatedImage, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
 from .ported import NODES as PORTED_NODES
 from .webcam import WebcamCapture
 
 NODES = (
     *PORTED_NODES,
+    LoadImage,
+    LoadImages,
+    SaveImage,
+    SaveAnimatedImage,
     CreateBoundingBoxes,
     LayersFromBoundingBoxes,
     ImageCompositor,
