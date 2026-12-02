@@ -38,6 +38,7 @@ from dinkster_api.v1 import (
     OutputRepresents,
     Record,
     ReplacementCase,
+    ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -160,6 +161,7 @@ class LoadImage(Node):
                 ),
                 ReplacementRule(
                     from_type="LoadImageMask",
+                    migration=ReplacementMigration(("image", "channel")),
                     cases=(
                         ReplacementCase.build(
                             target,
@@ -331,6 +333,9 @@ class SaveImage(Node):
                 ),
                 ReplacementRule(
                     from_type="SaveImageAdvanced",
+                    migration=ReplacementMigration(
+                        ("images", "filename_prefix", "format", "format.bit_depth", "mount")
+                    ),
                     cases=tuple(
                         ReplacementCase.build(
                             "dinkster.image.save_image",
@@ -343,7 +348,7 @@ class SaveImage(Node):
                                     for name in ("images", "filename_prefix", "mount")
                                 },
                                 **(
-                                    {"format.bit_depth": MappingSource.copy("bit_depth")}
+                                    {"format.bit_depth": MappingSource.copy("format.bit_depth")}
                                     if key == "exr"
                                     else {}
                                 ),
@@ -518,6 +523,9 @@ class SaveAnimatedImage(Node):
             replacements=tuple(
                 ReplacementRule(
                     from_type=source,
+                    migration=ReplacementMigration(
+                        ("images", "filename_prefix", "fps", *(old for old, _ in fields), "mount")
+                    ),
                     cases=(
                         ReplacementCase.build(
                             target,
