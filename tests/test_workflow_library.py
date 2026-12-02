@@ -77,6 +77,7 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
                     },
                     filename_prefix="saved/result",
                     mount="renders",
+                    format=Record("flac", {}),
                 )
             elif kind == "media/video":
                 video = assemble_video(np.full((2, 16, 16, 3), 0.75, dtype=np.float32), fps=2)

@@ -55,9 +55,6 @@ from .filters import FILTER_NODES, ImageFilter
 from .geometry import (
     GEOMETRY_NODES,
     ImageCrop,
-    ImageInfo,
-    ImageResize,
-    ImageTransform,
     MakeRegion,
     RegionInfo,
 )
@@ -253,9 +250,6 @@ __all__ = [
     "DrawRegion",
     "DrawText",
     "ImageFilter",
-    "ImageInfo",
-    "ImageResize",
-    "ImageTransform",
     "InpaintHintPreprocessor",
     "LineartPreprocessor",
     "LayerStack",
