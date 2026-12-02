@@ -57,11 +57,8 @@
     "dinkster.image.preview_image": {
       "displayName": "Preview Image"
     },
-    "dinkster.image.save_animated_webp": {
-      "displayName": "Save Animated WEBP"
-    },
-    "dinkster.image.save_animated_png": {
-      "displayName": "Save Animated PNG"
+    "dinkster.image.save_animated_image": {
+      "displayName": "Save Animated Image"
     },
     "dinkster.image.painter": {
       "displayName": "Painter"
@@ -69,11 +66,8 @@
     "dinkster.image.load_image": {
       "displayName": "Load Image"
     },
-    "dinkster.image.load_image_mask": {
-      "displayName": "Load Image (as Mask)"
-    },
-    "dinkster.image.load_image_output": {
-      "displayName": "Load Image (from Outputs)"
+    "dinkster.image.load_images": {
+      "displayName": "Load Images"
     },
     "dinkster.image.image_blend": {
       "displayName": "Blend Images"
@@ -192,9 +186,6 @@
     "dinkster.image.color_transfer": {
       "displayName": "Transfer Color"
     },
-    "dinkster.image.save_image_advanced": {
-      "displayName": "Save Image (Advanced)"
-    },
     "dinkster.image.save_svg": {
       "displayName": "Save SVG"
     },
@@ -295,11 +286,11 @@
       "image viewer",
       "PreviewImage"
     ],
-    "dinkster.image.save_animated_webp": [
-      "SaveAnimatedWEBP"
-    ],
-    "dinkster.image.save_animated_png": [
-      "SaveAnimatedPNG"
+    "dinkster.image.save_animated_image": [
+      "animation",
+      "gif",
+      "Save Animated PNG",
+      "Save Animated WEBP"
     ],
     "dinkster.image.painter": [
       "Painter"
@@ -314,16 +305,10 @@
       "image loader",
       "LoadImage"
     ],
-    "dinkster.image.load_image_mask": [
-      "import mask",
-      "alpha mask",
-      "channel mask",
-      "LoadImageMask"
-    ],
-    "dinkster.image.load_image_output": [
-      "output image",
-      "previous generation",
-      "LoadImageOutput"
+    "dinkster.image.load_images": [
+      "image folder",
+      "load directory",
+      "image files"
     ],
     "dinkster.image.image_blend": [
       "ImageBlend"
@@ -469,14 +454,6 @@
     ],
     "dinkster.image.color_transfer": [
       "ColorTransfer"
-    ],
-    "dinkster.image.save_image_advanced": [
-      "save",
-      "save image",
-      "export image",
-      "output image",
-      "write image",
-      "SaveImageAdvanced"
     ],
     "dinkster.image.save_svg": [
       "export vector",

@@ -140,7 +140,7 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
     from dinkster_engine import Engine, EventListener
     from dinkster_graph import Graph, GraphNode, Link, graph_to_wire
     from dinkster_image.compositor import AddLayer
-    from dinkster_image.ported.image_file_tools import LoadImage
+    from dinkster_image.image_files import LoadImage
     from dinkster_image.types import register_image_types
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_server import create_app
@@ -191,8 +191,8 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
                     "layers": GraphNode(
                         "dinkster.layers.add",
                         {
-                            "image": Link("load", "IMAGE"),
-                            "mask": Link("load", "MASK"),
+                            "image": Link("load", "images"),
+                            "mask": Link("load", "mask"),
                         },
                     ),
                     "flatten": GraphNode(
