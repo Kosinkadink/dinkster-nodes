@@ -17,13 +17,9 @@ from dinkster_api.v1 import (
     Choice,
     ComboOption,
     ComboWidget,
-    Group,
     Input,
-    Item,
-    Members,
     Node,
     NodeSchema,
-    Numbered,
     NumberWidget,
     Option,
     Output,
@@ -301,99 +297,6 @@ class ResizeImageMaskNode(Node):
         else:
             raise ValueError(f"Unsupported resize type: {selected}")
         return cls.outputs(resized=result)
-
-
-def _batch_images(images: list[Any]) -> Any | None:
-    if not images:
-        return None
-    torch = importlib.import_module("torch")
-    images = [materialize_image(image) for image in images]
-    channels = max(image.shape[-1] for image in images)
-    padded = [
-        torch.nn.functional.pad(image, (0, 1), mode="constant", value=1.0)
-        if image.shape[-1] < channels
-        else image
-        for image in images
-    ]
-    first = padded[0]
-    resized = [
-        _common_upscale(
-            image.movedim(-1, 1), first.shape[2], first.shape[1], "bilinear", "center"
-        ).movedim(1, -1)
-        if image.shape[1:] != first.shape[1:]
-        else image
-        for image in padded
-    ]
-    return torch.cat(resized, dim=0)
-
-
-def _batch_masks(masks: list[Any]) -> Any | None:
-    if not masks:
-        return None
-    torch = importlib.import_module("torch")
-    masks = [_image_or_mask(mask) for mask in masks]
-    first = masks[0]
-    resized = [
-        _common_upscale(
-            mask.unsqueeze(1), first.shape[2], first.shape[1], "bilinear", "center"
-        ).squeeze(1)
-        if mask.shape[1:] != first.shape[1:]
-        else mask
-        for mask in masks
-    ]
-    return torch.cat(resized, dim=0)
-
-
-class BatchImagesNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.batch_images",
-            display_name="Batch Images",
-            category="image/batch",
-            body=(
-                Group(
-                    "images",
-                    value=Input("image", _IMAGE),
-                    min_members=1,
-                    max_members=50,
-                    optional_after_minimum=True,
-                    keys=Numbered("image", start=0),
-                ),
-                Output("IMAGE", _IMAGE),
-            ),
-        )
-        return with_identity_replacement(schema, "BatchImagesNode")
-
-    @classmethod
-    def execute(cls, *, images: Members[Item]) -> Mapping[str, object]:
-        return cls.outputs(IMAGE=_batch_images([member.value for member in images]))
-
-
-class BatchMasksNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.batch_masks",
-            display_name="Batch Masks",
-            category="image/mask",
-            body=(
-                Group(
-                    "masks",
-                    value=Input("mask", _MASK),
-                    min_members=1,
-                    max_members=50,
-                    optional_after_minimum=True,
-                    keys=Numbered("mask", start=0),
-                ),
-                Output("MASK", _MASK),
-            ),
-        )
-        return with_identity_replacement(schema, "BatchMasksNode")
-
-    @classmethod
-    def execute(cls, *, masks: Members[Item]) -> Mapping[str, object]:
-        return cls.outputs(MASK=_batch_masks([member.value for member in masks]))
 
 
 class ColorTransfer(Node):

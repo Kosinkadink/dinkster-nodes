@@ -33,8 +33,6 @@ from dinkster_api.v1 import (  # noqa: E402
 )
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
 from dinkster_image.ported.post_processing import (  # noqa: E402
-    BatchImagesNode,
-    BatchMasksNode,
     ColorTransfer,
     ResizeImageMaskNode,
 )
@@ -78,12 +76,6 @@ def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundar
     )["resized"]
     assert total_pixels.shape == (1, 96, 150, 3)
 
-    images = BatchImagesNode.execute(
-        images=_members({"image0": torch.zeros((1, 2, 3, 3)), "image1": torch.ones((2, 4, 5, 4))})
-    )["IMAGE"]
-    masks = BatchMasksNode.execute(
-        masks=_members({"mask0": torch.zeros((1, 2, 3)), "mask1": torch.ones((2, 4, 5))})
-    )["MASK"]
     latents = BatchLatentsNode.execute(
         latents=_members(
             {
@@ -92,9 +84,6 @@ def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundar
             }
         )
     )["LATENT"]
-    assert images.shape == (3, 2, 3, 4)
-    assert torch.equal(images[0, ..., 3], torch.ones((2, 3)))
-    assert masks.shape == (3, 2, 3)
     assert latents["samples"].shape == (3, 4, 2, 3)
     assert latents["batch_index"] == [7, 0, 1]
 

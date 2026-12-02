@@ -11,8 +11,6 @@ from dinkster_api.v1 import (
 )
 from dinkster_image import NODES as IMAGE_NODES
 from dinkster_image.ported.post_processing import (
-    BatchImagesNode,
-    BatchMasksNode,
     ColorTransfer,
     ResizeImageMaskNode,
 )
@@ -25,15 +23,13 @@ def _wire(node: type[Any]) -> dict[str, Any]:
 
 
 def test_post_processing_schemas_use_exact_core_ids_and_dynamic_interfaces() -> None:
-    nodes = (ResizeImageMaskNode, BatchImagesNode, BatchMasksNode, BatchLatentsNode, ColorTransfer)
+    nodes = (ResizeImageMaskNode, BatchLatentsNode, ColorTransfer)
     assert all(
         node in (LATENT_NODES if node is BatchLatentsNode else IMAGE_NODES) for node in nodes
     )
     schemas = {node.schema().node_type: _wire(node) for node in nodes}
     assert tuple(schemas) == (
         "dinkster.image.resize_image_mask",
-        "dinkster.image.batch_images",
-        "dinkster.image.batch_masks",
         "dinkster.latent.batch_latents",
         "dinkster.image.color_transfer",
     )
@@ -61,8 +57,6 @@ def test_post_processing_schemas_use_exact_core_ids_and_dynamic_interfaces() -> 
         "scale to multiple",
     ]
     for node_type, family, prefix, template_name, value_type in (
-        ("dinkster.image.batch_images", "images", "image", "image", "IMAGE"),
-        ("dinkster.image.batch_masks", "masks", "mask", "mask", "MASK"),
         ("dinkster.latent.batch_latents", "latents", "latent", "latent", "LATENT"),
     ):
         body = schemas[node_type]["body"]

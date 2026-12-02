@@ -33,8 +33,8 @@
     "dinkster.image.image_invert": {
       "displayName": "Invert Image Colors"
     },
-    "dinkster.image.image_batch": {
-      "displayName": "Batch Images (DEPRECATED)"
+    "dinkster.image.batch": {
+      "displayName": "Batch"
     },
     "dinkster.image.empty_image": {
       "displayName": "Empty Image"
@@ -108,11 +108,11 @@
     "dinkster.image.image_crop": {
       "displayName": "Crop Image (DEPRECATED)"
     },
-    "dinkster.image.repeat_image_batch": {
-      "displayName": "Repeat Image Batch"
+    "dinkster.image.edit_batch": {
+      "displayName": "Edit Batch"
     },
-    "dinkster.image.image_from_batch": {
-      "displayName": "Get Image from Batch"
+    "dinkster.image.pick_from_batch": {
+      "displayName": "Pick from Batch"
     },
     "dinkster.image.image_add_noise": {
       "displayName": "Add Noise to Image"
@@ -183,12 +183,6 @@
     "dinkster.image.resize_image_mask": {
       "displayName": "Resize Image/Mask"
     },
-    "dinkster.image.batch_images": {
-      "displayName": "Batch Images"
-    },
-    "dinkster.image.batch_masks": {
-      "displayName": "Batch Masks"
-    },
     "dinkster.image.color_transfer": {
       "displayName": "Transfer Color"
     },
@@ -246,8 +240,8 @@
     "dinkster.image.image_invert": [
       "ImageInvert"
     ],
-    "dinkster.image.image_batch": [
-      "ImageBatch"
+    "dinkster.image.batch": [
+      "image", "mask", "video", "Batch Images", "Batch Masks", "ImageBatch"
     ],
     "dinkster.image.empty_image": [
       "EmptyImage"
@@ -368,11 +362,11 @@
     "dinkster.image.image_crop": [
       "ImageCrop"
     ],
-    "dinkster.image.repeat_image_batch": [
-      "RepeatImageBatch"
+    "dinkster.image.edit_batch": [
+      "image", "mask", "video", "Repeat Image Batch", "RepeatImageBatch"
     ],
-    "dinkster.image.image_from_batch": [
-      "ImageFromBatch"
+    "dinkster.image.pick_from_batch": [
+      "image", "mask", "video", "Get Image from Batch", "ImageFromBatch"
     ],
     "dinkster.image.image_add_noise": [
       "ImageAddNoise"
@@ -460,12 +454,6 @@
     ],
     "dinkster.image.resize_image_mask": [
       "ResizeImageMaskNode"
-    ],
-    "dinkster.image.batch_images": [
-      "BatchImagesNode"
-    ],
-    "dinkster.image.batch_masks": [
-      "BatchMasksNode"
     ],
     "dinkster.image.color_transfer": [
       "ColorTransfer"

@@ -3,13 +3,9 @@
 from .adjust import ADJUST_NODES, ImageAdjust
 from .batch import (
     BATCH_NODES,
-    ImageBatchCombine,
-    ImageBatchEdit,
     ImageBatchToList,
     ImageListToBatch,
     ImageRebatch,
-    MaskBatchCombine,
-    MaskBatchEdit,
 )
 from .channels import (
     CHANNEL_NODES,
@@ -252,8 +248,6 @@ __all__ = [
     "ImageCompare",
     "ImageComposite",
     "ImageCrop",
-    "ImageBatchCombine",
-    "ImageBatchEdit",
     "ImageBatchToList",
     "ImageGridCompose",
     "ImageGridDecompose",
@@ -286,8 +280,6 @@ __all__ = [
     "MakeImage",
     "MakeMask",
     "MaskCombine",
-    "MaskBatchCombine",
-    "MaskBatchEdit",
     "MaskInfo",
     "MaskMorphology",
     "MaskPolarity",

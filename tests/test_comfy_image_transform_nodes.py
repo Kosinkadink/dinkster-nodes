@@ -4,12 +4,10 @@ from dinkster_image.ported.image_transform import (
     ImageAddNoise,
     ImageCrop,
     ImageFlip,
-    ImageFromBatch,
     ImageRotate,
     ImageScaleToMaxDimension,
     ImageStitch,
     PadImageNode,
-    RepeatImageBatch,
     ResizeAndPadImage,
 )
 from dinkster_schema import schema_from_wire, schema_to_wire, validate_replacement_references
@@ -17,8 +15,6 @@ from dinkster_schema.replace import rule_to_wire
 
 IMAGE_TRANSFORM_NODES = (
     ImageCrop,
-    RepeatImageBatch,
-    ImageFromBatch,
     ImageAddNoise,
     ImageStitch,
     ResizeAndPadImage,
