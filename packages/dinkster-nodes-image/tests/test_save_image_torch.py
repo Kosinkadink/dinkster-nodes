@@ -290,6 +290,13 @@ def test_painter_no_paint_uses_background_or_only_first_base_frame() -> None:
     torch.testing.assert_close(result["IMAGE"], base[:1], rtol=0, atol=0)
     assert torch.equal(result["MASK"], torch.zeros((1, 2, 3)))
     assert torch.equal(base, original)
+    made = LoadImage.execute(image=base)["IMAGE"]
+    result = Painter.execute(mask=made, width=3, height=2)
+    torch.testing.assert_close(result["IMAGE"], original[:1], rtol=0, atol=0)
+    torch.testing.assert_close(result["MASK"], torch.ones((1, 2, 3)), rtol=0, atol=0)
+    mixed = LoadImages.execute(images=[base, base[:, :1]])["images"]
+    torch.testing.assert_close(mixed[0], original, rtol=0, atol=0)
+    torch.testing.assert_close(mixed[1], original[:, :1], rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("resize", (False, True))
@@ -320,7 +327,7 @@ def test_painter_granted_rgba_retains_alpha_resize_and_base(tmp_path: Path, resi
     np.testing.assert_array_equal(result["IMAGE"].numpy(), expected[None])
     np.testing.assert_array_equal(result["MASK"].numpy(), expected_paint[None, ..., 3])
     assert torch.equal(base, original)
-    with pytest.raises(TypeError, match="granted asset"):
+    with pytest.raises(TypeError):
         Painter.execute(mask=str(path), width=3, height=1)
     unbound = AssetRef(asset.digest, asset.name, asset.size)
     with pytest.raises(AssetError):

@@ -91,6 +91,7 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     assert isinstance(selected, AssetRef)
     loaded_from_local = LoadVideo.execute(file=local)["VIDEO"]
     loaded = LoadVideo.execute(file=selected)["VIDEO"]
+    assert LoadVideo.execute(file=loaded)["VIDEO"] is loaded
     assert video_source(loaded_from_local).digest == selected.digest
     source = video_source(loaded)
     assert isinstance(source, AssetRef)

@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     AssetRef,
     AssetWidget,
     CustomWidgetDescriptor,
+    FileReader,
     Input,
     LocalAssetRef,
     Node,
@@ -23,7 +24,6 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
 _AUDIO = TypeExpr.concrete(AUDIO_TYPE)
 
 
@@ -38,11 +38,12 @@ class LoadAudio(Node):
             body=(
                 Input(
                     "audio",
-                    _ASSET,
+                    TypeExpr.union(ASSET_TYPE, AUDIO_TYPE),
                     widget=AssetWidget(
                         kind="media/audio", accept=("audio/*", "video/*"), allow_upload=True
                     ),
                     source_filename=SourceFilenameSpec("media/audio", "input"),
+                    file_reader=FileReader("dinkster.audio.load_audio", "audio", "AUDIO"),
                 ),
                 Output("AUDIO", _AUDIO, preview=True),
             ),
@@ -51,6 +52,8 @@ class LoadAudio(Node):
 
     @classmethod
     def execute(cls, *, audio: object) -> Mapping[str, object]:
+        if isinstance(audio, Mapping):
+            return cls.outputs(AUDIO=audio)
         if not isinstance(audio, (AssetRef, LocalAssetRef)):
             raise TypeError("audio must be an AssetRef or LocalAssetRef")
         av: Any = importlib.import_module("av")
