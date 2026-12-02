@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     Record,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
@@ -236,19 +237,36 @@ class Resize(Node):
             ),
         )
         rules: list[ReplacementRule] = []
-        for source, choice, fields in (
-            ("ImageScaleBy", "scale", {"to.scale": "scale_by"}),
+        for source, choice, fields, historical in (
+            (
+                "ImageScaleBy",
+                "scale",
+                {"to.scale": "scale_by"},
+                ("image", "upscale_method", "scale_by"),
+            ),
             (
                 "ImageScaleToTotalPixels",
                 "megapixels",
                 {"to.megapixels": "megapixels", "multiple": "resolution_steps"},
+                ("image", "upscale_method", "megapixels", "resolution_steps"),
             ),
-            ("ImageScaleToMaxDimension", "longest side", {"to.length": "largest_size"}),
-            ("ResizeImagesByLongerEdge", "longest side", {"to.length": "longer_edge"}),
+            (
+                "ImageScaleToMaxDimension",
+                "longest side",
+                {"to.length": "largest_size"},
+                ("image", "upscale_method", "largest_size"),
+            ),
+            (
+                "ResizeImagesByLongerEdge",
+                "longest side",
+                {"to.length": "longer_edge"},
+                ("images", "longer_edge"),
+            ),
         ):
             rules.append(
                 ReplacementRule(
                     from_type=source,
+                    migration=ReplacementMigration(historical),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
@@ -277,6 +295,9 @@ class Resize(Node):
         rules.append(
             ReplacementRule(
                 from_type="ImageScale",
+                migration=ReplacementMigration(
+                    ("image", "upscale_method", "width", "height", "crop")
+                ),
                 cases=tuple(
                     ReplacementCase.build(
                         schema.node_type,
@@ -299,6 +320,9 @@ class Resize(Node):
         rules.append(
             ReplacementRule(
                 from_type="ResizeAndPadImage",
+                migration=ReplacementMigration(
+                    ("image", "target_width", "target_height", "padding_color", "interpolation")
+                ),
                 cases=tuple(
                     ReplacementCase.build(
                         schema.node_type,
@@ -491,6 +515,9 @@ class Pad(Node):
         )
         outpaint = ReplacementRule(
             from_type="ImagePadForOutpaint",
+            migration=ReplacementMigration(
+                ("image", "left", "top", "right", "bottom", "feathering")
+            ),
             cases=(
                 ReplacementCase.build(
                     schema.node_type,
@@ -629,6 +656,7 @@ class Transform(Node):
             replacements=(
                 ReplacementRule(
                     from_type="ImageRotate",
+                    migration=ReplacementMigration(("image", "rotation")),
                     cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
@@ -651,6 +679,7 @@ class Transform(Node):
                 ),
                 ReplacementRule(
                     from_type="ImageFlip",
+                    migration=ReplacementMigration(("image", "flip_method")),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
@@ -762,6 +791,7 @@ class ImageInfo(Node):
             replacements=(
                 ReplacementRule(
                     from_type="GetImageSize",
+                    migration=ReplacementMigration(("image",)),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
