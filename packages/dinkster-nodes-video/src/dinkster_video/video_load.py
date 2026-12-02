@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -46,7 +47,7 @@ class LoadVideo(Node):
     @classmethod
     def execute(cls, *, file: object) -> Mapping[str, object]:
         if isinstance(file, Mapping):
-            return cls.outputs(VIDEO=file)
+            return cls.outputs(VIDEO=cast("Mapping[str, object]", file))
         if not isinstance(file, (AssetRef, LocalAssetRef)):
             raise TypeError("file must be an AssetRef or LocalAssetRef")
         return cls.outputs(VIDEO=admit_video_source(file))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -53,7 +53,7 @@ class LoadAudio(Node):
     @classmethod
     def execute(cls, *, audio: object) -> Mapping[str, object]:
         if isinstance(audio, Mapping):
-            return cls.outputs(AUDIO=audio)
+            return cls.outputs(AUDIO=cast("Mapping[str, object]", audio))
         if not isinstance(audio, (AssetRef, LocalAssetRef)):
             raise TypeError("audio must be an AssetRef or LocalAssetRef")
         av: Any = importlib.import_module("av")
