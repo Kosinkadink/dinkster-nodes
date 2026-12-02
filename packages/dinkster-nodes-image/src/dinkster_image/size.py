@@ -27,6 +27,8 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -92,6 +94,8 @@ def tensor(value: Any) -> tuple[Any, bool]:
 def resize(value: Any, width: int, height: int, method: str) -> Any:
     import torch.nn.functional as F
 
+    if value.shape[1:3] == (height, width):
+        return value
     planes = value.movedim(-1, 1)
     if method == "lanczos":
         utils = importlib.import_module("dinkster_inference.utils")
@@ -313,6 +317,50 @@ class Resize(Node):
                 ),
             )
         )
+        mask_cases: list[ReplacementCase] = []
+        for source, target, fields in (
+            ("scale by multiplier", "scale", {"to.scale": "multiplier"}),
+            ("scale longer dimension", "longest side", {"to.length": "longer_size"}),
+            ("scale shorter dimension", "shortest side", {"to.length": "shorter_size"}),
+            ("scale total pixels", "megapixels", {"to.megapixels": "megapixels"}),
+            ("match size", "match", {"to.match": "match"}),
+            ("scale width", "size", {"to.width": "width"}),
+            ("scale height", "size", {"to.height": "height"}),
+            ("scale to multiple", "scale", {"multiple": "multiple"}),
+            ("scale dimensions", "size", {"to.width": "width", "to.height": "height"}),
+        ):
+            fits = ("fill and crop", "stretch") if source == "scale dimensions" else ("stretch",)
+            for fit in fits:
+                predicates = [ReplacementPredicate.value_equals("resize_type", source)]
+                if fit == "fill and crop":
+                    predicates.append(
+                        ReplacementPredicate.value_equals("resize_type.crop", "center")
+                    )
+                variants = {"to": target}
+                inputs = {
+                    "input": MappingSource.copy("input"),
+                    "method": MappingSource.copy("scale_method"),
+                    **{
+                        name: MappingSource.copy(f"resize_type.{old}")
+                        for name, old in fields.items()
+                    },
+                }
+                if target == "size":
+                    variants["to.fit"] = fit
+                    for side in ("width", "height"):
+                        inputs.setdefault(f"to.{side}", MappingSource.constant(0))
+                mask_cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.all_of(*predicates)
+                        if source != "scale dimensions" or fit != "stretch"
+                        else None,
+                        slot_variants=variants,
+                        inputs=inputs,
+                        outputs={"output": "resized"},
+                    )
+                )
+        rules.append(ReplacementRule(from_type="ResizeImageMaskNode", cases=tuple(mask_cases)))
         return replace(schema, replacements=tuple(rules))
 
     @classmethod
@@ -419,28 +467,98 @@ class Pad(Node):
                 Output("mask", MASK),
             ),
         )
+        outpaint = ReplacementRule(
+            from_type="ImagePadForOutpaint",
+            cases=(
+                ReplacementCase.build(
+                    schema.node_type,
+                    slot_variants={"pad": "by sides", "fill": "colour"},
+                    inputs={
+                        "input": MappingSource.copy("image"),
+                        "feather": MappingSource.copy("feathering"),
+                        "fill.colour": MappingSource.constant("#808080"),
+                        **{
+                            f"pad.{side}": MappingSource.copy(side)
+                            for side in ("left", "top", "right", "bottom")
+                        },
+                    },
+                    outputs={"output": "IMAGE", "mask": "MASK"},
+                ),
+            ),
+        )
+        pad_cases: list[ReplacementCase] = []
+        for source in ("pad by multiplier", "pad to multiple", "pad dimensions"):
+            for style in ("mirror image", "color"):
+                inputs = {"input": MappingSource.copy("image")}
+                variants = {"fill": "mirror" if style == "mirror image" else "colour"}
+                nodes: dict[str, ReplacementNode] = {}
+                links: tuple[ReplacementLink, ...] = ()
+                if style == "color":
+                    inputs.update(
+                        {
+                            "fill.colour": MappingSource.copy("padding_style.color"),
+                            "feather": MappingSource.copy("padding_style.feathering"),
+                        }
+                    )
+                if source == "pad dimensions":
+                    variants["pad"] = "by sides"
+                    inputs.update(
+                        {
+                            f"pad.{side}": MappingSource.copy(f"padding_type.{side}")
+                            for side in ("left", "top", "right", "bottom")
+                        }
+                    )
+                elif source == "pad to multiple":
+                    variants["pad"] = "to a multiple"
+                    inputs["pad.multiple"] = MappingSource.copy("padding_type.multiple")
+                else:
+                    variants.update(
+                        {
+                            "pad": "to a size",
+                            "original:to": "scale",
+                            "scaled:to": "scale",
+                        }
+                    )
+                    nodes = {
+                        "original": ReplacementNode.build("dinkster.image.resize"),
+                        "scaled": ReplacementNode.build("dinkster.image.resize"),
+                        "dimensions": ReplacementNode.build("dinkster.image.info"),
+                    }
+                    del inputs["input"]
+                    inputs.update(
+                        {
+                            "original:input": MappingSource.copy("image"),
+                            "scaled:to.scale": MappingSource.copy("padding_type.multiplier"),
+                        }
+                    )
+                    links = (
+                        ReplacementLink("original:output", "input"),
+                        ReplacementLink("original:output", "scaled:input"),
+                        ReplacementLink("scaled:output", "dimensions:image"),
+                        ReplacementLink("dimensions:width", "pad.width"),
+                        ReplacementLink("dimensions:height", "pad.height"),
+                    )
+                pad_cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.all_of(
+                            ReplacementPredicate.value_equals("padding_type", source),
+                            ReplacementPredicate.value_equals("padding_style", style),
+                        )
+                        if source != "pad dimensions" or style != "color"
+                        else None,
+                        slot_variants=variants,
+                        inputs=inputs,
+                        nodes=nodes,
+                        links=links,
+                        outputs={"output": "image"},
+                    )
+                )
         return replace(
             schema,
             replacements=(
-                ReplacementRule(
-                    from_type="ImagePadForOutpaint",
-                    cases=(
-                        ReplacementCase.build(
-                            schema.node_type,
-                            slot_variants={"pad": "by sides", "fill": "colour"},
-                            inputs={
-                                "input": MappingSource.copy("image"),
-                                "feather": MappingSource.copy("feathering"),
-                                "fill.colour": MappingSource.constant("#808080"),
-                                **{
-                                    f"pad.{side}": MappingSource.copy(side)
-                                    for side in ("left", "top", "right", "bottom")
-                                },
-                            },
-                            outputs={"output": "IMAGE", "mask": "MASK"},
-                        ),
-                    ),
-                ),
+                outpaint,
+                ReplacementRule(from_type="PadImageNode", cases=tuple(pad_cases)),
             ),
         )
 

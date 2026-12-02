@@ -24,12 +24,6 @@
     "dinkster.image.image_color_space": {
       "displayName": "Convert Image Color Space"
     },
-    "dinkster.image.image_scale": {
-      "displayName": "Upscale Image"
-    },
-    "dinkster.image.image_scale_by": {
-      "displayName": "Upscale Image By"
-    },
     "dinkster.image.image_invert": {
       "displayName": "Invert Image Colors"
     },
@@ -39,17 +33,11 @@
     "dinkster.image.empty_image": {
       "displayName": "Empty Image"
     },
-    "dinkster.image.image_pad_for_outpaint": {
-      "displayName": "Pad Image for Outpainting"
-    },
     "dinkster.image.image_crop_to_mask": {
       "displayName": "Crop Image to Mask"
     },
     "dinkster.image.image_crop_v2": {
       "displayName": "Crop Image"
-    },
-    "dinkster.image.get_image_size": {
-      "displayName": "Get Image Size"
     },
     "dinkster.image.save_image": {
       "displayName": "Save Image"
@@ -87,9 +75,6 @@
     "dinkster.image.image_sharpen": {
       "displayName": "Sharpen Image"
     },
-    "dinkster.image.image_scale_to_total_pixels": {
-      "displayName": "Scale Image to Total Pixels"
-    },
     "dinkster.image.canny": {
       "displayName": "Detect Edges (Canny)"
     },
@@ -119,21 +104,6 @@
     },
     "dinkster.image.image_stitch": {
       "displayName": "Stitch Images"
-    },
-    "dinkster.image.resize_and_pad_image": {
-      "displayName": "Resize And Pad Image"
-    },
-    "dinkster.image.image_rotate": {
-      "displayName": "Rotate Image"
-    },
-    "dinkster.image.image_flip": {
-      "displayName": "Flip Image"
-    },
-    "dinkster.image.image_scale_to_max_dimension": {
-      "displayName": "Scale Image to Max Dimension"
-    },
-    "dinkster.image.pad_image": {
-      "displayName": "Pad Image"
     },
     "dinkster.image.image_composite_masked": {
       "displayName": "Image Composite Masked"
@@ -179,9 +149,6 @@
     },
     "dinkster.image.image_yuv_to_rgb": {
       "displayName": "Image YUV to RGB"
-    },
-    "dinkster.image.resize_image_mask": {
-      "displayName": "Resize Image/Mask"
     },
     "dinkster.image.batch_images": {
       "displayName": "Batch Images"
@@ -237,12 +204,6 @@
     "dinkster.image.image_color_space": [
       "ImageColorSpace"
     ],
-    "dinkster.image.image_scale": [
-      "ImageScale"
-    ],
-    "dinkster.image.image_scale_by": [
-      "ImageScaleBy"
-    ],
     "dinkster.image.image_invert": [
       "ImageInvert"
     ],
@@ -251,9 +212,6 @@
     ],
     "dinkster.image.empty_image": [
       "EmptyImage"
-    ],
-    "dinkster.image.image_pad_for_outpaint": [
-      "ImagePadForOutpaint"
     ],
     "dinkster.image.image_crop_to_mask": [
       "crop to mask",
@@ -270,12 +228,6 @@
       "cut",
       "trim",
       "ImageCropV2"
-    ],
-    "dinkster.image.get_image_size": [
-      "dimensions",
-      "resolution",
-      "image info",
-      "GetImageSize"
     ],
     "dinkster.image.save_image": [
       "save",
@@ -337,9 +289,6 @@
     "dinkster.image.image_sharpen": [
       "ImageSharpen"
     ],
-    "dinkster.image.image_scale_to_total_pixels": [
-      "ImageScaleToTotalPixels"
-    ],
     "dinkster.image.canny": [
       "edge detection",
       "outline",
@@ -379,29 +328,6 @@
     ],
     "dinkster.image.image_stitch": [
       "ImageStitch"
-    ],
-    "dinkster.image.resize_and_pad_image": [
-      "ResizeAndPadImage"
-    ],
-    "dinkster.image.image_rotate": [
-      "ImageRotate"
-    ],
-    "dinkster.image.image_flip": [
-      "ImageFlip"
-    ],
-    "dinkster.image.image_scale_to_max_dimension": [
-      "ImageScaleToMaxDimension"
-    ],
-    "dinkster.image.pad_image": [
-      "pad",
-      "pad image",
-      "padding",
-      "reflect",
-      "mirror",
-      "extend canvas",
-      "expand image",
-      "border",
-      "PadImageNode"
     ],
     "dinkster.image.image_composite_masked": [
       "ImageCompositeMasked"
@@ -457,9 +383,6 @@
     "dinkster.image.image_yuv_to_rgb": [
       "color space conversion",
       "ImageYUVToRGB"
-    ],
-    "dinkster.image.resize_image_mask": [
-      "ResizeImageMaskNode"
     ],
     "dinkster.image.batch_images": [
       "BatchImagesNode"
