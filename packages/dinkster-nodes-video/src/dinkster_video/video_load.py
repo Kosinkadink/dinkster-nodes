@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
     VIDEO_TYPE,
     AssetRef,
     AssetWidget,
+    FileReader,
     Input,
     LocalAssetRef,
     Node,
@@ -32,9 +34,10 @@ class LoadVideo(Node):
             body=(
                 Input(
                     "file",
-                    TypeExpr.concrete(ASSET_TYPE),
+                    TypeExpr.union(ASSET_TYPE, VIDEO_TYPE),
                     widget=AssetWidget(kind="media/video", accept=("video/*",), allow_upload=True),
                     source_filename=SourceFilenameSpec("media/video", "input"),
+                    file_reader=FileReader("dinkster.video.load_video", "file", "VIDEO"),
                 ),
                 Output("VIDEO", TypeExpr.concrete(VIDEO_TYPE), preview=True),
             ),
@@ -43,6 +46,8 @@ class LoadVideo(Node):
 
     @classmethod
     def execute(cls, *, file: object) -> Mapping[str, object]:
+        if isinstance(file, Mapping):
+            return cls.outputs(VIDEO=cast("Mapping[str, object]", file))
         if not isinstance(file, (AssetRef, LocalAssetRef)):
             raise TypeError("file must be an AssetRef or LocalAssetRef")
         return cls.outputs(VIDEO=admit_video_source(file))

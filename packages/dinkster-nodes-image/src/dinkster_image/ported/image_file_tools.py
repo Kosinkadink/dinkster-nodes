@@ -31,6 +31,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     CustomWidgetDescriptor,
     Editor,
+    FileReader,
     Input,
     LocalAssetRef,
     MountSnapshotWriter,
@@ -62,7 +63,6 @@ from dinkster_api.v1 import (
 from .advanced_image_encoding import inject_png_metadata
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
@@ -103,7 +103,15 @@ def image_batch(images: Any) -> Any:
     return batch
 
 
-def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
+def _load_image(asset: object) -> tuple[Any, Any]:
+    if not isinstance(asset, (AssetRef, LocalAssetRef)):
+        batch = image_batch(asset)
+        torch = importlib.import_module("torch")
+        if batch.shape[-1] == 4:
+            return batch[..., :3], 1.0 - batch[..., 3]
+        return batch.expand(-1, -1, -1, 3), torch.zeros(
+            (batch.shape[0], 64, 64), dtype=batch.dtype, device=batch.device
+        )
     if asset.size > IMAGE_WORKING_SET_LIMIT_BYTES:
         raise ValueError("image asset exceeds the input byte limit")
     with asset.open() as handle:
@@ -202,9 +210,10 @@ def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
 def _asset_input(category: Literal["input", "output"]) -> Input:
     return Input(
         "image",
-        _ASSET,
+        TypeExpr.union(ASSET_TYPE, IMAGE_TYPE),
         widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
         source_filename=SourceFilenameSpec("media/image", category),
+        file_reader=FileReader("dinkster.image.load_image", "image", "IMAGE"),
     )
 
 
@@ -591,12 +600,12 @@ class Painter(Node):
                 Input("image", _IMAGE, required=False, default=None),
                 Input(
                     "mask",
-                    _ASSET,
+                    TypeExpr.union(ASSET_TYPE, IMAGE_TYPE),
                     required=False,
                     default=None,
-                    pin=False,
                     widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
                     source_filename=SourceFilenameSpec("media/image", "input"),
+                    file_reader=FileReader("dinkster.image.load_image", "image", "IMAGE"),
                 ),
                 Editor(
                     "painter",
@@ -639,7 +648,7 @@ class Painter(Node):
     def execute(
         cls,
         *,
-        mask: AssetRef | None = None,
+        mask: object = None,
         width: int = 512,
         height: int = 512,
         bg_color: str = "#000000",
@@ -673,9 +682,23 @@ class Painter(Node):
         if mask is None:
             out_image = base_image
             mask_tensor = torch.zeros((1, height, width), dtype=torch.float32)
+        elif not isinstance(mask, (AssetRef, LocalAssetRef)):
+            painted = image_batch(mask)[:1]
+            if peak_bytes + painted.untyped_storage().nbytes() > IMAGE_WORKING_SET_LIMIT_BYTES:
+                raise ValueError("Painter exceeds the image working-set limit")
+            if painted.shape[1:3] != (height, width):
+                painted = torch.nn.functional.interpolate(
+                    painted.movedim(-1, 1),
+                    size=(height, width),
+                    mode="bilinear",
+                    align_corners=False,
+                ).movedim(1, -1)
+            alpha = (
+                painted[..., 3:4] if painted.shape[-1] == 4 else torch.ones_like(painted[..., :1])
+            )
+            out_image = painted[..., :3] * alpha + base_image.to(painted.device) * (1 - alpha)
+            mask_tensor = alpha[..., 0]
         else:
-            if not isinstance(cast("object", mask), AssetRef):
-                raise TypeError("Painter mask must be a granted asset")
             if mask.size > IMAGE_WORKING_SET_LIMIT_BYTES:
                 raise ValueError("Painter mask exceeds the input byte limit")
             image_module = importlib.import_module("PIL.Image")
@@ -734,7 +757,7 @@ class LoadImage(Node):
         return with_identity_replacement(schema, "LoadImage")
 
     @classmethod
-    def execute(cls, *, image: AssetRef | LocalAssetRef) -> Mapping[str, object]:
+    def execute(cls, *, image: object) -> Mapping[str, object]:
         images, masks = _load_image(image)
         return cls.outputs(IMAGE=images, MASK=masks)
 
@@ -749,9 +772,10 @@ class LoadImages(Node):
             body=(
                 Input(
                     "images",
-                    TypeExpr.list_of(_ASSET),
+                    TypeExpr.list_of(TypeExpr.union(ASSET_TYPE, IMAGE_TYPE)),
                     widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
                     source_filename=SourceFilenameSpec("media/image", "input"),
+                    file_reader=FileReader("dinkster.image.load_images", "images", "images"),
                 ),
                 Output("images", TypeExpr.list_of(_IMAGE)),
             ),
@@ -759,7 +783,7 @@ class LoadImages(Node):
         )
 
     @classmethod
-    def execute(cls, *, images: list[AssetRef | LocalAssetRef]) -> Mapping[str, object]:
+    def execute(cls, *, images: list[object]) -> Mapping[str, object]:
         if not images:
             raise ValueError("Choose at least one image file")
         return cls.outputs(images=[_load_image(image)[0] for image in images])
@@ -786,7 +810,7 @@ class LoadImageMask(Node):
         return with_identity_replacement(schema, "LoadImageMask")
 
     @classmethod
-    def execute(cls, *, image: AssetRef, channel: str) -> Mapping[str, object]:
+    def execute(cls, *, image: object, channel: str) -> Mapping[str, object]:
         images, alpha = _load_image(image)
         if channel == "alpha":
             return cls.outputs(MASK=alpha)

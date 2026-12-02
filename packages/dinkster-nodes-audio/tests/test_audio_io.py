@@ -44,6 +44,7 @@ def test_load_stereo_pcm_and_preview_without_writes(
     np.testing.assert_array_equal(
         audio["waveform"], samples.T[None].astype(np.float32) / (2 ** (bits - 1))
     )
+    assert node.execute(audio=audio)["AUDIO"] is audio
     assert PreviewAudio.execute(audio=audio)["audio"] is audio
     assert path.read_bytes() == original
     assert list(tmp_path.iterdir()) == [path]
