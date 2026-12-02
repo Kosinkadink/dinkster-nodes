@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     Editor,
     Input,
     LocalAssetRef,
+    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
@@ -40,12 +41,17 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     OutputRepresents,
+    ReplacementCase,
+    ReplacementRule,
     Row,
     SaveTargetWidget,
     Section,
+    SlotValue,
     SourceFilenameSpec,
     StringWidget,
+    TypeChoice,
     TypeExpr,
+    Variant,
     attach_saved_artifact,
     current_export_snapshot,
     initialize_inference_process,
@@ -373,14 +379,19 @@ class SaveImage(Node):
 class PreviewImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
+        return NodeSchema(
             node_type="dinkster.image.preview_image",
             display_name="Preview Image",
             category="image",
             description="Preview the images without saving them to the ComfyUI output directory.",
             body=(
-                Input("images", _IMAGE),
-                Output("images", _IMAGE, preview=True),
+                TypeChoice(
+                    "images",
+                    variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
+                    type_variable="T",
+                    default="one",
+                ),
+                Output("images", TypeExpr.variable("T"), preview=True),
             ),
             output_node=True,
             search_terms=(
@@ -390,14 +401,31 @@ class PreviewImage(Node):
                 "view image",
                 "display image",
                 "image viewer",
+                "PreviewImage",
+            ),
+            replacements=(
+                ReplacementRule(
+                    from_type="PreviewImage",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.preview_image",
+                            inputs={"images": MappingSource.copy("images")},
+                            outputs={"images": "images"},
+                            slot_variants={"images": "one"},
+                        ),
+                    ),
+                ),
             ),
         )
-        return with_identity_replacement(schema, "PreviewImage")
 
     @classmethod
-    def execute(cls, *, images: Any) -> Mapping[str, object]:
-        materialize_image(images)
-        return cls.outputs(images=images)
+    def execute(cls, *, images: SlotValue) -> Mapping[str, object]:
+        if images.variant == "many":
+            for image in cast("list[object]", images.value):
+                materialize_image(image)
+        else:
+            materialize_image(images.value)
+        return cls.outputs(images=images.value)
 
 
 class SaveAnimatedWEBP(Node):

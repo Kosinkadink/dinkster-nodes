@@ -31,8 +31,10 @@ from dinkster_api.v1 import (
     Record,
     TypeExpr,
     materialize_image,
+    register_media_types,
 )
 from dinkster_assets import AssetVault, MountDef, MountTable, digest_file
+from dinkster_engine import Invocation
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_image.ported import image_file_tools
 from dinkster_image.ported.image_file_tools import (
@@ -40,15 +42,64 @@ from dinkster_image.ported.image_file_tools import (
     LoadImageMask,
     LoadImages,
     Painter,
+    PreviewImage,
     SaveAnimatedPNG,
     SaveAnimatedWEBP,
     SaveImage,
 )
 from dinkster_image.ported.save_image_advanced import SaveImageAdvanced
+from dinkster_schema import build_node_types, elaborate
 from dinkster_schema.reporting import capture_saved_artifacts
+from dinkster_values import TypeRegistry, make_list_value, register_core_types
+from dinkster_workers import InProcessWorker
 from PIL import Image
 
 from dinkster.compose import PackSpec, ServingComposer
+
+
+def test_preview_image_preserves_single_and_ordered_different_size_images() -> None:
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_media_types(registry)
+        worker = InProcessWorker(build_node_types([PreviewImage]), registry)
+        schema = PreviewImage.schema()
+        images = [
+            torch.full((batch, height, width, 3), level)
+            for batch, height, width, level in ((2, 3, 7, 0.25), (1, 9, 2, 0.75), (3, 4, 5, 0.5))
+        ]
+        values = [registry.wrap(IMAGE_TYPE, image) for image in images]
+        for variant, source, expected in (
+            (None, values[0], images[:1]),
+            ("many", make_list_value(IMAGE_TYPE, values), images),
+            ("many", make_list_value(IMAGE_TYPE, []), []),
+        ):
+            result = await worker.invoke(
+                Invocation(
+                    invocation_id=f"preview-{variant}-{len(expected)}",
+                    node_id="preview",
+                    node_type=schema.node_type,
+                    inputs={"images": source},
+                    effective_schema=elaborate(
+                        schema,
+                        ["images"],
+                        slot_variants={} if variant is None else {"images": variant},
+                    ),
+                )
+            )
+            assert result.error is None
+            assert result.outputs is not None
+            output = result.outputs["images"]
+            assert output.type_id == (IMAGE_TYPE if variant is None else "list<IMAGE>")
+            actual = output.resolve()
+            actual_images = [actual] if variant is None else actual
+            assert len(actual_images) == len(expected)
+            for actual_image, expected_image in zip(actual_images, expected, strict=True):
+                torch.testing.assert_close(
+                    materialize_image(actual_image), expected_image, rtol=0, atol=0
+                )
+
+    asyncio.run(scenario())
 
 
 def test_load_images_preserves_file_order_and_different_sizes(tmp_path: Path) -> None:
