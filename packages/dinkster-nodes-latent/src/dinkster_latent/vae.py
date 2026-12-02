@@ -61,7 +61,7 @@ def _schema(*, encode: bool) -> NodeSchema:
                 Input(
                     source,
                     TypeExpr.concrete(IMAGE_TYPE if encode else LATENT_TYPE),
-                    label="pixels" if encode else "latent",
+                    label="image" if encode else "latent",
                 ),
                 Input("vae", TypeExpr.concrete(VAE_TYPE)),
                 Input(
