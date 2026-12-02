@@ -403,7 +403,50 @@ class Resize(Node):
                         outputs={"output": "resized"},
                     )
                 )
-        rules.append(ReplacementRule(from_type="ResizeImageMaskNode", cases=tuple(mask_cases)))
+        rules.append(
+            ReplacementRule(
+                from_type="ResizeImageMaskNode",
+                source_body=(
+                    Input("input", MEDIA),
+                    Choice(
+                        "resize_type",
+                        shared=(
+                            number("width", 512),
+                            number("height", 512),
+                            combo("crop", ("disabled", "center"), "center"),
+                        ),
+                        options=(
+                            Option(
+                                "scale dimensions",
+                                rows=(Use("width"), Use("height"), Use("crop")),
+                            ),
+                            Option("scale by multiplier", rows=(number("multiplier", 1.0),)),
+                            Option("scale longer dimension", rows=(number("longer_size", 512),)),
+                            Option("scale shorter dimension", rows=(number("shorter_size", 512),)),
+                            Option("scale width", rows=(Use("width"),)),
+                            Option("scale height", rows=(Use("height"),)),
+                            Option("scale total pixels", rows=(number("megapixels", 1.0),)),
+                            Option(
+                                "match size",
+                                rows=(
+                                    Input("match", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),
+                                    Use("crop"),
+                                ),
+                            ),
+                            Option("scale to multiple", rows=(number("multiple", 8),)),
+                        ),
+                        default="scale dimensions",
+                    ),
+                    combo(
+                        "scale_method",
+                        ("nearest-exact", "bilinear", "area", "bicubic", "lanczos"),
+                        "area",
+                    ),
+                    Output("resized", MEDIA),
+                ),
+                cases=tuple(mask_cases),
+            )
+        )
         return replace(schema, replacements=tuple(rules))
 
     @classmethod
@@ -607,7 +650,48 @@ class Pad(Node):
             schema,
             replacements=(
                 outpaint,
-                ReplacementRule(from_type="PadImageNode", cases=tuple(pad_cases)),
+                ReplacementRule(
+                    from_type="PadImageNode",
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        Choice(
+                            "padding_type",
+                            options=(
+                                Option(
+                                    "pad dimensions",
+                                    rows=tuple(
+                                        number(side, 0)
+                                        for side in ("left", "top", "right", "bottom")
+                                    ),
+                                ),
+                                Option("pad by multiplier", rows=(number("multiplier", 1.0),)),
+                                Option("pad to multiple", rows=(number("multiple", 32),)),
+                            ),
+                            default="pad dimensions",
+                        ),
+                        Choice(
+                            "padding_style",
+                            options=(
+                                Option(
+                                    "color",
+                                    rows=(
+                                        Input(
+                                            "color",
+                                            TypeExpr.concrete(COLOR_TYPE),
+                                            default="#000000",
+                                            widget=ColorWidget(),
+                                        ),
+                                        number("feathering", 0),
+                                    ),
+                                ),
+                                Option("mirror image"),
+                            ),
+                            default="color",
+                        ),
+                        Output("image", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                    cases=tuple(pad_cases),
+                ),
             ),
         )
 
