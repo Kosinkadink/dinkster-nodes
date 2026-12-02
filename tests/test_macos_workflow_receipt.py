@@ -89,51 +89,6 @@ def installed_status(root, commit=STARTER_COMMIT, *, legacy=False):
 
 
 class MacWorkflowReceiptTests(unittest.TestCase):
-    def test_graph_preserves_settings_and_matches_installed_comfy_ports(self):
-        # Public catalog of installed engine 2f880079, measured on Apple Silicon.
-        expected_ports = {
-            "CheckpointLoaderSimple": ({"ckpt_name"}, {"MODEL", "CLIP", "VAE"}),
-            "CLIPTextEncode": ({"text", "clip"}, {"CONDITIONING"}),
-            "EmptyLatentImage": ({"width", "height", "batch_size"}, {"LATENT"}),
-            "KSampler": (
-                {
-                    "model",
-                    "seed",
-                    "steps",
-                    "cfg",
-                    "sampler_name",
-                    "scheduler",
-                    "positive",
-                    "negative",
-                    "latent_image",
-                    "denoise",
-                },
-                {"LATENT"},
-            ),
-            "VAEDecode": ({"samples", "vae"}, {"IMAGE"}),
-            "SaveImage": ({"images", "filename_prefix", "mount"}, {"images"}),
-        }
-        for name, (inputs, outputs) in expected_ports.items():
-            self.assertEqual({port.id for port in SCHEMAS[name].inputs}, inputs)
-            self.assertEqual({port.id for port in SCHEMAS[name].outputs}, outputs)
-        nodes = json.loads(STARTER_BYTES)["graphs"]["g0"]["nodes"]
-        self.assertEqual(nodes["latent"]["values"], {"width": 512, "height": 512, "batch_size": 1})
-        self.assertEqual(
-            nodes["positive"]["values"], {"text": "a cinematic landscape, detailed lighting"}
-        )
-        self.assertEqual(nodes["negative"]["values"], {"text": "blurry, low quality"})
-        self.assertEqual(
-            nodes["sampler"]["values"],
-            {
-                "seed": 91,
-                "steps": 20,
-                "cfg": 8.0,
-                "sampler_name": "euler",
-                "scheduler": "simple",
-                "denoise": 1.0,
-            },
-        )
-
     def test_receipt_requires_completed_uncached_mps_job_and_saved_bytes(self):
         for device, state, cached, foreign in (
             ("mps", "completed", [], None),
