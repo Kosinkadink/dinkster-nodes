@@ -10,7 +10,6 @@ from dinkster_api.v1 import (
 from dinkster_inference_wire.sam3_wire import register_sam3_track_type
 from dinkster_inference_wire.wan_wire import register_wan_type
 
-from .compile import wanBlockSwap
 from .context_windows import WanContextWindowsManual
 from .scail_masks import SCAIL2ColoredMask
 from .wan22_latent import Wan22ImageToVideoLatent
@@ -82,7 +81,6 @@ NODES = (
     WanTrackToVideo,
     WanUni3CControlnetApply,
     WanVaceToVideo,
-    wanBlockSwap,
 )
 
 inference_nodes(NODES)

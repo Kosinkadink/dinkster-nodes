@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
     LATENT_TYPE,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
+    MappingSource,
     Members,
     Node,
     NodeSchema,
     Numbered,
     Output,
+    ReplacementCase,
+    ReplacementRule,
     TypeExpr,
     materialize_latent,
     with_identity_replacement,
@@ -58,7 +64,7 @@ def _batch_latents(latents: list[dict[str, Any]]) -> dict[str, Any] | None:
 class BatchLatentsNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.latent.batch_latents",
                 display_name="Batch Latents",
@@ -76,6 +82,31 @@ class BatchLatentsNode(Node):
                 ),
             ),
             "BatchLatentsNode",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="LatentBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            input_families={
+                                "latents": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "latent0", inputs={"latent": MappingSource.copy("samples1")}
+                                    ),
+                                    InputFamilyMember.build(
+                                        "latent1", inputs={"latent": MappingSource.copy("samples2")}
+                                    ),
+                                ),
+                            },
+                            outputs={"LATENT": "LATENT"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod

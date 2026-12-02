@@ -13,7 +13,6 @@ from dinkster_sd import model_file_loaders as sd_loaders
 
 MODEL_FILE_LOADER_NODES = (
     model_file_loaders.CheckpointLoaderSimple,
-    model_file_loaders.CheckpointLoader,
     sd_loaders.unCLIPCheckpointLoader,
     model_file_loaders.ControlNetLoader,
     model_file_loaders.DiffControlNetLoader,
@@ -95,7 +94,6 @@ def test_model_file_loader_execution_adapts_bound_assets_to_pinned_loader_calls(
 
     sd = SimpleNamespace(
         CLIPType=SimpleNamespace(STABLE_DIFFUSION="stable-diffusion", SDXL="sdxl"),
-        load_checkpoint=record("checkpoint", (model, clip, vae)),
         load_checkpoint_guess_config=record("checkpoint-guess", (model, clip, vae, vision)),
         load_diffusion_model=record("diffusion", model),
         load_clip=record("clip", clip),
@@ -122,11 +120,6 @@ def test_model_file_loader_execution_adapts_bound_assets_to_pinned_loader_calls(
     )
 
     assert model_file_loaders.CheckpointLoaderSimple.execute(ckpt_name=asset) == {
-        "MODEL": model,
-        "CLIP": clip,
-        "VAE": vae,
-    }
-    assert model_file_loaders.CheckpointLoader.execute(config_name=asset, ckpt_name=asset) == {
         "MODEL": model,
         "CLIP": clip,
         "VAE": vae,
@@ -163,11 +156,6 @@ def test_model_file_loader_execution_adapts_bound_assets_to_pinned_loader_calls(
         (
             "checkpoint-guess",
             (str(path),),
-            {"output_vae": True, "output_clip": True, "embedding_directory": [root]},
-        ),
-        (
-            "checkpoint",
-            (str(path), str(path)),
             {"output_vae": True, "output_clip": True, "embedding_directory": [root]},
         ),
         (

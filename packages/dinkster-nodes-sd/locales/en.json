@@ -9,9 +9,6 @@
     "dinkster.sd.clip_text_encode_sdxl_refiner": {
       "displayName": "CLIP Text Encode (SDXL Refiner)"
     },
-    "dinkster.sd.control_net_apply_sd3": {
-      "displayName": "Apply Controlnet with VAE"
-    },
     "dinkster.sd.empty_sd3_latent_image": {
       "displayName": "EmptySD3LatentImage"
     },
@@ -80,9 +77,6 @@
     ],
     "dinkster.sd.clip_text_encode_sdxl_refiner": [
       "CLIPTextEncodeSDXLRefiner"
-    ],
-    "dinkster.sd.control_net_apply_sd3": [
-      "ControlNetApplySD3"
     ],
     "dinkster.sd.empty_sd3_latent_image": [
       "EmptySD3LatentImage"

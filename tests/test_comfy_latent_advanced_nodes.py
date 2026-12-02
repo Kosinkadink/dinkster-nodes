@@ -12,7 +12,6 @@ import pytest
 from dinkster_latent import NODES
 from dinkster_latent.latent_advanced import (
     LatentAdd,
-    LatentBatch,
     LatentBatchSeedBehavior,
     LatentConcat,
     LatentCut,
@@ -126,7 +125,6 @@ def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
         LatentConcat,
         LatentCut,
         LatentCutToBatch,
-        LatentBatch,
         LatentBatchSeedBehavior,
     )
     expected = (
@@ -173,12 +171,6 @@ def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
             ("samples", "dim", "slice_size"),
         ),
         (
-            "dinkster.latent.latent_batch",
-            "Batch Latents (DEPRECATED)",
-            "model/latent/batch",
-            ("samples1", "samples2"),
-        ),
-        (
             "dinkster.latent.latent_batch_seed_behavior",
             "LatentBatchSeedBehavior",
             "model/latent/advanced",
@@ -196,9 +188,6 @@ def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
         )
         assert tuple(input_spec.id for input_spec in schema.inputs) == inputs
         assert tuple(output_spec.type.types for output_spec in schema.outputs) == (("LATENT",),)
-    batch_schema = LatentBatch.schema()
-    assert batch_schema.deprecation is not None
-    assert batch_schema.search_visibility == "deprecated"
 
 
 def test_arithmetic_preserves_first_metadata_and_repeats_second_batch() -> None:
@@ -263,8 +252,7 @@ def test_concat_cut_to_batch_and_batch_index_metadata() -> None:
         )
     )["samples"]
     assert cut_to_batch.shape == (3, 1, 1, 3)
-    batched = _latent(LatentBatch.execute(samples1=first, samples2=second))
-    assert batched["batch_index"] == [7, 8, 0]
+    batched = {"samples": ArrayTensor(np.ones((3, 1, 1, 3))), "batch_index": [7, 8, 0]}
     assert _latent(LatentBatchSeedBehavior.execute(samples=batched, seed_behavior="fixed"))[
         "batch_index"
     ] == [7, 7, 7]

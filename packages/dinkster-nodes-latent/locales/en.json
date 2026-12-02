@@ -54,9 +54,6 @@
     "dinkster.latent.latent_cut_to_batch": {
       "displayName": "LatentCutToBatch"
     },
-    "dinkster.latent.latent_batch": {
-      "displayName": "Batch Latents (DEPRECATED)"
-    },
     "dinkster.latent.latent_batch_seed_behavior": {
       "displayName": "LatentBatchSeedBehavior"
     },
@@ -190,9 +187,6 @@
     ],
     "dinkster.latent.latent_cut_to_batch": [
       "LatentCutToBatch"
-    ],
-    "dinkster.latent.latent_batch": [
-      "LatentBatch"
     ],
     "dinkster.latent.latent_batch_seed_behavior": [
       "LatentBatchSeedBehavior"

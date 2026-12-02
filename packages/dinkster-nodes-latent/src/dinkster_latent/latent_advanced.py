@@ -14,7 +14,6 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     ComboOption,
     ComboWidget,
-    Deprecation,
     Input,
     Node,
     NodeSchema,
@@ -63,8 +62,6 @@ def _schema(
     display_name: str,
     inputs: tuple[Input, ...],
     category: str,
-    *,
-    deprecated: bool = False,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -74,8 +71,6 @@ def _schema(
             *inputs,
             Output("LATENT", _LATENT),
         ),
-        deprecation=Deprecation("Deprecated in ComfyUI.") if deprecated else None,
-        search_visibility="deprecated" if deprecated else "normal",
     )
 
 
@@ -311,34 +306,6 @@ class LatentCutToBatch(Node):
         elif split.shape[1] % slice_size != 0:
             split = split[:, : math.floor(split.shape[1] / slice_size) * slice_size]
         result["samples"] = split.reshape([-1, slice_size, *split.shape[2:]]).movedim(1, axis)
-        return cls.outputs(LATENT=result)
-
-
-class LatentBatch(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.latent.latent_batch",
-                "Batch Latents (DEPRECATED)",
-                (Input("samples1", _LATENT), Input("samples2", _LATENT)),
-                "model/latent/batch",
-                deprecated=True,
-            ),
-            "LatentBatch",
-        )
-
-    @classmethod
-    def execute(cls, *, samples1: dict[str, Any], samples2: dict[str, Any]) -> Mapping[str, object]:
-        samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
-        torch = importlib.import_module("torch")
-        result = samples1.copy()
-        first, second = samples1["samples"], samples2["samples"]
-        second = _reshape_latent_to(first.shape, second, repeat_batch=False)
-        result["samples"] = torch.cat((first, second), dim=0)
-        result["batch_index"] = samples1.get(
-            "batch_index", list(range(first.shape[0]))
-        ) + samples2.get("batch_index", list(range(second.shape[0])))
         return cls.outputs(LATENT=result)
 
 
