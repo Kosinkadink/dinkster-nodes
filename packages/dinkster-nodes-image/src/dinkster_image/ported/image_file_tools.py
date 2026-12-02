@@ -3,56 +3,37 @@
 from __future__ import annotations
 
 import importlib
-import json
 import os
-import tempfile
-from collections.abc import Iterator, Mapping
-from io import BytesIO
-from typing import Any, BinaryIO, Literal, cast
+from collections.abc import Mapping
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
     COLOR_TYPE,
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
-    ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
     IMAGE_WORKING_SET_LIMIT_BYTES,
     MASK_TYPE,
-    MOUNT_TYPE,
     AssetError,
     AssetRef,
     AssetWidget,
     AssetWriter,
     ColorWidget,
-    ComboWidget,
     CustomWidgetDescriptor,
     Editor,
     FileReader,
     Input,
     LocalAssetRef,
     MountSnapshotWriter,
-    MountWidget,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    OutputRepresents,
-    Row,
-    SaveTargetWidget,
-    Section,
     SlotValue,
     SourceFilenameSpec,
-    StringWidget,
     TypeChoice,
     TypeExpr,
     Variant,
-    attach_saved_artifact,
-    current_export_snapshot,
-    initialize_inference_process,
     materialize_image,
     open_image_components,
     render_image_png,
@@ -60,15 +41,9 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
-from .advanced_image_encoding import inject_png_metadata
-
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
-_STRING = TypeExpr.concrete(CORE_STRING)
 _IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff")
 _MAX_IMAGE_DIMENSION = 16_384
 _MAX_IMAGE_FRAMES = 4096
@@ -103,7 +78,7 @@ def image_batch(images: Any) -> Any:
     return batch
 
 
-def _load_image(asset: object) -> tuple[Any, Any]:
+def load_image(asset: object) -> tuple[Any, Any]:
     if not isinstance(asset, (AssetRef, LocalAssetRef)):
         batch = image_batch(asset)
         torch = importlib.import_module("torch")
@@ -207,193 +182,6 @@ def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
     return torch.stack(images), torch.stack(masks)
 
 
-def _asset_input(category: Literal["input", "output"]) -> Input:
-    return Input(
-        "image",
-        TypeExpr.union(ASSET_TYPE, IMAGE_TYPE),
-        widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
-        source_filename=SourceFilenameSpec("media/image", category),
-        file_reader=FileReader("dinkster.image.load_image", "image", "IMAGE"),
-    )
-
-
-def _save_animation(
-    images: Any,
-    filename_prefix: str,
-    mount: str | None,
-    format_name: str,
-    options: dict[str, object],
-) -> None:
-    torch = importlib.import_module("torch")
-    image_module = importlib.import_module("PIL.Image")
-    batch = image_batch(images)
-    pixels = torch.floor(torch.clamp(batch, 0, 1) * 255).to(torch.uint8).cpu().numpy()
-    frames = [image_module.fromarray(frame) for frame in pixels]
-    initialize_inference_process()
-    submitted = (
-        None
-        if importlib.import_module("dinkster_inference.cli_args").args.disable_metadata
-        else current_export_snapshot()
-    )
-    if format_name == "WEBP":
-        exif = frames[0].getexif()
-        if submitted is not None:
-            if submitted.prompt is not None:
-                exif[0x0110] = f"prompt:{json.dumps(dict(submitted.prompt))}"
-            for index, (key, value) in enumerate((submitted.extra_pnginfo or {}).items()):
-                exif[0x010F - index] = f"{key}:{json.dumps(value)}"
-        options = {**options, "exif": exif}
-    elif submitted is not None:
-        metadata = importlib.import_module("PIL.PngImagePlugin").PngInfo()
-        if submitted.prompt:
-            metadata.add(
-                b"comf",
-                b"prompt\0" + json.dumps(dict(submitted.prompt)).encode("latin-1", "strict"),
-                after_idat=True,
-            )
-        for key, value in (submitted.extra_pnginfo or {}).items():
-            metadata.add(
-                b"comf",
-                key.encode("latin-1", "strict")
-                + b"\0"
-                + json.dumps(value).encode("latin-1", "strict"),
-                after_idat=True,
-            )
-        options = {**options, "pnginfo": metadata}
-    writer = image_writer()
-    suffix, media_type = (".webp", "image/webp") if format_name == "WEBP" else (".png", "image/png")
-    with tempfile.TemporaryFile() as buffer:
-        frames[0].save(
-            buffer, format=format_name, save_all=True, append_images=frames[1:], **options
-        )
-        ref = writer.save_stream(
-            writer.output_target(
-                filename_prefix,
-                mount=mount,
-                image_width=int(batch.shape[2]),
-                image_height=int(batch.shape[1]),
-            ),
-            cast(BinaryIO, buffer),
-            suffix=suffix,
-            media_type=media_type,
-            limit=ENCODED_MEDIA_LIMIT_BYTES,
-        )
-        attach_saved_artifact(ref.to_wire())
-
-
-class SaveImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.save_image",
-            display_name="Save Image",
-            category="image",
-            description="Saves the input images to your ComfyUI output directory.",
-            body=(
-                TypeChoice(
-                    "images",
-                    variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
-                    type_variable="T",
-                    default="one",
-                    tooltip="The images to save.",
-                ),
-                Row(
-                    rows=(
-                        Input(
-                            "filename_prefix",
-                            _STRING,
-                            default="ComfyUI",
-                            tooltip=(
-                                "The prefix for the file to save. This may include formatting "
-                                "information "
-                                "such as %date:yyyy-MM-dd% or %Empty Latent Image.width% to "
-                                "include values "
-                                "from nodes."
-                            ),
-                        ),
-                        Input(
-                            "mount",
-                            TypeExpr.concrete(MOUNT_TYPE),
-                            required=False,
-                            default=None,
-                            widget=MountWidget(),
-                        ),
-                    )
-                ),
-                Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
-                ),
-                Output("images", TypeExpr.variable("T")),
-            ),
-            idempotent=False,
-            output_node=True,
-            search_terms=(
-                "save",
-                "save image",
-                "export image",
-                "output image",
-                "write image",
-                "download",
-            ),
-        )
-        return with_identity_replacement(schema, "SaveImage")
-
-    @classmethod
-    def execute(
-        cls, *, images: Any, filename_prefix: str = "ComfyUI", mount: str | None = None
-    ) -> Mapping[str, object]:
-        if isinstance(images, SlotValue):
-            if images.variant == "many":
-                for image in cast(list[Any], images.value):
-                    cls.execute(images=image, filename_prefix=filename_prefix, mount=mount)
-                return cls.outputs(images=images.value)
-            images = images.value
-        batch = image_batch(images)
-        initialize_inference_process()
-        submitted = (
-            None
-            if importlib.import_module("dinkster_inference.cli_args").args.disable_metadata
-            else current_export_snapshot()
-        )
-        writer = image_writer()
-        torch = importlib.import_module("torch")
-        target = writer.output_target(
-            filename_prefix,
-            mount=mount,
-            image_width=int(batch.shape[2]),
-            image_height=int(batch.shape[1]),
-        )
-
-        def sources() -> Iterator[BytesIO]:
-            for index in range(batch.shape[0]):
-                image = torch.floor(torch.clamp(batch[index : index + 1], 0, 1) * 255.0) / 255.0
-                encoded = render_image_png(image)
-                if submitted is not None:
-                    encoded = inject_png_metadata(
-                        encoded,
-                        dict(submitted.prompt) if submitted.prompt is not None else None,
-                        dict(submitted.extra_pnginfo)
-                        if submitted.extra_pnginfo is not None
-                        else None,
-                    )
-                if len(encoded) > ENCODED_MEDIA_LIMIT_BYTES:
-                    raise ValueError("encoded image exceeds the output byte limit")
-                with BytesIO(encoded) as stream:
-                    yield stream
-
-        refs = writer.save_stream_batch(
-            target,
-            sources(),
-            suffix="_.png",
-            media_type="image/png",
-            limit=ENCODED_MEDIA_LIMIT_BYTES,
-        )
-        for ref in refs:
-            attach_saved_artifact(ref.to_wire())
-        return cls.outputs(images=images)
-
-
 class PreviewImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -433,162 +221,6 @@ class PreviewImage(Node):
         return cls.outputs(images=images.value)
 
 
-class SaveAnimatedWEBP(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            "dinkster.image.save_animated_webp",
-            display_name="Save Animated WEBP",
-            category="image",
-            body=(
-                Input("images", _IMAGE),
-                Row(
-                    rows=(
-                        Input(
-                            "filename_prefix",
-                            _STRING,
-                            default="ComfyUI",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        Input(
-                            "mount",
-                            TypeExpr.concrete(MOUNT_TYPE),
-                            required=False,
-                            default=None,
-                            widget=MountWidget(),
-                        ),
-                    )
-                ),
-                Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
-                ),
-                Input(
-                    "fps",
-                    _FLOAT,
-                    default=6.0,
-                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
-                ),
-                Input("lossless", _BOOLEAN, default=True),
-                Input("quality", _INT, default=80, widget=NumberWidget(min=0, max=100)),
-                Input(
-                    "method",
-                    _COMBO,
-                    widget=ComboWidget(options=("default", "fastest", "slowest")),
-                ),
-                Output("images", _IMAGE),
-            ),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAnimatedWEBP")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        images: Any,
-        filename_prefix: str,
-        fps: float,
-        lossless: bool,
-        quality: int,
-        method: str,
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        methods = {"default": 4, "fastest": 0, "slowest": 6}
-        if method not in methods:
-            raise ValueError("unknown WebP compression method")
-        _save_animation(
-            images,
-            filename_prefix,
-            mount,
-            "WEBP",
-            {
-                "duration": int(1000 / fps),
-                "lossless": lossless,
-                "quality": quality,
-                "method": methods[method],
-            },
-        )
-        return cls.outputs(images=images)
-
-
-class SaveAnimatedPNG(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            "dinkster.image.save_animated_png",
-            display_name="Save Animated PNG",
-            category="image",
-            body=(
-                Input("images", _IMAGE),
-                Row(
-                    rows=(
-                        Input(
-                            "filename_prefix",
-                            _STRING,
-                            default="ComfyUI",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        Input(
-                            "mount",
-                            TypeExpr.concrete(MOUNT_TYPE),
-                            required=False,
-                            default=None,
-                            widget=MountWidget(),
-                        ),
-                    )
-                ),
-                Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
-                ),
-                Input(
-                    "fps",
-                    _FLOAT,
-                    default=6.0,
-                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
-                ),
-                Section(
-                    "advanced",
-                    label="Advanced",
-                    collapsed=True,
-                    rows=(
-                        Input(
-                            "compress_level",
-                            _INT,
-                            default=4,
-                            widget=NumberWidget(min=0, max=9),
-                        ),
-                    ),
-                ),
-                Output("images", _IMAGE),
-            ),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAnimatedPNG")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        images: Any,
-        filename_prefix: str = "ComfyUI",
-        fps: float = 6.0,
-        compress_level: int = 4,
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        _save_animation(
-            images,
-            filename_prefix,
-            mount,
-            "PNG",
-            {"duration": int(1000 / fps), "compress_level": compress_level},
-        )
-        return cls.outputs(images=images)
-
-
 class Painter(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -605,7 +237,7 @@ class Painter(Node):
                     default=None,
                     widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
                     source_filename=SourceFilenameSpec("media/image", "input"),
-                    file_reader=FileReader("dinkster.image.load_image", "image", "IMAGE"),
+                    file_reader=FileReader("dinkster.image.load_image", "image", "images"),
                 ),
                 Editor(
                     "painter",
@@ -728,123 +360,7 @@ class Painter(Node):
         return cls.outputs(IMAGE=out_image, MASK=mask_tensor)
 
 
-class LoadImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image",
-            display_name="Load Image",
-            category="image",
-            body=(
-                _asset_input("input"),
-                Output(
-                    "IMAGE",
-                    _IMAGE,
-                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
-                ),
-                Output("MASK", _MASK),
-            ),
-            search_terms=(
-                "load image",
-                "open image",
-                "import image",
-                "image input",
-                "upload image",
-                "read image",
-                "image loader",
-            ),
-        )
-        return with_identity_replacement(schema, "LoadImage")
-
-    @classmethod
-    def execute(cls, *, image: object) -> Mapping[str, object]:
-        images, masks = _load_image(image)
-        return cls.outputs(IMAGE=images, MASK=masks)
-
-
-class LoadImages(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.image.load_images",
-            display_name="Load Images",
-            category="image",
-            body=(
-                Input(
-                    "images",
-                    TypeExpr.list_of(TypeExpr.union(ASSET_TYPE, IMAGE_TYPE)),
-                    widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
-                    source_filename=SourceFilenameSpec("media/image", "input"),
-                    file_reader=FileReader("dinkster.image.load_images", "images", "images"),
-                ),
-                Output("images", TypeExpr.list_of(_IMAGE)),
-            ),
-            search_terms=("open images", "import images", "image files", "image list"),
-        )
-
-    @classmethod
-    def execute(cls, *, images: list[object]) -> Mapping[str, object]:
-        if not images:
-            raise ValueError("Choose at least one image file")
-        return cls.outputs(images=[_load_image(image)[0] for image in images])
-
-
-class LoadImageMask(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image_mask",
-            display_name="Load Image (as Mask)",
-            category="image",
-            body=(
-                _asset_input("input"),
-                Input(
-                    "channel",
-                    _COMBO,
-                    widget=ComboWidget(options=("alpha", "red", "green", "blue")),
-                ),
-                Output("MASK", _MASK),
-            ),
-            search_terms=("import mask", "alpha mask", "channel mask"),
-        )
-        return with_identity_replacement(schema, "LoadImageMask")
-
-    @classmethod
-    def execute(cls, *, image: object, channel: str) -> Mapping[str, object]:
-        images, alpha = _load_image(image)
-        if channel == "alpha":
-            return cls.outputs(MASK=alpha)
-        channels = {"red": 0, "green": 1, "blue": 2}
-        if channel not in channels:
-            raise ValueError("channel must be alpha, red, green or blue")
-        return cls.outputs(MASK=images[..., channels[channel]].clone())
-
-
-class LoadImageOutput(LoadImage):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image_output",
-            display_name="Load Image (from Outputs)",
-            category="image",
-            description=(
-                "Load an image from the output folder. When the refresh button is clicked, the "
-                "node will update the image list and automatically select the first image, "
-                "allowing for easy iteration."
-            ),
-            body=(_asset_input("output"), Output("IMAGE", _IMAGE), Output("MASK", _MASK)),
-            search_terms=("output image", "previous generation"),
-        )
-        return with_identity_replacement(schema, "LoadImageOutput")
-
-
 __all__ = [
-    "LoadImage",
-    "LoadImages",
-    "LoadImageMask",
-    "LoadImageOutput",
+    "Painter",
     "PreviewImage",
-    "SaveAnimatedPNG",
-    "SaveAnimatedWEBP",
-    "SaveImage",
 ]

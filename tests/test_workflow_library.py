@@ -36,7 +36,7 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
 ) -> None:
     import numpy as np
     from dinkster_audio.audio_save import SaveAudio
-    from dinkster_image.ported.image_file_tools import SaveImage
+    from dinkster_image.image_files import SaveImage
     from dinkster_text.save_text import SaveText
     from dinkster_video.video_save import SaveVideo
     from dinkster_video_runtime import assemble_video
@@ -65,6 +65,7 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
             if kind == "media/image":
                 SaveImage.execute(
                     images=np.full((1, 3, 5, 3), 0.25, dtype=np.float32),
+                    format=Record("png", {}),
                     filename_prefix="saved/result",
                     mount="renders",
                 )

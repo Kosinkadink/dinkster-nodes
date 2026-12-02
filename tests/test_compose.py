@@ -579,7 +579,7 @@ def test_lazy_image_pack_resolves_assets_after_host_registration(
                 ),
                 ["load"],
             )
-            loaded = cast("np.ndarray", result.outputs["load"]["IMAGE"].resolve())
+            loaded = cast("np.ndarray", result.outputs["load"]["images"].resolve())
             np.testing.assert_array_equal(cast("np.ndarray", image_input(loaded))[0] * 255, pixels)
         finally:
             await composer.close()
