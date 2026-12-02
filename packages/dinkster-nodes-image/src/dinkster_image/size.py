@@ -209,13 +209,16 @@ class Resize(Node):
                     default="size",
                     shared=(number("length", 1024, 1),),
                 ),
-                number("multiple", 1, 1),
+                replace(number("multiple", 1, 1), label="multiple of"),
                 Section(
                     "details",
                     label="Details",
                     collapsed=True,
                     rows=(
-                        combo("only_when", ("always", "bigger", "smaller"), "always"),
+                        replace(
+                            combo("only_when", ("always", "bigger", "smaller"), "always"),
+                            label="only when",
+                        ),
                         combo(
                             "method",
                             ("nearest-exact", "bilinear", "bicubic", "area", "lanczos"),
@@ -548,6 +551,11 @@ class Transform(Node):
 
         value, mask = tensor(input)
         height, width = value.shape[1:3]
+        scaled_width, scaled_height = max(1, round(width * scale)), max(1, round(height * scale))
+        angle = math.radians(rotate)
+        cosine, sine = abs(math.cos(angle)), abs(math.sin(angle))
+        canvas_width = math.ceil(scaled_width * cosine + scaled_height * sine - 1e-9)
+        canvas_height = math.ceil(scaled_width * sine + scaled_height * cosine - 1e-9)
         frames: list[Any] = []
         for frame in value:
             source = frame.unsqueeze(0)
@@ -560,15 +568,25 @@ class Transform(Node):
                     x=x,
                     y=y,
                     rotation=rotate,
-                    width=max(1, round(width * scale)),
-                    height=max(1, round(height * scale)),
+                    width=scaled_width,
+                    height=scaled_height,
                     flip_h=flip in ("horizontal", "both"),
                     flip_v=flip in ("vertical", "both"),
                 )["LAYERS"],
             )
-            layers["canvas"] = (width, height)
+            # Center the rotated bounds, including half-pixel offsets on odd dimensions.
+            layers["layers"][0]["x"] = x + (canvas_width - scaled_width) / 2
+            layers["layers"][0]["y"] = y + (canvas_height - scaled_height) / 2
+            layers["canvas"] = (canvas_width, canvas_height)
             image, _ = flatten(from_comfy_layers(layers))
             frames.append(np.asarray(image)[0])
+        if not mask and (value.shape[-1] == 4 or any(frame.shape[-1] == 4 for frame in frames)):
+            frames = [
+                np.concatenate((frame, np.ones((*frame.shape[:2], 1), dtype=frame.dtype)), axis=-1)
+                if frame.shape[-1] == 3
+                else frame
+                for frame in frames
+            ]
         result = torch.as_tensor(np.stack(frames), dtype=value.dtype, device=value.device)
         return cls.outputs(output=result[..., 0] if mask else result)
 

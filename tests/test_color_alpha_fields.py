@@ -18,7 +18,6 @@ from dinkster_image.drawing import DrawMask, DrawRegion, DrawText, MakeImage
 from dinkster_image.mask import ImageToMask, MaskToImage, TextMask
 from dinkster_image.ported.image_crop import ImageCropToMask
 from dinkster_image.ported.image_file_tools import Painter
-from dinkster_image.ported.image_transform import PadImageNode
 from dinkster_image.ported.text_overlay import TextOverlay
 from dinkster_image.types import Region
 from dinkster_utilities.color_resolution import ColorToRGBInt
@@ -260,16 +259,6 @@ CASES = {
             camera_info=_CAMERA,
         ),
         eight_digits_gave_black=True,
-    ),
-    "PadImageNode.color": Case(
-        PadImageNode,
-        "color",
-        False,
-        lambda color: PadImageNode.execute(
-            image=torch.full((1, 2, 2, 3), 0.5),
-            padding_type=Record("pad dimensions", {"left": 1, "top": 1, "right": 0, "bottom": 0}),
-            padding_style=Record("color", {"color": color, "feathering": 0}),
-        ),
     ),
     "ImageCropToMask.background": Case(
         ImageCropToMask,

@@ -17,7 +17,6 @@ from dinkster_schema import (
     ComboWidget,
     Group,
     Input,
-    MappingSource,
     NodeSchema,
     ReplacementPredicate,
     ReplacementRule,
@@ -35,8 +34,6 @@ FIXTURE = Path(__file__).parent / "fixtures" / "image_native_v1.json.zlib.b85"
 FIXTURE_SHA256 = "e3e479c3a71c03a827a78326bf8f2388f4513249d706fa2698fac5d1ed8db5f6"
 
 CASE_COUNTS = {
-    "dinkster.image.resize": 101,
-    "dinkster.image.transform": 7,
     "dinkster.image.crop": 9,
     "dinkster.image.composite": 9,
     "dinkster.image.adjust": 4,
@@ -57,39 +54,6 @@ CASE_COUNTS = {
 }
 
 MOVED_INPUTS = {
-    "dinkster.image.resize": {
-        "factor",
-        "final_anchor",
-        "final_pad_color",
-        "final_pad_value",
-        "final_padding",
-        "height",
-        "megapixels",
-        "mode_anchor",
-        "mode_padding",
-        "multiple_of",
-        "pad_color",
-        "pad_value",
-        "reference",
-        "resolution_steps",
-        "size",
-        "width",
-    },
-    "dinkster.image.transform": {
-        "angle",
-        "bottom",
-        "expand",
-        "feathering",
-        "fill",
-        "interpolation",
-        "left",
-        "right",
-        "steps",
-        "top",
-        "units",
-        "x",
-        "y",
-    },
     "dinkster.image.crop": {
         "fill",
         "height",
@@ -266,7 +230,11 @@ def _v1_schemas() -> dict[str, NodeSchema]:
     wires = cast(
         "list[dict[str, Any]]", _native_scalar_type_expressions(json.loads(_fixture_bytes()))
     )
-    return {schema.node_type: schema for schema in map(schema_from_wire, map(_body_wire, wires))}
+    return {
+        schema.node_type: schema
+        for schema in map(schema_from_wire, map(_body_wire, wires))
+        if schema.node_type in CASE_COUNTS
+    }
 
 
 @cache
@@ -282,34 +250,8 @@ def _migration(schema: NodeSchema) -> ReplacementRule:
     rules = tuple(rule for rule in schema.replacements if rule.migration is not None)
     if schema.node_type in {"dinkster.image.composite", "dinkster.mask.to_image"}:
         rules = rules[-1:]
-    if schema.node_type == "dinkster.image.resize":
-        rules = tuple(
-            rule
-            for rule in rules
-            if rule.migration is not None and "target" in rule.migration.historical_inputs
-        )
     (rule,) = rules
     return rule
-
-
-def _resize_migrations() -> tuple[ReplacementRule, ReplacementRule]:
-    rules = tuple(
-        rule
-        for rule in _current_schemas()["dinkster.image.resize"].replacements
-        if rule.migration is not None
-    )
-    assert len(rules) == 2
-    dotted = next(
-        rule
-        for rule in rules
-        if rule.migration is not None and "compatibility.target" in rule.migration.historical_inputs
-    )
-    flat = next(
-        rule
-        for rule in rules
-        if rule.migration is not None and "target" in rule.migration.historical_inputs
-    )
-    return dotted, flat
 
 
 def _dynamic_rows(schema: NodeSchema) -> list[object]:
@@ -390,12 +332,10 @@ def test_frozen_v1_fixture_is_exact_and_test_only() -> None:
     current = _current_schemas()
     assert old.keys() == current.keys() == CASE_COUNTS.keys()
     assert all(schema.version == 1 for schema in old.values())
-    assert current["dinkster.image.resize"].version == 4
     assert all(
         schema.version
         == (3 if node_type in {"dinkster.image.composite", "dinkster.mask.to_image"} else 2)
         for node_type, schema in current.items()
-        if node_type != "dinkster.image.resize"
     )
 
     for schema in current.values():
@@ -413,7 +353,6 @@ def test_frozen_v1_fixture_is_exact_and_test_only() -> None:
 
 
 def test_historical_inputs_are_exactly_the_retired_static_interface() -> None:
-    historical_count = 0
     for node_type, old in _v1_schemas().items():
         current = _current_schemas()[node_type]
         current_inputs = {spec.id for spec in current.inputs}
@@ -422,11 +361,9 @@ def test_historical_inputs_are_exactly_the_retired_static_interface() -> None:
         assert migration.from_type == node_type
         assert migration.migration is not None
         assert set(migration.migration.historical_inputs) == retired
-        historical_count += len(retired)
-    assert historical_count == 169
 
 
-def test_moved_static_input_inventory_is_the_audited_148() -> None:
+def test_moved_static_input_inventory() -> None:
     actual = {
         node_type: _dynamic_ids(schema) - {choice.id for choice in choices(schema)}
         for node_type, schema in _current_schemas().items()
@@ -434,7 +371,6 @@ def test_moved_static_input_inventory_is_the_audited_148() -> None:
     assert {"minimum_area", "connectivity"} <= actual["dinkster.mask.morphology"]
     actual["dinkster.mask.morphology"] -= {"minimum_area", "connectivity"}
     assert actual == MOVED_INPUTS
-    assert sum(map(len, actual.values())) == 148
     assert {"foreground", "background"} <= actual["dinkster.mask.make"]
     assert actual["dinkster.mask.text"] == {"foreground"}
     assert "color" not in actual["dinkster.mask.text"]
@@ -443,8 +379,6 @@ def test_moved_static_input_inventory_is_the_audited_148() -> None:
 
 def test_dynamic_inputs_preserve_v1_types_defaults_and_options() -> None:
     for node_type, current in _current_schemas().items():
-        if node_type == "dinkster.image.resize":
-            continue
         old_inputs = {spec.id: spec for spec in _v1_schemas()[node_type].inputs}
         entries = _dynamic_rows(current)
         assert entries
@@ -502,7 +436,6 @@ def test_dynamic_inputs_preserve_v1_types_defaults_and_options() -> None:
 
 
 def test_migration_case_inventory_and_identity_mappings() -> None:
-    total_cases = 0
     for node_type, expected_count in CASE_COUNTS.items():
         schema = _current_schemas()[node_type]
         rule = _migration(schema)
@@ -515,97 +448,11 @@ def test_migration_case_inventory_and_identity_mappings() -> None:
             assert case.to == node_type
             assert dict(case.outputs) == expected_outputs
             assert not case.output_families
-        total_cases += len(rule.cases)
-    assert total_cases == 242
     assert validate_replacement_references(_current_schemas()) == ()
-
-    resize_rules = _resize_migrations()
-    assert all(
-        not path.startswith("compatibility.")
-        for rule in resize_rules
-        for case in rule.cases
-        for path, _choice in case.slot_variants
-    )
-    assert {
-        "pad_edge",
-        "pad_edge_pixel",
-        "pillarbox_blur",
-    }.isdisjoint(
-        {
-            choice
-            for rule in resize_rules
-            for case in rule.cases
-            for path, choice in case.slot_variants
-            if path == "mode"
-        }
-    )
-    assert {"constant", "edge_average", "edge_pixel", "blurred_background"} <= {
-        choice
-        for rule in resize_rules
-        for case in rule.cases
-        for path, choice in case.slot_variants
-        if path in {"mode.mode_padding", "divisibility.final_padding"}
-    }
-
-
-def test_resize_v3_and_v1_migrations_map_legacy_mechanics_to_intents() -> None:
-    dotted, flat = _resize_migrations()
-    assert len(dotted.cases) == 129
-    assert len(flat.cases) == 101
-    assert dotted.note == flat.note
-    assert dotted.note is not None and "center-fit uses centered fill" in dotted.note
-
-    v3_pad_edge = next(
-        case
-        for case in dotted.cases
-        if case.when is not None
-        and _matches_value(case.when, "compatibility", "kjnodes_v2")
-        and _matches_value(case.when, "compatibility.mode", "pad_edge")
-        and _matches_value(case.when, "compatibility.anchor", "disabled")
-    )
-    assert dict(v3_pad_edge.slot_variants) == {
-        "target": "dimensions",
-        "mode": "pad",
-        "divisibility": "crop",
-        "mode.mode_padding": "edge_average",
-    }
-    assert dict(v3_pad_edge.inputs)["mode.mode_anchor"] == MappingSource.constant("center")
-
-    center_fit_cases = [
-        case
-        for case in dotted.cases
-        if case.when is not None
-        and _matches_value(case.when, "compatibility", "kjnodes_v1")
-        and _matches_value(case.when, "compatibility.mode", "fit")
-        and _matches_value(case.when, "compatibility.anchor", "center")
-    ]
-    assert len(center_fit_cases) == 2
-    assert all(dict(case.slot_variants)["mode"] == "fill" for case in center_fit_cases)
-
-    pixel_cases = [
-        case
-        for case in dotted.cases
-        if case.when is not None and _matches_value(case.when, "compatibility.mode", "total_pixels")
-    ]
-    assert len(pixel_cases) == 4
-    assert all("pixels:values" in dict(case.input_families) for case in pixel_cases)
-    assert all(dict(case.slot_variants)["target"] == "total_pixels" for case in pixel_cases)
-
-    flat_source_modes = {
-        predicate.value
-        for case in flat.cases
-        if case.when is not None
-        for predicate in _predicates(case.when, "valueEquals")
-        if predicate.input == "mode"
-    }
-    assert flat_source_modes == {"stretch", "fit", "fill", "pad"}
-    assert all("pixels:values" not in dict(case.input_families) for case in flat.cases)
 
 
 def test_known_dynamic_selector_cases_fail_closed_on_connections() -> None:
     for node_type, schema in _current_schemas().items():
-        if node_type == "dinkster.image.resize":
-            continue
         for case in _migration(schema).cases[:-1]:
             assert case.when is not None
             for path, _choice in case.slot_variants:

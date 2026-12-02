@@ -345,50 +345,6 @@ class ImageSharpen(Node):
         return cls.outputs(IMAGE=torch.clamp(output, 0, 1).to(management.intermediate_device()))
 
 
-class ImageScaleToTotalPixels(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_scale_to_total_pixels",
-                "Scale Image to Total Pixels",
-                "image/upscaling",
-                (
-                    Input("image", _IMAGE),
-                    _combo("upscale_method", _UPSCALE_METHODS),
-                    _number("megapixels", _FLOAT, 1.0, 0.01, 16.0, 0.01),
-                    Section(
-                        "advanced",
-                        label="Advanced",
-                        collapsed=True,
-                        rows=(
-                            _number(
-                                "resolution_steps",
-                                _INT,
-                                1,
-                                1,
-                                256,
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            "ImageScaleToTotalPixels",
-        )
-
-    @classmethod
-    def execute(
-        cls, *, image: Any, upscale_method: str, megapixels: float, resolution_steps: int
-    ) -> Mapping[str, object]:
-        utils = importlib.import_module("dinkster_inference.utils")
-        samples = materialize_image(image).movedim(-1, 1)
-        scale = math.sqrt(megapixels * 1024.0 * 1024.0 / (samples.shape[3] * samples.shape[2]))
-        width = round(samples.shape[3] * scale / resolution_steps) * resolution_steps
-        height = round(samples.shape[2] * scale / resolution_steps) * resolution_steps
-        output = utils.common_upscale(samples, int(width), int(height), upscale_method, "disabled")
-        return cls.outputs(IMAGE=output.movedim(1, -1))
-
-
 class Canny(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
