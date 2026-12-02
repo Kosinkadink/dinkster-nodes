@@ -85,12 +85,13 @@ def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundar
         masks=_members({"mask0": torch.zeros((1, 2, 3)), "mask1": torch.ones((2, 4, 5))})
     )["MASK"]
     latents = BatchLatentsNode.execute(
+        when_sizes_differ="resize_to_first",
         latents=_members(
             {
                 "latent0": {"samples": torch.ones((1, 4, 2, 3)), "batch_index": [7]},
                 "latent1": {"samples": torch.zeros((2, 4, 4, 5))},
             }
-        )
+        ),
     )["LATENT"]
     assert images.shape == (3, 2, 3, 4)
     assert torch.equal(images[0, ..., 3], torch.ones((2, 3)))

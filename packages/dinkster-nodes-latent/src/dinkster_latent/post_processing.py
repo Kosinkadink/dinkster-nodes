@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -14,6 +15,7 @@ from dinkster_api.v1 import (
     Group,
     Input,
     Item,
+    MappingSource,
     Members,
     Node,
     NodeSchema,
@@ -42,6 +44,8 @@ def _batch_latents(
     latents = [materialize_latent(latent) for latent in latents]
     result = latents[0].copy()
     first = latents[0]["samples"]
+    if not hasattr(first, "detach"):
+        first = torch.as_tensor(first)
     tensors: list[Any] = []
     masks: list[Any] = []
     has_mask = any("noise_mask" in latent for latent in latents)
@@ -71,7 +75,7 @@ def _batch_latents(
                     (samples.shape[0], 1, *first.shape[2:]), device=first.device, dtype=first.dtype
                 )
             else:
-                mask = mask.to(first)
+                mask = torch.as_tensor(mask).to(first)
                 if mask.ndim == 3:
                     mask = mask.unsqueeze(1)
                 if first.ndim == 5 and mask.ndim == 4:
@@ -90,7 +94,7 @@ def _batch_latents(
 class BatchLatentsNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.latent.batch_latents",
                 display_name="Batch Latents",
@@ -121,6 +125,12 @@ class BatchLatentsNode(Node):
             ),
             "BatchLatentsNode",
         )
+        rule = schema.replacements[0]
+        case = replace(
+            rule.cases[0],
+            inputs=(("when_sizes_differ", MappingSource.constant("resize_to_first")),),
+        )
+        return replace(schema, replacements=(replace(rule, cases=(case,)),))
 
     @classmethod
     def execute(
