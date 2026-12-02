@@ -26,9 +26,9 @@ from .interpolation_loader import FrameInterpolationModelLoader
 from .optical_flow import OpticalFlowLoader
 from .video_components import ConcatenateVideo, CreateVideo, GetVideoComponents
 from .video_edits import VideoCrop, VideoSlice, VideoTrim
+from .video_info import VideoInfo
 from .video_load import LoadVideo
 from .video_save import SaveVideo
-from .webm_save import SaveWEBM
 
 NODES = (
     ConcatenateVideo,
@@ -39,8 +39,8 @@ NODES = (
     LoadVideo,
     OpticalFlowLoader,
     SaveVideo,
-    SaveWEBM,
     VideoCrop,
+    VideoInfo,
     VideoSlice,
     VideoTrim,
 )
