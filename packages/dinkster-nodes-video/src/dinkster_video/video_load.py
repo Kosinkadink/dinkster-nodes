@@ -75,6 +75,7 @@ class LoadVideo(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.video.load_video",
+                            slot_variants={"frames": "off"},
                             inputs={"file": MappingSource.copy("file")},
                             outputs={"video": "VIDEO"},
                         ),
