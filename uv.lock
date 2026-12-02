@@ -2,7 +2,10 @@ version = 1
 revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
-    "sys_platform != 'darwin'",
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "(platform_machine != 'AMD64' and platform_machine != 'ARM64' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
     "sys_platform == 'darwin'",
 ]
 
@@ -26,6 +29,7 @@ members = [
     "dinkster-models",
     "dinkster-nodes-remote",
     "dinkster-nodes-workspace",
+    "dinkster-nvidia-rtx",
     "dinkster-pack-helpers",
     "dinkster-qwen",
     "dinkster-sampling",
@@ -1435,6 +1439,31 @@ dev = [
 ]
 
 [[package]]
+name = "dinkster-nvidia-rtx"
+version = "0.0.1"
+source = { editable = "packages/dinkster-nodes-nvidia-rtx" }
+dependencies = [
+    { name = "dinkster-api" },
+    { name = "dinkster-inference" },
+    { name = "nvidia-vfx", version = "0.2.0.0", source = { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "nvidia-vfx", version = "0.2.0.0", source = { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl" }, marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "nvidia-vfx", version = "0.2.0.0", source = { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_arm64.whl" }, marker = "platform_machine == 'ARM64' and sys_platform == 'win32'" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" },
+    { name = "dinkster-inference" },
+    { name = "nvidia-vfx", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl" },
+    { name = "nvidia-vfx", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl" },
+    { name = "nvidia-vfx", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'", url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_arm64.whl" },
+    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "sys_platform == 'darwin'" },
+]
+
+[[package]]
 name = "dinkster-opentimelineio"
 version = "0.19.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2837,6 +2866,39 @@ wheels = [
 ]
 
 [[package]]
+name = "nvidia-vfx"
+version = "0.2.0.0"
+source = { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl" }
+resolution-markers = [
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+]
+wheels = [
+    { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8" },
+]
+
+[[package]]
+name = "nvidia-vfx"
+version = "0.2.0.0"
+source = { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl" }
+resolution-markers = [
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+wheels = [
+    { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl", hash = "sha256:cebaa12411f7e22b39293205c5c4d07b8073d14ca1e0e7727ee4375207a36445" },
+]
+
+[[package]]
+name = "nvidia-vfx"
+version = "0.2.0.0"
+source = { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_arm64.whl" }
+resolution-markers = [
+    "platform_machine == 'ARM64' and sys_platform == 'win32'",
+]
+wheels = [
+    { url = "https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_arm64.whl", hash = "sha256:74300e3e7dfd0dd8683f4c13340cc2b15d26fb3c53f74cbcd6c1102a75f7d42d" },
+]
+
+[[package]]
 name = "opencv-contrib-python-headless"
 version = "5.0.0.93"
 source = { registry = "https://pypi.org/simple" }
@@ -4108,7 +4170,10 @@ name = "torch"
 version = "2.15.0+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
-    "sys_platform != 'darwin'",
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "(platform_machine != 'AMD64' and platform_machine != 'ARM64' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
 ]
 dependencies = [
     { name = "filelock" },
@@ -4183,7 +4248,10 @@ name = "torchvision"
 version = "0.29.2+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
-    "sys_platform != 'darwin'",
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "(platform_machine != 'AMD64' and platform_machine != 'ARM64' and sys_platform == 'win32') or (platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
 ]
 dependencies = [
     { name = "numpy" },
