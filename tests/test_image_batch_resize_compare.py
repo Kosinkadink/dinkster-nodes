@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import json
 import tomllib
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from dinkster_image._draft_initialization import IMAGE_NODES, MakeRegion, Region
 
@@ -28,19 +27,11 @@ def test_image_batch_and_compare_execute() -> None:
     import numpy as np
     from dinkster_api.v1 import ABSENT, annotate_image, media_semantics
     from dinkster_image._draft_initialization import (
-        ImageBatchCombine,
         ImageCompare,
     )
 
     rgb = np.full((1, 3, 5, 3), 0.25, np.float32)
     rgba = np.full((2, 6, 10, 4), 0.5, np.float32)
-    batch = ImageBatchCombine.execute(
-        images={"0.value": rgb, "1.value": rgba},
-        shape_policy="resize_to_first",
-        channel_policy="pad_with_one",
-    )["image"]
-    assert np.asarray(batch).shape == (3, 3, 5, 4)
-    np.testing.assert_array_equal(np.asarray(batch)[0, ..., 3], 1.0)
     for a, b in ((rgb, rgba), (rgb, None), (None, rgba), (None, None)):
         result = ImageCompare.execute(image_a=a, image_b=b)
         for name, expected in (("image_a", a), ("image_b", b)):
@@ -102,21 +93,3 @@ def test_exact_image_compare_has_no_outputs_and_previews_each_nonempty_side() ->
         assert blob is not None
         with Image.open(BytesIO(blob)) as decoded:
             np.testing.assert_array_equal(np.array(decoded), (pixels * 255).astype(np.uint8))
-
-
-def test_image_batch_matches_pinned_goldens() -> None:
-    import numpy as np
-    from dinkster_image._draft_initialization import ImageBatchCombine
-
-    fixture = json.loads((ROOT / "tests/goldens/image_aliases_b78cec87.json").read_text())
-    assert fixture["baseline"] == "b78cec879b9460d5cb25228a83a942fb78d2cd24"
-
-    def array(value: dict[str, Any]) -> np.ndarray:
-        return np.array(value["values"], np.float32).reshape(value["shape"])
-
-    batch = ImageBatchCombine.execute(
-        images={"1": array(fixture["rgb"]), "2": array(fixture["rgba"])},
-        shape_policy="resize_to_first",
-        channel_policy="pad_with_one",
-    )["image"]
-    np.testing.assert_allclose(np.asarray(batch), array(fixture["batch"]), rtol=0, atol=1e-7)

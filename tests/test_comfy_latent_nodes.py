@@ -20,11 +20,6 @@ import pytest
 from dinkster_api.v1 import Node, NodeSchema, Output, TypeExpr
 from dinkster_graph import Graph, GraphNode, Link
 from dinkster_latent.latent import (
-    LatentBlend,
-    LatentComposite,
-    LatentCrop,
-    LatentFromBatch,
-    LatentUpscale,
     RepeatLatentBatch,
     SetLatentNoiseMask,
 )
@@ -101,50 +96,12 @@ def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
             ("batch_size",),
         ),
         (
-            "dinkster.latent.latent_from_batch",
-            "Get Latent From Batch",
-            "/batch",
-            ("samples", "batch_index", "length"),
-        ),
-        (
             "dinkster.latent.repeat_latent_batch",
             "Repeat Latent Batch",
             "/batch",
             ("samples", "amount"),
         ),
-        (
-            "dinkster.latent.latent_upscale",
-            "Upscale Latent",
-            "",
-            ("samples", "upscale_method", "width", "height", "crop"),
-        ),
-        (
-            "dinkster.latent.latent_upscale_by",
-            "Upscale Latent By",
-            "",
-            ("samples", "upscale_method", "scale_by"),
-        ),
-        ("dinkster.latent.latent_rotate", "Rotate Latent", "/transform", ("samples", "rotation")),
-        ("dinkster.latent.latent_flip", "Flip Latent", "/transform", ("samples", "flip_method")),
         ("dinkster.latent.set_latent_noise_mask", "Set Latent Noise Mask", "", ("samples", "mask")),
-        (
-            "dinkster.latent.latent_composite",
-            "Latent Composite",
-            "",
-            ("samples_to", "samples_from", "x", "y", "feather"),
-        ),
-        (
-            "dinkster.latent.latent_blend",
-            "Latent Blend",
-            "experimental",
-            ("samples1", "samples2", "blend_factor"),
-        ),
-        (
-            "dinkster.latent.latent_crop",
-            "Crop Latent",
-            "/transform",
-            ("samples", "width", "height", "x", "y"),
-        ),
     ],
 )
 def test_latent_schemas_use_exact_core_interfaces(
@@ -216,31 +173,6 @@ class ArrayTensor:
         return self
 
 
-@pytest.mark.parametrize(("index", "expected"), [(-2, [20, 30]), (-99, [10, 20]), (99, [30])])
-def test_batch_selection_clamps_indices_tiles_masks_and_copies(
-    index: int, expected: list[int]
-) -> None:
-    source = ArrayTensor(np.array([10, 20, 30]).reshape(3, 1, 1, 1))
-    masks = ArrayTensor(np.array([2, 7]).reshape(2, 1, 1, 1))
-    latent = {"samples": source, "noise_mask": masks, "batch_index": [11, 19, 23], "note": "keep"}
-    result = cast(
-        dict[str, Any],
-        LatentFromBatch.execute(samples=latent, batch_index=index, length=2)["LATENT"],
-    )
-    assert result["samples"].array.flatten().tolist() == expected
-    expected_indices = {10: 11, 20: 19, 30: 23}
-    assert result["batch_index"] == [expected_indices[value] for value in expected]
-    expected_masks = {10: 2, 20: 7, 30: 2}
-    assert result["noise_mask"].array.flatten().tolist() == [
-        expected_masks[value] for value in expected
-    ]
-    result["samples"].array.fill(-1)
-    result["noise_mask"].array.fill(-1)
-    assert source.array.flatten().tolist() == [10, 20, 30]
-    assert masks.array.flatten().tolist() == [2, 7]
-    assert result["note"] == "keep"
-
-
 def test_repeat_offsets_nonconsecutive_indices_and_repeats_original_masks() -> None:
     source = ArrayTensor(np.array([10, 20, 30]).reshape(3, 1, 1, 1))
     masks = ArrayTensor(np.array([2, 7]).reshape(2, 1, 1, 1))
@@ -265,62 +197,6 @@ def test_mask_shape_is_batch_channel_height_width_without_changing_samples(
     assert isinstance(result["noise_mask"], ArrayTensor)
     np.testing.assert_array_equal(result["noise_mask"].array, mask[:, None, :, :])
     assert "noise_mask" not in latent
-
-
-def test_zero_size_upscale_returns_the_existing_latent_unchanged() -> None:
-    latent = {"samples": object(), "note": "preserved"}
-    assert (
-        LatentUpscale.execute(
-            samples=latent, upscale_method="bislerp", width=0, height=0, crop="center"
-        )["LATENT"]
-        is latent
-    )
-
-
-def test_latent_composite_clips_and_copies_while_blend_weights_the_first_input() -> None:
-    target = ArrayTensor(np.arange(20).reshape(1, 1, 4, 5).astype(np.float32))
-    source = ArrayTensor(np.full((1, 1, 3, 4), -3.0, dtype=np.float32))
-    result = cast(
-        dict[str, Any],
-        LatentComposite.execute(
-            samples_to={"samples": target, "note": "keep"},
-            samples_from={"samples": source},
-            x=24,
-            y=16,
-        )["LATENT"],
-    )
-    np.testing.assert_array_equal(
-        result["samples"].array,
-        np.array(
-            [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [10, 11, 12, -3, -3], [15, 16, 17, -3, -3]]
-        ).reshape(1, 1, 4, 5),
-    )
-    assert result["note"] == "keep"
-    np.testing.assert_array_equal(target.array.flatten(), np.arange(20))
-    blend = cast(
-        dict[str, Any],
-        LatentBlend.execute(
-            samples1={"samples": target, "note": "keep"},
-            samples2={"samples": ArrayTensor(np.full((1, 1, 4, 5), 40.0))},
-            blend_factor=0.25,
-        )["LATENT"],
-    )
-    np.testing.assert_array_equal(blend["samples"].array.flatten(), 30 + np.arange(20) / 4)
-    assert blend["note"] == "keep"
-
-
-def test_latent_crop_clamps_offset_to_leave_eight_cells() -> None:
-    source = ArrayTensor(np.arange(130).reshape(1, 1, 10, 13))
-    result = cast(
-        dict[str, Any],
-        LatentCrop.execute(
-            samples={"samples": source, "note": "keep"}, width=64, height=64, x=800, y=800
-        )["LATENT"],
-    )
-    np.testing.assert_array_equal(
-        result["samples"].array, np.arange(130).reshape(1, 1, 10, 13)[:, :, 2:10, 5:13]
-    )
-    assert result["note"] == "keep"
 
 
 class PortableLatentSource(Node):

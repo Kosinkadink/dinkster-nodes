@@ -133,8 +133,8 @@ class CustomSamplingConsumer(Node):
             assert result["batch_index"] == [6, 2]
             assert result["origin"] == "fixture"
             assert torch.equal(result["noise_mask"], mask)
-        assert "downscale_ratio_spacial" not in output
-        assert "downscale_ratio_temporal" not in output
+        assert output["downscale_ratio_spacial"] == 8
+        assert output["downscale_ratio_temporal"] == 1
         assert denoised_output["downscale_ratio_spacial"] == source["downscale_ratio_spacial"] == 8
         assert (
             denoised_output["downscale_ratio_temporal"] == source["downscale_ratio_temporal"] == 1
