@@ -196,11 +196,15 @@ def test_lora_hooks_execute_through_fixture_pack_on_both_hosts(
 ) -> None:
     from dinkster_server import PackInfo
 
-    checkpoint = tmp_path / "tiny.safetensors"
+    # The index lives outside the mount: a mount granted only read never
+    # holds the library's index.
+    loras = tmp_path / "loras"
+    loras.mkdir()
+    checkpoint = loras / "tiny.safetensors"
     _write_lora(checkpoint)
     snapshot = tmp_path / "mounts.json"
     table = MountTable(snapshot, index_root=tmp_path / "index")
-    table.add(MountDef(id="loras", path=tmp_path), kind="model/lora")
+    table.add(MountDef(id="loras", path=loras), kind="model/lora")
     if verified:
         table.scan("loras")
     asset = table.bind_name(checkpoint.name, "model/lora")
