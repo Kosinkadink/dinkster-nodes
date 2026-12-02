@@ -87,7 +87,6 @@ class Switch(Node):
                     "branch",
                     value=Input("branch", value_type, required=False, lazy=True),
                     keys=Numbered("branch", start=1),
-                    grows="button",
                     min_members=1,
                     reorderable=True,
                 ),
