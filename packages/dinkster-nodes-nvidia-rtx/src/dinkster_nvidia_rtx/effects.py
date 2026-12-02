@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any, cast
 
@@ -37,7 +37,7 @@ def _runtime() -> tuple[Any, Any, Any, int]:
 
 
 @contextmanager
-def _effect_errors(nvvfx: Any) -> Iterator[None]:
+def _effect_errors(nvvfx: Any) -> Generator[None]:
     try:
         yield
     except nvvfx.NvVFXError as error:
