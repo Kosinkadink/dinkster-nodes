@@ -24,19 +24,15 @@ from dinkster_api.v1 import (
     NumberWidget,
     Option,
     Output,
-    Section,
     TypeExpr,
     coerce_video,
     disassemble_video,
     effective_video_facts,
 )
 
-from .geometry import ImageUncrop
 from .support import (
-    INTERPOLATION_OPTIONS,
     MAX_DIMENSION,
     check_output_size,
-    combo_input,
     image_array,
     mask_array,
     materialized_inputs,
@@ -322,102 +318,6 @@ class TrackedCrop(Node):
         )
 
 
-class TrackedUncrop(Node):
-    """Reinsert one processed crop per frame without temporal broadcasting."""
+TRACKING_NODES: tuple[type[Node], ...] = (TrackedCrop,)
 
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.image.tracked_uncrop",
-            display_name="Tracked Uncrop",
-            category="image/geometry",
-            description=(
-                "Reinsert processed crops at their matching tracked regions. Zero-area regions "
-                "leave the corresponding base frame unchanged."
-            ),
-            body=(
-                Input("base", BASE_MEDIA),
-                Input("crop", IMAGE_OR_VIDEO),
-                Input("regions", REGION_LIST),
-                Input("masks", MASK, required=False, default=None),
-                Input(
-                    "opacity",
-                    FLOAT,
-                    required=False,
-                    default=1.0,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                ),
-                Section(
-                    "advanced",
-                    label="Advanced",
-                    collapsed=True,
-                    rows=(
-                        combo_input(
-                            "interpolation",
-                            INTERPOLATION_OPTIONS,
-                            "bilinear",
-                        ),
-                    ),
-                ),
-                Output("media", BASE_MEDIA, preview=True),
-            ),
-            search_terms=("tracked uncrop", "reinsert crop sequence", "composite tracked crop"),
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        base: object,
-        crop: object,
-        regions: Sequence[object],
-        masks: object | None = None,
-        opacity: float = 1.0,
-        interpolation: str = "bilinear",
-    ) -> Mapping[str, object]:
-        if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
-            raise ValueError(f"opacity must be between 0 and 1, got {opacity}")
-        if interpolation not in INTERPOLATION_OPTIONS:
-            raise ValueError(f"unknown interpolation mode: {interpolation}")
-        tracked_regions = tuple(regions)
-        if any(not isinstance(region, Region) for region in tracked_regions):
-            raise TypeError("regions must contain Region values")
-        checked_regions = cast("tuple[Region, ...]", tracked_regions)
-        for region in checked_regions:
-            if region.width > MAX_DIMENSION or region.height > MAX_DIMENSION:
-                raise ValueError(f"tracked region dimensions cannot exceed {MAX_DIMENSION}")
-        crop_masks = None if masks is None else mask_array(masks, subject="masks")
-
-        base_value = _materialize_media(base, "base")
-        count = int(base_value.frames.shape[0])
-        _validate_count(len(checked_regions), count, "region")
-        if crop_masks is not None:
-            _validate_count(int(crop_masks.shape[0]), count, "mask")
-        crop_value = _materialize_media(crop, "crop")
-        _validate_count(int(crop_value.frames.shape[0]), count, "crop frame")
-        if base_value.frames.shape[3] != crop_value.frames.shape[3]:
-            raise ValueError("base and crop channels must match")
-        if base_value.video and crop_value.video and base_value.fps != crop_value.fps:
-            raise ValueError("base and crop VIDEO timeline rates must match")
-
-        check_output_size(base_value.frames.shape)
-        output = np.array(base_value.frames, copy=True)
-        for index, region in enumerate(checked_regions):
-            if region.width == 0 or region.height == 0:
-                continue
-            result = ImageUncrop.execute(
-                base=output[index : index + 1],
-                crop=crop_value.frames[index : index + 1],
-                region=region,
-                mask=None if crop_masks is None else crop_masks[index : index + 1],
-                opacity=opacity,
-                interpolation=interpolation,
-                outside="ignore",
-            )
-            output[index] = cast(np.ndarray, result["image"])[0]
-        return cls.outputs(media=_output_media(base_value, np.ascontiguousarray(output)))
-
-
-TRACKING_NODES: tuple[type[Node], ...] = (TrackedCrop, TrackedUncrop)
-
-__all__ = ["TRACKING_NODES", "TrackedCrop", "TrackedUncrop"]
+__all__ = ["TRACKING_NODES", "TrackedCrop"]

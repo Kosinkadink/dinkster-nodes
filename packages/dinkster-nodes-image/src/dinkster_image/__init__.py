@@ -26,7 +26,9 @@ from dinkster_api.v1 import (
 from .bounding_boxes import CreateBoundingBoxes
 from .image_compositor import ImageCompositor
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
+from .mask_tools import NODES as MASK_NODES
 from .media_batch import Batch, EditBatch, PickFromBatch
+from .paste import CompositeImages, PasteBack
 from .ported import NODES as PORTED_NODES
 from .webcam import WebcamCapture
 
@@ -35,6 +37,9 @@ NODES = (
     Batch,
     PickFromBatch,
     EditBatch,
+    *MASK_NODES,
+    PasteBack,
+    CompositeImages,
     CreateBoundingBoxes,
     LayersFromBoundingBoxes,
     ImageCompositor,

@@ -75,9 +75,6 @@
     "dinkster.image.load_image_output": {
       "displayName": "Load Image (from Outputs)"
     },
-    "dinkster.image.image_blend": {
-      "displayName": "Blend Images"
-    },
     "dinkster.image.image_blur": {
       "displayName": "Blur Image"
     },
@@ -135,38 +132,14 @@
     "dinkster.image.pad_image": {
       "displayName": "Pad Image"
     },
-    "dinkster.image.image_composite_masked": {
-      "displayName": "Image Composite Masked"
-    },
     "dinkster.image.mask_to_image": {
       "displayName": "Convert Mask to Image"
-    },
-    "dinkster.image.image_to_mask": {
-      "displayName": "Convert Image to Mask"
-    },
-    "dinkster.image.image_color_to_mask": {
-      "displayName": "Convert Image Color to Mask"
-    },
-    "dinkster.image.solid_mask": {
-      "displayName": "Create Solid Mask"
     },
     "dinkster.image.invert_mask": {
       "displayName": "Invert Mask"
     },
     "dinkster.image.crop_mask": {
       "displayName": "Crop Mask"
-    },
-    "dinkster.image.mask_composite": {
-      "displayName": "Combine Masks"
-    },
-    "dinkster.image.feather_mask": {
-      "displayName": "Feather Mask"
-    },
-    "dinkster.image.grow_mask": {
-      "displayName": "Grow Mask"
-    },
-    "dinkster.image.threshold_mask": {
-      "displayName": "Threshold Mask"
     },
     "dinkster.image.mask_preview": {
       "displayName": "Preview Mask"
@@ -319,9 +292,6 @@
       "previous generation",
       "LoadImageOutput"
     ],
-    "dinkster.image.image_blend": [
-      "ImageBlend"
-    ],
     "dinkster.image.image_blur": [
       "ImageBlur"
     ],
@@ -397,38 +367,14 @@
       "border",
       "PadImageNode"
     ],
-    "dinkster.image.image_composite_masked": [
-      "ImageCompositeMasked"
-    ],
     "dinkster.image.mask_to_image": [
       "MaskToImage"
-    ],
-    "dinkster.image.image_to_mask": [
-      "ImageToMask"
-    ],
-    "dinkster.image.image_color_to_mask": [
-      "ImageColorToMask"
-    ],
-    "dinkster.image.solid_mask": [
-      "SolidMask"
     ],
     "dinkster.image.invert_mask": [
       "InvertMask"
     ],
     "dinkster.image.crop_mask": [
       "CropMask"
-    ],
-    "dinkster.image.mask_composite": [
-      "MaskComposite"
-    ],
-    "dinkster.image.feather_mask": [
-      "FeatherMask"
-    ],
-    "dinkster.image.grow_mask": [
-      "GrowMask"
-    ],
-    "dinkster.image.threshold_mask": [
-      "ThresholdMask"
     ],
     "dinkster.image.mask_preview": [
       "preview",
