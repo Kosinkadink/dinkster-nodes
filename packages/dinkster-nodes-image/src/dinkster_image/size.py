@@ -1,0 +1,620 @@
+"""Size operations for images and masks."""
+
+from __future__ import annotations
+
+import importlib
+import math
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any, cast
+
+from dinkster_api.v1 import (
+    COLOR_TYPE,
+    CORE_COMBO,
+    CORE_FLOAT,
+    CORE_INT,
+    IMAGE_TYPE,
+    MASK_TYPE,
+    Choice,
+    ColorWidget,
+    ComboWidget,
+    Input,
+    MappingSource,
+    Node,
+    NodeSchema,
+    NumberWidget,
+    Option,
+    Output,
+    Record,
+    ReplacementCase,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
+    TypeExpr,
+    Use,
+    ValueTransform,
+    flatten,
+    from_comfy_layers,
+    materialize_image,
+)
+
+MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
+MASK = TypeExpr.concrete(MASK_TYPE)
+INT = TypeExpr.concrete(CORE_INT)
+FLOAT = TypeExpr.concrete(CORE_FLOAT)
+
+
+def number(name: str, default: int | float, minimum: int | float = 0) -> Input:
+    return Input(
+        name,
+        INT if isinstance(default, int) else FLOAT,
+        default=default,
+        widget=NumberWidget(min=minimum, max=65536),
+    )
+
+
+def combo(name: str, values: tuple[str, ...], default: str) -> Input:
+    return Input(name, TypeExpr.concrete(CORE_COMBO), default=default, widget=ComboWidget(values))
+
+
+def fill_choice(*, mirror: bool) -> Choice:
+    return Choice(
+        "fill",
+        options=(
+            Option(
+                "colour",
+                rows=(
+                    Input(
+                        "colour",
+                        TypeExpr.concrete(COLOR_TYPE),
+                        default="#000000",
+                        widget=ColorWidget(),
+                    ),
+                ),
+            ),
+            Option("edge"),
+            *((Option("mirror"),) if mirror else ()),
+            Option("blurred"),
+        ),
+        default="colour",
+    )
+
+
+def tensor(value: Any) -> tuple[Any, bool]:
+    """Keep the mask plane separate from image channels."""
+    import torch
+
+    value = torch.as_tensor(materialize_image(value))
+    mask = value.ndim == 3
+    return (value.unsqueeze(-1) if mask else value), mask
+
+
+def resize(value: Any, width: int, height: int, method: str) -> Any:
+    import torch.nn.functional as F
+
+    planes = value.movedim(-1, 1)
+    if method == "lanczos":
+        utils = importlib.import_module("dinkster_inference.utils")
+        return utils.common_upscale(planes, width, height, method, "disabled").movedim(1, -1)
+    options: dict[str, Any] = {}
+    if method in ("bilinear", "bicubic"):
+        options = {"align_corners": False, "antialias": True}
+    return F.interpolate(planes, size=(height, width), mode=method, **options).movedim(1, -1)
+
+
+def pad_media(
+    value: Any, sides: tuple[int, int, int, int], fill: Record, feather: int = 0
+) -> tuple[Any, Any]:
+    import torch
+
+    left, top, right, bottom = sides
+    batch, height, width, channels = value.shape
+    ys = torch.arange(-top, height + bottom, device=value.device)
+    xs = torch.arange(-left, width + right, device=value.device)
+
+    def indexes(index: Any, size: int) -> Any:
+        if fill.key != "mirror" or size == 1:
+            return index.clamp(0, size - 1)
+        period = 2 * (size - 1)
+        folded = index.remainder(period)
+        return torch.minimum(folded, period - folded)
+
+    result = value[:, indexes(ys, height)[:, None], indexes(xs, width)[None, :]].clone()
+    if fill.key == "colour":
+        text = str(fill["colour"]).lstrip("#")
+        rgb = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+        result[:] = torch.tensor(
+            (rgb + [1.0] * channels)[:channels], dtype=value.dtype, device=value.device
+        )
+    elif fill.key == "blurred":
+        gaussian_blur = importlib.import_module("torchvision.transforms.functional").gaussian_blur
+
+        background = resize(value, width + left + right, height + top + bottom, "bilinear")
+        # Replicated borders support even one-pixel inputs and large padding.
+        planes = torch.nn.functional.pad(background.movedim(-1, 1), (8, 8, 8, 8), mode="replicate")
+        result = gaussian_blur(planes, [17, 17], [5.0, 5.0])[:, :, 8:-8, 8:-8].movedim(1, -1)
+    added = torch.ones(
+        (batch, result.shape[1], result.shape[2]), dtype=value.dtype, device=value.device
+    )
+    inner = added[:, top : top + height, left : left + width]
+    inner.zero_()
+    if feather:
+        y = torch.arange(height, device=value.device)
+        x = torch.arange(width, device=value.device)
+        dy = torch.full_like(y, feather)
+        dx = torch.full_like(x, feather)
+        if top:
+            dy = torch.minimum(dy, y)
+        if bottom:
+            dy = torch.minimum(dy, height - 1 - y)
+        if left:
+            dx = torch.minimum(dx, x)
+        if right:
+            dx = torch.minimum(dx, width - 1 - x)
+        inner[:] = (1 - torch.minimum(dy[:, None], dx[None, :]) / feather).clamp(0, 1)
+    target = result[:, top : top + height, left : left + width]
+    target[:] = value * (1 - inner.unsqueeze(-1)) + target * inner.unsqueeze(-1)
+    return result, added
+
+
+class Resize(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.resize",
+            display_name="Resize",
+            category="image/size",
+            search_terms=(
+                "image",
+                "mask",
+                "video",
+                "Upscale Image",
+                "Upscale Image By",
+                "Scale Image to Total Pixels",
+                "Scale Image to Max Dimension",
+                "Resize And Pad Image",
+                "Resize Image/Mask",
+            ),
+            body=(
+                Input("input", MEDIA),
+                Choice(
+                    "to",
+                    options=(
+                        Option(
+                            "size",
+                            rows=(
+                                number("width", 512),
+                                number("height", 512),
+                                Choice(
+                                    "fit",
+                                    options=(
+                                        Option("stretch"),
+                                        Option("fit inside"),
+                                        Option("fill and crop"),
+                                        Option(
+                                            "pad",
+                                            rows=(fill_choice(mirror=False), Output("mask", MASK)),
+                                        ),
+                                    ),
+                                    default="stretch",
+                                ),
+                            ),
+                        ),
+                        Option("longest side", rows=(Use("length"),)),
+                        Option("shortest side", rows=(Use("length"),)),
+                        Option("scale", rows=(number("scale", 1.0, 0.01),)),
+                        Option("megapixels", rows=(number("megapixels", 1.0, 0.001),)),
+                        Option("match", rows=(Input("match", TypeExpr.concrete(IMAGE_TYPE)),)),
+                    ),
+                    default="size",
+                    shared=(number("length", 1024, 1),),
+                ),
+                number("multiple", 1, 1),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(
+                        combo("only_when", ("always", "bigger", "smaller"), "always"),
+                        combo(
+                            "method",
+                            ("nearest-exact", "bilinear", "bicubic", "area", "lanczos"),
+                            "bicubic",
+                        ),
+                    ),
+                ),
+                Output("output", MEDIA),
+            ),
+        )
+        rules: list[ReplacementRule] = []
+        for source, choice, fields in (
+            ("ImageScaleBy", "scale", {"to.scale": "scale_by"}),
+            (
+                "ImageScaleToTotalPixels",
+                "megapixels",
+                {"to.megapixels": "megapixels", "multiple": "resolution_steps"},
+            ),
+            ("ImageScaleToMaxDimension", "longest side", {"to.length": "largest_size"}),
+            ("ResizeImagesByLongerEdge", "longest side", {"to.length": "longer_edge"}),
+        ):
+            rules.append(
+                ReplacementRule(
+                    from_type=source,
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"to": choice},
+                            inputs={
+                                "input": MappingSource.copy(
+                                    "images" if source == "ResizeImagesByLongerEdge" else "image"
+                                ),
+                                "method": MappingSource.constant("lanczos")
+                                if source == "ResizeImagesByLongerEdge"
+                                else MappingSource.copy("upscale_method"),
+                                **{
+                                    target: MappingSource.copy(old)
+                                    for target, old in fields.items()
+                                },
+                            },
+                            outputs={
+                                "output": "images"
+                                if source == "ResizeImagesByLongerEdge"
+                                else "IMAGE"
+                            },
+                        ),
+                    ),
+                )
+            )
+        rules.append(
+            ReplacementRule(
+                from_type="ImageScale",
+                cases=tuple(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.value_equals("crop", crop)
+                        if crop == "center"
+                        else None,
+                        slot_variants={"to": "size", "to.fit": fit},
+                        inputs={
+                            "input": MappingSource.copy("image"),
+                            "method": MappingSource.copy("upscale_method"),
+                            "to.width": MappingSource.copy("width"),
+                            "to.height": MappingSource.copy("height"),
+                        },
+                        outputs={"output": "IMAGE"},
+                    )
+                    for crop, fit in (("center", "fill and crop"), ("disabled", "stretch"))
+                ),
+            )
+        )
+        rules.append(
+            ReplacementRule(
+                from_type="ResizeAndPadImage",
+                cases=tuple(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.value_equals("padding_color", colour)
+                        if colour == "white"
+                        else None,
+                        slot_variants={"to": "size", "to.fit": "pad", "to.fit.fill": "colour"},
+                        inputs={
+                            "input": MappingSource.copy("image"),
+                            "method": MappingSource.copy("interpolation"),
+                            "to.width": MappingSource.copy("target_width"),
+                            "to.height": MappingSource.copy("target_height"),
+                            "to.fit.fill.colour": MappingSource.constant(hex_value),
+                        },
+                        outputs={"output": "IMAGE"},
+                    )
+                    for colour, hex_value in (("white", "#ffffff"), ("black", "#000000"))
+                ),
+            )
+        )
+        return replace(schema, replacements=tuple(rules))
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        input: Any,
+        to: Any,
+        multiple: int = 1,
+        only_when: str = "always",
+        method: str = "bicubic",
+    ) -> Mapping[str, object]:
+        import torch
+
+        value, mask = tensor(input)
+        _, height, width, _ = value.shape
+        target_width, target_height = width, height
+        fit = "stretch"
+        if to.key == "size":
+            target_width, target_height = int(to["width"]), int(to["height"])
+            if not target_width and not target_height:
+                target_width, target_height = width, height
+            elif not target_width:
+                target_width = round(width * target_height / height)
+            elif not target_height:
+                target_height = round(height * target_width / width)
+            fit = to["fit"].key
+        elif to.key == "match":
+            match = materialize_image(to["match"])
+            target_height, target_width = match.shape[1:3]
+        else:
+            factor = (
+                float(to["scale"])
+                if to.key == "scale"
+                else math.sqrt(float(to["megapixels"]) * 1024 * 1024 / (width * height))
+                if to.key == "megapixels"
+                else float(to["length"])
+                / (max(width, height) if to.key == "longest side" else min(width, height))
+            )
+            target_width, target_height = round(width * factor), round(height * factor)
+        target_width = max(multiple, round(target_width / multiple) * multiple)
+        target_height = max(multiple, round(target_height / multiple) * multiple)
+        allowed = (
+            only_when == "always"
+            or (only_when == "bigger" and width * height > target_width * target_height)
+            or (only_when == "smaller" and width * height < target_width * target_height)
+        )
+        added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
+        if allowed:
+            out_width, out_height = target_width, target_height
+            if fit != "stretch":
+                factor = (max if fit == "fill and crop" else min)(
+                    target_width / width, target_height / height
+                )
+                out_width, out_height = (
+                    max(1, round(width * factor)),
+                    max(1, round(height * factor)),
+                )
+            value = resize(value, out_width, out_height, method)
+            added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
+            if fit == "fill and crop":
+                left, top = (out_width - target_width) // 2, (out_height - target_height) // 2
+                value = value[:, top : top + target_height, left : left + target_width]
+            elif fit == "pad":
+                dx, dy = target_width - out_width, target_height - out_height
+                value, added = pad_media(
+                    value, (dx // 2, dy // 2, dx - dx // 2, dy - dy // 2), to["fit"]["fill"]
+                )
+        result: dict[str, object] = {"output": value[..., 0] if mask else value}
+        if fit == "pad":
+            result["to"] = Record("size", {"fit": Record("pad", {"mask": added})})
+        return cls.outputs(**result)
+
+
+class Pad(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.pad",
+            display_name="Pad",
+            category="image/size",
+            search_terms=("image", "mask", "video", "Pad Image for Outpainting", "Pad Image"),
+            body=(
+                Input("input", MEDIA),
+                Choice(
+                    "pad",
+                    options=(
+                        Option(
+                            "by sides",
+                            rows=tuple(
+                                number(side, 0) for side in ("left", "top", "right", "bottom")
+                            ),
+                        ),
+                        Option(
+                            "to a size", rows=(number("width", 1024, 1), number("height", 1024, 1))
+                        ),
+                        Option("to a multiple", rows=(number("multiple", 64, 1),)),
+                    ),
+                    default="by sides",
+                ),
+                fill_choice(mirror=True),
+                number("feather", 0),
+                Output("output", MEDIA),
+                Output("mask", MASK),
+            ),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="ImagePadForOutpaint",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"pad": "by sides", "fill": "colour"},
+                            inputs={
+                                "input": MappingSource.copy("image"),
+                                "feather": MappingSource.copy("feathering"),
+                                "fill.colour": MappingSource.constant("#808080"),
+                                **{
+                                    f"pad.{side}": MappingSource.copy(side)
+                                    for side in ("left", "top", "right", "bottom")
+                                },
+                            },
+                            outputs={"output": "IMAGE", "mask": "MASK"},
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, input: Any, pad: Any, fill: Record, feather: int = 0
+    ) -> Mapping[str, object]:
+        value, mask = tensor(input)
+        height, width = value.shape[1:3]
+        if pad.key == "by sides":
+            sides = cast(
+                tuple[int, int, int, int],
+                tuple(int(pad[side]) for side in ("left", "top", "right", "bottom")),
+            )
+        else:
+            dx, dy = (
+                (max(0, int(pad["width"]) - width), max(0, int(pad["height"]) - height))
+                if pad.key == "to a size"
+                else (-width % int(pad["multiple"]), -height % int(pad["multiple"]))
+            )
+            sides = (dx // 2, dy // 2, dx - dx // 2, dy - dy // 2)
+        value, added = pad_media(value, sides, fill, feather)
+        return cls.outputs(output=value[..., 0] if mask else value, mask=added)
+
+
+class Transform(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.transform",
+            display_name="Transform",
+            category="image/size",
+            search_terms=("image", "mask", "video", "Rotate Image", "Flip Image"),
+            body=(
+                Input("input", MEDIA),
+                number("rotate", 0.0, -360),
+                combo("flip", ("none", "horizontal", "vertical", "both"), "none"),
+                number("x", 0, -65536),
+                number("y", 0, -65536),
+                number("scale", 1.0, 0.001),
+                Output("output", MEDIA),
+            ),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="ImageRotate",
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.value_equals("rotation", old)
+                            if angle
+                            else None,
+                            inputs={
+                                "input": MappingSource.copy("image"),
+                                "rotate": MappingSource.constant(angle),
+                            },
+                            outputs={"output": "IMAGE"},
+                        )
+                        for old, angle in (
+                            ("90 degrees", 90),
+                            ("180 degrees", 180),
+                            ("270 degrees", 270),
+                            ("none", 0),
+                        )
+                    ),
+                ),
+                ReplacementRule(
+                    from_type="ImageFlip",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "input": MappingSource.copy("image"),
+                                "flip": MappingSource.from_value(
+                                    "flip_method",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "x-axis: vertically": "vertical",
+                                            "y-axis: horizontally": "horizontal",
+                                        }
+                                    ),
+                                ),
+                            },
+                            outputs={"output": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        input: Any,
+        rotate: float = 0,
+        flip: str = "none",
+        x: int = 0,
+        y: int = 0,
+        scale: float = 1,
+    ) -> Mapping[str, object]:
+        import numpy as np
+        import torch
+
+        from .ported.image_layers import AddLayer
+
+        value, mask = tensor(input)
+        height, width = value.shape[1:3]
+        frames: list[Any] = []
+        for frame in value:
+            source = frame.unsqueeze(0)
+            if mask:
+                source = source.expand(-1, -1, -1, 3)
+            layers = cast(
+                dict[str, Any],
+                AddLayer.execute(
+                    image=source,
+                    x=x,
+                    y=y,
+                    rotation=rotate,
+                    width=max(1, round(width * scale)),
+                    height=max(1, round(height * scale)),
+                    flip_h=flip in ("horizontal", "both"),
+                    flip_v=flip in ("vertical", "both"),
+                )["LAYERS"],
+            )
+            layers["canvas"] = (width, height)
+            image, _ = flatten(from_comfy_layers(layers))
+            frames.append(np.asarray(image)[0])
+        result = torch.as_tensor(np.stack(frames), dtype=value.dtype, device=value.device)
+        return cls.outputs(output=result[..., 0] if mask else result)
+
+
+class ImageInfo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.info",
+            display_name="Image Info",
+            category="image/size",
+            search_terms=("Get Image Size", "dimensions", "resolution"),
+            body=(
+                Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                *(Output(name, INT) for name in ("width", "height", "count")),
+                *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
+            ),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="GetImageSize",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"image": MappingSource.copy("image")},
+                            outputs={"width": "width", "height": "height", "count": "batch_size"},
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, image: Any) -> Mapping[str, object]:
+        value, _ = tensor(image)
+        count, height, width = value.shape[:3]
+        return cls.outputs(
+            width=width,
+            height=height,
+            count=count,
+            ratio=width / height,
+            megapixels=width * height / 1_000_000,
+            average=float(value.mean()),
+        )
+
+
+NODES = (Resize, Pad, Transform, ImageInfo)

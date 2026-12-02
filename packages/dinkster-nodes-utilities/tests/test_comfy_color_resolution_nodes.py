@@ -35,6 +35,18 @@ def test_color_values_preserve_case_alpha_and_reference_rejection() -> None:
 
 
 def test_resolution_rounds_to_requested_multiple() -> None:
+    assert ResolutionSelector.execute(model="SDXL", aspect_ratio="3:2 (Photo)") == {
+        "width": 1216,
+        "height": 832,
+    }
+    assert ResolutionSelector.execute(model="SDXL", aspect_ratio="3:2 (Photo)", swap=True) == {
+        "width": 832,
+        "height": 1216,
+    }
+    assert ResolutionSelector.execute(model="SD 1.5", aspect_ratio="16:9 (Widescreen)") == {
+        "width": 672,
+        "height": 384,
+    }
     assert ResolutionSelector.execute(aspect_ratio="1:1 (Square)", megapixels=1, multiple=20) == {
         "width": 1020,
         "height": 1020,
