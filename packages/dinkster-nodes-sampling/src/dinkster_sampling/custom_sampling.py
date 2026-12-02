@@ -28,7 +28,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
+from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
@@ -104,12 +104,11 @@ def _outputs(
     x0_output: Mapping[str, object],
 ) -> Mapping[str, object]:
     output = dict(latent)
-    output.pop("downscale_ratio_spacial", None)
-    output.pop("downscale_ratio_temporal", None)
+    sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
     if "x0" not in x0_output:
         return {"output": output, "denoised_output": output}
-    denoised = dict(latent)
+    denoised = dict(output)
     x0 = cast(Any, x0_output["x0"])
     if getattr(samples, "is_nested", False) and not getattr(x0, "is_nested", False):
         nested_tensor = importlib.import_module("dinkster_inference.nested_tensor")
