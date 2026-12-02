@@ -163,24 +163,21 @@ class TrimVideo(Node):
                         ),
                         Option(
                             "frames",
+                            # One field per line: "frame count" does not fit half a node's width.
                             rows=(
-                                Row(
-                                    rows=(
-                                        Input(
-                                            "start_frame",
-                                            _INT,
-                                            default=0,
-                                            widget=NumberWidget(min=0, max=10_000_000, step=1),
-                                            tooltip="The first frame kept, counting from 0",
-                                        ),
-                                        Input(
-                                            "frame_count",
-                                            _INT,
-                                            default=0,
-                                            widget=NumberWidget(min=0, max=10_000_000, step=1),
-                                            tooltip="Frames kept, or 0 for the rest of the video",
-                                        ),
-                                    )
+                                Input(
+                                    "start_frame",
+                                    _INT,
+                                    default=0,
+                                    widget=NumberWidget(min=0, max=10_000_000, step=1),
+                                    tooltip="The first frame kept, counting from 0",
+                                ),
+                                Input(
+                                    "frame_count",
+                                    _INT,
+                                    default=0,
+                                    widget=NumberWidget(min=0, max=10_000_000, step=1),
+                                    tooltip="Frames kept, or 0 for the rest of the video",
                                 ),
                             ),
                         ),
