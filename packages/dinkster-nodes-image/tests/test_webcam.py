@@ -19,9 +19,11 @@ def test_webcam_decodes_uploaded_frame_without_applying_browser_dimensions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verified: bool
 ) -> None:
     pixels = np.arange(3 * 5 * 3, dtype=np.uint8).reshape(3, 5, 3)
-    Image.fromarray(pixels).save(tmp_path / "frame.png")
+    frames = tmp_path / "frames"
+    frames.mkdir()
+    Image.fromarray(pixels).save(frames / "frame.png")
     table = MountTable(tmp_path / "mounts.json", index_root=tmp_path / "index")
-    table.add(MountDef("frames", tmp_path), kind="media/image")
+    table.add(MountDef("frames", frames), kind="media/image")
     if verified:
         table.scan("frames")
     asset = table.bind_name("frame.png", "media/image")
@@ -40,7 +42,7 @@ def test_webcam_decodes_uploaded_frame_without_applying_browser_dimensions(
     expected_fingerprint = (
         f"unverified-local:{asset.binding}"
         if isinstance(asset, LocalAssetRef)
-        else digest_bytes((tmp_path / "frame.png").read_bytes())
+        else digest_bytes((frames / "frame.png").read_bytes())
     )
     assert value.fingerprint == expected_fingerprint
     result: Any = WebcamCapture.execute(
