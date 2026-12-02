@@ -363,7 +363,7 @@ class SaveImage(Node):
                                 name: MappingSource.copy(name)
                                 for name in ("images", "filename_prefix", "mount")
                             },
-                            slot_variants={"images": "one", "format": "png"},
+                            slot_variants={"format": "png"},
                             outputs={"images": "images"},
                         ),
                     ),
@@ -462,7 +462,7 @@ class SaveImage(Node):
                                     else {}
                                 ),
                             },
-                            slot_variants={"images": "one", "format": key},
+                            slot_variants={"format": key},
                             outputs={"images": "images"},
                         )
                         for key, when, warning in (
