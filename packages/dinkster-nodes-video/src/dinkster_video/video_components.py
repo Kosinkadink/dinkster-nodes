@@ -33,6 +33,8 @@ from dinkster_api.v1 import (
     concatenate_video,
     copy_media_semantics,
     disassemble_video,
+    effective_video_facts,
+    needed_outputs,
     resolver_from_env,
     save_video_stream,
     video_from_source,
@@ -167,7 +169,14 @@ class GetVideoComponents(Node):
 
     @classmethod
     def execute(cls, *, video: object) -> Mapping[str, object]:
-        value = bind_video_value(video, resolver_from_env(), for_audio_extraction=True)
+        needed = needed_outputs()
+        value = bind_video_value(
+            video, resolver_from_env(), for_audio_extraction=needed is None or "audio" in needed
+        )
+        if needed == frozenset({"fps"}):
+            rate = effective_video_facts(value)["fps"]
+            if rate is not None:
+                return cls.outputs(fps=float(cast(Fraction, rate)))
         components = cast(
             "Mapping[str, Any]",
             value["components"]
