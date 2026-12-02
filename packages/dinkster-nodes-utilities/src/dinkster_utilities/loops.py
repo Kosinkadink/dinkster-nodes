@@ -69,6 +69,7 @@ class StartLoop(Node):
             "dinkster.utilities.start_loop",
             display_name="Start Loop",
             category="utilities/looping",
+            search_visibility="hidden",
             body=(
                 Choice(
                     "mode",
@@ -388,6 +389,7 @@ class EndLoop(Node):
             "dinkster.utilities.end_loop",
             display_name="End Loop",
             category="utilities/looping",
+            search_visibility="hidden",
             body=(
                 Input("output_value", OUTPUT, required=False),
                 Input("next_iteration_value", CARRY, required=False),
