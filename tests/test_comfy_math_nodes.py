@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from dinkster_api.v1 import Item, Members
-from dinkster_graph import Graph, GraphNode, Link
+from dinkster_api.v1 import CORE_INT, Item, Members
+from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_utilities.math import ComfyMathExpression
 from simpleeval import FeatureNotAvailable
 
@@ -96,6 +96,35 @@ def test_value_named_values_is_replaced_by_ordered_input_list() -> None:
 def test_expression_keeps_simpleeval_attribute_access_restrictions() -> None:
     with pytest.raises(FeatureNotAvailable):
         ComfyMathExpression.execute(expression="a.__class__", values=_members({"a": 1}))
+
+
+def test_new_expression_compiles_and_evaluates_with_initial_member() -> None:
+    async def scenario() -> None:
+        composer = ServingComposer()
+        try:
+            manifest = (
+                Path(__file__).resolve().parents[1]
+                / "packages/dinkster-nodes-utilities/dinkster-pack.toml"
+            )
+            await composer.add_pack(PackSpec(manifest=manifest, trust_reserved=True))
+            result = await composer.composition.make_engine(lambda _event: None).run(
+                Graph(
+                    nodes={
+                        "math": GraphNode(
+                            "dinkster.utilities.comfy_math_expression",
+                            {"values.a": TypedLiteral(CORE_INT, 7)},
+                        ),
+                    }
+                ),
+                ["math"],
+            )
+            assert result.outputs["math"]["FLOAT"].resolve() == 7.0
+            assert result.outputs["math"]["INT"].resolve() == 7
+            assert result.outputs["math"]["BOOL"].resolve() is True
+        finally:
+            await composer.close()
+
+    run_scenario(scenario())
 
 
 def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:

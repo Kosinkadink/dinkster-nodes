@@ -90,7 +90,7 @@ class ComfyMathExpression(Node):
                 Input(
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
-                    default="a + b",
+                    default="a",
                     widget=StringWidget(
                         multiline=True,
                         completions=TextCompletions(
