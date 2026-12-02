@@ -394,8 +394,13 @@ class PreviewImage(Node):
             category="image",
             description="Preview the images without saving them to the ComfyUI output directory.",
             body=(
-                Input("images", _IMAGE),
-                Output("images", _IMAGE, preview=True),
+                TypeChoice(
+                    "images",
+                    variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
+                    type_variable="T",
+                    default="one",
+                ),
+                Output("images", TypeExpr.variable("T"), preview=True),
             ),
             output_node=True,
             search_terms=(
@@ -410,9 +415,13 @@ class PreviewImage(Node):
         return with_identity_replacement(schema, "PreviewImage")
 
     @classmethod
-    def execute(cls, *, images: Any) -> Mapping[str, object]:
-        materialize_image(images)
-        return cls.outputs(images=images)
+    def execute(cls, *, images: SlotValue) -> Mapping[str, object]:
+        if images.variant == "many":
+            for image in cast("list[object]", images.value):
+                materialize_image(image)
+        else:
+            materialize_image(images.value)
+        return cls.outputs(images=images.value)
 
 
 class SaveAnimatedWEBP(Node):
