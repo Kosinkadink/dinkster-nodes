@@ -208,7 +208,9 @@ class Resize(Node):
                         Option("shortest side", rows=(Use("length"),)),
                         Option("scale", rows=(number("scale", 1.0, 0.01),)),
                         Option("megapixels", rows=(number("megapixels", 1.0, 0.001),)),
-                        Option("match", rows=(Input("match", TypeExpr.concrete(IMAGE_TYPE)),)),
+                        Option(
+                            "match", rows=(Input("match", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),)
+                        ),
                     ),
                     default="size",
                     shared=(number("length", 1024, 1),),
@@ -323,13 +325,17 @@ class Resize(Node):
             ("scale longer dimension", "longest side", {"to.length": "longer_size"}),
             ("scale shorter dimension", "shortest side", {"to.length": "shorter_size"}),
             ("scale total pixels", "megapixels", {"to.megapixels": "megapixels"}),
-            ("match size", "match", {"to.match": "match"}),
+            ("match size", "size", {}),
             ("scale width", "size", {"to.width": "width"}),
             ("scale height", "size", {"to.height": "height"}),
             ("scale to multiple", "scale", {"multiple": "multiple"}),
             ("scale dimensions", "size", {"to.width": "width", "to.height": "height"}),
         ):
-            fits = ("fill and crop", "stretch") if source == "scale dimensions" else ("stretch",)
+            fits = (
+                ("fill and crop", "stretch")
+                if source in ("scale dimensions", "match size")
+                else ("stretch",)
+            )
             for fit in fits:
                 predicates = [ReplacementPredicate.value_equals("resize_type", source)]
                 if fit == "fill and crop":
@@ -349,6 +355,17 @@ class Resize(Node):
                     variants["to.fit"] = fit
                     for side in ("width", "height"):
                         inputs.setdefault(f"to.{side}", MappingSource.constant(0))
+                nodes: dict[str, ReplacementNode] = {}
+                links: tuple[ReplacementLink, ...] = ()
+                if source == "match size":
+                    nodes["dimensions"] = ReplacementNode.build("dinkster.image.info")
+                    inputs["dimensions:image"] = MappingSource.copy("resize_type.match")
+                    for side in ("width", "height"):
+                        del inputs[f"to.{side}"]
+                    links = (
+                        ReplacementLink("dimensions:width", "to.width"),
+                        ReplacementLink("dimensions:height", "to.height"),
+                    )
                 mask_cases.append(
                     ReplacementCase.build(
                         schema.node_type,
@@ -357,6 +374,8 @@ class Resize(Node):
                         else None,
                         slot_variants=variants,
                         inputs=inputs,
+                        nodes=nodes,
+                        links=links,
                         outputs={"output": "resized"},
                     )
                 )
@@ -718,7 +737,7 @@ class ImageInfo(Node):
             category="image/size",
             search_terms=("Get Image Size", "dimensions", "resolution"),
             body=(
-                Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                Input("image", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),
                 *(Output(name, INT) for name in ("width", "height", "count")),
                 *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
             ),
