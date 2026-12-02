@@ -63,7 +63,7 @@ class RenderMesh(Node):
                         )
                     ),
                     tooltip=(
-                        "What to render. auto: texture if present, else vertex colours, "
+                        "What to render. auto: texture if present, else vertex colors, "
                         "else shaded clay."
                     ),
                 ),

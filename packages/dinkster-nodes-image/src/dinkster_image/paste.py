@@ -1,0 +1,294 @@
+"""Image placement using the shared layer blend modes and bounding boxes."""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any, cast
+
+import numpy as np
+from dinkster_api.v1 import (
+    Choice,
+    Input,
+    MappingSource,
+    Node,
+    NodeSchema,
+    Option,
+    Output,
+    Record,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
+    ValueTransform,
+    blend,
+)
+
+from .mask_tools import BOX, IMAGE, MASK, array, combo, feather_mask, number, replacement
+from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
+
+cv2: Any = importlib.import_module("cv2")
+
+
+def place(
+    destination: Any,
+    source: Any,
+    x: int,
+    y: int,
+    mask: Any = None,
+    opacity: float = 1,
+    mode: str = "normal",
+) -> Any:
+    """Clip source coordinates before blending, including negative placements."""
+    result = destination.copy()
+    h, w = source.shape[:2]
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(result.shape[1], x + w), min(result.shape[0], y + h)
+    if right <= left or bottom <= top:
+        return result
+    sx, sy = left - x, top - y
+    src = source[sy : sy + bottom - top, sx : sx + right - left]
+    dst = result[top:bottom, left:right]
+    alpha = src[..., 3:4] if src.shape[-1] == 4 else np.ones((*src.shape[:2], 1), dtype="f")
+    alpha = alpha * opacity
+    if mask is not None:
+        alpha = alpha * mask[sy : sy + bottom - top, sx : sx + right - left, None]
+    base_alpha = dst[..., 3:4] if dst.shape[-1] == 4 else np.ones_like(alpha)
+    output_alpha = alpha + base_alpha * (1 - alpha)
+    blended = blend(dst[..., :3], src[..., :3], mode.replace("-", "_"), seed=0)
+    premultiplied = (
+        (1 - alpha) * base_alpha * dst[..., :3]
+        + (1 - base_alpha) * alpha * src[..., :3]
+        + base_alpha * alpha * blended
+    )
+    dst[..., :3] = np.divide(
+        premultiplied, output_alpha, out=np.zeros_like(premultiplied), where=output_alpha > 0
+    )
+    if dst.shape[-1] == 4:
+        dst[..., 3:4] = output_alpha
+    return np.clip(result, 0, 1)
+
+
+class PasteBack(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            "dinkster.image.paste_back",
+            display_name="Paste Back",
+            category="image/compositing",
+            body=(
+                Input("original", IMAGE),
+                Input("crop", IMAGE),
+                Input("region", BOX),
+                number("feather", 0),
+                Output("image", IMAGE),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, original: Any, crop: Any, region: Any, feather: int = 0
+    ) -> Mapping[str, object]:
+        images, crops = array(original), array(crop)
+        if isinstance(region, dict):
+            region = [[region]]
+        if len(crops) not in (1, len(images)) or len(region) not in (1, len(images)):
+            raise ValueError("crop and region must have one frame or match the original count")
+        result: list[Any] = []
+        for index, image in enumerate(images):
+            boxes = region[index % len(region)]
+            if len(boxes) != 1:
+                raise ValueError("Paste Back needs one region per frame")
+            box = boxes[0]
+            w, h = int(box["width"]), int(box["height"])
+            if w <= 0 or h <= 0:
+                result.append(image.copy())
+                continue
+            source = cv2.resize(crops[index % len(crops)], (w, h), interpolation=cv2.INTER_LINEAR)
+            mask = feather_mask(np.ones((1, h, w), dtype="f"), *([feather] * 4))[0]
+            result.append(place(image, source, int(box["x"]), int(box["y"]), mask))
+        return cls.outputs(image=np.stack(result))
+
+
+class CompositeImages(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.composite_images",
+            display_name="Composite Images",
+            category="image/compositing",
+            search_terms=("Blend Images", "Image Composite Masked"),
+            body=(
+                Input("background", IMAGE),
+                Input("foreground", IMAGE),
+                Choice(
+                    "at",
+                    default="position",
+                    options=(
+                        Option("position", rows=(number("x", 0, -16384), number("y", 0, -16384))),
+                        Option(
+                            "corner",
+                            rows=(
+                                combo(
+                                    "corner",
+                                    ("top left", "top right", "bottom left", "bottom right"),
+                                ),
+                                number("margin", 0),
+                            ),
+                        ),
+                    ),
+                ),
+                Input("mask", MASK, required=False),
+                number("scale", 1.0, 0.01, 100),
+                number("opacity", 1.0, 0, 1),
+                combo("blend_mode", _BLEND_MODES),
+                Section(
+                    "source_size",
+                    label="Source size",
+                    collapsed=True,
+                    rows=(combo("fit", ("original size", "stretch", "fill")),),
+                ),
+                Output("image", IMAGE),
+            ),
+        )
+        schema = replacement(
+            schema,
+            "ImageCompositeMasked",
+            {
+                "background": MappingSource.copy("destination"),
+                "foreground": MappingSource.copy("source"),
+                "mask": MappingSource.copy("mask"),
+                "at.x": MappingSource.copy("x"),
+                "at.y": MappingSource.copy("y"),
+            },
+            output="IMAGE",
+            at="position",
+        )
+        base = schema.replacements[0].cases[0]
+        resized = replace(
+            base,
+            when=ReplacementPredicate.value_equals("resize_source", True),
+            inputs=(*base.inputs, ("fit", MappingSource.constant("stretch"))),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
+                ReplacementRule(
+                    "ImageBlend",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.value_equals("blend_mode", "difference"),
+                            nodes={
+                                "factor": ReplacementNode("dinkster.image.create_mask"),
+                                "factor_image": ReplacementNode("dinkster.image.mask_to_image"),
+                                "scaled": ReplacementNode(schema.node_type),
+                            },
+                            slot_variants={
+                                "at": "position",
+                                "factor:size": "typed",
+                                "factor:shape": "solid",
+                                "scaled:at": "position",
+                            },
+                            inputs={
+                                "background": MappingSource.copy("image1"),
+                                "scaled:background": MappingSource.copy("image2"),
+                                "factor:shape.value": MappingSource.copy("blend_factor"),
+                                "factor:size.width": MappingSource.constant(1),
+                                "factor:size.height": MappingSource.constant(1),
+                                "scaled:blend_mode": MappingSource.constant("multiply"),
+                                "scaled:fit": MappingSource.constant("stretch"),
+                                "blend_mode": MappingSource.constant("subtract"),
+                                "fit": MappingSource.constant("fill"),
+                            },
+                            # Core difference is clamp(destination - factor * source), not
+                            # opacity mixed with an already-clamped subtract blend.
+                            links=(
+                                ReplacementLink("factor:mask", "factor_image:mask"),
+                                ReplacementLink("factor_image:IMAGE", "scaled:foreground"),
+                                ReplacementLink("scaled:image", "foreground"),
+                            ),
+                            outputs={"image": "IMAGE"},
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"at": "position"},
+                            inputs={
+                                "background": MappingSource.copy("image1"),
+                                "foreground": MappingSource.copy("image2"),
+                                "opacity": MappingSource.copy("blend_factor"),
+                                "blend_mode": MappingSource.from_value(
+                                    "blend_mode",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "normal": "normal",
+                                            "multiply": "multiply",
+                                            "screen": "screen",
+                                            "overlay": "overlay",
+                                            "soft_light": "soft-light",
+                                        }
+                                    ),
+                                ),
+                                "fit": MappingSource.constant("fill"),
+                            },
+                            outputs={"image": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        background: Any,
+        foreground: Any,
+        at: Record,
+        mask: Any = None,
+        scale: float = 1,
+        opacity: float = 1,
+        blend_mode: str = "normal",
+        fit: str = "original size",
+    ) -> Mapping[str, object]:
+        images, sources = array(background), array(foreground)
+        masks = array(mask) if mask is not None else None
+        if len(sources) not in (1, len(images)) or (
+            masks is not None and len(masks) not in (1, len(images))
+        ):
+            raise ValueError(
+                "foreground and mask must have one frame or match the background count"
+            )
+        result: list[Any] = []
+        for index, image in enumerate(images):
+            source = sources[index % len(sources)]
+            if fit == "fill":
+                target_ratio = image.shape[1] / image.shape[0]
+                height, width = source.shape[:2]
+                if width / height > target_ratio:
+                    trim = round((width - height * target_ratio) / 2)
+                    source = source[:, trim : width - trim]
+                else:
+                    trim = round((height - width / target_ratio) / 2)
+                    source = source[trim : height - trim]
+            if fit in ("stretch", "fill"):
+                source = cv2.resize(
+                    source,
+                    (image.shape[1], image.shape[0]),
+                    interpolation=cv2.INTER_CUBIC if fit == "fill" else cv2.INTER_LINEAR,
+                )
+            h, w = max(1, round(source.shape[0] * scale)), max(1, round(source.shape[1] * scale))
+            source = cv2.resize(source, (w, h), interpolation=cv2.INTER_LINEAR)
+            selected_mask = None if masks is None else cv2.resize(masks[index % len(masks)], (w, h))
+            if at.key == "position":
+                x, y = cast(int, at["x"]), cast(int, at["y"])
+            else:
+                corner, margin = str(at["corner"]), cast(int, at["margin"])
+                x = image.shape[1] - w - margin if corner.endswith("right") else margin
+                y = image.shape[0] - h - margin if corner.startswith("bottom") else margin
+            result.append(place(image, source, x, y, selected_mask, opacity, blend_mode))
+        return cls.outputs(image=np.stack(result))
