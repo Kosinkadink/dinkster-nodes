@@ -147,7 +147,7 @@ class CompositeImages(Node):
                     "source_size",
                     label="Source size",
                     collapsed=True,
-                    rows=(combo("fit", ("native", "stretch", "fill")),),
+                    rows=(combo("fit", ("original size", "stretch", "fill")),),
                 ),
                 Output("image", IMAGE),
             ),
@@ -218,7 +218,7 @@ class CompositeImages(Node):
         scale: float = 1,
         opacity: float = 1,
         blend_mode: str = "normal",
-        fit: str = "native",
+        fit: str = "original size",
     ) -> Mapping[str, object]:
         images, sources = array(background), array(foreground)
         masks = array(mask) if mask is not None else None

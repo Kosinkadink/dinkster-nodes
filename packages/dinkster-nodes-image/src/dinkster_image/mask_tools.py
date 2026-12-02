@@ -10,6 +10,7 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     BOUNDING_BOX_TYPE,
+    COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
@@ -18,7 +19,9 @@ from dinkster_api.v1 import (
     CURVE_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     Choice,
+    ColorWidget,
     ComboWidget,
     Curve,
     CurveWidget,
@@ -147,8 +150,20 @@ class AdjustMask(Node):
             body=(
                 Input("mask", MASK),
                 number("grow", 0, -16384),
+                Input(
+                    "tapered_corners",
+                    BOOL,
+                    label="tapered corners",
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 number("blur", 0.0, 0, 256),
-                Input("invert", BOOL, default=False),
+                Input(
+                    "invert",
+                    BOOL,
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Section(
                     "feather",
                     label="Feather",
@@ -160,9 +175,21 @@ class AdjustMask(Node):
                     label="Clean up",
                     collapsed=True,
                     rows=(
-                        Input("tapered_corners", BOOL, label="tapered corners", default=True),
-                        number("threshold", -1.0, -1, 1),
-                        Input("fill_holes", BOOL, label="fill holes", default=False),
+                        Choice(
+                            "threshold",
+                            default="off",
+                            options=(
+                                Option("off"),
+                                Option("on", rows=(number("level", 0.5, 0, 1),)),
+                            ),
+                        ),
+                        Input(
+                            "fill_holes",
+                            BOOL,
+                            label="fill holes",
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
                         number("remove_specks", 0),
                         Choice(
                             "snap",
@@ -190,10 +217,14 @@ class AdjustMask(Node):
                 "FeatherMask",
                 {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
             ),
-            ("ThresholdMask", {"threshold": MappingSource.copy("value")}),
+            ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}),
         ):
             schema = replacement(
-                schema, core, {"mask": MappingSource.copy("mask"), **mappings}, snap="off"
+                schema,
+                core,
+                {"mask": MappingSource.copy("mask"), **mappings},
+                snap="off",
+                threshold="on" if core == "ThresholdMask" else "off",
             )
         return schema
 
@@ -209,7 +240,7 @@ class AdjustMask(Node):
         top: int = 0,
         right: int = 0,
         bottom: int = 0,
-        threshold: float = -1,
+        threshold: Record | None = None,
         fill_holes: bool = False,
         remove_specks: int = 0,
         tapered_corners: bool = True,
@@ -221,8 +252,8 @@ class AdjustMask(Node):
         if invert:
             result = 1 - result
         result = feather_mask(result, left, top, right, bottom)
-        if threshold >= 0:
-            result = (result > threshold).astype(np.float32)
+        if threshold is not None and threshold.key == "on":
+            result = (result > float(threshold["level"])).astype(np.float32)
         if fill_holes or remove_specks:
             from scipy import ndimage
 
@@ -395,7 +426,15 @@ class MaskFromImage(Node):
                         Option("brightness"),
                         Option(
                             "colour",
-                            rows=(number("colour", 0, 0, 0xFFFFFF), number("tolerance", 0.0, 0, 1)),
+                            rows=(
+                                Input(
+                                    "colour",
+                                    TypeExpr.concrete(COLOR_TYPE),
+                                    default="#000000",
+                                    widget=ColorWidget(),
+                                ),
+                                number("tolerance", 0.0, 0, 1),
+                            ),
                         ),
                         Option(
                             "hue range",
@@ -432,7 +471,8 @@ class MaskFromImage(Node):
         elif selected.key == "brightness":
             mask = rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
         elif selected.key == "colour":
-            colour = int(fields["colour"])
+            value = fields["colour"]
+            colour = int(value.lstrip("#"), 16) if isinstance(value, str) else int(value)
             target = np.array([(colour >> shift) & 255 for shift in (16, 8, 0)])
             distance = np.max(np.abs(np.rint(np.clip(rgb, 0, 1) * 255) - target), axis=-1)
             mask = (distance <= float(fields["tolerance"]) * 255).astype(np.float32)
@@ -502,7 +542,14 @@ class CombineMasks(Node):
                     }
                     if binary
                     else None,
-                    slot_variants={"first:snap": "off", "second:snap": "off"} if binary else {},
+                    slot_variants={
+                        "first:snap": "off",
+                        "second:snap": "off",
+                        "first:threshold": "on",
+                        "second:threshold": "on",
+                    }
+                    if binary
+                    else {},
                     inputs={
                         "operation": MappingSource.constant(target),
                         "x": MappingSource.copy("x"),
@@ -511,8 +558,8 @@ class CombineMasks(Node):
                             {
                                 "first:mask": MappingSource.copy("destination"),
                                 "second:mask": MappingSource.copy("source"),
-                                "first:threshold": MappingSource.constant(0.5),
-                                "second:threshold": MappingSource.constant(0.5),
+                                "first:threshold.level": MappingSource.constant(0.5),
+                                "second:threshold.level": MappingSource.constant(0.5),
                             }
                             if binary
                             else {}

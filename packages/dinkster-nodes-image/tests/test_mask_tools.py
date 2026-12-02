@@ -18,6 +18,8 @@ def test_adjust_mask_grows_feathers_and_cleans_without_changing_source() -> None
     assert mask[0, 3, 3] == 0 and mask[0, 0, 8] == 1
     grown = AdjustMask.execute(mask=expected, grow=1, left=4)["mask"]
     assert grown[0, 3, 1] == 0.5 and grown[0, 3, 5] == 1
+    binary = AdjustMask.execute(mask=grown, threshold=Record("on", {"level": 0.5}))["mask"]
+    assert binary[0, 3, 1] == 0 and binary[0, 3, 5] == 1
 
 
 def test_create_mask_sizes_from_image_and_animates_level() -> None:
@@ -40,7 +42,7 @@ def test_mask_from_image_selects_colour_and_wrapped_hue() -> None:
         source=Record(
             "colour",
             {
-                "colour": 0xFF0000,
+                "colour": "#ff0000",
                 "tolerance": 0,
             },
         ),
