@@ -22,6 +22,15 @@ def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
         added = result["to"]["fit"]["mask"]
         torch.testing.assert_close(added[:, 1:5], torch.zeros((1, 4, 6)))
         torch.testing.assert_close(added[:, (0, 5)], torch.ones((1, 2, 6)))
+        inside = Resize.execute(
+            input=source,
+            to=Record("size", {"width": 12, "height": 12, "fit": Record("fit inside", {})}),
+            multiple=3,
+            method="nearest-exact",
+        )["output"]
+        expected_inside = source.repeat_interleave(4, 2)
+        expected_inside = expected_inside[:, torch.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1])]
+        torch.testing.assert_close(inside, expected_inside)
 
 
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:

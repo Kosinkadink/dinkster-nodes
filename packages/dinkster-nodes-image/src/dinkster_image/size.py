@@ -438,6 +438,9 @@ class Resize(Node):
                     max(1, round(width * factor)),
                     max(1, round(height * factor)),
                 )
+                if fit == "fit inside":
+                    out_width = max(multiple, round(out_width / multiple) * multiple)
+                    out_height = max(multiple, round(out_height / multiple) * multiple)
             value = resize(value, out_width, out_height, method)
             added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
             if fit == "fill and crop":
