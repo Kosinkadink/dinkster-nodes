@@ -397,19 +397,21 @@ def test_media_packs_execute_audio_video_and_video_edit_in_process_and_isolated(
                 Invocation(
                     invocation_id="audio",
                     node_id="audio",
-                    node_type="dinkster.audio.trim_audio_duration",
+                    node_type="dinkster.audio.trim_audio",
                     inputs={
                         "audio": registry.wrap(AUDIO_TYPE, audio),
-                        "start_index": registry.wrap(CORE_FLOAT, 0.001),
-                        "duration": registry.wrap(CORE_FLOAT, 0.002),
+                        "unit.start": registry.wrap(CORE_FLOAT, 0.001),
+                        "unit.length": registry.wrap(CORE_FLOAT, 0.002),
                     },
                     effective_schema=elaborate(
-                        audio_worker.schemas["dinkster.audio.trim_audio_duration"], ()
+                        audio_worker.schemas["dinkster.audio.trim_audio"],
+                        (),
+                        slot_variants={"unit": "seconds"},
                     ),
                 )
             )
             assert trimmed_audio.error is None and trimmed_audio.outputs is not None
-            assert trimmed_audio.outputs["AUDIO"].type_id == AUDIO_TYPE
+            assert trimmed_audio.outputs["audio"].type_id == AUDIO_TYPE
 
             trimmed_video = await worker.invoke(
                 Invocation(
@@ -425,7 +427,7 @@ def test_media_packs_execute_audio_video_and_video_edit_in_process_and_isolated(
             )
             assert trimmed_video.error is None and trimmed_video.outputs is not None
             assert trimmed_video.outputs["video"].type_id == VIDEO_TYPE
-            return trimmed_audio.outputs["AUDIO"].resolve(), trimmed_video.outputs[
+            return trimmed_audio.outputs["audio"].resolve(), trimmed_video.outputs[
                 "video"
             ].resolve()
 

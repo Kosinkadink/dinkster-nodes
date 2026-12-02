@@ -726,11 +726,9 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                             "dinkster.utilities.list_element",
                             {"list": Link("list", "list"), "index": -1},
                         ),
-                        "info": GraphNode(
-                            "dinkster.image.get_image_size", {"image": Link("select", "item")}
-                        ),
+                        "info": GraphNode("dinkster.image.info", {"image": Link("select", "item")}),
                     }
-                    expected = {"width": 7, "height": 3, "batch_size": 1}
+                    expected = {"width": 7, "height": 3, "count": 1}
                 else:
                     path = tmp_path / "input.mp4"
                     with av.open(str(path), "w") as container:
@@ -757,10 +755,10 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                             slot_variants={"pick": "every-nth"},
                         ),
                         "info": GraphNode(
-                            "dinkster.image.get_image_size", {"image": Link("frames", "images")}
+                            "dinkster.image.info", {"image": Link("frames", "images")}
                         ),
                     }
-                    expected = {"width": 32, "height": 16, "batch_size": 2}
+                    expected = {"width": 32, "height": 16, "count": 2}
                 response = await client.post(
                     "/api/jobs",
                     json={
