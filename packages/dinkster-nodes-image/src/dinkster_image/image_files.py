@@ -39,7 +39,6 @@ from dinkster_api.v1 import (
     OutputRepresents,
     Record,
     ReplacementCase,
-    ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -140,6 +139,11 @@ class LoadImage(Node):
             replacements=(
                 ReplacementRule(
                     from_type="LoadImage",
+                    source_body=(
+                        Input("image", _STRING, widget=AssetWidget(_IMAGE_TYPES)),
+                        Output("IMAGE", _IMAGE),
+                        Output("MASK", _MASK),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             target,
@@ -150,6 +154,11 @@ class LoadImage(Node):
                 ),
                 ReplacementRule(
                     from_type="LoadImageOutput",
+                    source_body=(
+                        Input("image", _STRING, widget=AssetWidget(_IMAGE_TYPES)),
+                        Output("IMAGE", _IMAGE),
+                        Output("MASK", _MASK),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             target,
@@ -160,7 +169,11 @@ class LoadImage(Node):
                 ),
                 ReplacementRule(
                     from_type="LoadImageMask",
-                    migration=ReplacementMigration(("image", "channel")),
+                    source_body=(
+                        Input("image", _STRING, widget=AssetWidget(_IMAGE_TYPES)),
+                        _combo("channel", ("alpha", "red", "green", "blue")),
+                        Output("MASK", _MASK),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             target,
@@ -338,6 +351,11 @@ class SaveImage(Node):
             replacements=(
                 ReplacementRule(
                     from_type="SaveImage",
+                    source_body=(
+                        Input("images", _IMAGE),
+                        Input("filename_prefix", _STRING, default="ComfyUI"),
+                        Output("images", _IMAGE),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.save_image",
@@ -352,8 +370,81 @@ class SaveImage(Node):
                 ),
                 ReplacementRule(
                     from_type="SaveImageAdvanced",
-                    migration=ReplacementMigration(
-                        ("images", "filename_prefix", "format", "format.bit_depth", "mount")
+                    source_body=(
+                        Input("images", _IMAGE),
+                        Input("filename_prefix", _STRING, default="ComfyUI"),
+                        Choice(
+                            "format",
+                            default="png",
+                            shared=(
+                                _combo("bit_depth", ("8-bit", "16-bit")),
+                                _combo("input_color_space", ("sRGB",)),
+                            ),
+                            options=(
+                                Option(
+                                    "png",
+                                    rows=(
+                                        Use("bit_depth"),
+                                        Use("input_color_space"),
+                                    ),
+                                ),
+                                Option(
+                                    "exr",
+                                    rows=(
+                                        Use(
+                                            "bit_depth",
+                                            widget=ComboWidget(
+                                                options=("32-bit float", "16-bit float")
+                                            ),
+                                            default="16-bit float",
+                                        ),
+                                        Use(
+                                            "input_color_space",
+                                            widget=ComboWidget(
+                                                options=("sRGB", "HDR", "linear", "linear ACEScg")
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                Option(
+                                    "avif",
+                                    rows=(
+                                        Use(
+                                            "bit_depth",
+                                            widget=ComboWidget(
+                                                options=("auto", "8-bit YUV420", "10-bit YUV420")
+                                            ),
+                                            default="auto",
+                                        ),
+                                        Use(
+                                            "input_color_space",
+                                            widget=ComboWidget(options=("sRGB", "HDR", "HDR PQ")),
+                                        ),
+                                        _integer("crf", 18, 1, 63),
+                                        Choice(
+                                            "save_mode",
+                                            default="still images",
+                                            options=(
+                                                Option("still images"),
+                                                Option(
+                                                    "animated",
+                                                    rows=(
+                                                        Input(
+                                                            "fps",
+                                                            _FLOAT,
+                                                            default=6.0,
+                                                            widget=NumberWidget(min=0.01, max=1000),
+                                                        ),
+                                                        _integer("loop_count", 0, 0, 1000),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        Output("images", _IMAGE),
                     ),
                     cases=tuple(
                         ReplacementCase.build(
@@ -557,8 +648,20 @@ class SaveAnimatedImage(Node):
             replacements=tuple(
                 ReplacementRule(
                     from_type=source,
-                    migration=ReplacementMigration(
-                        ("images", "filename_prefix", "fps", *(old for old, _ in fields), "mount")
+                    source_body=(
+                        Input("images", _IMAGE),
+                        Input("filename_prefix", _STRING, default="ComfyUI"),
+                        Input("fps", _FLOAT, default=6.0, widget=NumberWidget(min=0.01, max=1000)),
+                        *(
+                            (
+                                Input("lossless", _BOOL, default=True),
+                                _integer("quality", 80, 0, 100),
+                                _combo("method", ("default", "fastest", "slowest")),
+                            )
+                            if format_name == "webp"
+                            else (_integer("compress_level", 4, 0, 9),)
+                        ),
+                        Output("images", _IMAGE),
                     ),
                     cases=(
                         ReplacementCase.build(
@@ -579,7 +682,7 @@ class SaveAnimatedImage(Node):
                     (
                         "SaveAnimatedWEBP",
                         "webp",
-                        (("quality", "quality"), ("lossless", "lossless"), ("method", "method")),
+                        (("lossless", "lossless"), ("quality", "quality"), ("method", "method")),
                     ),
                     ("SaveAnimatedPNG", "png", (("compress_level", "compression"),)),
                 )
