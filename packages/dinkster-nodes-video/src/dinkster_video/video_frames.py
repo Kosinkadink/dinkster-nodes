@@ -17,6 +17,8 @@ from dinkster_api.v1 import (
     Editor,
     Formula,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -26,7 +28,9 @@ from dinkster_api.v1 import (
     Record,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -261,6 +265,86 @@ class GetVideoFrames(Node):
                             },
                         ),
                     ),
+                ),
+                ReplacementRule(
+                    from_type="VideoFrameSample",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.video.get_video_frames",
+                            when=ReplacementPredicate.value_equals("strategy", "head"),
+                            slot_variants={"pick": "every-nth"},
+                            inputs={
+                                "video": MappingSource.copy("video"),
+                                "frame_count": MappingSource.copy("num_frames"),
+                            },
+                            outputs={"video": "video"},
+                        ),
+                        ReplacementCase.build(
+                            "dinkster.video.get_video_frames",
+                            when=ReplacementPredicate.value_equals("strategy", "tail"),
+                            slot_variants={"pick": "every-nth", "window:pick": "every-nth"},
+                            nodes={
+                                "window": ReplacementNode.build("dinkster.video.get_video_frames"),
+                                "start": ReplacementNode.build(
+                                    "dinkster.utilities.math_expression"
+                                ),
+                            },
+                            inputs={
+                                "video": MappingSource.copy("video"),
+                                "start:expression": MappingSource.constant("max(0, a - b)"),
+                            },
+                            input_families={
+                                "start:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "a", inputs={"value": MappingSource.constant(0)}
+                                    ),
+                                    InputFamilyMember.build(
+                                        "b", inputs={"value": MappingSource.copy("num_frames")}
+                                    ),
+                                )
+                            },
+                            links=(
+                                ReplacementLink("video", "window:video"),
+                                ReplacementLink("frame_count", "start:values.a"),
+                                ReplacementLink("start:INT", "window:start_frame"),
+                            ),
+                            outputs={"window:video": "video"},
+                        ),
+                        *(
+                            ReplacementCase.build(
+                                "dinkster.video.get_video_frames",
+                                when=ReplacementPredicate.value_equals("strategy", "random")
+                                if strategy == "random"
+                                else None,
+                                slot_variants={"pick": "every-nth", "window:pick": strategy},
+                                nodes={
+                                    "window": ReplacementNode.build(
+                                        "dinkster.video.get_video_frames"
+                                    ),
+                                    "assembled": ReplacementNode.build(
+                                        "dinkster.video.create_video"
+                                    ),
+                                },
+                                inputs={
+                                    "video": MappingSource.copy("video"),
+                                    "window:pick.count": MappingSource.copy("num_frames"),
+                                    **(
+                                        {"window:pick.seed": MappingSource.copy("seed")}
+                                        if strategy == "random"
+                                        else {}
+                                    ),
+                                },
+                                links=(
+                                    ReplacementLink("video", "window:video"),
+                                    ReplacementLink("window:images", "assembled:images"),
+                                    ReplacementLink("fps", "assembled:fps"),
+                                ),
+                                outputs={"assembled:video": "video"},
+                            )
+                            for strategy in ("random", "evenly-spaced")
+                        ),
+                    ),
+                    migration=ReplacementMigration(("num_frames", "strategy", "seed")),
                 ),
             ),
         )
