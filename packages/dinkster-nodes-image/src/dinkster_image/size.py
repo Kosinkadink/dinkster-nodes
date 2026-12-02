@@ -65,10 +65,10 @@ def fill_choice(*, mirror: bool) -> Choice:
         "fill",
         options=(
             Option(
-                "colour",
+                "color",
                 rows=(
                     Input(
-                        "colour",
+                        "color",
                         TypeExpr.concrete(COLOR_TYPE),
                         default="#000000",
                         widget=ColorWidget(),
@@ -79,7 +79,7 @@ def fill_choice(*, mirror: bool) -> Choice:
             *((Option("mirror"),) if mirror else ()),
             Option("blurred"),
         ),
-        default="colour",
+        default="color",
     )
 
 
@@ -125,8 +125,8 @@ def pad_media(
         return torch.minimum(folded, period - folded)
 
     result = value[:, indexes(ys, height)[:, None], indexes(xs, width)[None, :]].clone()
-    if fill.key == "colour":
-        text = str(fill["colour"]).lstrip("#")
+    if fill.key == "color":
+        text = str(fill["color"]).lstrip("#")
         rgb = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
         result[:] = torch.tensor(
             (rgb + [1.0] * channels)[:channels], dtype=value.dtype, device=value.device
@@ -326,20 +326,20 @@ class Resize(Node):
                 cases=tuple(
                     ReplacementCase.build(
                         schema.node_type,
-                        when=ReplacementPredicate.value_equals("padding_color", colour)
-                        if colour == "white"
+                        when=ReplacementPredicate.value_equals("padding_color", color)
+                        if color == "white"
                         else None,
-                        slot_variants={"to": "size", "to.fit": "pad", "to.fit.fill": "colour"},
+                        slot_variants={"to": "size", "to.fit": "pad", "to.fit.fill": "color"},
                         inputs={
                             "input": MappingSource.copy("image"),
                             "method": MappingSource.copy("interpolation"),
                             "to.width": MappingSource.copy("target_width"),
                             "to.height": MappingSource.copy("target_height"),
-                            "to.fit.fill.colour": MappingSource.constant(hex_value),
+                            "to.fit.fill.color": MappingSource.constant(hex_value),
                         },
                         outputs={"output": "IMAGE"},
                     )
-                    for colour, hex_value in (("white", "#ffffff"), ("black", "#000000"))
+                    for color, hex_value in (("white", "#ffffff"), ("black", "#000000"))
                 ),
             )
         )
@@ -521,11 +521,11 @@ class Pad(Node):
             cases=(
                 ReplacementCase.build(
                     schema.node_type,
-                    slot_variants={"pad": "by sides", "fill": "colour"},
+                    slot_variants={"pad": "by sides", "fill": "color"},
                     inputs={
                         "input": MappingSource.copy("image"),
                         "feather": MappingSource.copy("feathering"),
-                        "fill.colour": MappingSource.constant("#808080"),
+                        "fill.color": MappingSource.constant("#808080"),
                         **{
                             f"pad.{side}": MappingSource.copy(side)
                             for side in ("left", "top", "right", "bottom")
@@ -539,13 +539,13 @@ class Pad(Node):
         for source in ("pad by multiplier", "pad to multiple", "pad dimensions"):
             for style in ("mirror image", "color"):
                 inputs = {"input": MappingSource.copy("image")}
-                variants = {"fill": "mirror" if style == "mirror image" else "colour"}
+                variants = {"fill": "mirror" if style == "mirror image" else "color"}
                 nodes: dict[str, ReplacementNode] = {}
                 links: tuple[ReplacementLink, ...] = ()
                 if style == "color":
                     inputs.update(
                         {
-                            "fill.colour": MappingSource.copy("padding_style.color"),
+                            "fill.color": MappingSource.copy("padding_style.color"),
                             "feather": MappingSource.copy("padding_style.feathering"),
                         }
                     )
