@@ -15,22 +15,22 @@ from dinkster_utilities.math import ComfyMathExpression
 @pytest.mark.parametrize(
     ("node", "target", "family", "template", "inputs", "outputs"),
     [
-        (BatchImagesNode, "dinkster.image.batch_images_node", "images", "image", (), ("IMAGE",)),
-        (BatchMasksNode, "dinkster.image.batch_masks_node", "masks", "mask", (), ("MASK",)),
+        (BatchImagesNode, "dinkster.image.batch_images", "images", "image", (), ("IMAGE",)),
+        (BatchMasksNode, "dinkster.image.batch_masks", "masks", "mask", (), ("MASK",)),
         (
             BatchLatentsNode,
-            "dinkster.latent.batch_latents_node",
+            "dinkster.latent.batch_latents",
             "latents",
             "latent",
             (),
             ("LATENT",),
         ),
-        (ComfyAndNode, "dinkster.utilities.comfy_and_node", "values", "value", (), ("BOOLEAN",)),
-        (ComfyOrNode, "dinkster.utilities.comfy_or_node", "values", "value", (), ("BOOLEAN",)),
+        (ComfyAndNode, "dinkster.utilities.and", "values", "value", (), ("BOOLEAN",)),
+        (ComfyOrNode, "dinkster.utilities.or", "values", "value", (), ("BOOLEAN",)),
         (CreateList, "dinkster.utilities.create_list", "inputs", "input", (), ("list",)),
         (
             ComfyMathExpression,
-            "dinkster.utilities.comfy_math_expression",
+            "dinkster.utilities.math_expression",
             "values",
             "value",
             ("expression",),

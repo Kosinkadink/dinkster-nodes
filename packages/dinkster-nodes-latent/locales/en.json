@@ -105,7 +105,7 @@
     "dinkster.latent.normalize_video_latent_start": {
       "displayName": "NormalizeVideoLatentStart"
     },
-    "dinkster.latent.batch_latents_node": {
+    "dinkster.latent.batch_latents": {
       "displayName": "Batch Latents"
     },
     "dinkster.latent.rebatch_images": {
@@ -253,7 +253,7 @@
     "dinkster.latent.normalize_video_latent_start": [
       "NormalizeVideoLatentStart"
     ],
-    "dinkster.latent.batch_latents_node": [
+    "dinkster.latent.batch_latents": [
       "BatchLatentsNode"
     ],
     "dinkster.latent.rebatch_images": [

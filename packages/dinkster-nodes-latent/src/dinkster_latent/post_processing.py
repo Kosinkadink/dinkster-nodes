@@ -60,7 +60,7 @@ class BatchLatentsNode(Node):
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
             NodeSchema(
-                node_type="dinkster.latent.batch_latents_node",
+                node_type="dinkster.latent.batch_latents",
                 display_name="Batch Latents",
                 category="model/latent/batch",
                 body=(

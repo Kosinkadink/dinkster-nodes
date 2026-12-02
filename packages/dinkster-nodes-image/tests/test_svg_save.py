@@ -140,7 +140,7 @@ def test_svg_save_publishes_ordered_streams_and_submission_metadata(
                 nodes={
                     "source": GraphNode("svg-save-fixture.source"),
                     "save": GraphNode(
-                        "dinkster.image.save_svg_node",
+                        "dinkster.image.save_svg",
                         {
                             "svg": Link("source", "svg"),
                             "filename_prefix": "chosen/vector_%batch_num%",

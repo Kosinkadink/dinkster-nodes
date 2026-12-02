@@ -23881,7 +23881,7 @@
     }
    ]
   },
-  "dinkster.image.batch_images_node": {
+  "dinkster.image.batch_images": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -23909,7 +23909,7 @@
    "node": {
     "category": "image/batch",
     "display_name": "Batch Images",
-    "node_type": "dinkster.image.batch_images_node",
+    "node_type": "dinkster.image.batch_images",
     "replacements": [
      {
       "cases": [
@@ -23944,7 +23944,7 @@
           "IMAGE"
          ]
         ],
-        "to": "dinkster.image.batch_images_node"
+        "to": "dinkster.image.batch_images"
        }
       ],
       "class": "ReplacementRule",
@@ -23981,7 +23981,7 @@
     }
    ]
   },
-  "dinkster.image.batch_masks_node": {
+  "dinkster.image.batch_masks": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -24009,7 +24009,7 @@
    "node": {
     "category": "image/mask",
     "display_name": "Batch Masks",
-    "node_type": "dinkster.image.batch_masks_node",
+    "node_type": "dinkster.image.batch_masks",
     "replacements": [
      {
       "cases": [
@@ -24044,7 +24044,7 @@
           "MASK"
          ]
         ],
-        "to": "dinkster.image.batch_masks_node"
+        "to": "dinkster.image.batch_masks"
        }
       ],
       "class": "ReplacementRule",
@@ -31916,7 +31916,7 @@
     }
    ]
   },
-  "dinkster.image.pad_image_node": {
+  "dinkster.image.pad_image": {
    "assignments": {
     "{\"padding_style\": \"color\", \"padding_type\": \"pad by multiplier\"}": {
      "inputs": [
@@ -32083,7 +32083,7 @@
     "category": "image/transform",
     "description": "Pad an image with a solid color or a mirrored copy of its edges.",
     "display_name": "Pad Image",
-    "node_type": "dinkster.image.pad_image_node",
+    "node_type": "dinkster.image.pad_image",
     "replacements": [
      {
       "cases": [
@@ -32139,7 +32139,7 @@
           "pad to multiple"
          ]
         ],
-        "to": "dinkster.image.pad_image_node",
+        "to": "dinkster.image.pad_image",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -32228,7 +32228,7 @@
           "pad by multiplier"
          ]
         ],
-        "to": "dinkster.image.pad_image_node",
+        "to": "dinkster.image.pad_image",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -32325,7 +32325,7 @@
           "pad dimensions"
          ]
         ],
-        "to": "dinkster.image.pad_image_node",
+        "to": "dinkster.image.pad_image",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -32398,7 +32398,7 @@
           "pad to multiple"
          ]
         ],
-        "to": "dinkster.image.pad_image_node",
+        "to": "dinkster.image.pad_image",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -32454,7 +32454,7 @@
           "pad by multiplier"
          ]
         ],
-        "to": "dinkster.image.pad_image_node",
+        "to": "dinkster.image.pad_image",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -32550,7 +32550,7 @@
           "pad dimensions"
          ]
         ],
-        "to": "dinkster.image.pad_image_node"
+        "to": "dinkster.image.pad_image"
        }
       ],
       "class": "ReplacementRule",
@@ -33534,7 +33534,7 @@
     }
    ]
   },
-  "dinkster.image.resize_image_mask_node": {
+  "dinkster.image.resize_image_mask": {
    "assignments": {
     "{\"resize_type\": \"match size\"}": {
      "inputs": [
@@ -33811,7 +33811,7 @@
     "category": "image/transform",
     "description": "Resize an image or mask using various scaling methods.",
     "display_name": "Resize Image/Mask",
-    "node_type": "dinkster.image.resize_image_mask_node",
+    "node_type": "dinkster.image.resize_image_mask",
     "replacements": [
      {
       "cases": [
@@ -33863,7 +33863,7 @@
           "match size"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -33917,7 +33917,7 @@
           "scale height"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -33971,7 +33971,7 @@
           "scale longer dimension"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -34025,7 +34025,7 @@
           "scale total pixels"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -34079,7 +34079,7 @@
           "scale to multiple"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -34133,7 +34133,7 @@
           "scale by multiplier"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -34187,7 +34187,7 @@
           "scale shorter dimension"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -34241,7 +34241,7 @@
           "scale width"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node",
+        "to": "dinkster.image.resize_image_mask",
         "when": {
          "class": "ReplacementPredicate",
          "kind": "all",
@@ -34311,7 +34311,7 @@
           "scale dimensions"
          ]
         ],
-        "to": "dinkster.image.resize_image_mask_node"
+        "to": "dinkster.image.resize_image_mask"
        }
       ],
       "class": "ReplacementRule",
@@ -35845,7 +35845,7 @@
     }
    ]
   },
-  "dinkster.image.save_svg_node": {
+  "dinkster.image.save_svg": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -35881,7 +35881,7 @@
     "description": "Save SVG files on disk.",
     "display_name": "Save SVG",
     "idempotent": false,
-    "node_type": "dinkster.image.save_svg_node",
+    "node_type": "dinkster.image.save_svg",
     "output_node": true,
     "replacements": [
      {
@@ -35920,7 +35920,7 @@
           "svg"
          ]
         ],
-        "to": "dinkster.image.save_svg_node"
+        "to": "dinkster.image.save_svg"
        }
       ],
       "class": "ReplacementRule",
@@ -36831,7 +36831,7 @@
     }
    ]
   },
-  "dinkster.latent.batch_latents_node": {
+  "dinkster.latent.batch_latents": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -36859,7 +36859,7 @@
    "node": {
     "category": "model/latent/batch",
     "display_name": "Batch Latents",
-    "node_type": "dinkster.latent.batch_latents_node",
+    "node_type": "dinkster.latent.batch_latents",
     "replacements": [
      {
       "cases": [
@@ -36894,7 +36894,7 @@
           "LATENT"
          ]
         ],
-        "to": "dinkster.latent.batch_latents_node"
+        "to": "dinkster.latent.batch_latents"
        }
       ],
       "class": "ReplacementRule",
@@ -104511,7 +104511,7 @@
     }
    ]
   },
-  "dinkster.utilities.comfy_and_node": {
+  "dinkster.utilities.and": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -104540,7 +104540,7 @@
     "category": "utilities/logic",
     "description": "Logical AND operation. Returns true if all of the values are truthy. Uses Python's rules for truthiness.",
     "display_name": "And",
-    "node_type": "dinkster.utilities.comfy_and_node",
+    "node_type": "dinkster.utilities.and",
     "replacements": [
      {
       "cases": [
@@ -104575,7 +104575,7 @@
           "BOOLEAN"
          ]
         ],
-        "to": "dinkster.utilities.comfy_and_node"
+        "to": "dinkster.utilities.and"
        }
       ],
       "class": "ReplacementRule",
@@ -104612,7 +104612,7 @@
     }
    ]
   },
-  "dinkster.utilities.comfy_math_expression": {
+  "dinkster.utilities.math_expression": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -104654,7 +104654,7 @@
    "node": {
     "category": "utilities",
     "display_name": "Math Expression",
-    "node_type": "dinkster.utilities.comfy_math_expression",
+    "node_type": "dinkster.utilities.math_expression",
     "replacements": [
      {
       "cases": [
@@ -104707,7 +104707,7 @@
           "BOOL"
          ]
         ],
-        "to": "dinkster.utilities.comfy_math_expression"
+        "to": "dinkster.utilities.math_expression"
        }
       ],
       "class": "ReplacementRule",
@@ -104789,7 +104789,7 @@
     }
    ]
   },
-  "dinkster.utilities.comfy_not_node": {
+  "dinkster.utilities.not": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -104812,7 +104812,7 @@
     "category": "utilities/logic",
     "description": "Logical NOT operation. Returns true if the value is falsy. Uses Python's rules for truthiness.",
     "display_name": "Not",
-    "node_type": "dinkster.utilities.comfy_not_node",
+    "node_type": "dinkster.utilities.not",
     "replacements": [
      {
       "cases": [
@@ -104834,7 +104834,7 @@
           "BOOLEAN"
          ]
         ],
-        "to": "dinkster.utilities.comfy_not_node"
+        "to": "dinkster.utilities.not"
        }
       ],
       "class": "ReplacementRule",
@@ -104861,7 +104861,7 @@
     }
    ]
   },
-  "dinkster.utilities.comfy_number_convert": {
+  "dinkster.utilities.convert_number": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -104887,7 +104887,7 @@
    "node": {
     "category": "utilities",
     "display_name": "Convert Number",
-    "node_type": "dinkster.utilities.comfy_number_convert",
+    "node_type": "dinkster.utilities.convert_number",
     "replacements": [
      {
       "cases": [
@@ -104913,7 +104913,7 @@
           "INT"
          ]
         ],
-        "to": "dinkster.utilities.comfy_number_convert"
+        "to": "dinkster.utilities.convert_number"
        }
       ],
       "class": "ReplacementRule",
@@ -104946,7 +104946,7 @@
     }
    ]
   },
-  "dinkster.utilities.comfy_or_node": {
+  "dinkster.utilities.or": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -104975,7 +104975,7 @@
     "category": "utilities/logic",
     "description": "Logical OR operation. Returns true if any of the values are truthy. Uses Python's rules for truthiness.",
     "display_name": "Or",
-    "node_type": "dinkster.utilities.comfy_or_node",
+    "node_type": "dinkster.utilities.or",
     "replacements": [
      {
       "cases": [
@@ -105010,7 +105010,7 @@
           "BOOLEAN"
          ]
         ],
-        "to": "dinkster.utilities.comfy_or_node"
+        "to": "dinkster.utilities.or"
        }
       ],
       "class": "ReplacementRule",
@@ -105047,7 +105047,7 @@
     }
    ]
   },
-  "dinkster.utilities.comfy_switch_node": {
+  "dinkster.utilities.switch": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -105081,7 +105081,7 @@
    "node": {
     "category": "utilities/logic",
     "display_name": "If/Else Switch",
-    "node_type": "dinkster.utilities.comfy_switch_node",
+    "node_type": "dinkster.utilities.switch",
     "replacements": [
      {
       "cases": [
@@ -105119,7 +105119,7 @@
           "output"
          ]
         ],
-        "to": "dinkster.utilities.comfy_switch_node"
+        "to": "dinkster.utilities.switch"
        }
       ],
       "class": "ReplacementRule",
@@ -107260,7 +107260,7 @@
     }
    ]
   },
-  "dinkster.utilities.seed_node": {
+  "dinkster.utilities.seed": {
    "assignments": {
     "{}": {
      "inputs": [
@@ -107282,7 +107282,7 @@
    "node": {
     "category": "utilities",
     "display_name": "Seed",
-    "node_type": "dinkster.utilities.seed_node",
+    "node_type": "dinkster.utilities.seed",
     "replacements": [
      {
       "cases": [
@@ -107304,7 +107304,7 @@
           "seed"
          ]
         ],
-        "to": "dinkster.utilities.seed_node"
+        "to": "dinkster.utilities.seed"
        }
       ],
       "class": "ReplacementRule",

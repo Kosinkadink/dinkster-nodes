@@ -73,7 +73,7 @@ class ComfyMathExpression(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_math_expression",
+            node_type="dinkster.utilities.math_expression",
             display_name="Math Expression",
             category="utilities",
             mirror=MirrorSpec(
@@ -90,7 +90,7 @@ class ComfyMathExpression(Node):
                 Input(
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
-                    default="a + b",
+                    default="a",
                     widget=StringWidget(
                         multiline=True,
                         completions=TextCompletions(
