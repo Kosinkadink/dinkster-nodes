@@ -24,6 +24,8 @@ from dinkster_api.v1 import (
     CurveWidget,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
     MappingSource,
     Members,
@@ -35,6 +37,9 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -101,12 +106,14 @@ def replacement(
 def grow_mask(mask: Any, grow: int, tapered: bool = True) -> Any:
     if not grow:
         return mask.copy()
-    size = abs(grow) * 2 + 1
-    kernel = cv2.getStructuringElement(
-        cv2.MORPH_ELLIPSE if tapered else cv2.MORPH_RECT, (size, size)
-    )
+    kernel = cv2.getStructuringElement(cv2.MORPH_CROSS if tapered else cv2.MORPH_RECT, (3, 3))
     operation = cv2.dilate if grow > 0 else cv2.erode
-    return np.stack([operation(frame, kernel) for frame in mask])
+    return np.stack(
+        [
+            operation(frame, kernel, iterations=abs(grow), borderType=cv2.BORDER_REFLECT)
+            for frame in mask
+        ]
+    )
 
 
 def feather_mask(mask: Any, left: int = 0, top: int = 0, right: int = 0, bottom: int = 0) -> Any:
@@ -153,6 +160,7 @@ class AdjustMask(Node):
                     label="Clean up",
                     collapsed=True,
                     rows=(
+                        Input("tapered_corners", BOOL, label="tapered corners", default=True),
                         number("threshold", -1.0, -1, 1),
                         Input("fill_holes", BOOL, label="fill holes", default=False),
                         number("remove_specks", 0),
@@ -171,7 +179,13 @@ class AdjustMask(Node):
             ),
         )
         for core, mappings in (
-            ("GrowMask", {"grow": MappingSource.copy("expand")}),
+            (
+                "GrowMask",
+                {
+                    "grow": MappingSource.copy("expand"),
+                    "tapered_corners": MappingSource.copy("tapered_corners"),
+                },
+            ),
             (
                 "FeatherMask",
                 {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
@@ -198,9 +212,10 @@ class AdjustMask(Node):
         threshold: float = -1,
         fill_holes: bool = False,
         remove_specks: int = 0,
+        tapered_corners: bool = True,
         snap: Record | None = None,
     ) -> Mapping[str, object]:
-        result: Any = grow_mask(array(mask), grow)
+        result: Any = grow_mask(array(mask), grow, tapered_corners)
         if blur > 0:
             result = np.stack([cv2.GaussianBlur(frame, (0, 0), blur) for frame in result])
         if invert:
@@ -456,29 +471,115 @@ class CombineMasks(Node):
                     optional_after_minimum=True,
                 ),
                 combo("operation", ("add", "subtract", "intersect", "difference")),
+                Section(
+                    "placement",
+                    label="Placement",
+                    collapsed=True,
+                    rows=(number("x", 0, -16384), number("y", 0, -16384)),
+                ),
                 Output("mask", MASK),
             ),
         )
-        return schema
+        cases: list[ReplacementCase] = []
+        for operation, target in (
+            ("and", "intersect"),
+            ("or", "add"),
+            ("xor", "difference"),
+            ("multiply", "intersect"),
+            ("subtract", "subtract"),
+            ("add", "add"),
+        ):
+            binary = operation in ("and", "or", "xor")
+            cases.append(
+                ReplacementCase.build(
+                    schema.node_type,
+                    when=None
+                    if operation == "add"
+                    else ReplacementPredicate.value_equals("operation", operation),
+                    nodes={
+                        name: ReplacementNode("dinkster.image.adjust_mask")
+                        for name in ("first", "second")
+                    }
+                    if binary
+                    else None,
+                    slot_variants={"first:snap": "off", "second:snap": "off"} if binary else {},
+                    inputs={
+                        "operation": MappingSource.constant(target),
+                        "x": MappingSource.copy("x"),
+                        "y": MappingSource.copy("y"),
+                        **(
+                            {
+                                "first:mask": MappingSource.copy("destination"),
+                                "second:mask": MappingSource.copy("source"),
+                                "first:threshold": MappingSource.constant(0.5),
+                                "second:threshold": MappingSource.constant(0.5),
+                            }
+                            if binary
+                            else {}
+                        ),
+                    },
+                    input_families={
+                        "masks": InputFamilyMapping.from_members(
+                            InputFamilyMember.build(
+                                "mask0",
+                                inputs={
+                                    "mask": MappingSource.constant(None)
+                                    if binary
+                                    else MappingSource.copy("destination")
+                                },
+                            ),
+                            InputFamilyMember.build(
+                                "mask1",
+                                inputs={
+                                    "mask": MappingSource.constant(None)
+                                    if binary
+                                    else MappingSource.copy("source")
+                                },
+                            ),
+                        )
+                    },
+                    links=(
+                        ReplacementLink("first:mask", "masks.mask0"),
+                        ReplacementLink("second:mask", "masks.mask1"),
+                    )
+                    if binary
+                    else (),
+                    outputs={"mask": "MASK"},
+                )
+            )
+        return replace(schema, replacements=(ReplacementRule("MaskComposite", cases=tuple(cases)),))
 
     @classmethod
-    def execute(cls, *, masks: Members[Item], operation: str = "add") -> Mapping[str, object]:
+    def execute(
+        cls, *, masks: Members[Item], operation: str = "add", x: int = 0, y: int = 0
+    ) -> Mapping[str, object]:
         values = [array(item.value) for item in masks]
         result = values[0].copy()
         for value in values[1:]:
-            if value.shape[-2:] != result.shape[-2:]:
-                raise ValueError("masks must have matching dimensions")
+            batch = max(len(result), len(value))
+            if len(result) not in (1, batch) or len(value) not in (1, batch):
+                raise ValueError("mask counts must match or be one")
+            result = np.broadcast_to(result, (batch, *result.shape[1:])).copy()
+            left, top = max(0, x), max(0, y)
+            right, bottom = (
+                min(result.shape[2], x + value.shape[2]),
+                min(result.shape[1], y + value.shape[1]),
+            )
+            if right <= left or bottom <= top:
+                continue
+            destination = result[:, top:bottom, left:right]
+            value = value[:, top - y : bottom - y, left - x : right - x]
             if operation == "add":
-                result = result + value
+                combined = destination + value
             elif operation == "subtract":
-                result = result - value
+                combined = destination - value
             elif operation == "intersect":
-                result = np.minimum(result, value)
+                combined = destination * value
             elif operation == "difference":
-                result = np.abs(result - value)
+                combined = np.abs(destination - value)
             else:
                 raise ValueError("unknown mask operation")
-            result = np.clip(result, 0, 1)
+            result[:, top:bottom, left:right] = np.clip(combined, 0, 1)
         return cls.outputs(mask=result)
 
 

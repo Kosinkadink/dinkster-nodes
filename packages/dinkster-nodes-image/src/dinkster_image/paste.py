@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 import numpy as np
@@ -16,6 +17,11 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
+    ValueTransform,
     blend,
 )
 
@@ -137,10 +143,16 @@ class CompositeImages(Node):
                 number("scale", 1.0, 0.01, 100),
                 number("opacity", 1.0, 0, 1),
                 combo("blend_mode", _BLEND_MODES),
+                Section(
+                    "source_size",
+                    label="Source size",
+                    collapsed=True,
+                    rows=(combo("fit", ("native", "stretch", "fill")),),
+                ),
                 Output("image", IMAGE),
             ),
         )
-        return replacement(
+        schema = replacement(
             schema,
             "ImageCompositeMasked",
             {
@@ -152,6 +164,47 @@ class CompositeImages(Node):
             },
             output="IMAGE",
             at="position",
+        )
+        base = schema.replacements[0].cases[0]
+        resized = replace(
+            base,
+            when=ReplacementPredicate.value_equals("resize_source", True),
+            inputs=(*base.inputs, ("fit", MappingSource.constant("stretch"))),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
+                ReplacementRule(
+                    "ImageBlend",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"at": "position"},
+                            inputs={
+                                "background": MappingSource.copy("image1"),
+                                "foreground": MappingSource.copy("image2"),
+                                "opacity": MappingSource.copy("blend_factor"),
+                                "blend_mode": MappingSource.from_value(
+                                    "blend_mode",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "normal": "normal",
+                                            "multiply": "multiply",
+                                            "screen": "screen",
+                                            "overlay": "overlay",
+                                            "soft_light": "soft-light",
+                                            "difference": "subtract",
+                                        }
+                                    ),
+                                ),
+                                "fit": MappingSource.constant("fill"),
+                            },
+                            outputs={"image": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -165,6 +218,7 @@ class CompositeImages(Node):
         scale: float = 1,
         opacity: float = 1,
         blend_mode: str = "normal",
+        fit: str = "native",
     ) -> Mapping[str, object]:
         images, sources = array(background), array(foreground)
         masks = array(mask) if mask is not None else None
@@ -177,6 +231,21 @@ class CompositeImages(Node):
         result: list[Any] = []
         for index, image in enumerate(images):
             source = sources[index % len(sources)]
+            if fit == "fill":
+                target_ratio = image.shape[1] / image.shape[0]
+                height, width = source.shape[:2]
+                if width / height > target_ratio:
+                    trim = round((width - height * target_ratio) / 2)
+                    source = source[:, trim : width - trim]
+                else:
+                    trim = round((height - width / target_ratio) / 2)
+                    source = source[trim : height - trim]
+            if fit in ("stretch", "fill"):
+                source = cv2.resize(
+                    source,
+                    (image.shape[1], image.shape[0]),
+                    interpolation=cv2.INTER_CUBIC if fit == "fill" else cv2.INTER_LINEAR,
+                )
             h, w = max(1, round(source.shape[0] * scale)), max(1, round(source.shape[1] * scale))
             source = cv2.resize(source, (w, h), interpolation=cv2.INTER_LINEAR)
             selected_mask = None if masks is None else cv2.resize(masks[index % len(masks)], (w, h))
