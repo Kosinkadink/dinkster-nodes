@@ -42,7 +42,9 @@ def test_fit_audio_pads_loops_and_trims_without_stretching() -> None:
         ("pad", 2, [0.25, -0.5, 0.75]),
     ):
         result = FitAudioToLength.execute(
-            audio=audio, by=Record(method, {}), unit=Record("frames", {"length": length, "fps": 8})
+            audio=audio,
+            by=Record(method, {}),
+            unit=Record("frames", {"frame_count": length, "fps": 8}),
         )["audio"]
         torch.testing.assert_close(result["waveform"], torch.tensor([[expected]]))
 
@@ -51,7 +53,7 @@ def test_trim_audio_uses_seconds_or_frames_and_negative_start() -> None:
     audio = _audio([0.0, 0.25, 0.5, 0.75, -0.25, -0.5])
     for unit in (
         Record("seconds", {"start": -0.5, "length": 0.25}),
-        Record("frames", {"start": -2, "length": 1, "fps": 4}),
+        Record("frames", {"start_frame": -2, "frame_count": 1, "fps": 4}),
     ):
         result = TrimAudio.execute(audio=audio, unit=unit)["audio"]
         torch.testing.assert_close(result["waveform"], torch.tensor([[[0.5, 0.75]]]))

@@ -33,7 +33,6 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
-    Use,
     materialize_audio,
 )
 
@@ -47,20 +46,28 @@ def _number(name: str, default: float, *, minimum: float = 0) -> Input:
 
 
 def _units(*, trim: bool = False) -> Choice:
-    shared = (*((_number("start", 0, minimum=-1e12),) if trim else ()), _number("length", 1))
-    rows = (*((Use("start"),) if trim else ()), Use("length"))
+    seconds = [_number("length", 1)]
+    frames = [
+        Input("frame_count", _INT, label="length", default=1, widget=NumberWidget(min=0, step=1)),
+        _number("fps", 24, minimum=0.001),
+    ]
+    if trim:
+        seconds.insert(0, _number("start", 0, minimum=-1e12))
+        frames.insert(
+            0, Input("start_frame", _INT, label="start", default=0, widget=NumberWidget(step=1))
+        )
     return Choice(
         "unit",
-        shared=shared,
         options=(
-            Option("seconds", rows=rows),
-            Option("frames", rows=(*rows, _number("fps", 24, minimum=0.001))),
+            Option("seconds", rows=tuple(seconds)),
+            Option("frames", rows=tuple(frames)),
         ),
     )
 
 
 def _seconds(unit: Record, name: str = "length") -> float:
-    value = cast(float, unit[name])
+    field = ("frame_count" if name == "length" else "start_frame") if unit.key == "frames" else name
+    value = cast(float, unit[field])
     if unit.key == "frames":
         fps = cast(float, unit["fps"])
         if fps <= 0:
