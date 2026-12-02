@@ -35,14 +35,14 @@ def test_create_mask_sizes_from_image_and_animates_level() -> None:
     np.testing.assert_array_equal(result, expected)
 
 
-def test_mask_from_image_selects_colour_and_wrapped_hue() -> None:
+def test_mask_from_image_selects_color_and_wrapped_hue() -> None:
     image = np.array([[[[1, 0, 0], [0, 1, 0], [1, 0, 0.1]]]], dtype="f")
     exact = MaskFromImage.execute(
         image=image,
         source=Record(
-            "colour",
+            "color",
             {
-                "colour": "#ff0000",
+                "color": "#ff0000",
                 "tolerance": 0,
             },
         ),

@@ -253,7 +253,7 @@ class AdjustMask(Node):
             result = 1 - result
         result = feather_mask(result, left, top, right, bottom)
         if threshold is not None and threshold.key == "on":
-            result = (result > float(threshold["level"])).astype(np.float32)
+            result = (result > float(cast(float, threshold["level"]))).astype(np.float32)
         if fill_holes or remove_specks:
             from scipy import ndimage
 
@@ -425,10 +425,10 @@ class MaskFromImage(Node):
                         ),
                         Option("brightness"),
                         Option(
-                            "colour",
+                            "color",
                             rows=(
                                 Input(
-                                    "colour",
+                                    "color",
                                     TypeExpr.concrete(COLOR_TYPE),
                                     default="#000000",
                                     widget=ColorWidget(),
@@ -455,8 +455,8 @@ class MaskFromImage(Node):
         return replacement(
             schema,
             "ImageColorToMask",
-            {"image": MappingSource.copy("image"), "source.colour": MappingSource.copy("color")},
-            source="colour",
+            {"image": MappingSource.copy("image"), "source.color": MappingSource.copy("color")},
+            source="color",
         )
 
     @classmethod
@@ -470,10 +470,10 @@ class MaskFromImage(Node):
             mask = pixels[..., channel] if channel < pixels.shape[-1] else np.ones(pixels.shape[:3])
         elif selected.key == "brightness":
             mask = rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
-        elif selected.key == "colour":
-            value = fields["colour"]
-            colour = int(value.lstrip("#"), 16) if isinstance(value, str) else int(value)
-            target = np.array([(colour >> shift) & 255 for shift in (16, 8, 0)])
+        elif selected.key == "color":
+            value = fields["color"]
+            color = int(value.lstrip("#"), 16) if isinstance(value, str) else int(value)
+            target = np.array([(color >> shift) & 255 for shift in (16, 8, 0)])
             distance = np.max(np.abs(np.rint(np.clip(rgb, 0, 1) * 255) - target), axis=-1)
             mask = (distance <= float(fields["tolerance"]) * 255).astype(np.float32)
         elif selected.key == "hue range":
@@ -530,67 +530,121 @@ class CombineMasks(Node):
             ("add", "add"),
         ):
             binary = operation in ("and", "or", "xor")
+            if binary:
+                # Round only the overlap: the core operation preserves soft coverage outside it.
+                cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.value_equals("operation", operation),
+                        nodes={
+                            "destination": ReplacementNode("dinkster.image.adjust_mask"),
+                            "source": ReplacementNode("dinkster.image.adjust_mask"),
+                            "x": ReplacementNode("dinkster.utilities.primitive_int"),
+                            "y": ReplacementNode("dinkster.utilities.primitive_int"),
+                            "first": ReplacementNode("dinkster.image.adjust_mask"),
+                            "second": ReplacementNode("dinkster.image.adjust_mask"),
+                            "size": ReplacementNode("dinkster.image.mask_info"),
+                            "ones": ReplacementNode("dinkster.image.create_mask"),
+                            "binary": ReplacementNode(schema.node_type),
+                            "destination_size": ReplacementNode("dinkster.image.mask_info"),
+                            "zeros": ReplacementNode("dinkster.image.create_mask"),
+                            "overlap": ReplacementNode(schema.node_type),
+                            "isolate": ReplacementNode(schema.node_type),
+                            "clear": ReplacementNode(schema.node_type),
+                        },
+                        slot_variants={
+                            "destination:threshold": "off",
+                            "destination:snap": "off",
+                            "source:threshold": "off",
+                            "source:snap": "off",
+                            "first:threshold": "on",
+                            "first:snap": "off",
+                            "second:threshold": "on",
+                            "second:snap": "off",
+                            "ones:size": "typed",
+                            "ones:shape": "solid",
+                            "zeros:size": "typed",
+                            "zeros:shape": "solid",
+                        },
+                        inputs={
+                            "operation": MappingSource.constant("add"),
+                            "binary:operation": MappingSource.constant(target),
+                            "clear:operation": MappingSource.constant("subtract"),
+                            "destination:mask": MappingSource.copy("destination"),
+                            "source:mask": MappingSource.copy("source"),
+                            "x:value": MappingSource.copy("x"),
+                            "y:value": MappingSource.copy("y"),
+                            "first:threshold.level": MappingSource.constant(0.5),
+                            "second:threshold.level": MappingSource.constant(0.5),
+                            "ones:shape.value": MappingSource.constant(1.0),
+                            "zeros:shape.value": MappingSource.constant(0.0),
+                            "overlap:operation": MappingSource.constant("add"),
+                            "isolate:operation": MappingSource.constant("intersect"),
+                        },
+                        input_families={
+                            f"{prefix}masks": InputFamilyMapping.from_members(
+                                *(
+                                    InputFamilyMember.build(
+                                        f"mask{i}",
+                                        inputs={"mask": MappingSource.constant(None)},
+                                    )
+                                    for i in range(2)
+                                )
+                            )
+                            for prefix in ("", "binary:", "clear:", "overlap:", "isolate:")
+                        },
+                        links=(
+                            ReplacementLink("destination:mask", "first:mask"),
+                            ReplacementLink("destination:mask", "clear:masks.mask0"),
+                            ReplacementLink("destination:mask", "destination_size:mask"),
+                            ReplacementLink("source:mask", "second:mask"),
+                            ReplacementLink("source:mask", "size:mask"),
+                            *(
+                                ReplacementLink(f"{axis}:INT", f"{prefix}{axis}")
+                                for prefix in ("binary:", "clear:", "overlap:")
+                                for axis in ("x", "y")
+                            ),
+                            ReplacementLink("size:width", "ones:size.width"),
+                            ReplacementLink("size:height", "ones:size.height"),
+                            ReplacementLink("destination_size:width", "zeros:size.width"),
+                            ReplacementLink("destination_size:height", "zeros:size.height"),
+                            ReplacementLink("zeros:mask", "overlap:masks.mask0"),
+                            ReplacementLink("ones:mask", "overlap:masks.mask1"),
+                            ReplacementLink("first:mask", "binary:masks.mask0"),
+                            ReplacementLink("second:mask", "binary:masks.mask1"),
+                            ReplacementLink("binary:mask", "isolate:masks.mask0"),
+                            ReplacementLink("overlap:mask", "isolate:masks.mask1"),
+                            ReplacementLink("ones:mask", "clear:masks.mask1"),
+                            ReplacementLink("clear:mask", "masks.mask0"),
+                            ReplacementLink("isolate:mask", "masks.mask1"),
+                        ),
+                        outputs={"mask": "MASK"},
+                    )
+                )
+                continue
             cases.append(
                 ReplacementCase.build(
                     schema.node_type,
                     when=None
                     if operation == "add"
                     else ReplacementPredicate.value_equals("operation", operation),
-                    nodes={
-                        name: ReplacementNode("dinkster.image.adjust_mask")
-                        for name in ("first", "second")
-                    }
-                    if binary
-                    else None,
-                    slot_variants={
-                        "first:snap": "off",
-                        "second:snap": "off",
-                        "first:threshold": "on",
-                        "second:threshold": "on",
-                    }
-                    if binary
-                    else {},
                     inputs={
                         "operation": MappingSource.constant(target),
                         "x": MappingSource.copy("x"),
                         "y": MappingSource.copy("y"),
-                        **(
-                            {
-                                "first:mask": MappingSource.copy("destination"),
-                                "second:mask": MappingSource.copy("source"),
-                                "first:threshold.level": MappingSource.constant(0.5),
-                                "second:threshold.level": MappingSource.constant(0.5),
-                            }
-                            if binary
-                            else {}
-                        ),
                     },
                     input_families={
                         "masks": InputFamilyMapping.from_members(
                             InputFamilyMember.build(
                                 "mask0",
-                                inputs={
-                                    "mask": MappingSource.constant(None)
-                                    if binary
-                                    else MappingSource.copy("destination")
-                                },
+                                inputs={"mask": MappingSource.copy("destination")},
                             ),
                             InputFamilyMember.build(
                                 "mask1",
-                                inputs={
-                                    "mask": MappingSource.constant(None)
-                                    if binary
-                                    else MappingSource.copy("source")
-                                },
+                                inputs={"mask": MappingSource.copy("source")},
                             ),
                         )
                     },
-                    links=(
-                        ReplacementLink("first:mask", "masks.mask0"),
-                        ReplacementLink("second:mask", "masks.mask1"),
-                    )
-                    if binary
-                    else (),
                     outputs={"mask": "MASK"},
                 )
             )
