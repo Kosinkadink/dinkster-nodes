@@ -102,8 +102,8 @@ class Flux3LayoutPrompt(Node):
                     "element",
                     _ARRAY,
                     tooltip=(
-                        "Prompt elements from the node Create Bounding Boxes. Colour palettes are "
-                        "not used, describe colours in the description."
+                        "Prompt elements from the node Create Bounding Boxes. Color palettes are "
+                        "not used, describe colors in the description."
                     ),
                 ),
                 Output("prompt", _STRING, label="prompt"),
