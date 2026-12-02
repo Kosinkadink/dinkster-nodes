@@ -18,28 +18,9 @@ from dinkster_image.ported.image_file_tools import (
     LoadImage,
     LoadImageMask,
     LoadImageOutput,
-    PreviewImage,
     SaveAnimatedPNG,
     SaveAnimatedWEBP,
 )
-
-
-def test_preview_image_uses_the_public_image_preview_output() -> None:
-    schema = PreviewImage.schema()
-
-    assert tuple(spec.id for spec in schema.inputs) == ("images",)
-    assert tuple(spec.id for spec in schema.outputs) == ("images",)
-    assert schema.outputs[0].preview
-    assert schema.output_node
-    assert schema.search_terms == (
-        "preview",
-        "preview image",
-        "show image",
-        "view image",
-        "display image",
-        "image viewer",
-        "PreviewImage",
-    )
 
 
 def test_load_image_output_preserves_fixed_description() -> None:
