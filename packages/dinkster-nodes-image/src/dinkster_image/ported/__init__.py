@@ -42,7 +42,6 @@ from .image_file_tools import (
 )
 from .image_filters import (
     Canny,
-    ImageBlend,
     ImageBlur,
     ImageQuantize,
     ImageScaleToTotalPixels,
@@ -124,7 +123,6 @@ NODES = (
     LoadImageMask,
     LoadImageOutput,
     LoadImages,
-    ImageBlend,
     ImageBlur,
     ImageQuantize,
     ImageSharpen,

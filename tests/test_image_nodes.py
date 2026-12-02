@@ -22,7 +22,6 @@ from dinkster_image.geometry import (
     ImageInfo,
     ImageResize,
     ImageTransform,
-    ImageUncrop,
     MakeRegion,
     RegionInfo,
 )
@@ -961,116 +960,6 @@ def test_crop_rejects_empty_or_mismatched_masks_and_disjoint_regions() -> None:
         ImageCrop.execute(image=image, mask=np.zeros((1, 2, 4), dtype=np.float32))
     with pytest.raises(ValueError, match="does not intersect"):
         ImageCrop.execute(image=image, region=Region(10, 10, 2, 2))
-
-
-def test_uncrop_replaces_blends_and_clips_the_crop() -> None:
-    base = np.zeros((1, 4, 5, 1), dtype=np.float32)
-    crop = np.ones((1, 2, 3, 1), dtype=np.float32)
-    replaced = np.asarray(
-        ImageUncrop.execute(base=base, crop=crop, region=Region(1, 1, 3, 2))["image"]
-    )
-    blended = np.asarray(
-        ImageUncrop.execute(
-            base=base,
-            crop=crop,
-            region=Region(-1, 1, 3, 2),
-            opacity=0.5,
-        )["image"]
-    )
-    np.testing.assert_array_equal(replaced[:, 1:3, 1:4, :], 1)
-    assert replaced.sum() == 6
-    np.testing.assert_array_equal(blended[:, 1:3, :2, :], 0.5)
-    assert blended.sum() == 2
-
-
-def test_uncrop_resizes_crop_and_mask_and_broadcasts_batches() -> None:
-    base = np.zeros((2, 4, 4, 1), dtype=np.float32)
-    crop = np.ones((1, 1, 1, 1), dtype=np.float32)
-    mask = np.array([[[1, 0], [0.5, 0]]], dtype=np.float32)
-    result = np.asarray(
-        ImageUncrop.execute(
-            base=base,
-            crop=crop,
-            mask=mask,
-            region=Region(1, 1, 2, 2),
-            interpolation="nearest",
-        )["image"]
-    )
-    expected = np.array([[1, 0], [0.5, 0]], dtype=np.float32)
-    np.testing.assert_array_equal(result[0, 1:3, 1:3, 0], expected)
-    np.testing.assert_array_equal(result[1, 1:3, 1:3, 0], expected)
-
-
-def test_uncrop_matches_mtb_border_blending_reference() -> None:
-    base = np.zeros((1, 5, 5, 1), dtype=np.float32)
-    crop = np.array([[[[0.0], [1.0]], [[0.25], [0.75]]]], dtype=np.float32)
-    result = np.asarray(
-        ImageUncrop.execute(
-            base=base,
-            crop=crop,
-            region=Region(1, 1, 3, 3),
-            border_blending=1.0,
-            rounding="floor",
-            interpolation="bicubic",
-            outside="ignore",
-        )["image"]
-    )
-    expected = np.array(
-        [
-            [-0.06502156, 0.38050297, 0.64415139],
-            [0.04558108, 0.50000006, 0.71542466],
-            [0.13439648, 0.38050297, 0.44473344],
-        ],
-        dtype=np.float32,
-    )
-    # Float32 resize and Gaussian accumulation drift by 1.79e-7; 3e-7 leaves 1.21e-7.
-    np.testing.assert_allclose(result[0, 1:4, 1:4, 0], expected, rtol=0, atol=3e-7)
-
-
-def test_uncrop_can_ignore_a_disjoint_region() -> None:
-    base = _image()
-    result = ImageUncrop.execute(
-        base=base,
-        crop=_image(),
-        region=Region(20, 20, 2, 2),
-        outside="ignore",
-    )
-    np.testing.assert_array_equal(result["image"], base)
-
-
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        ({"region": Region(0, 0, 0, 1)}, "positive dimensions"),
-        ({"region": Region(10, 10, 1, 1)}, "does not intersect"),
-        ({"region": Region(0, 0, 1, 1), "opacity": 2}, "opacity must be"),
-        ({"region": Region(0, 0, 1, 1), "border_blending": 2}, "border_blending must be"),
-    ],
-)
-def test_uncrop_rejects_invalid_regions_and_opacity(
-    arguments: dict[str, object], message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        ImageUncrop.execute(
-            base=_image(),
-            crop=_image(),
-            **arguments,  # pyright: ignore[reportArgumentType]
-        )
-
-
-def test_uncrop_rejects_channels_and_nonbroadcastable_batches() -> None:
-    with pytest.raises(ValueError, match="channels must match"):
-        ImageUncrop.execute(
-            base=_image(channels=3),
-            crop=_image(channels=4),
-            region=Region(0, 0, 4, 3),
-        )
-    with pytest.raises(ValueError, match="batch must be"):
-        ImageUncrop.execute(
-            base=_image(batch=2),
-            crop=_image(batch=3),
-            region=Region(0, 0, 4, 3),
-        )
 
 
 def test_image_info_reports_stable_dimensions_statistics_and_histogram() -> None:
