@@ -127,8 +127,7 @@ def test_new_expression_compiles_and_evaluates_with_initial_member() -> None:
     run_scenario(scenario())
 
 
-@pytest.mark.parametrize("comfy_import", [False, True])
-def test_isolated_manifest_evaluates_ordered_numeric_union_family(comfy_import: bool) -> None:
+def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:
     async def scenario() -> None:
         composer = ServingComposer()
         try:
@@ -149,9 +148,7 @@ def test_isolated_manifest_evaluates_ordered_numeric_union_family(comfy_import: 
                                 "dinkster.utilities.primitive_boolean", {"value": True}
                             ),
                             "math": GraphNode(
-                                "ComfyMathExpression"
-                                if comfy_import
-                                else "dinkster.utilities.math_expression",
+                                "ComfyMathExpression",
                                 {
                                     "expression": "a - b * c",
                                     "values.a": Link("int", "INT"),

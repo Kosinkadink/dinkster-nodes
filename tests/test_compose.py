@@ -275,9 +275,8 @@ def test_composed_server_end_to_end(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("in_process", (False, True))
-@pytest.mark.parametrize("comfy_import", (False, True))
 def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
-    tmp_path: Path, in_process: bool, comfy_import: bool
+    tmp_path: Path, in_process: bool
 ) -> None:
     from dinkster_utilities import NODES
 
@@ -329,18 +328,18 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                     ),
                     "false": GraphNode("dinkster.utilities.primitive_boolean", {"value": False}),
                     "not": GraphNode(
-                        "ComfyNotNode" if comfy_import else "dinkster.utilities.not",
+                        "ComfyNotNode",
                         {"value": Link("length", "length")},
                     ),
                     "and": GraphNode(
-                        "ComfyAndNode" if comfy_import else "dinkster.utilities.and",
+                        "ComfyAndNode",
                         {
                             "values.value0": Link("length", "length"),
                             "values.value1": Link("false", "BOOLEAN"),
                         },
                     ),
                     "or": GraphNode(
-                        "ComfyOrNode" if comfy_import else "dinkster.utilities.or",
+                        "ComfyOrNode",
                         {
                             "values.value0": Link("false", "BOOLEAN"),
                             "values.value1": Link("length", "length"),

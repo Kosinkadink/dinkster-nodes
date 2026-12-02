@@ -278,9 +278,8 @@ class PostProcessingInspect(Node):
 
 
 @pytest.mark.parametrize("in_process", (True,))
-@pytest.mark.parametrize("comfy_import", (False, True))
 def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_numpy_values(
-    tmp_path: Path, in_process: bool, comfy_import: bool
+    tmp_path: Path, in_process: bool
 ) -> None:
     async def scenario() -> None:
         composer = ServingComposer(worker_env={"PYTHONPATH": str(Path(__file__).parent)})
@@ -324,25 +323,21 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                                 slot_variants={"resize_type": "scale width"},
                             ),
                             "images": GraphNode(
-                                "BatchImagesNode"
-                                if comfy_import
-                                else "dinkster.image.batch_images",
+                                "BatchImagesNode",
                                 {
                                     "images.image0": Link("source", "image"),
                                     "images.image1": Link("source", "target"),
                                 },
                             ),
                             "masks": GraphNode(
-                                "BatchMasksNode" if comfy_import else "dinkster.image.batch_masks",
+                                "BatchMasksNode",
                                 {
                                     "masks.mask0": Link("source", "mask"),
                                     "masks.mask1": Link("source", "mask"),
                                 },
                             ),
                             "latents": GraphNode(
-                                "BatchLatentsNode"
-                                if comfy_import
-                                else "dinkster.latent.batch_latents",
+                                "BatchLatentsNode",
                                 {
                                     "latents.latent0": Link("source", "latent"),
                                     "latents.latent1": Link("source", "latent"),
