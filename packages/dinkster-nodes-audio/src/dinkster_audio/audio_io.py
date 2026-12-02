@@ -108,14 +108,21 @@ class LoadAudio(Node):
             first = round(start * sample_rate)
             last = first + round(duration * sample_rate) if duration else None
             position = 0
-            if start and stream.time_base is not None:
+            origin = (stream.start_time or 0) * (stream.time_base or 0)
+            # Compressed streams need decoder preroll before the selected samples.
+            seek_start = max(0, start - 1)
+            if seek_start and stream.time_base is not None:
                 try:
-                    container.seek(int(start / stream.time_base), stream=stream, backward=True)
+                    container.seek(
+                        int((origin + seek_start) / stream.time_base), stream=stream, backward=True
+                    )
                 except av.error.FFmpegError:
                     container.seek(0)
             for frame in container.decode(streams=stream.index):
                 position = (
-                    round(float(frame.time) * sample_rate) if frame.time is not None else position
+                    round((frame.pts * frame.time_base - origin) * sample_rate)
+                    if frame.pts is not None and frame.time_base is not None
+                    else position
                 )
                 end = position + frame.samples
                 if last is not None and position >= last:

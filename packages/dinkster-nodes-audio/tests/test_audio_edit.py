@@ -95,6 +95,31 @@ def test_load_audio_decodes_only_selected_sample_range(tmp_path: Path) -> None:
     )
     assert result["duration"] == 0.125
 
+    path = tmp_path / "source.mp3"
+    rate = 48000
+    time = np.arange(rate * 3, dtype=np.float32) / rate
+    samples = (0.4 * np.sin(time * (500 + 130 * time))).reshape(1, -1)
+    with av.open(str(path), "w") as container:
+        stream = container.add_stream("libmp3lame", rate=rate, layout="mono")
+        stream.bit_rate = 128000
+        frame = av.AudioFrame.from_ndarray(samples, format="fltp", layout="mono")
+        frame.sample_rate = rate
+        container.mux(stream.encode(frame))
+        container.mux(stream.encode(None))
+    with av.open(str(path)) as container:
+        expected = np.concatenate([f.to_ndarray() for f in container.decode(audio=0)], axis=-1)
+    ref = AssetRef(digest_file(path), path.name, path.stat().st_size, resolver=Resolver())
+    for start, duration in ((0, 0.01), (0, 0.05), (0.04, 0.02), (0.5, 0.05), (2.3, 0.05)):
+        result = LoadAudio.execute(audio=ref, start=start, duration=duration)
+        first = round(start * rate)
+        np.testing.assert_allclose(
+            result["AUDIO"]["waveform"][0],
+            expected[:, first : first + round(duration * rate)],
+            atol=1e-7,
+            rtol=0,
+        )
+        assert result["duration"] == duration
+
 
 def test_save_audio_writes_selected_codec_and_wav_depth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
