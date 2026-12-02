@@ -197,7 +197,9 @@ class ResolutionSelector(Node):
                     label="ratio",
                     default="1:1 (Square)",
                     tooltip="The aspect ratio for the output dimensions.",
-                    widget=ComboWidget(tuple(ComboOption(value) for value in _ASPECT_RATIOS)),
+                    widget=ComboWidget(
+                        tuple(ComboOption(value) for value in _ASPECT_RATIOS), fit_options=True
+                    ),
                 ),
                 Input(
                     "megapixels",
