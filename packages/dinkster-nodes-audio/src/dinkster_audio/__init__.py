@@ -14,10 +14,11 @@ from dinkster_api.v1 import (
 )
 
 from .audio_combine import AUDIO_COMBINE_NODES
+from .audio_edit import AudioInfo, FitAudioToLength, JoinAudio, TrimAudio
 from .audio_effects import AUDIO_EFFECT_NODES
 from .audio_generators import AUDIO_GENERATOR_NODES
 from .audio_io import LoadAudio, PreviewAudio, RecordAudio
-from .audio_save import SaveAudio, SaveAudioAdvanced, SaveAudioMP3, SaveAudioOpus
+from .audio_save import SaveAudio
 from .audio_transform import AUDIO_TRANSFORM_NODES
 
 NODES = (
@@ -29,9 +30,10 @@ NODES = (
     PreviewAudio,
     RecordAudio,
     SaveAudio,
-    SaveAudioAdvanced,
-    SaveAudioMP3,
-    SaveAudioOpus,
+    AudioInfo,
+    FitAudioToLength,
+    TrimAudio,
+    JoinAudio,
 )
 
 
