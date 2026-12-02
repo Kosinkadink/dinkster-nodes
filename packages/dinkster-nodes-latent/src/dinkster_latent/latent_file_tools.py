@@ -94,7 +94,7 @@ class SaveLatent(Node):
                             Input("filename_prefix", _STRING, default="latents/ComfyUI"),
                             Input(
                                 "mount",
-                                TypeExpr.union(MOUNT_TYPE, CORE_STRING),
+                                TypeExpr.concrete(MOUNT_TYPE),
                                 required=False,
                                 default=None,
                                 widget=MountWidget(),
