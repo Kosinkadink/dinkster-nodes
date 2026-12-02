@@ -27,6 +27,8 @@ from .bounding_boxes import CreateBoundingBoxes
 from .image_compositor import ImageCompositor
 from .image_files import LoadImage, LoadImages, SaveAnimatedImage, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
+from .mask_tools import NODES as MASK_NODES
+from .paste import CompositeImages, PasteBack
 from .ported import NODES as PORTED_NODES
 from .webcam import WebcamCapture
 
@@ -36,6 +38,9 @@ NODES = (
     LoadImages,
     SaveImage,
     SaveAnimatedImage,
+    *MASK_NODES,
+    PasteBack,
+    CompositeImages,
     CreateBoundingBoxes,
     LayersFromBoundingBoxes,
     ImageCompositor,
