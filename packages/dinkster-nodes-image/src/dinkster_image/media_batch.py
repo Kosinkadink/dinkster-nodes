@@ -7,11 +7,14 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
+    CORE_COMBO,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
     Choice,
+    ComboOption,
+    ComboWidget,
     Group,
     Input,
     InputFamilyMapping,
@@ -145,7 +148,7 @@ class Batch(Node):
         if first.ndim not in (3, 4):
             raise ValueError("a batch needs images or masks")
         channels = max(array.shape[-1] for array in arrays) if first.ndim == 4 else 0
-        normalized = []
+        normalized: list[Any] = []
         for array in arrays:
             if channels and array.shape[-1] < channels:
                 array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
@@ -254,7 +257,20 @@ class EditBatch(Node):
                         Option("insert at indexes", rows=(Input("insert", _MEDIA), _indexes())),
                         Option("reverse"),
                         Option("shuffle", rows=(_integer("seed", 0, 0, (1 << 53) - 1),)),
-                        Option("repeat each frame", rows=(_integer("times", 2, 1, 4096),)),
+                        Option(
+                            "repeat",
+                            rows=(
+                                _integer("times", 2, 1, 4096),
+                                Input(
+                                    "order",
+                                    TypeExpr.concrete(CORE_COMBO),
+                                    default="each frame",
+                                    widget=ComboWidget(
+                                        (ComboOption("each frame"), ComboOption("whole batch"))
+                                    ),
+                                ),
+                            ),
+                        ),
                         Option("spread", rows=(_integer("gap", 1, 0, 4096),)),
                         Option("drop empty masks", rows=(Input("mask", _MASK),)),
                     ),
@@ -263,6 +279,24 @@ class EditBatch(Node):
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
+            replacements=(
+                ReplacementRule(
+                    "RepeatImageBatch",
+                    (
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "repeat"},
+                            inputs={
+                                "batch": MappingSource.copy("image"),
+                                "do.times": MappingSource.copy("amount"),
+                                "do.order": MappingSource.constant("whole batch"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("amount",)),
+                ),
+            ),
         )
 
     @classmethod
@@ -297,11 +331,16 @@ class EditBatch(Node):
             seed = cast(int, do["seed"])
             generator = torch.Generator(device="cpu").manual_seed(seed)
             result = value[torch.randperm(size, generator=generator).to(value.device)]
-        elif do.key == "repeat each frame":
+        elif do.key == "repeat":
             times = cast(int, do["times"])
             if times < 1:
                 raise ValueError("times must be positive")
-            result = value.repeat_interleave(times, dim=0)
+            if do["order"] == "each frame":
+                result = value.repeat_interleave(times, dim=0)
+            elif do["order"] == "whole batch":
+                result = value.repeat((times, *(1 for _ in value.shape[1:])))
+            else:
+                raise ValueError("unknown repeat order")
         elif do.key == "spread":
             gap = cast(int, do["gap"])
             if gap < 0:

@@ -49,7 +49,8 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
         for key, fields, expected in (
             ("insert at indexes", {"insert": insert, "indexes": "1, -1"}, [2, 8, 4, 6, 9]),
             ("reverse", {}, [6, 4, 2]),
-            ("repeat each frame", {"times": 2}, [2, 2, 4, 4, 6, 6]),
+            ("repeat", {"times": 2, "order": "each frame"}, [2, 2, 4, 4, 6, 6]),
+            ("repeat", {"times": 2, "order": "whole batch"}, [2, 4, 6, 2, 4, 6]),
             ("spread", {"gap": 2}, [2, 0, 0, 4, 0, 0, 6]),
             ("drop empty masks", {"mask": mask}, [4]),
         ):
