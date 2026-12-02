@@ -68,12 +68,15 @@ def _batch_latents(
             mask = latent.get("noise_mask")
             if mask is None:
                 mask = torch.ones(
-                    (samples.shape[0], 1, *first.shape[-2:]), device=first.device, dtype=first.dtype
+                    (samples.shape[0], 1, *first.shape[2:]), device=first.device, dtype=first.dtype
                 )
             else:
                 mask = mask.to(first)
-                mask = mask.reshape(-1, 1, *mask.shape[-2:])
-                mask = torch.nn.functional.interpolate(mask, size=first.shape[-2:], mode="bilinear")
+                if mask.ndim == 3:
+                    mask = mask.unsqueeze(1)
+                if first.ndim == 5 and mask.ndim == 4:
+                    mask = mask.unsqueeze(2).expand(-1, -1, first.shape[2], -1, -1)
+                mask = _common_upscale(mask, first.shape[-1], first.shape[-2], "bilinear", "center")
                 mask = mask[[index % mask.shape[0] for index in range(samples.shape[0])]]
             masks.append(mask)
         batch_indices = cast("list[int]", latent.get("batch_index", list(range(samples.shape[0]))))

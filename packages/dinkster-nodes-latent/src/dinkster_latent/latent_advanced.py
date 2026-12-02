@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     NumberWidget,
     Option,
     Output,
+    Record,
     TypeExpr,
     materialize_latent,
     with_identity_replacement,
@@ -85,13 +86,14 @@ def _schema(
 
 
 def _reshape_latent_to(
-    target_shape: tuple[int, ...], latent: Any, repeat_batch: bool = True
+    target_shape: tuple[int, ...],
+    latent: Any,
+    repeat_batch: bool = True,
+    method: str = "bilinear",
 ) -> Any:
     utils = importlib.import_module("dinkster_inference.utils")
     if latent.shape[1:] != target_shape[1:]:
-        latent = utils.common_upscale(
-            latent, target_shape[-1], target_shape[-2], "bilinear", "center"
-        )
+        latent = utils.common_upscale(latent, target_shape[-1], target_shape[-2], method, "center")
     return utils.repeat_to_batch_size(latent, target_shape[0]) if repeat_batch else latent
 
 
@@ -148,6 +150,7 @@ class CombineLatents(Node):
                                 _combo(
                                     "mode",
                                     ("normal", "multiply", "screen", "overlay", "soft_light"),
+                                    "normal",
                                 ),
                             ),
                         ),
@@ -180,10 +183,7 @@ class CombineLatents(Node):
         *,
         samples1: dict[str, Any],
         samples2: dict[str, Any],
-        how: str = "add",
-        ratio: float = 1,
-        factor: float = 0.5,
-        mode: str = "normal",
+        how: Record,
     ) -> Mapping[str, object]:
         samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
         torch = importlib.import_module("torch")
@@ -191,12 +191,16 @@ class CombineLatents(Node):
         first = samples1["samples"]
         if first.shape[1:-2] != samples2["samples"].shape[1:-2]:
             raise ValueError("Latent channels and frame counts must match to combine them.")
-        second = _reshape_latent_to(first.shape, samples2["samples"])
-        if how == "add":
+        second = _reshape_latent_to(
+            first.shape, samples2["samples"], method="bicubic" if how.key == "blend" else "bilinear"
+        )
+        values = cast(Mapping[str, Any], how)
+        if how.key == "add":
             combined = first + second
-        elif how == "subtract":
+        elif how.key == "subtract":
             combined = first - second
-        elif how == "interpolate":
+        elif how.key == "interpolate":
+            ratio = float(values["ratio"])
             first_magnitude = torch.linalg.vector_norm(first, dim=1, keepdim=True)
             second_magnitude = torch.linalg.vector_norm(second, dim=1, keepdim=True)
             a = torch.nan_to_num(first / first_magnitude)
@@ -207,6 +211,7 @@ class CombineLatents(Node):
             )
             combined = normalized * (first_magnitude * ratio + second_magnitude * (1 - ratio))
         else:
+            factor, mode = float(values["factor"]), str(values["mode"])
             if mode == "multiply":
                 blended = first * second
             elif mode == "screen":

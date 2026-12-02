@@ -6,7 +6,7 @@ import importlib
 import math
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
@@ -27,6 +27,7 @@ from dinkster_api.v1 import (
     NumberWidget,
     Option,
     Output,
+    Record,
     ReplacementCase,
     ReplacementRule,
     Section,
@@ -73,16 +74,30 @@ def _combo(name: str, options: tuple[str, ...]) -> Input:
     )
 
 
-def _schema(node_type: str, display_name: str, body: tuple[Any, ...]) -> NodeSchema:
+def _schema(
+    node_type: str, display_name: str, body: tuple[Any, ...], category: str = "model/latent"
+) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         display_name=display_name,
-        category="model/latent",
+        category=category,
         body=(*body, Output("LATENT", _LATENT)),
     )
 
 
 def replacement(schema: NodeSchema, source: str, inputs: Mapping[str, MappingSource]) -> NodeSchema:
+    mappings = dict(inputs)
+    choices: dict[str, str] = {}
+    for row in schema.body:
+        if not isinstance(row, Choice) or row.id not in mappings:
+            continue
+        selection = mappings.pop(row.id)
+        key = cast(str, selection.value)
+        choices[row.id] = key
+        option = next(option for option in row.options if option.key == key)
+        for field in option.rows:
+            if isinstance(field, Input) and field.id in mappings:
+                mappings[f"{row.id}.{field.id}"] = mappings.pop(field.id)
     return replace(
         schema,
         search_terms=(*schema.search_terms, source),
@@ -92,7 +107,10 @@ def replacement(schema: NodeSchema, source: str, inputs: Mapping[str, MappingSou
                 from_type=source,
                 cases=(
                     ReplacementCase.build(
-                        schema.node_type, inputs=inputs, outputs={"LATENT": "LATENT"}
+                        schema.node_type,
+                        inputs=mappings,
+                        slot_variants=choices,
+                        outputs={"LATENT": "LATENT"},
                     ),
                 ),
             ),
@@ -201,13 +219,8 @@ class ResizeLatent(Node):
         cls,
         *,
         samples: Any,
+        to: Record,
         vae: Any = None,
-        to: str = "scale",
-        scale: float = 1.5,
-        width: int = 512,
-        height: int = 512,
-        megapixels: float = 1,
-        longest_side: int = 1024,
         multiple_of: int = 1,
         method: str = "nearest-exact",
         crop: str = "disabled",
@@ -215,28 +228,33 @@ class ResizeLatent(Node):
         latent = materialize_latent(samples)
         source = latent["samples"]
         h, w = source.shape[-2:]
-        spatial, _ = latent_scale(latent, vae, pixels=to != "scale")
-        if to == "scale":
+        values = cast(Mapping[str, Any], to)
+        spatial, _ = latent_scale(latent, vae, pixels=to.key != "scale")
+        if to.key == "scale":
             unit = spatial or 1
+            scale = float(values["scale"])
             width, height = w * unit * scale, h * unit * scale
         else:
             assert spatial is not None
             unit = spatial
-            if to == "size":
+            if to.key == "size":
+                width, height = float(values["width"]), float(values["height"])
                 if width == 0 and height == 0:
                     return cls.outputs(LATENT=latent)
                 width = width or w * height / h
                 height = height or h * width / w
-            elif to == "megapixels":
-                factor = math.sqrt(megapixels * 1_000_000 / (w * h))
+            elif to.key == "megapixels":
+                factor = math.sqrt(float(values["megapixels"]) * 1_000_000 / (w * h))
                 width, height = w * factor, h * factor
-            elif to == "longest_side":
-                factor = longest_side / max(w, h)
+            else:
+                factor = float(values["longest_side"]) / max(w, h)
                 width, height = w * factor, h * factor
         multiple = math.lcm(int(unit), multiple_of)
         width = max(multiple, round(width / multiple) * multiple) // unit
         height = max(multiple, round(height / multiple) * multiple) // unit
         result = latent.copy()
+        if spatial is not None:
+            result["downscale_ratio_spacial"] = spatial
         result["samples"] = importlib.import_module("dinkster_inference.utils").common_upscale(
             source, int(width), int(height), method, crop
         )
@@ -293,24 +311,21 @@ class PickFromLatentBatch(Node):
         cls,
         *,
         samples: Any,
-        pick: str = "range",
-        start: int = 0,
-        count: int = 1,
-        nth: int = 2,
-        offset: int = 0,
-        indexes: str = "0",
+        pick: Record,
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
         size = source.shape[0]
-        if pick == "range":
+        values = cast(Mapping[str, Any], pick)
+        if pick.key == "range":
+            start, count = int(values["start"]), int(values["count"])
             start = max(0, min(size - 1, start + size if start < 0 else start))
             indices = list(range(start, min(size, start + count)))
-        elif pick == "every_nth":
-            indices = list(range(offset, size, nth))
+        elif pick.key == "every_nth":
+            indices = list(range(int(values["offset"]), size, int(values["nth"])))
         else:
             try:
-                indices = [int(value.strip()) for value in indexes.split(",")]
+                indices = [int(value.strip()) for value in str(values["indexes"]).split(",")]
             except ValueError:
                 raise ValueError("Use comma-separated whole numbers for indexes.") from None
             indices = [index + size if index < 0 else index for index in indices]
@@ -335,6 +350,7 @@ class RepeatLatentBatch(Node):
                 "dinkster.latent.repeat_latent_batch",
                 "Repeat Latent Batch",
                 (_SAMPLES, _integer("amount", 1, 1, 64)),
+                "model/latent/batch",
             ),
             "RepeatLatentBatch",
         )
@@ -443,6 +459,7 @@ class LatentCrop(Node):
                     _integer("x", 0, 0, 16384),
                     _integer("y", 0, 0, 16384),
                 ),
+                "model/latent/transform",
             ),
             "LatentCrop",
         )
@@ -457,6 +474,7 @@ class LatentCrop(Node):
         source = latent["samples"]
         x, y = min(x // spatial, source.shape[-1] - 1), min(y // spatial, source.shape[-2] - 1)
         result = latent.copy()
+        result["downscale_ratio_spacial"] = spatial
         result["samples"] = source[
             ..., y : y + max(1, height // spatial), x : x + max(1, width // spatial)
         ]
@@ -533,6 +551,7 @@ class LatentComposite(Node):
             min(tensor.shape[-2], target.shape[-2] - y),
         )
         result = destination.copy()
+        result["downscale_ratio_spacial"] = spatial
         output = target.clone()
         if width <= 0 or height <= 0:
             return cls.outputs(LATENT=result)
