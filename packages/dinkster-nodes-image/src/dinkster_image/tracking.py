@@ -17,12 +17,10 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     REGION_TYPE,
     VIDEO_TYPE,
-    Choice,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
-    Option,
     Output,
     Section,
     TypeExpr,
@@ -39,9 +37,8 @@ from .support import (
     combo_input,
     image_array,
     mask_array,
-    materialized_inputs,
 )
-from .types import Detection, Region
+from .types import Region
 
 MEDIA = TypeExpr.variable("media_type", (IMAGE_TYPE, VIDEO_TYPE))
 BASE_MEDIA = TypeExpr.variable("base_media_type", (IMAGE_TYPE, VIDEO_TYPE))
@@ -129,196 +126,10 @@ def _output_media(media: _Media, frames: np.ndarray) -> object:
     )
 
 
-def _visible_region(
-    region: Region, width: int, height: int, padding: int
-) -> tuple[int, int, int, int]:
-    if (
-        region.width == 0
-        or region.height == 0
-        or region.right <= 0
-        or region.bottom <= 0
-        or region.x >= width
-        or region.y >= height
-    ):
-        return 0, 0, 0, 0
-    left = max(0, math.floor(region.x - padding))
-    top = max(0, math.floor(region.y - padding))
-    right = min(width, math.ceil(region.right + padding))
-    bottom = min(height, math.ceil(region.bottom + padding))
-    return left, top, right, bottom
-
-
-def _mask_region(mask: np.ndarray, threshold: float) -> Region | None:
-    rows, columns = np.nonzero(mask > threshold)
-    if rows.size == 0:
-        return None
-    left, right = int(columns.min()), int(columns.max()) + 1
-    top, bottom = int(rows.min()), int(rows.max()) + 1
-    return Region(left, top, right - left, bottom - top)
-
-
-def _window(center: float, size: int, limit: int) -> int:
-    return min(max(0, math.floor(center - size / 2)), limit - size)
-
-
 def _validate_count(actual: int, expected: int, subject: str) -> None:
     if actual != expected:
         raise ValueError(
             f"{subject} count must equal the media frame count, got {actual} and {expected}"
-        )
-
-
-class TrackedCrop(Node):
-    """Crop one independently tracked selection per frame into a fixed-size batch."""
-
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.image.tracked_crop",
-            display_name="Tracked Crop",
-            category="image/geometry",
-            description=(
-                "Crop one tracked selection per frame. The largest visible selection sets the "
-                "fixed output size; empty frames remain as zero crops and zero-area regions."
-            ),
-            body=(
-                Input("media", MEDIA),
-                Input(
-                    "padding",
-                    INT,
-                    required=False,
-                    default=0,
-                    widget=NumberWidget(min=0, max=MAX_DIMENSION, step=1),
-                ),
-                Choice(
-                    "source",
-                    options=(
-                        Option(
-                            "masks",
-                            rows=(
-                                Input("masks", MASK),
-                                Input(
-                                    "threshold",
-                                    FLOAT,
-                                    required=False,
-                                    default=0.0,
-                                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                                ),
-                            ),
-                        ),
-                        Option(
-                            "bounding_boxes", rows=(Input("bounding_boxes", REGIONS_OR_DETECTIONS),)
-                        ),
-                    ),
-                    default="masks",
-                ),
-                Output("media", MEDIA, preview=True),
-                Output("regions", REGION_LIST),
-                Output("masks", MASK, preview=True),
-            ),
-            search_terms=("tracked crop", "crop sequence", "crop video by mask"),
-        )
-
-    @classmethod
-    @materialized_inputs
-    def execute(
-        cls,
-        *,
-        media: object,
-        source: str = "masks",
-        masks: object | None = None,
-        bounding_boxes: Sequence[object] | None = None,
-        padding: int = 0,
-        threshold: float = 0.0,
-    ) -> Mapping[str, object]:
-        if type(padding) is not int or padding < 0:
-            raise ValueError("padding must be a non-negative integer")
-        if not math.isfinite(threshold):
-            raise ValueError("threshold must be finite")
-
-        source_masks: np.ndarray | None = None
-        boxes: tuple[object, ...] | None = None
-        if source == "masks":
-            if masks is None:
-                raise ValueError("mask tracking requires masks")
-            source_masks = mask_array(masks, subject="masks")
-        elif source == "bounding_boxes":
-            if bounding_boxes is None:
-                raise ValueError("bounding-box tracking requires bounding_boxes")
-            boxes = tuple(bounding_boxes)
-            if any(not isinstance(box, (Region, Detection)) for box in boxes):
-                raise TypeError("bounding_boxes must contain Region or Detection values")
-        else:
-            raise ValueError(f"unknown tracking source: {source}")
-
-        value = _materialize_media(media, "media")
-        frames = value.frames
-        count, height, width, channels = frames.shape
-
-        coverage: list[np.ndarray | None] = []
-        selected: list[Region | None] = []
-        if source == "masks":
-            assert source_masks is not None
-            _validate_count(int(source_masks.shape[0]), count, "mask")
-            if source_masks.shape[1:3] != (height, width):
-                raise ValueError("mask dimensions must match the media frames")
-            for frame_mask in source_masks:
-                selected.append(_mask_region(frame_mask, threshold))
-                coverage.append(frame_mask)
-        else:
-            assert boxes is not None
-            _validate_count(len(boxes), count, "bounding box")
-            for box in boxes:
-                if isinstance(box, Detection):
-                    selected.append(box.region)
-                    if box.mask is not None and box.mask.shape != (height, width):
-                        raise ValueError("detection mask dimensions must match the media frames")
-                    coverage.append(box.mask)
-                elif isinstance(box, Region):
-                    selected.append(box)
-                    coverage.append(None)
-
-        visible = [
-            None if region is None else _visible_region(region, width, height, padding)
-            for region in selected
-        ]
-        visible = [
-            bounds
-            if bounds is not None and bounds[2] > bounds[0] and bounds[3] > bounds[1]
-            else None
-            for bounds in visible
-        ]
-        output_width = max((bounds[2] - bounds[0] for bounds in visible if bounds), default=1)
-        output_height = max((bounds[3] - bounds[1] for bounds in visible if bounds), default=1)
-        check_output_size((count, output_height, output_width, channels))
-        check_output_size((count, output_height, output_width, 1))
-
-        cropped = np.zeros((count, output_height, output_width, channels), dtype=np.float32)
-        cropped_masks = np.zeros((count, output_height, output_width), dtype=np.float32)
-        regions: list[Region] = []
-        for index, bounds in enumerate(visible):
-            if bounds is None:
-                regions.append(Region(0, 0, 0, 0))
-                continue
-            left, top, right, bottom = bounds
-            window_left = _window((left + right) / 2, output_width, width)
-            window_top = _window((top + bottom) / 2, output_height, height)
-            window_right = window_left + output_width
-            window_bottom = window_top + output_height
-            cropped[index] = frames[index, window_top:window_bottom, window_left:window_right]
-            frame_coverage = coverage[index]
-            if frame_coverage is None:
-                cropped_masks[index] = 1.0
-            else:
-                cropped_masks[index] = frame_coverage[
-                    window_top:window_bottom, window_left:window_right
-                ]
-            regions.append(Region(window_left, window_top, output_width, output_height))
-
-        return cls.outputs(
-            media=_output_media(value, cropped),
-            regions=regions,
-            masks=np.ascontiguousarray(cropped_masks),
         )
 
 
@@ -418,6 +229,6 @@ class TrackedUncrop(Node):
         return cls.outputs(media=_output_media(base_value, np.ascontiguousarray(output)))
 
 
-TRACKING_NODES: tuple[type[Node], ...] = (TrackedCrop, TrackedUncrop)
+TRACKING_NODES: tuple[type[Node], ...] = (TrackedUncrop,)
 
-__all__ = ["TRACKING_NODES", "TrackedCrop", "TrackedUncrop"]
+__all__ = ["TRACKING_NODES", "TrackedUncrop"]

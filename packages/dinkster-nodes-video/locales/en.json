@@ -9,9 +9,7 @@
     "dinkster.video.optical_flow_loader": {"displayName": "Load Optical Flow Model"},
     "dinkster.video.save_video": {"displayName": "Save Video"},
     "dinkster.video.save_webm": {"displayName": "Save WEBM"},
-    "dinkster.video.video_crop": {"displayName": "Crop Video"},
-    "dinkster.video.video_slice": {"displayName": "Trim Video"},
-    "dinkster.video.video_trim": {"displayName": "Trim Video (Advanced)"}
+    "dinkster.video.trim_video": {"displayName": "Trim Video"}
   },
   "searchTerms": {
     "dinkster.video.concatenate_video": ["ConcatenateVideo"],
@@ -23,8 +21,6 @@
     "dinkster.video.optical_flow_loader": ["OpticalFlowLoader"],
     "dinkster.video.save_video": ["SaveVideo"],
     "dinkster.video.save_webm": ["SaveWEBM"],
-    "dinkster.video.video_crop": ["VideoCrop"],
-    "dinkster.video.video_slice": ["Video Slice"],
-    "dinkster.video.video_trim": ["VideoTrim"]
+    "dinkster.video.trim_video": ["trim video", "trim video duration", "cut video", "skip first frames", "frame load cap", "start time", "video slice", "crop video temporal", "trim video advanced"]
   }
 }

@@ -55,7 +55,6 @@ from .drawing import DRAWING_NODES, DrawMask, DrawRegion, DrawText, MakeImage
 from .filters import FILTER_NODES, ImageFilter
 from .geometry import (
     GEOMETRY_NODES,
-    ImageCrop,
     ImageInfo,
     ImageResize,
     ImageTransform,
@@ -106,7 +105,7 @@ from .preprocess import (
 )
 from .refine import REFINE_NODES, TileBlendMask, TileRefinePlan
 from .tiles import TILE_NODES, ImageTileMerge, ImageTileSplit
-from .tracking import TRACKING_NODES, TrackedCrop, TrackedUncrop
+from .tracking import TRACKING_NODES, TrackedUncrop
 from .transition import TRANSITION_NODES, ImageTransition
 from .types import (
     DETECTION_TYPE,
@@ -251,7 +250,6 @@ __all__ = [
     "ImageChannelSplit",
     "ImageCompare",
     "ImageComposite",
-    "ImageCrop",
     "ImageBatchCombine",
     "ImageBatchEdit",
     "ImageBatchToList",
@@ -310,7 +308,6 @@ __all__ = [
     "TileHintPreprocessor",
     "TileRefinePlan",
     "TrackObjects",
-    "TrackedCrop",
     "TrackedUncrop",
     "ExportPoseJson",
     "ImportPoseJson",

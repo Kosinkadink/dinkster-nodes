@@ -366,11 +366,7 @@ def _case(
     if not fallback:
         historical_constructs: list[str] = []
         for _path_value, logical, _choice, slot in constructs:
-            if (
-                not slot
-                and not (schema.node_type == "dinkster.image.crop" and logical == "source")
-                and logical not in historical_constructs
-            ):
+            if not slot and logical not in historical_constructs:
                 historical_constructs.append(logical)
         predicates.extend(
             ReplacementPredicate.not_(ReplacementPredicate.input_connected(input_id))
@@ -379,9 +375,6 @@ def _case(
         for _path, logical, choice, slot in constructs:
             if slot:
                 predicates.append(_active_source(logical))
-            elif schema.node_type == "dinkster.image.crop" and logical == "source":
-                if choice in ("region", "mask"):
-                    predicates.append(_active_source(choice))
             else:
                 predicates.append(ReplacementPredicate.value_equals(logical, choice))
     return ReplacementCase.build(
@@ -411,8 +404,6 @@ def with_v1_migration(
     historical = [
         input_id for input_id in _dynamic_ids(entries) if input_id not in current_only_inputs
     ]
-    if schema.node_type == "dinkster.image.crop":
-        historical.remove("source")
     defaults = _default_choices(entries)
     states = _states(entries, current_only_choices=current_only_choices)
     slot_ids = {entry.id for entry in entries if isinstance(entry, TypeChoice)}

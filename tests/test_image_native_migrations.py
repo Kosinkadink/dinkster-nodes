@@ -37,7 +37,6 @@ FIXTURE_SHA256 = "e3e479c3a71c03a827a78326bf8f2388f4513249d706fa2698fac5d1ed8db5
 CASE_COUNTS = {
     "dinkster.image.resize": 101,
     "dinkster.image.transform": 7,
-    "dinkster.image.crop": 9,
     "dinkster.image.composite": 9,
     "dinkster.image.adjust": 4,
     "dinkster.image.filter": 11,
@@ -87,18 +86,6 @@ MOVED_INPUTS = {
         "steps",
         "top",
         "units",
-        "x",
-        "y",
-    },
-    "dinkster.image.crop": {
-        "fill",
-        "height",
-        "mask",
-        "mask_blur",
-        "mask_threshold",
-        "placement",
-        "region",
-        "width",
         "x",
         "y",
     },
@@ -266,7 +253,8 @@ def _v1_schemas() -> dict[str, NodeSchema]:
     wires = cast(
         "list[dict[str, Any]]", _native_scalar_type_expressions(json.loads(_fixture_bytes()))
     )
-    return {schema.node_type: schema for schema in map(schema_from_wire, map(_body_wire, wires))}
+    schemas = map(schema_from_wire, map(_body_wire, wires))
+    return {schema.node_type: schema for schema in schemas if schema.node_type in CASE_COUNTS}
 
 
 @cache
@@ -423,10 +411,10 @@ def test_historical_inputs_are_exactly_the_retired_static_interface() -> None:
         assert migration.migration is not None
         assert set(migration.migration.historical_inputs) == retired
         historical_count += len(retired)
-    assert historical_count == 169
+    assert historical_count == 158
 
 
-def test_moved_static_input_inventory_is_the_audited_148() -> None:
+def test_moved_static_input_inventory_is_the_audited_138() -> None:
     actual = {
         node_type: _dynamic_ids(schema) - {choice.id for choice in choices(schema)}
         for node_type, schema in _current_schemas().items()
@@ -434,7 +422,7 @@ def test_moved_static_input_inventory_is_the_audited_148() -> None:
     assert {"minimum_area", "connectivity"} <= actual["dinkster.mask.morphology"]
     actual["dinkster.mask.morphology"] -= {"minimum_area", "connectivity"}
     assert actual == MOVED_INPUTS
-    assert sum(map(len, actual.values())) == 148
+    assert sum(map(len, actual.values())) == 138
     assert {"foreground", "background"} <= actual["dinkster.mask.make"]
     assert actual["dinkster.mask.text"] == {"foreground"}
     assert "color" not in actual["dinkster.mask.text"]
@@ -457,7 +445,6 @@ def test_dynamic_inputs_preserve_v1_types_defaults_and_options() -> None:
             old = old_inputs.get(cast("Any", entry).id)
             if old is None:
                 assert (node_type, cast("Any", entry).id) in {
-                    ("dinkster.image.crop", "source"),
                     ("dinkster.mask.morphology", "minimum_area"),
                     ("dinkster.mask.morphology", "connectivity"),
                 }
@@ -516,7 +503,7 @@ def test_migration_case_inventory_and_identity_mappings() -> None:
             assert dict(case.outputs) == expected_outputs
             assert not case.output_families
         total_cases += len(rule.cases)
-    assert total_cases == 242
+    assert total_cases == 233
     assert validate_replacement_references(_current_schemas()) == ()
 
     resize_rules = _resize_migrations()
@@ -610,10 +597,7 @@ def test_known_dynamic_selector_cases_fail_closed_on_connections() -> None:
             assert case.when is not None
             for path, _choice in case.slot_variants:
                 input_id = path.rsplit(".", 1)[-1]
-                if (node_type, input_id) in {
-                    ("dinkster.image.crop", "source"),
-                    ("dinkster.image.composite", "mask"),
-                }:
+                if (node_type, input_id) == ("dinkster.image.composite", "mask"):
                     continue
                 assert _rejects_connected(case.when, input_id), (node_type, path)
 
@@ -631,24 +615,6 @@ def test_image_to_mask_has_seven_cases_and_safe_default_fallback() -> None:
     assert not {"policy", "color_source"} & {
         mapping.input for _target, mapping in fallback.inputs if mapping.kind != "constant"
     }
-
-
-def test_crop_prefers_region_then_mask_then_coordinates() -> None:
-    cases = _migration(_current_schemas()["dinkster.image.crop"]).cases
-    sources = [dict(case.slot_variants)["source"] for case in cases]
-    assert sources == [
-        "region",
-        "region",
-        "region",
-        "mask",
-        "mask",
-        "mask",
-        "coordinates",
-        "coordinates",
-        "coordinates",
-    ]
-    assert cases[0].when is not None and _matches(cases[0].when, "inputConnected", "region")
-    assert cases[3].when is not None and _matches(cases[3].when, "inputConnected", "mask")
 
 
 def test_composite_optional_mask_is_consumed_once_when_selected() -> None:

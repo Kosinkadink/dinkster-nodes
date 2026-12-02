@@ -18,7 +18,6 @@ from dinkster_api.v1 import (
     TypeRegistry,
 )
 from dinkster_image.geometry import (
-    ImageCrop,
     ImageInfo,
     ImageResize,
     ImageTransform,
@@ -68,9 +67,6 @@ def test_comfy_geometry_golden_has_the_required_pin_and_cases() -> None:
         "ImageBlur:stress",
         "ImageCompositeMasked",
         "ImageCompositeMasked:resize-source",
-        "ImageCrop",
-        "ImageCrop:clamped-origin",
-        "ImageCropV2",
         "ImageFlip:x-axis: vertically",
         "ImageFlip:y-axis: horizontally",
         "ImagePadForOutpaint:image",
@@ -131,26 +127,10 @@ def test_comfy_geometry_golden_has_the_required_pin_and_cases() -> None:
     }
 
 
-def test_core_region_crop_transform_pad_and_info_match_comfy_goldens() -> None:
+def test_core_region_transform_pad_and_info_match_comfy_goldens() -> None:
     source = _golden_source()
     made_region = cast("Region", MakeRegion.execute(x=1, y=2, width=3, height=4)["region"])
     assert made_region.to_record() == GOLDEN_CASES["PrimitiveBoundingBox"]
-
-    crop = ImageCrop.execute(
-        image=source,
-        x=1,
-        y=1,
-        width=2,
-        height=2,
-        rounding="floor",
-    )
-    crop_v2 = ImageCrop.execute(
-        image=source,
-        region=Region(1, 0, 3, 2),
-        rounding="floor",
-    )
-    np.testing.assert_array_equal(crop["image"], _golden_array("ImageCrop"))
-    np.testing.assert_array_equal(crop_v2["image"], _golden_array("ImageCropV2"))
 
     transforms = {
         "ImageRotate:none": ImageTransform.execute(image=source, operation="rotate_90", steps=0)[
@@ -858,109 +838,6 @@ def test_transform_rejects_invalid_parameters(arguments: dict[str, object]) -> N
             image=_image(),
             **arguments,  # pyright: ignore[reportArgumentType]
         )
-
-
-def test_crop_clips_or_pads_fractional_regions_with_explicit_rounding() -> None:
-    image = _image(height=3, width=4, channels=1)
-    clipped = ImageCrop.execute(
-        image=image,
-        region=Region(-0.2, 0.8, 3.1, 3),
-        rounding="expand",
-        outside="clip",
-    )
-    padded = ImageCrop.execute(
-        image=image,
-        region=Region(-1, -1, 3, 3),
-        outside="pad",
-        fill=0.25,
-    )
-    assert clipped["region"] == Region(0, 0, 3, 3)
-    np.testing.assert_array_equal(clipped["image"], image[:, :, :3, :])
-    assert padded["region"] == Region(-1, -1, 3, 3)
-    assert np.asarray(padded["image"]).shape == (1, 3, 3, 1)
-    np.testing.assert_array_equal(np.asarray(padded["image"])[:, 0, :, :], 0.25)
-    np.testing.assert_array_equal(np.asarray(padded["image"])[:, :, 0, :], 0.25)
-
-
-def test_crop_comfy_policy_clamps_the_origin_before_slicing() -> None:
-    result = ImageCrop.execute(
-        image=_golden_source(),
-        x=20,
-        y=20,
-        width=2,
-        height=2,
-        rounding="floor",
-        outside="comfy",
-    )
-    np.testing.assert_array_equal(result["image"], _golden_array("ImageCrop:clamped-origin"))
-    assert result["region"] == Region(3, 2, 2, 2)
-
-
-def test_crop_region_overrides_coordinates_and_zero_size_extends_to_edge() -> None:
-    image = _image(channels=1)
-    from_region = ImageCrop.execute(
-        image=image,
-        region=Region(1, 1, 2, 1),
-        x=0,
-        y=0,
-        width=4,
-        height=3,
-    )
-    to_edge = ImageCrop.execute(image=image, x=1, y=1, width=0, height=0)
-    np.testing.assert_array_equal(from_region["image"], image[:, 1:2, 1:3, :])
-    np.testing.assert_array_equal(to_edge["image"], image[:, 1:, 1:, :])
-
-
-def test_crop_placement_applies_offsets_and_reports_the_clipped_region() -> None:
-    image = _image(height=5, width=7, channels=1)
-    result = ImageCrop.execute(
-        image=image,
-        placement="bottom_right",
-        width=4,
-        height=3,
-        x=-1,
-        y=1,
-        rounding="floor",
-    )
-    assert result["region"] == Region(2, 3, 4, 2)
-    np.testing.assert_array_equal(result["image"], image[:, 3:5, 2:6, :])
-
-
-def test_crop_derives_union_region_from_mask_and_returns_synchronized_mask() -> None:
-    image = _image(height=4, width=5, batch=2, channels=1)
-    mask = np.zeros((1, 4, 5), dtype=np.float32)
-    mask[:, 1:3, 2:5] = 0.75
-    result = ImageCrop.execute(
-        image=image,
-        mask=mask,
-        mask_threshold=0.5,
-        padding=1,
-    )
-    assert result["region"] == Region(1, 0, 4, 4)
-    np.testing.assert_array_equal(result["image"], image[:, :, 1:5, :])
-    expected_mask = np.broadcast_to(mask[:, :, 1:5], (2, 4, 4))
-    np.testing.assert_array_equal(result["mask"], expected_mask)
-
-
-def test_crop_mask_blur_uses_essentials_kernel_size_semantics() -> None:
-    image = _image(height=5, width=5, channels=1)
-    mask = np.zeros((1, 5, 5), dtype=np.float32)
-    mask[:, 2, 2] = 1.0
-    result = ImageCrop.execute(image=image, mask=mask, mask_blur=3)
-    assert result["region"] == Region(1, 1, 3, 3)
-    assert np.asarray(result["image"]).shape == (1, 3, 3, 1)
-    assert np.asarray(result["mask"]).shape == (1, 3, 3)
-    assert np.all(np.asarray(result["mask"]) > 0)
-
-
-def test_crop_rejects_empty_or_mismatched_masks_and_disjoint_regions() -> None:
-    image = _image()
-    with pytest.raises(ValueError, match="selected pixels"):
-        ImageCrop.execute(image=image, mask=np.zeros((1, 3, 4), dtype=np.float32))
-    with pytest.raises(ValueError, match="dimensions must match"):
-        ImageCrop.execute(image=image, mask=np.zeros((1, 2, 4), dtype=np.float32))
-    with pytest.raises(ValueError, match="does not intersect"):
-        ImageCrop.execute(image=image, region=Region(10, 10, 2, 2))
 
 
 def test_uncrop_replaces_blends_and_clips_the_crop() -> None:

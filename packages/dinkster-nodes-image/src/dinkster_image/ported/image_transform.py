@@ -85,35 +85,6 @@ def _schema(
     )
 
 
-class ImageCrop(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_crop",
-                "Crop Image (DEPRECATED)",
-                "image/transform",
-                (
-                    Input("image", _IMAGE),
-                    _integer("width", 512, 1, _MAX_RESOLUTION, 1),
-                    _integer("height", 512, 1, _MAX_RESOLUTION, 1),
-                    _integer("x", 0, 0, _MAX_RESOLUTION, 1),
-                    _integer("y", 0, 0, _MAX_RESOLUTION, 1),
-                ),
-            ),
-            "ImageCrop",
-        )
-
-    @classmethod
-    def execute(
-        cls, *, image: Any, width: int, height: int, x: int, y: int
-    ) -> Mapping[str, object]:
-        image = materialize_image(image)
-        x = min(x, image.shape[2] - 1)
-        y = min(y, image.shape[1] - 1)
-        return cls.outputs(IMAGE=image[:, y : y + height, x : x + width, :])
-
-
 class RepeatImageBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:

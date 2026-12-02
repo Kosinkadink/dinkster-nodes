@@ -298,30 +298,6 @@ class InvertMask(Node):
         return cls.outputs(MASK=1.0 - materialize_image(mask))
 
 
-class CropMask(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _mask_schema(
-                "dinkster.image.crop_mask",
-                "Crop Mask",
-                (
-                    Input("mask", _MASK),
-                    _integer("x", 0, 0, _MAX_RESOLUTION, 1),
-                    _integer("y", 0, 0, _MAX_RESOLUTION, 1),
-                    _integer("width", 512, 1, _MAX_RESOLUTION, 1),
-                    _integer("height", 512, 1, _MAX_RESOLUTION, 1),
-                ),
-            ),
-            "CropMask",
-        )
-
-    @classmethod
-    def execute(cls, *, mask: Any, x: int, y: int, width: int, height: int) -> Mapping[str, object]:
-        mask = materialize_image(mask).reshape((-1, mask.shape[-2], mask.shape[-1]))
-        return cls.outputs(MASK=mask[:, y : y + height, x : x + width])
-
-
 class MaskComposite(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
