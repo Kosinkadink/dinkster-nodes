@@ -14,7 +14,14 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from dinkster_assets import AssetError, AssetRef, AssetVault, LibraryStore, digest_bytes
 from dinkster_assets.scratch import claim_inactive_produced_job
-from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, graph_to_wire
+from dinkster_graph import (
+    Graph,
+    GraphNode,
+    Link,
+    TypedLiteral,
+    graph_to_wire,
+    migrate_node_replacements,
+)
 from dinkster_schema import Node
 from dinkster_server import ServerLibrary, create_app
 from dinkster_values import TypeRegistry, Value
@@ -268,8 +275,9 @@ def test_composed_server_end_to_end(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("in_process", (False, True))
+@pytest.mark.parametrize("comfy_import", (False, True))
 def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
-    tmp_path: Path, in_process: bool
+    tmp_path: Path, in_process: bool, comfy_import: bool
 ) -> None:
     from dinkster_utilities import NODES
 
@@ -321,17 +329,18 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                     ),
                     "false": GraphNode("dinkster.utilities.primitive_boolean", {"value": False}),
                     "not": GraphNode(
-                        "dinkster.utilities.comfy_not_node", {"value": Link("length", "length")}
+                        "ComfyNotNode" if comfy_import else "dinkster.utilities.not",
+                        {"value": Link("length", "length")},
                     ),
                     "and": GraphNode(
-                        "dinkster.utilities.comfy_and_node",
+                        "ComfyAndNode" if comfy_import else "dinkster.utilities.and",
                         {
                             "values.value0": Link("length", "length"),
                             "values.value1": Link("false", "BOOLEAN"),
                         },
                     ),
                     "or": GraphNode(
-                        "dinkster.utilities.comfy_or_node",
+                        "ComfyOrNode" if comfy_import else "dinkster.utilities.or",
                         {
                             "values.value0": Link("false", "BOOLEAN"),
                             "values.value1": Link("length", "length"),
@@ -357,6 +366,7 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                 }
             )
             targets = ["length", "not", "and", "or", "combo_default", "combo"]
+            graph = migrate_node_replacements(graph, composer.composition.schemas)
             result = await engine.run(graph, targets)
             assert result.outputs["length"]["length"].resolve() == 2
             assert result.outputs["not"]["BOOLEAN"].resolve() is False

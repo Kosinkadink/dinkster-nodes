@@ -132,7 +132,7 @@
     "dinkster.image.image_scale_to_max_dimension": {
       "displayName": "Scale Image to Max Dimension"
     },
-    "dinkster.image.pad_image_node": {
+    "dinkster.image.pad_image": {
       "displayName": "Pad Image"
     },
     "dinkster.image.image_composite_masked": {
@@ -180,13 +180,13 @@
     "dinkster.image.image_yuv_to_rgb": {
       "displayName": "Image YUV to RGB"
     },
-    "dinkster.image.resize_image_mask_node": {
+    "dinkster.image.resize_image_mask": {
       "displayName": "Resize Image/Mask"
     },
-    "dinkster.image.batch_images_node": {
+    "dinkster.image.batch_images": {
       "displayName": "Batch Images"
     },
-    "dinkster.image.batch_masks_node": {
+    "dinkster.image.batch_masks": {
       "displayName": "Batch Masks"
     },
     "dinkster.image.color_transfer": {
@@ -195,7 +195,7 @@
     "dinkster.image.save_image_advanced": {
       "displayName": "Save Image (Advanced)"
     },
-    "dinkster.image.save_svg_node": {
+    "dinkster.image.save_svg": {
       "displayName": "Save SVG"
     },
     "dinkster.image.text_overlay": {
@@ -392,7 +392,7 @@
     "dinkster.image.image_scale_to_max_dimension": [
       "ImageScaleToMaxDimension"
     ],
-    "dinkster.image.pad_image_node": [
+    "dinkster.image.pad_image": [
       "pad",
       "pad image",
       "padding",
@@ -458,13 +458,13 @@
       "color space conversion",
       "ImageYUVToRGB"
     ],
-    "dinkster.image.resize_image_mask_node": [
+    "dinkster.image.resize_image_mask": [
       "ResizeImageMaskNode"
     ],
-    "dinkster.image.batch_images_node": [
+    "dinkster.image.batch_images": [
       "BatchImagesNode"
     ],
-    "dinkster.image.batch_masks_node": [
+    "dinkster.image.batch_masks": [
       "BatchMasksNode"
     ],
     "dinkster.image.color_transfer": [
@@ -478,7 +478,7 @@
       "write image",
       "SaveImageAdvanced"
     ],
-    "dinkster.image.save_svg_node": [
+    "dinkster.image.save_svg": [
       "export vector",
       "save vector graphics",
       "SaveSVGNode"

@@ -73,7 +73,7 @@ def test_carried_value_and_empty_loop(
                 slot_variants={"mode": "simple"},
             ),
             "body": GraphNode(
-                "dinkster.utilities.comfy_math_expression",
+                "dinkster.utilities.math_expression",
                 {
                     "expression": "a + b + 1",
                     "values.a": Link("start", "current_iteration_value"),
@@ -121,7 +121,7 @@ def test_nested_loop_keeps_each_occurrences_results(inner_cache: bool) -> None:
                 slot_variants={"mode": "simple"},
             ),
             "body": GraphNode(
-                "dinkster.utilities.comfy_math_expression",
+                "dinkster.utilities.math_expression",
                 {
                     "expression": "a * 10 + b",
                     "values.a": Link("outer", "iteration_index"),

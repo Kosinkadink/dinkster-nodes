@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 from dinkster_api.v1 import CORE_INT, Item, Members
-from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
+from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
 from dinkster_utilities.math import ComfyMathExpression
 from simpleeval import FeatureNotAvailable
 
@@ -111,7 +111,7 @@ def test_new_expression_compiles_and_evaluates_with_initial_member() -> None:
                 Graph(
                     nodes={
                         "math": GraphNode(
-                            "dinkster.utilities.comfy_math_expression",
+                            "dinkster.utilities.math_expression",
                             {"values.a": TypedLiteral(CORE_INT, 7)},
                         ),
                     }
@@ -127,7 +127,8 @@ def test_new_expression_compiles_and_evaluates_with_initial_member() -> None:
     run_scenario(scenario())
 
 
-def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:
+@pytest.mark.parametrize("comfy_import", [False, True])
+def test_isolated_manifest_evaluates_ordered_numeric_union_family(comfy_import: bool) -> None:
     async def scenario() -> None:
         composer = ServingComposer()
         try:
@@ -137,21 +138,30 @@ def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:
             )
             await composer.add_pack(PackSpec(manifest=manifest, trust_reserved=True))
             result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "int": GraphNode("dinkster.utilities.primitive_int", {"value": 9}),
-                        "float": GraphNode("dinkster.utilities.primitive_float", {"value": -2.5}),
-                        "bool": GraphNode("dinkster.utilities.primitive_boolean", {"value": True}),
-                        "math": GraphNode(
-                            "dinkster.utilities.comfy_math_expression",
-                            {
-                                "expression": "a - b * c",
-                                "values.a": Link("int", "INT"),
-                                "values.b": Link("float", "FLOAT"),
-                                "values.c": Link("bool", "BOOLEAN"),
-                            },
-                        ),
-                    }
+                migrate_node_replacements(
+                    Graph(
+                        nodes={
+                            "int": GraphNode("dinkster.utilities.primitive_int", {"value": 9}),
+                            "float": GraphNode(
+                                "dinkster.utilities.primitive_float", {"value": -2.5}
+                            ),
+                            "bool": GraphNode(
+                                "dinkster.utilities.primitive_boolean", {"value": True}
+                            ),
+                            "math": GraphNode(
+                                "ComfyMathExpression"
+                                if comfy_import
+                                else "dinkster.utilities.math_expression",
+                                {
+                                    "expression": "a - b * c",
+                                    "values.a": Link("int", "INT"),
+                                    "values.b": Link("float", "FLOAT"),
+                                    "values.c": Link("bool", "BOOLEAN"),
+                                },
+                            ),
+                        }
+                    ),
+                    composer.composition.schemas,
                 ),
                 ["math"],
             )

@@ -31,7 +31,7 @@ from dinkster_api.v1 import (  # noqa: E402
     materialize_image,
     materialize_latent,
 )
-from dinkster_graph import Graph, GraphNode, Link  # noqa: E402
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
 from dinkster_image.ported.post_processing import (  # noqa: E402
     BatchImagesNode,
     BatchMasksNode,
@@ -278,8 +278,9 @@ class PostProcessingInspect(Node):
 
 
 @pytest.mark.parametrize("in_process", (True,))
+@pytest.mark.parametrize("comfy_import", (False, True))
 def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_numpy_values(
-    tmp_path: Path, in_process: bool
+    tmp_path: Path, in_process: bool, comfy_import: bool
 ) -> None:
     async def scenario() -> None:
         composer = ServingComposer(worker_env={"PYTHONPATH": str(Path(__file__).parent)})
@@ -309,61 +310,68 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                 )
             await composer.add_pack(PackSpec(manifest=source_manifest, in_process=in_process))
             result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "source": GraphNode("post-processing-fixture.source"),
-                        "resize": GraphNode(
-                            "dinkster.image.resize_image_mask_node",
-                            {
-                                "input": Link("source", "target"),
-                                "scale_method": "nearest-exact",
-                                "resize_type.width": 4,
-                            },
-                            slot_variants={"resize_type": "scale width"},
-                        ),
-                        "images": GraphNode(
-                            "dinkster.image.batch_images_node",
-                            {
-                                "images.image0": Link("source", "image"),
-                                "images.image1": Link("source", "target"),
-                            },
-                        ),
-                        "masks": GraphNode(
-                            "dinkster.image.batch_masks_node",
-                            {
-                                "masks.mask0": Link("source", "mask"),
-                                "masks.mask1": Link("source", "mask"),
-                            },
-                        ),
-                        "latents": GraphNode(
-                            "dinkster.latent.batch_latents_node",
-                            {
-                                "latents.latent0": Link("source", "latent"),
-                                "latents.latent1": Link("source", "latent"),
-                            },
-                        ),
-                        "transfer": GraphNode(
-                            "dinkster.image.color_transfer",
-                            {
-                                "image_target": Link("source", "target"),
-                                "image_ref": Link("source", "reference"),
-                                "method": "histogram",
-                                "strength": 1.0,
-                            },
-                            slot_variants={"source_stats": "uniform"},
-                        ),
-                        "inspect": GraphNode(
-                            "post-processing-fixture.inspect",
-                            {
-                                "source": Link("source", "target"),
-                                "resized": Link("resize", "resized"),
-                                "images": Link("images", "IMAGE"),
-                                "masks": Link("masks", "MASK"),
-                                "latents": Link("latents", "LATENT"),
-                                "transfer": Link("transfer", "image"),
-                            },
-                        ),
-                    }
+                migrate_node_replacements(
+                    Graph(
+                        nodes={
+                            "source": GraphNode("post-processing-fixture.source"),
+                            "resize": GraphNode(
+                                "dinkster.image.resize_image_mask",
+                                {
+                                    "input": Link("source", "target"),
+                                    "scale_method": "nearest-exact",
+                                    "resize_type.width": 4,
+                                },
+                                slot_variants={"resize_type": "scale width"},
+                            ),
+                            "images": GraphNode(
+                                "BatchImagesNode"
+                                if comfy_import
+                                else "dinkster.image.batch_images",
+                                {
+                                    "images.image0": Link("source", "image"),
+                                    "images.image1": Link("source", "target"),
+                                },
+                            ),
+                            "masks": GraphNode(
+                                "BatchMasksNode" if comfy_import else "dinkster.image.batch_masks",
+                                {
+                                    "masks.mask0": Link("source", "mask"),
+                                    "masks.mask1": Link("source", "mask"),
+                                },
+                            ),
+                            "latents": GraphNode(
+                                "BatchLatentsNode"
+                                if comfy_import
+                                else "dinkster.latent.batch_latents",
+                                {
+                                    "latents.latent0": Link("source", "latent"),
+                                    "latents.latent1": Link("source", "latent"),
+                                },
+                            ),
+                            "transfer": GraphNode(
+                                "dinkster.image.color_transfer",
+                                {
+                                    "image_target": Link("source", "target"),
+                                    "image_ref": Link("source", "reference"),
+                                    "method": "histogram",
+                                    "strength": 1.0,
+                                },
+                                slot_variants={"source_stats": "uniform"},
+                            ),
+                            "inspect": GraphNode(
+                                "post-processing-fixture.inspect",
+                                {
+                                    "source": Link("source", "target"),
+                                    "resized": Link("resize", "resized"),
+                                    "images": Link("images", "IMAGE"),
+                                    "masks": Link("masks", "MASK"),
+                                    "latents": Link("latents", "LATENT"),
+                                    "transfer": Link("transfer", "image"),
+                                },
+                            ),
+                        }
+                    ),
+                    composer.composition.schemas,
                 ),
                 ["inspect"],
             )
