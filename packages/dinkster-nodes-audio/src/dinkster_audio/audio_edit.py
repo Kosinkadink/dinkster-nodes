@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
@@ -166,6 +167,7 @@ class TrimAudio(Node):
             replacements=(
                 ReplacementRule(
                     from_type="TrimAudioDuration",
+                    migration=ReplacementMigration(("audio", "start_index", "duration")),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
@@ -241,7 +243,14 @@ class JoinAudio(Node):
                 )
             )
         return replace(
-            schema, replacements=(ReplacementRule(from_type="AudioConcat", cases=tuple(cases)),)
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="AudioConcat",
+                    migration=ReplacementMigration(("audio1", "audio2", "direction")),
+                    cases=tuple(cases),
+                ),
+            ),
         )
 
     @classmethod

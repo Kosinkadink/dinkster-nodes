@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -146,7 +147,18 @@ class SaveAudio(Node):
                         outputs={"audio": "audio"},
                     )
                 )
-            rules.append(ReplacementRule(from_type=source, cases=tuple(cases)))
+            historical = ("audio", "filename_prefix")
+            if source == "SaveAudioAdvanced":
+                historical += ("format", "quality")
+            elif source != "SaveAudio":
+                historical += ("quality",)
+            rules.append(
+                ReplacementRule(
+                    from_type=source,
+                    migration=ReplacementMigration(historical),
+                    cases=tuple(cases),
+                )
+            )
         return replace(schema, replacements=tuple(rules))
 
     @classmethod
