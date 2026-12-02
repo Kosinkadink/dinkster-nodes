@@ -41,7 +41,7 @@ class VideoInfo(Node):
                 Output(
                     "bit_depth", TypeExpr.concrete(CORE_COMBO), label="bit depth", optional=True
                 ),
-                Output("color_space", TypeExpr.concrete(CORE_COMBO), label="color space"),
+                Output("color_space", TypeExpr.concrete(CORE_COMBO), label="colour space"),
             ),
         )
 
