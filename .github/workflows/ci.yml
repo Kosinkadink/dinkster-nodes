@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, feature/node-declaration]
   merge_group:
   workflow_dispatch:
 
@@ -28,6 +28,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - name: Install landed declaration development engine
         if: >-
+          github.head_ref == 'feature/node-declaration' ||
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
@@ -564,6 +565,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - name: Install landed declaration development engine
         if: >-
+          github.head_ref == 'feature/node-declaration' ||
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
@@ -612,6 +614,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - name: Install landed declaration development engine
         if: >-
+          github.head_ref == 'feature/node-declaration' ||
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
