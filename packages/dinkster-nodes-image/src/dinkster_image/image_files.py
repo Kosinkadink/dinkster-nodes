@@ -449,9 +449,8 @@ class SaveImage(Node):
                     cases=tuple(
                         ReplacementCase.build(
                             "dinkster.image.save_image",
-                            when=ReplacementPredicate.value_equals("format", key)
-                            if key != "png"
-                            else None,
+                            when=when,
+                            warning=warning,
                             inputs={
                                 **{
                                     name: MappingSource.copy(name)
@@ -466,7 +465,30 @@ class SaveImage(Node):
                             slot_variants={"images": "one", "format": key},
                             outputs={"images": "images"},
                         )
-                        for key in ("exr", "avif", "png")
+                        for key, when, warning in (
+                            (
+                                "avif",
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.value_equals("format", "avif"),
+                                    ReplacementPredicate.value_equals(
+                                        "format.save_mode", "animated"
+                                    ),
+                                ),
+                                "Animated AVIF is not offered; "
+                                "this saves each frame as a still AVIF.",
+                            ),
+                            (
+                                "png",
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.value_equals("format", "png"),
+                                    ReplacementPredicate.value_equals("format.bit_depth", "16-bit"),
+                                ),
+                                "16-bit PNG is not offered; this saves 8-bit PNG.",
+                            ),
+                            ("exr", ReplacementPredicate.value_equals("format", "exr"), ""),
+                            ("avif", ReplacementPredicate.value_equals("format", "avif"), ""),
+                            ("png", None, ""),
+                        )
                     ),
                 ),
             ),
