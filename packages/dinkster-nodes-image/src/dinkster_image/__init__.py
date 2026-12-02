@@ -29,10 +29,12 @@ from .layers_from_bounding_boxes import LayersFromBoundingBoxes
 from .mask_tools import NODES as MASK_NODES
 from .paste import CompositeImages, PasteBack
 from .ported import NODES as PORTED_NODES
+from .size import NODES as SIZE_NODES
 from .webcam import WebcamCapture
 
 NODES = (
     *PORTED_NODES,
+    *SIZE_NODES,
     *MASK_NODES,
     PasteBack,
     CompositeImages,
