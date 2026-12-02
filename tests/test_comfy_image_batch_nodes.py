@@ -10,20 +10,11 @@ from dinkster_api.v1 import (
     schema_to_wire,
 )
 from dinkster_latent import NODES as LATENT_NODES
-from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.rebatch import RebatchImages, RebatchLatents
 
 
 def test_image_utility_socket_contracts_roundtrip() -> None:
     for node, registered, node_type, input_name, value_type, output_names in (
-        (
-            GetLatentSize,
-            LATENT_NODES,
-            "dinkster.latent.get_latent_size",
-            "latent",
-            LATENT_TYPE,
-            ("width", "height", "frames", "batch_size"),
-        ),
         (
             RebatchImages,
             LATENT_NODES,

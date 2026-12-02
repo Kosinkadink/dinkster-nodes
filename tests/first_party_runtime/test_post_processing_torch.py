@@ -51,12 +51,13 @@ def _members(values: Mapping[str, object]) -> Members[Item]:
 
 def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundaries() -> None:
     latents = BatchLatentsNode.execute(
+        when_sizes_differ="resize_to_first",
         latents=_members(
             {
                 "latent0": {"samples": torch.ones((1, 4, 2, 3)), "batch_index": [7]},
                 "latent1": {"samples": torch.zeros((2, 4, 4, 5))},
             }
-        )
+        ),
     )["LATENT"]
     assert latents["samples"].shape == (3, 4, 2, 3)
     assert latents["batch_index"] == [7, 0, 1]
