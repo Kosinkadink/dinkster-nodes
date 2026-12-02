@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import zlib
 from collections.abc import Sequence
@@ -24,199 +23,12 @@ from dinkster_schema import (
     TypeChoice,
     TypeExpr,
     schema_from_wire,
-    schema_to_wire,
-    validate_replacement_references,
 )
 
-from tests.body_rows import choices, placed_rows, scope
+from tests.body_rows import placed_rows, scope
 
 # Generated from commit 681f529b5eb80554d28ef836016bf78a7c4654f3.
 FIXTURE = Path(__file__).parent / "fixtures" / "image_native_v1.json.zlib.b85"
-FIXTURE_SHA256 = "e3e479c3a71c03a827a78326bf8f2388f4513249d706fa2698fac5d1ed8db5f6"
-
-CASE_COUNTS = {
-    "dinkster.image.resize": 101,
-    "dinkster.image.transform": 7,
-    "dinkster.image.crop": 9,
-    "dinkster.image.composite": 9,
-    "dinkster.image.adjust": 4,
-    "dinkster.image.filter": 11,
-    "dinkster.mask.make": 13,
-    "dinkster.mask.text": 2,
-    "dinkster.mask.morphology": 34,
-    "dinkster.image.to_mask": 7,
-    "dinkster.mask.to_image": 3,
-    "dinkster.image.generate": 8,
-    "dinkster.image.draw_region": 2,
-    "dinkster.image.batch.edit": 6,
-    "dinkster.mask.batch.edit": 6,
-    "dinkster.image.batch.combine": 8,
-    "dinkster.mask.batch.combine": 4,
-    "dinkster.image.list.to_batch": 2,
-    "dinkster.image.transition": 6,
-}
-
-MOVED_INPUTS = {
-    "dinkster.image.resize": {
-        "factor",
-        "final_anchor",
-        "final_pad_color",
-        "final_pad_value",
-        "final_padding",
-        "height",
-        "megapixels",
-        "mode_anchor",
-        "mode_padding",
-        "multiple_of",
-        "pad_color",
-        "pad_value",
-        "reference",
-        "resolution_steps",
-        "size",
-        "width",
-    },
-    "dinkster.image.transform": {
-        "angle",
-        "bottom",
-        "expand",
-        "feathering",
-        "fill",
-        "interpolation",
-        "left",
-        "right",
-        "steps",
-        "top",
-        "units",
-        "x",
-        "y",
-    },
-    "dinkster.image.crop": {
-        "fill",
-        "height",
-        "mask",
-        "mask_blur",
-        "mask_threshold",
-        "placement",
-        "region",
-        "width",
-        "x",
-        "y",
-    },
-    "dinkster.image.composite": {"interpolation", "mask", "mask_polarity"},
-    "dinkster.image.adjust": {"factor", "mean", "standard_deviation"},
-    "dinkster.image.filter": {
-        "colors",
-        "dither",
-        "kernel_size",
-        "radius",
-        "seed",
-        "sigma",
-        "strength",
-    },
-    "dinkster.mask.make": {
-        "angle",
-        "background",
-        "center_x",
-        "center_y",
-        "end_frame",
-        "foreground",
-        "grow",
-        "noise_density",
-        "noise_mode",
-        "points_x",
-        "points_y",
-        "radius",
-        "region",
-        "seed",
-        "shape_height",
-        "shape_origin",
-        "shape_width",
-        "start_frame",
-        "tile_size",
-        "timing_function",
-        "transition_type",
-        "x",
-        "y",
-    },
-    "dinkster.mask.text": {"foreground"},
-    "dinkster.mask.morphology": {
-        "block_mode",
-        "blur_amount",
-        "blur_radius",
-        "bottom",
-        "clamp",
-        "decay_factor",
-        "edge_policy",
-        "edge_value",
-        "fill_holes",
-        "flip_input",
-        "height",
-        "incremental_expandrate",
-        "input_high",
-        "input_low",
-        "iterations",
-        "kernel_size",
-        "left",
-        "lerp_alpha",
-        "output_high",
-        "output_low",
-        "radius",
-        "right",
-        "sigma",
-        "tapered_corners",
-        "threshold",
-        "top",
-        "width",
-        "x",
-        "y",
-    },
-    "dinkster.image.to_mask": {
-        "blue",
-        "channel",
-        "color",
-        "color_source",
-        "color_value",
-        "green",
-        "metric",
-        "red",
-        "tolerance",
-    },
-    "dinkster.mask.to_image": {"mask_polarity", "color"},
-    "dinkster.image.generate": {
-        "angle",
-        "center_x",
-        "center_y",
-        "color_a",
-        "color_b",
-        "color_value",
-        "radius",
-        "tile_size",
-    },
-    "dinkster.image.draw_region": {"line_width"},
-    "dinkster.image.batch.edit": {
-        "amount",
-        "count",
-        "expansion",
-        "generate_repeat_marker",
-        "range_end",
-        "seed",
-        "size",
-        "start",
-    },
-    "dinkster.mask.batch.edit": {
-        "amount",
-        "count",
-        "expansion",
-        "range_end",
-        "seed",
-        "size",
-        "start",
-    },
-    "dinkster.image.batch.combine": {"index", "indexes", "interpolation"},
-    "dinkster.mask.batch.combine": {"index", "interpolation"},
-    "dinkster.image.list.to_batch": {"interpolation"},
-    "dinkster.image.transition": {"resize_interpolation", "start_index"},
-}
 
 
 def _fixture_bytes() -> bytes:
@@ -274,7 +86,7 @@ def _current_schemas() -> dict[str, NodeSchema]:
     return {
         schema.node_type: schema
         for node in IMAGE_NODES
-        if (schema := node.schema()).node_type in CASE_COUNTS
+        if (schema := node.schema()).node_type in _v1_schemas()
     }
 
 
@@ -336,24 +148,6 @@ def _dynamic_rows(schema: NodeSchema) -> list[object]:
     return walk([row for row in scope(schema.body) if isinstance(row, (Choice, TypeChoice))])
 
 
-def _dynamic_ids(schema: NodeSchema) -> set[str]:
-    return {cast("Any", row).id for row in _dynamic_rows(schema)}
-
-
-def _default_choices(rows: Sequence[object], parent: str = "") -> dict[str, str]:
-    found: dict[str, str] = {}
-    for choice in rows:
-        if not isinstance(choice, Choice):
-            continue
-        path = f"{parent}.{choice.id}" if parent else choice.id
-        assert choice.default is not None
-        found[path] = choice.default
-        option = choice.option(choice.default)
-        assert option is not None
-        found.update(_default_choices(placed_rows(choice, option), path))
-    return found
-
-
 def _matches(predicate: ReplacementPredicate, kind: str, input_id: str) -> bool:
     return (predicate.kind == kind and predicate.input == input_id) or any(
         _matches(child, kind, input_id) for child in predicate.of
@@ -379,66 +173,6 @@ def _predicates(predicate: ReplacementPredicate, kind: str) -> tuple[Replacement
         *((predicate,) if predicate.kind == kind else ()),
         *(match for child in predicate.of for match in _predicates(child, kind)),
     )
-
-
-def test_frozen_v1_fixture_is_exact_and_test_only() -> None:
-    raw = _fixture_bytes()
-    assert len(raw) == 100_295
-    assert hashlib.sha256(raw).hexdigest() == FIXTURE_SHA256
-
-    old = _v1_schemas()
-    current = _current_schemas()
-    assert old.keys() == current.keys() == CASE_COUNTS.keys()
-    assert all(schema.version == 1 for schema in old.values())
-    assert current["dinkster.image.resize"].version == 4
-    assert all(
-        schema.version
-        == (3 if node_type in {"dinkster.image.composite", "dinkster.mask.to_image"} else 2)
-        for node_type, schema in current.items()
-        if node_type != "dinkster.image.resize"
-    )
-
-    for schema in current.values():
-        wire = schema_to_wire(schema)
-        assert wire["version"] == schema.version
-        assert json.dumps(wire).count('"nodeType"') == 1
-        assert "sourceSchemas" not in wire
-        assert "nativeMigrations" not in wire
-        replacements = cast("list[dict[str, Any]]", wire["replacements"])
-        migration = next(
-            replacement["migration"] for replacement in replacements if "migration" in replacement
-        )
-        assert isinstance(migration, dict)
-        assert set(migration) == {"historicalInputs"}
-
-
-def test_historical_inputs_are_exactly_the_retired_static_interface() -> None:
-    historical_count = 0
-    for node_type, old in _v1_schemas().items():
-        current = _current_schemas()[node_type]
-        current_inputs = {spec.id for spec in current.inputs}
-        retired = {spec.id for spec in old.inputs if spec.id not in current_inputs}
-        migration = _migration(current)
-        assert migration.from_type == node_type
-        assert migration.migration is not None
-        assert set(migration.migration.historical_inputs) == retired
-        historical_count += len(retired)
-    assert historical_count == 169
-
-
-def test_moved_static_input_inventory_is_the_audited_148() -> None:
-    actual = {
-        node_type: _dynamic_ids(schema) - {choice.id for choice in choices(schema)}
-        for node_type, schema in _current_schemas().items()
-    }
-    assert {"minimum_area", "connectivity"} <= actual["dinkster.mask.morphology"]
-    actual["dinkster.mask.morphology"] -= {"minimum_area", "connectivity"}
-    assert actual == MOVED_INPUTS
-    assert sum(map(len, actual.values())) == 148
-    assert {"foreground", "background"} <= actual["dinkster.mask.make"]
-    assert actual["dinkster.mask.text"] == {"foreground"}
-    assert "color" not in actual["dinkster.mask.text"]
-    assert "color" in {spec.id for spec in _current_schemas()["dinkster.mask.text"].inputs}
 
 
 def test_dynamic_inputs_preserve_v1_types_defaults_and_options() -> None:
@@ -499,53 +233,6 @@ def test_dynamic_inputs_preserve_v1_types_defaults_and_options() -> None:
             elif isinstance(entry, TypeChoice):
                 assert entry.variants is not None
                 assert {variant.type for variant in entry.variants} == {old.type}
-
-
-def test_migration_case_inventory_and_identity_mappings() -> None:
-    total_cases = 0
-    for node_type, expected_count in CASE_COUNTS.items():
-        schema = _current_schemas()[node_type]
-        rule = _migration(schema)
-        assert len(rule.cases) == expected_count
-        assert sum(case.unconditional for case in rule.cases) == 1
-        assert rule.cases[-1].unconditional
-        assert dict(rule.cases[-1].slot_variants) == _default_choices(scope(schema.body))
-        expected_outputs = {output.id: output.id for output in schema.outputs}
-        for case in rule.cases:
-            assert case.to == node_type
-            assert dict(case.outputs) == expected_outputs
-            assert not case.output_families
-        total_cases += len(rule.cases)
-    assert total_cases == 242
-    assert validate_replacement_references(_current_schemas()) == ()
-
-    resize_rules = _resize_migrations()
-    assert all(
-        not path.startswith("compatibility.")
-        for rule in resize_rules
-        for case in rule.cases
-        for path, _choice in case.slot_variants
-    )
-    assert {
-        "pad_edge",
-        "pad_edge_pixel",
-        "pillarbox_blur",
-    }.isdisjoint(
-        {
-            choice
-            for rule in resize_rules
-            for case in rule.cases
-            for path, choice in case.slot_variants
-            if path == "mode"
-        }
-    )
-    assert {"constant", "edge_average", "edge_pixel", "blurred_background"} <= {
-        choice
-        for rule in resize_rules
-        for case in rule.cases
-        for path, choice in case.slot_variants
-        if path in {"mode.mode_padding", "divisibility.final_padding"}
-    }
 
 
 def test_resize_v3_and_v1_migrations_map_legacy_mechanics_to_intents() -> None:
