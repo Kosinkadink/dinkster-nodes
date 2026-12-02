@@ -50,8 +50,9 @@ class LoadVideo(Node):
                 ),
                 Choice(
                     "frames",
-                    required=False,
+                    default="off",
                     options=(
+                        Option("off", rows=()),
                         Option(
                             "on",
                             rows=(
@@ -91,7 +92,7 @@ class LoadVideo(Node):
             value = admit_video_source(file)
         else:
             raise TypeError("file must be an AssetRef or LocalAssetRef, or a VIDEO")
-        if frames is None:
+        if frames is None or frames.key == "off":
             return cls.outputs(video=value)
         outputs = window_outputs(
             value,
