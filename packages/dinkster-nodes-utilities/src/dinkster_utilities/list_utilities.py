@@ -38,7 +38,10 @@ ITEM_SELECTION_RULES = (
         severity="warning",
     ),
     Rule(
-        Formula("list_count(list) == 0 or index < list_count(list)"),
+        Formula(
+            "list_count(list) == 0 or "
+            "(first_index if known(first_index) else index) < list_count(list)"
+        ),
         "The index is outside the list.",
         fix=(Set("index", Formula("list_count(list) - 1")),),
         fix_label="Use the last item",
@@ -46,7 +49,10 @@ ITEM_SELECTION_RULES = (
         severity="warning",
     ),
     Rule(
-        Formula("list_count(list) == 0 or index >= -list_count(list)"),
+        Formula(
+            "list_count(list) == 0 or "
+            "(first_index if known(first_index) else index) >= -list_count(list)"
+        ),
         "The index is outside the list.",
         fix=(Set("index", 0),),
         fix_label="Use the first item",
@@ -124,6 +130,7 @@ class GetItemFromList(Node):
             node_type="dinkster.utilities.get_item_from_list",
             display_name="Get Item From List",
             category="utilities",
+            derived={"first_index": Formula("index[0]")},
             mirror_bindings={
                 "held_list": MirrorBinding("list", shape="list"),
                 "held_scalar": MirrorBinding("list"),

@@ -57,6 +57,7 @@ class ListElement(Node):
             node_type="dinkster.utilities.list_element",
             display_name="List Element",
             category="list",
+            derived={"first_index": Formula("index[0]")},
             mirror_bindings={
                 "held_list": MirrorBinding("list", shape="list"),
                 "held_index": MirrorBinding("index"),

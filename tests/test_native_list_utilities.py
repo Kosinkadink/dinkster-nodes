@@ -200,7 +200,7 @@ def test_item_selection_warns_only_for_known_empty_lists_and_outside_indices() -
             "known": NodeSchema("known", body=(Output("items", items, list_count=4),)),
             "unknown": NodeSchema("unknown", body=(Output("items", items),)),
         }
-        for source, index, message in (
+        cases = (
             (TypedLiteral("list<INT>", []), 0, "The list is empty. This node gives nothing."),
             (TypedLiteral("list<INT>", []), 7, "The list is empty. This node gives nothing."),
             (TypedLiteral("list<INT>", []), -5, "The list is empty. This node gives nothing."),
@@ -209,19 +209,31 @@ def test_item_selection_warns_only_for_known_empty_lists_and_outside_indices() -
             (Link("source", "items"), 3, None),
             (Link("source", "items"), -4, None),
             (Link("source", "items"), -1, None),
-        ):
-            graph = Graph(
-                {
-                    "source": GraphNode("known"),
-                    "selected": GraphNode(
-                        node.schema().node_type, {"list": source, "index": index}
-                    ),
-                }
-            )
-            diagnostics = validate(graph, schemas, ["selected"])
-            assert [(d.severity, d.message.split(": ", 1)[-1]) for d in diagnostics] == (
-                [("warning", message)] if message is not None else []
-            )
-            if isinstance(source, Link):
-                unknown = Graph({**graph.nodes, "source": GraphNode("unknown")})
-                assert validate(unknown, schemas, ["selected"]) == []
+        )
+        for source, scalar_index, message in cases:
+            indices: tuple[int | TypedLiteral, ...] = (scalar_index,)
+            if node is GetItemFromList:
+                indices += (TypedLiteral("list<INT>", [scalar_index, 7]),)
+            for index in indices:
+                graph = Graph(
+                    {
+                        "source": GraphNode("known"),
+                        "selected": GraphNode(
+                            node.schema().node_type, {"list": source, "index": index}
+                        ),
+                    }
+                )
+                diagnostics = [
+                    d
+                    for d in validate(graph, schemas, ["selected"])
+                    if d.code != "typed-literal-on-concrete"
+                ]
+                assert [(d.severity, d.message.split(": ", 1)[-1]) for d in diagnostics] == (
+                    [("warning", message)] if message is not None else []
+                )
+                if isinstance(source, Link):
+                    unknown = Graph({**graph.nodes, "source": GraphNode("unknown")})
+                    assert not any(
+                        d.code != "typed-literal-on-concrete"
+                        for d in validate(unknown, schemas, ["selected"])
+                    )
