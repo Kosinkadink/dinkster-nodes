@@ -6,7 +6,6 @@ from dinkster_api.v1 import (
     Node,
     ReplacementPredicate,
     annotate_image,
-    annotate_mask,
     media_semantics,
 )
 from dinkster_image._draft_initialization import (
@@ -17,13 +16,6 @@ from dinkster_image._draft_initialization import (
     ImageAlphaUnpremultiply,
     ImageChannelMerge,
     ImageChannelSplit,
-    ImageComposite,
-    ImageToMask,
-    MaskCombine,
-    MaskInfo,
-    MaskMorphology,
-    MaskPolarity,
-    MaskToImage,
     PorterDuffComposite,
 )
 from dinkster_schema import validate_replacement_references
@@ -48,14 +40,6 @@ def test_alpha_conversion_is_numerical_nonmutating_and_zero_safe() -> None:
     np.testing.assert_array_equal(restored, expected)
     np.testing.assert_array_equal(rgba, original)
     assert premultiplied.flags.c_contiguous and restored.flags.c_contiguous
-
-
-@pytest.mark.parametrize("polarity", ["coverage", "transparency"])
-def test_mask_polarity_inverts_without_clipping(polarity: str) -> None:
-    mask = np.array([[[-0.5, 0, 0.25, 1, 2]]], np.float32)
-    converted = np.asarray(MaskPolarity.execute(mask=mask, mask_polarity=polarity)["mask"])
-    np.testing.assert_array_equal(converted, 1.0 - mask)
-    np.testing.assert_array_equal(MaskPolarity.execute(mask=converted)["mask"], mask)
 
 
 def test_alpha_conversion_returns_annotated_arrays_and_preserves_color() -> None:
@@ -90,57 +74,6 @@ def test_alpha_replacement_and_split_preserve_unassociated_rgb(opacity: float) -
     split = ImageChannelSplit.execute(image=pixels)
     np.testing.assert_array_equal(split["image"], [[[[1, 0, 0], [0, 0, 0]]]])
     np.testing.assert_array_equal(split["alpha_mask"], [[[0.5, 1]]])
-
-
-@pytest.mark.parametrize("polarity", ["coverage", "transparency"])
-def test_alpha_masks_return_selected_polarity(polarity: str) -> None:
-    image = np.full((1, 2, 3, 4), 0.5, np.float32)
-    expected = {
-        "semantic": "alpha",
-        **({"polarity": polarity} if polarity == "transparency" else {}),
-    }
-    split = ImageChannelSplit.execute(image=image, mask_polarity=polarity)
-    assert media_semantics(split["alpha_mask"]) == expected
-    composed = PorterDuffComposite.execute(
-        source=image[..., :3],
-        destination=image[..., :3],
-        source_alpha_mask=split["alpha_mask"],
-        destination_alpha_mask=split["alpha_mask"],
-        mask_polarity=polarity,
-    )
-    assert media_semantics(composed["alpha_mask"]) == expected
-    mask = annotate_mask(np.ones((1, 2, 3), np.float32), semantic="alpha")
-    converted = MaskPolarity.execute(mask=mask, mask_polarity=polarity)["mask"]
-    assert media_semantics(converted) == expected
-    assert media_semantics(mask) == {"semantic": "alpha"}
-
-
-@pytest.mark.parametrize("channel", ["alpha", "transparency", "red"])
-@pytest.mark.parametrize("invert", [False, True])
-def test_image_to_mask_marks_alpha_extraction(channel: str, invert: bool) -> None:
-    result = ImageToMask.execute(
-        image=np.ones((1, 2, 3, 4), np.float32), channel=channel, invert=invert
-    )["mask"]
-    expected = {} if channel == "red" else {"semantic": "alpha"}
-    if channel != "red" and ((channel == "transparency") != invert):
-        expected["polarity"] = "transparency"
-    assert media_semantics(result) == expected
-
-
-def test_preserving_nodes_restore_semantics_after_array_coercion() -> None:
-    mask = annotate_mask(
-        np.full((1, 2, 3), 0.5, np.float32), polarity="transparency", semantic="other"
-    )
-    assert media_semantics(np.asarray(mask)) == {}
-    outputs = [MaskInfo.execute(mask=mask)["mask"]]
-    outputs.extend(MaskMorphology.execute(mask=mask, operation="invert").values())
-    outputs.append(MaskCombine.execute(destination=mask, source=np.ones_like(mask))["mask"])
-    for output in outputs:
-        assert media_semantics(output) == media_semantics(mask)
-    image = annotate_image(np.full((1, 2, 3, 4), 0.5, np.float32), alpha="premultiplied")
-    for x in (0, 100):
-        output = ImageComposite.execute(destination=image, source=np.asarray(image), x=x)["image"]
-        assert media_semantics(output) == {"alpha": "premultiplied"}
 
 
 @pytest.mark.parametrize(
@@ -191,13 +124,6 @@ def _matches(
         (ImageChannelMerge, "alpha_mask_polarity", "mask_polarity", {}),
         (ImageAlphaJoin, "alpha_mask_polarity", "mask_polarity", {}),
         (PorterDuffComposite, "alpha_mask_polarity", "mask_polarity", {}),
-        (
-            ImageComposite,
-            "mask.mask_polarity",
-            "mask.mask_polarity",
-            {"mask": 1, "source_resize": "none"},
-        ),
-        (MaskToImage, "channels.alpha_polarity", "channels.mask_polarity", {"channels": "rgba"}),
     ],
 )
 @pytest.mark.parametrize(

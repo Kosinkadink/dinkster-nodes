@@ -2,50 +2,30 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
-from typing import cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    Choice,
     Input,
     Node,
     NodeSchema,
-    NumberWidget,
-    Option,
     Output,
     Section,
-    TypeChoice,
-    Use,
-    Variant,
     annotate_mask,
     copy_media_semantics,
 )
 
 from .geometry import (
-    BOOLEAN,
-    FLOAT,
     IMAGE,
-    INT,
     MASK,
 )
-from .migration import with_mask_polarity, with_v1_migration
-from .support import INTERPOLATION_OPTIONS as _INTERPOLATION_OPTIONS
-from .support import MAX_DIMENSION, Interpolation, materialized_inputs, normalize_mask_polarity
+from .migration import with_mask_polarity
+from .support import Interpolation, normalize_mask_polarity
 from .support import combo_input as _combo
 from .support import image_array as _image_array
 from .support import mask_array as _mask_array
 from .support import resize_array as _resize_array
 
-BLEND_MODES = (
-    "normal",
-    "multiply",
-    "screen",
-    "overlay",
-    "soft_light",
-    "signed_difference",
-)
 PORTER_DUFF_MODES = (
     "ADD",
     "CLEAR",
@@ -114,55 +94,6 @@ def _reconcile_batches(
     return tuple(reconciled)
 
 
-def _match_channels(source: np.ndarray, destination_channels: int) -> np.ndarray:
-    source_channels = int(source.shape[3])
-    if source_channels == destination_channels:
-        return source
-    if source_channels == 4 and destination_channels == 3:
-        return source[..., :3]
-    if source_channels == 3 and destination_channels == 4:
-        alpha = np.ones((*source.shape[:3], 1), dtype=np.float32)
-        return np.concatenate((source, alpha), axis=3)
-    if source_channels == 1 and destination_channels in (3, 4):
-        rgb = np.repeat(source, 3, axis=3)
-        if destination_channels == 3:
-            return rgb
-        alpha = np.ones((*source.shape[:3], 1), dtype=np.float32)
-        return np.concatenate((rgb, alpha), axis=3)
-    raise ValueError(
-        f"source channels cannot be conformed from {source_channels} to {destination_channels}"
-    )
-
-
-def _blend(destination: np.ndarray, source: np.ndarray, mode: str) -> np.ndarray:
-    if mode == "normal":
-        return source
-    if mode == "multiply":
-        return destination * source
-    if mode == "screen":
-        return 1.0 - (1.0 - destination) * (1.0 - source)
-    if mode == "overlay":
-        return np.where(
-            destination <= 0.5,
-            2.0 * destination * source,
-            1.0 - 2.0 * (1.0 - destination) * (1.0 - source),
-        )
-    if mode == "soft_light":
-        curve = np.where(
-            destination <= 0.25,
-            ((16.0 * destination - 12.0) * destination + 4.0) * destination,
-            np.sqrt(np.clip(destination, 0.0, None)),
-        )
-        return np.where(
-            source <= 0.5,
-            destination - (1.0 - 2.0 * source) * destination * (1.0 - destination),
-            destination + (2.0 * source - 1.0) * (curve - destination),
-        )
-    if mode == "signed_difference":
-        return destination - source
-    raise ValueError(f"unknown blend mode: {mode}")
-
-
 def _center_crop_resize(
     array: np.ndarray,
     width: int,
@@ -179,204 +110,6 @@ def _center_crop_resize(
         top = round((source_height - source_height * (source_aspect / target_aspect)) / 2)
     cropped = array[:, top : source_height - top, left : source_width - left, ...]
     return _resize_array(cropped, width, height, interpolation)
-
-
-class ImageComposite(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        interpolation = _combo(
-            "interpolation",
-            _INTERPOLATION_OPTIONS,
-            "bilinear",
-        )
-        mask_polarity = _combo(
-            "mask_polarity",
-            ("opacity", "transparency"),
-            "opacity",
-        )
-        return with_mask_polarity(
-            with_v1_migration(
-                NodeSchema(
-                    node_type="dinkster.image.composite",
-                    version=2,
-                    display_name="Composite Images",
-                    category="image/composition",
-                    body=(
-                        Input("destination", IMAGE),
-                        Input("source", IMAGE),
-                        Input(
-                            "x",
-                            INT,
-                            required=False,
-                            default=0,
-                            widget=NumberWidget(min=-MAX_DIMENSION, max=MAX_DIMENSION, step=1),
-                        ),
-                        Input(
-                            "y",
-                            INT,
-                            required=False,
-                            default=0,
-                            widget=NumberWidget(min=-MAX_DIMENSION, max=MAX_DIMENSION, step=1),
-                        ),
-                        _combo("blend_mode", BLEND_MODES, "normal"),
-                        Input(
-                            "factor",
-                            FLOAT,
-                            required=False,
-                            default=1.0,
-                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                        ),
-                        Choice(
-                            "source_resize",
-                            options=(
-                                Option("none"),
-                                Option("stretch", rows=(Use("interpolation"),)),
-                                Option("fill", rows=(Use("interpolation"),)),
-                            ),
-                            shared=(interpolation,),
-                            default="none",
-                        ),
-                        TypeChoice(
-                            "mask",
-                            variants=(Variant("mask", MASK, rows=(mask_polarity,)),),
-                            required=False,
-                        ),
-                        Section(
-                            "advanced",
-                            label="Advanced",
-                            collapsed=True,
-                            rows=(
-                                Input(
-                                    "clamp_output",
-                                    BOOLEAN,
-                                    required=False,
-                                    default=True,
-                                ),
-                                _combo(
-                                    "batch_policy",
-                                    ("singleton_broadcast", "strict", "destination_repeat"),
-                                    "singleton_broadcast",
-                                ),
-                            ),
-                        ),
-                        Output("image", IMAGE, preview=True),
-                    ),
-                    search_terms=(
-                        "blend images",
-                        "paste image",
-                        "ImageCompositeMasked",
-                        "ImageBlend",
-                        "ImageComposite+",
-                        "CrossFadeImages",
-                    ),
-                )
-            )
-        )
-
-    @classmethod
-    @materialized_inputs
-    def execute(
-        cls,
-        *,
-        destination: object,
-        source: object,
-        x: int = 0,
-        y: int = 0,
-        mask: object | None = None,
-        blend_mode: str = "normal",
-        factor: float = 1.0,
-        source_resize: str = "none",
-        interpolation: str = "bilinear",
-        mask_polarity: str = "coverage",
-        clamp_output: bool = True,
-        batch_policy: str = "singleton_broadcast",
-    ) -> Mapping[str, object]:
-        if not math.isfinite(factor) or not 0.0 <= factor <= 1.0:
-            raise ValueError(f"factor must be between 0 and 1, got {factor}")
-        mask_polarity = normalize_mask_polarity(mask_polarity)
-        if mask_polarity not in ("coverage", "transparency"):
-            raise ValueError(f"unknown mask polarity: {mask_polarity}")
-        destination_array = _image_array(destination, subject="destination")
-        source_array = _match_channels(
-            _image_array(source, subject="source"), int(destination_array.shape[3])
-        )
-        if source_resize == "stretch":
-            source_array = _resize_array(
-                source_array,
-                int(destination_array.shape[2]),
-                int(destination_array.shape[1]),
-                cast("Interpolation", interpolation),
-            )
-        elif source_resize == "fill":
-            source_array = _center_crop_resize(
-                source_array,
-                int(destination_array.shape[2]),
-                int(destination_array.shape[1]),
-                cast("Interpolation", interpolation),
-            )
-        elif source_resize != "none":
-            raise ValueError(f"unknown source resize mode: {source_resize}")
-        mask_array: np.ndarray | None = None
-        if mask is not None:
-            mask_array = _mask_array(mask)
-            if mask_array.shape[1:3] != source_array.shape[1:3]:
-                mask_array = _resize_array(
-                    mask_array,
-                    int(source_array.shape[2]),
-                    int(source_array.shape[1]),
-                    "bilinear",
-                )
-        named_arrays = [("destination", destination_array), ("source", source_array)]
-        if mask_array is not None:
-            named_arrays.append(("mask", mask_array))
-        reconciled = _reconcile_batches(
-            named_arrays,
-            batch_policy,
-            destination_batch=int(destination_array.shape[0]),
-        )
-        destination_array, source_array = reconciled[:2]
-        if mask_array is not None:
-            mask_array = reconciled[2]
-
-        output = np.array(destination_array, copy=True)
-        destination_height, destination_width = output.shape[1:3]
-        source_height, source_width = source_array.shape[1:3]
-        destination_left = max(0, x)
-        destination_top = max(0, y)
-        destination_right = min(destination_width, x + source_width)
-        destination_bottom = min(destination_height, y + source_height)
-        if destination_right <= destination_left or destination_bottom <= destination_top:
-            return cls.outputs(
-                image=copy_media_semantics(destination, np.ascontiguousarray(output))
-            )
-
-        source_left = destination_left - x
-        source_top = destination_top - y
-        source_right = source_left + destination_right - destination_left
-        source_bottom = source_top + destination_bottom - destination_top
-        destination_view = output[
-            :, destination_top:destination_bottom, destination_left:destination_right, :
-        ]
-        source_view = source_array[:, source_top:source_bottom, source_left:source_right, :]
-        blended = _blend(destination_view, source_view, blend_mode)
-        if mask_array is None:
-            alpha: float | np.ndarray = factor
-        else:
-            mask_view = np.clip(
-                mask_array[:, source_top:source_bottom, source_left:source_right, None],
-                0.0,
-                1.0,
-            )
-            if mask_polarity == "transparency":
-                mask_view = 1.0 - mask_view
-            alpha = factor * mask_view
-        composed = destination_view * (1.0 - alpha) + blended * alpha
-        if clamp_output:
-            composed = np.clip(composed, 0.0, 1.0)
-        output[:, destination_top:destination_bottom, destination_left:destination_right, :] = (
-            composed
-        )
-        return cls.outputs(image=copy_media_semantics(destination, np.ascontiguousarray(output)))
 
 
 def _porter_duff(
@@ -589,13 +322,11 @@ class PorterDuffComposite(Node):
         )
 
 
-COMPOSITION_NODES: tuple[type[Node], ...] = (ImageComposite, PorterDuffComposite)
+COMPOSITION_NODES: tuple[type[Node], ...] = (PorterDuffComposite,)
 
 
 __all__ = [
-    "BLEND_MODES",
     "COMPOSITION_NODES",
     "PORTER_DUFF_MODES",
-    "ImageComposite",
     "PorterDuffComposite",
 ]
