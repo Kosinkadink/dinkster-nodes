@@ -238,12 +238,14 @@ def test_mounted_checkpoint_crosses_ordinary_hosts_twice(
     state["encode.cnn0.weight"] = (
         torch.arange(432, dtype=torch.float32).reshape(16, 3, 3, 3) - 137
     ) / 1024
-    path = tmp_path / "rife.safetensors"
+    model_root = tmp_path / "models"
+    model_root.mkdir()
+    path = model_root / "rife.safetensors"
     save_file(state, path)
     before = digest_file(path)
     snapshot = tmp_path / "mounts.json"
     mounts = MountTable(snapshot, index_root=tmp_path / "index")
-    mounts.add(MountDef(id="interpolation", path=tmp_path), kind="model/frame-interpolation")
+    mounts.add(MountDef(id="interpolation", path=model_root), kind="model/frame-interpolation")
     if verified:
         mounts.scan("interpolation")
     asset = mounts.bind_name(path.name, "model/frame-interpolation")
