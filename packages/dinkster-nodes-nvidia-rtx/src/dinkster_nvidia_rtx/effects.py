@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
 from dinkster_api.v1 import Record, initialize_inference_process
@@ -32,6 +34,19 @@ def _runtime() -> tuple[Any, Any, Any, int]:
         )
     index = device.index if device.index is not None else torch.cuda.current_device()
     return torch, nvvfx, device, index
+
+
+@contextmanager
+def _effect_errors(nvvfx: Any) -> Iterator[None]:
+    try:
+        yield
+    except nvvfx.NvVFXError as error:
+        raise RuntimeError(
+            "The NVIDIA video effect could not run. It needs a supported NVIDIA RTX "
+            "graphics card, a compatible NVIDIA driver, and enough free graphics memory. "
+            "Frame generation requires RTX 40 series or later. "
+            f"NVIDIA reported: {error}"
+        ) from error
 
 
 def _pack_rgb10a2(torch: Any, image: Any) -> Any:
@@ -120,6 +135,7 @@ def super_resolution(
     batch_size = max(1, MAX_BATCH_PIXELS // (output_width * output_height))
     packed = image_encoding == "10-bit RGB (RGB10A2)"
     with (
+        _effect_errors(nvvfx),
         torch.cuda.device(device),
         nvvfx.VideoSuperRes(
             quality=nvvfx.QualityLevel[quality],
@@ -162,6 +178,7 @@ def hdr(
     images = images[..., :3]
     output = torch.empty(images.shape, device=images.device, dtype=torch.float32)
     with (
+        _effect_errors(nvvfx),
         torch.cuda.device(device),
         nvvfx.TrueHDR(
             contrast=contrast,
@@ -211,6 +228,7 @@ def frame_generation(
     _, height, width, _ = images.shape
     packed = image_encoding == "10-bit RGB (RGB10A2)"
     with (
+        _effect_errors(nvvfx),
         torch.cuda.device(device),
         nvvfx.VideoFrameGeneration(
             mode=nvvfx.VideoFrameGeneration.Mode[mode],
