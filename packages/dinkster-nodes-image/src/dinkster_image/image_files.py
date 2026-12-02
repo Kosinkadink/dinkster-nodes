@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     MOUNT_TYPE,
     AssetWidget,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Editor,
@@ -91,9 +92,7 @@ def _target() -> tuple[Row, Editor]:
         Row(
             rows=(
                 Input("filename_prefix", _STRING, default="Dinkster"),
-                Input(
-                    "mount", TypeExpr.union(MOUNT_TYPE, CORE_STRING), required=False, default=None
-                ),
+                Input("mount", TypeExpr.concrete(MOUNT_TYPE), required=False, default=None),
             )
         ),
         Editor(
@@ -207,8 +206,18 @@ class LoadImages(Node):
                     rows=(
                         _combo("sort", ("name", "newest", "oldest")),
                         _integer("start", 0, 0, 2**31 - 1),
-                        _integer("limit", 0, 0, 2**31 - 1),
-                        Input("include_subfolders", _BOOL, default=False),
+                        Input(
+                            "limit",
+                            _INT,
+                            default=0,
+                            widget=NumberWidget(min=0, max=2**31 - 1, special={0: "all"}),
+                        ),
+                        Input(
+                            "include_subfolders",
+                            _BOOL,
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
                     ),
                 ),
                 Output("images", TypeExpr.list_of(_IMAGE)),
@@ -260,7 +269,12 @@ class SaveImage(Node):
                             "webp",
                             rows=(
                                 Use("quality"),
-                                Input("lossless", _BOOL, default=False),
+                                Input(
+                                    "lossless",
+                                    _BOOL,
+                                    default=False,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
+                                ),
                             ),
                         ),
                         Option("avif", rows=(Use("quality"),)),
@@ -290,7 +304,12 @@ class SaveImage(Node):
                             label="Metadata",
                             collapsed=True,
                             rows=(
-                                Input("workflow", _BOOL, default=True),
+                                Input(
+                                    "workflow",
+                                    _BOOL,
+                                    default=True,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
+                                ),
                                 Group(
                                     "extra",
                                     member=(Input("name", _STRING), Input("value", _STRING)),
@@ -497,7 +516,12 @@ class SaveAnimatedImage(Node):
                             "webp",
                             rows=(
                                 _integer("quality", 80, 0, 100),
-                                Input("lossless", _BOOL, default=True),
+                                Input(
+                                    "lossless",
+                                    _BOOL,
+                                    default=True,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
+                                ),
                                 _combo("method", ("default", "fastest", "slowest")),
                             ),
                         ),
@@ -506,7 +530,12 @@ class SaveAnimatedImage(Node):
                             "gif",
                             rows=(
                                 _integer("colors", 256, 2, 256),
-                                Input("dither", _BOOL, default=True),
+                                Input(
+                                    "dither",
+                                    _BOOL,
+                                    default=True,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
+                                ),
                             ),
                         ),
                     ),
@@ -514,7 +543,12 @@ class SaveAnimatedImage(Node):
                 Input(
                     "fps", _FLOAT, default=6.0, widget=NumberWidget(min=0.01, max=1000, step=0.01)
                 ),
-                _integer("loop", 0, 0, 65535),
+                Input(
+                    "loop",
+                    _INT,
+                    default=0,
+                    widget=NumberWidget(min=0, max=65535, special={0: "forever"}),
+                ),
                 Output("images", _IMAGE),
             ),
             idempotent=False,
