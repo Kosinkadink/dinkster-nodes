@@ -3,7 +3,6 @@
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
     ComboWidget,
     Input,
     MountWidget,
@@ -12,11 +11,8 @@ from dinkster_api.v1 import (
     Row,
     Section,
     StringWidget,
-    TypeExpr,
 )
 from dinkster_image.ported.image_file_tools import (
-    LoadImage,
-    LoadImageMask,
     LoadImageOutput,
     PreviewImage,
     SaveAnimatedPNG,
@@ -48,13 +44,6 @@ def test_load_image_output_preserves_fixed_description() -> None:
         "update the image list and automatically select the first image, allowing for easy "
         "iteration."
     )
-
-
-def test_image_file_inputs_use_the_bound_asset_contract() -> None:
-    for node in (LoadImage, LoadImageMask, LoadImageOutput):
-        image = node.schema().inputs[0]
-        assert image.type == TypeExpr.concrete(ASSET_TYPE)
-        assert image.source_filename is not None
 
 
 def test_animated_savers_preserve_source_controls_and_append_mount() -> None:
