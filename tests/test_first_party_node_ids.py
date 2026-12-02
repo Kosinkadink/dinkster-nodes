@@ -180,7 +180,6 @@ def test_translation_interfaces_retain_positional_order_after_json_round_trip() 
         "ComfyMathExpression",
         "BatchImagesNode",
         "BatchMasksNode",
-        "BatchLatentsNode",
         "CreateList",
         "ConcatenateVideo",
     ],

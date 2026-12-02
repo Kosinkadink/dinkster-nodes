@@ -15,8 +15,6 @@ from dinkster_image.ported.post_processing import (
     BatchMasksNode,
     ColorTransfer,
 )
-from dinkster_latent import NODES as LATENT_NODES
-from dinkster_latent.post_processing import BatchLatentsNode
 
 
 def _wire(node: type[Any]) -> dict[str, Any]:
@@ -24,21 +22,17 @@ def _wire(node: type[Any]) -> dict[str, Any]:
 
 
 def test_post_processing_schemas_use_exact_core_ids_and_dynamic_interfaces() -> None:
-    nodes = (BatchImagesNode, BatchMasksNode, BatchLatentsNode, ColorTransfer)
-    assert all(
-        node in (LATENT_NODES if node is BatchLatentsNode else IMAGE_NODES) for node in nodes
-    )
+    nodes = (BatchImagesNode, BatchMasksNode, ColorTransfer)
+    assert all(node in IMAGE_NODES for node in nodes)
     schemas = {node.schema().node_type: _wire(node) for node in nodes}
     assert tuple(schemas) == (
         "dinkster.image.batch_images",
         "dinkster.image.batch_masks",
-        "dinkster.latent.batch_latents",
         "dinkster.image.color_transfer",
     )
     for node_type, family, prefix, template_name, value_type in (
         ("dinkster.image.batch_images", "images", "image", "image", "IMAGE"),
         ("dinkster.image.batch_masks", "masks", "mask", "mask", "MASK"),
-        ("dinkster.latent.batch_latents", "latents", "latent", "latent", "LATENT"),
     ):
         body = schemas[node_type]["body"]
         assert body[0]["kind"] == "group" and body[0]["id"] == family

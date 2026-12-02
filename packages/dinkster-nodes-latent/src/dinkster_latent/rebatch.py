@@ -67,16 +67,19 @@ class RebatchLatents(Node):
         mask = (
             latents[index]["noise_mask"]
             if "noise_mask" in latents[index]
-            else torch.ones((shape[0], 1, shape[2] * 8, shape[3] * 8), device="cpu")
+            else torch.ones((shape[0], 1, *shape[2:]), device=samples.device)
         )
-        if mask.shape[-1] != shape[-1] * 8 or mask.shape[-2] != shape[-2]:
-            torch.nn.functional.interpolate(
-                mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])),
-                size=(shape[-2] * 8, shape[-1] * 8),
-                mode="bilinear",
-            )
+        if mask.ndim == 3:
+            mask = mask.unsqueeze(1)
+        if samples.ndim == 5 and mask.ndim == 4:
+            mask = mask.unsqueeze(2).expand(-1, -1, shape[2], -1, -1)
+        mask = importlib.import_module("dinkster_inference.utils").common_upscale(
+            mask, shape[-1], shape[-2], "bilinear", "disabled"
+        )
         if mask.shape[0] < samples.shape[0]:
-            mask = mask.repeat((shape[0] - 1) // mask.shape[0] + 1, 1, 1, 1)[: shape[0]]
+            mask = mask.repeat(((shape[0] - 1) // mask.shape[0] + 1,) + (1,) * (mask.ndim - 1))[
+                : shape[0]
+            ]
         batch_indices = latents[index].get(
             "batch_index", [value + offset for value in range(shape[0])]
         )
