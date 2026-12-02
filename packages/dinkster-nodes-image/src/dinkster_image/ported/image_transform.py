@@ -548,7 +548,7 @@ class PadImageNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.image.pad_image_node",
+            node_type="dinkster.image.pad_image",
             display_name="Pad Image",
             description="Pad an image with a solid color or a mirrored copy of its edges.",
             category="image/transform",

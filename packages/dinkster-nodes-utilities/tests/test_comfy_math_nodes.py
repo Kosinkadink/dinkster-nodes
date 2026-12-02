@@ -103,7 +103,7 @@ def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:
             "float": ("dinkster.utilities.primitive_float", {"value": -2.5}),
             "bool": ("dinkster.utilities.primitive_boolean", {"value": True}),
             "math": (
-                "dinkster.utilities.comfy_math_expression",
+                "dinkster.utilities.math_expression",
                 {
                     "expression": "a - b * c",
                     "values.a": pack.link("int", "INT"),

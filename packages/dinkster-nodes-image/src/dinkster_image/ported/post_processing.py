@@ -199,7 +199,7 @@ class ResizeImageMaskNode(Node):
             crop,
         )
         schema = NodeSchema(
-            node_type="dinkster.image.resize_image_mask_node",
+            node_type="dinkster.image.resize_image_mask",
             display_name="Resize Image/Mask",
             description="Resize an image or mask using various scaling methods.",
             category="image/transform",
@@ -348,7 +348,7 @@ class BatchImagesNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.image.batch_images_node",
+            node_type="dinkster.image.batch_images",
             display_name="Batch Images",
             category="image/batch",
             body=(
@@ -374,7 +374,7 @@ class BatchMasksNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.image.batch_masks_node",
+            node_type="dinkster.image.batch_masks",
             display_name="Batch Masks",
             category="image/mask",
             body=(

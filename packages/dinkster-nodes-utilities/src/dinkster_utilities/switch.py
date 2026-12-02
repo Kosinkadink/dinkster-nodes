@@ -95,15 +95,12 @@ class Switch(Node):
             ),
             selector=SelectorSpec("pick", "branch", names="names"),
             search_terms=("If/Else Switch", "If", "Else", "Select", "Route"),
-            # A ComfyUI workflow, and a Dinkster document saved while the If/Else
-            # Switch was its own node. Nothing installed declares either source's inputs.
-            replacements=tuple(
+            replacements=(
                 ReplacementRule(
-                    source,
+                    "ComfySwitchNode",
                     _if_else_cases(),
                     migration=ReplacementMigration(("switch", "on_false", "on_true")),
-                )
-                for source in ("ComfySwitchNode", "dinkster.utilities.comfy_switch_node")
+                ),
             ),
         )
 
