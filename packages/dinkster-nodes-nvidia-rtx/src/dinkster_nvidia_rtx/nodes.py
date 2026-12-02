@@ -23,7 +23,6 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
-    ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
@@ -63,7 +62,7 @@ def _encoding() -> Input:
     return Input(
         "image_encoding",
         COMBO,
-        label="image encoding",
+        label="encoding",
         default=ENCODINGS[0],
         widget=ComboWidget(options=ENCODINGS),
         tooltip="10-bit preserves more precision but does not convert SDR content to HDR.",
@@ -98,17 +97,7 @@ def _dynamic_rule(
                 outputs={output: output},
             )
         )
-    return ReplacementRule(
-        source,
-        tuple(cases),
-        migration=ReplacementMigration(
-            (
-                *common,
-                choice,
-                *(f"{choice}.{name}" for _, names in options for name in names),
-            )
-        ),
-    )
+    return ReplacementRule(source, tuple(cases))
 
 
 class RTXVideoSuperResolution(Node):
@@ -261,7 +250,6 @@ class RTXTrueHDR(Node):
                             outputs={"hdr_images": "hdr_images"},
                         ),
                     ),
-                    migration=ReplacementMigration(names),
                 ),
             ),
         )
