@@ -1,9 +1,28 @@
 """Observable mask and placement results, one test per node."""
 
+import asyncio
+
 import numpy as np
-from dinkster_api.v1 import Curve, Item, Members, Record
+from dinkster_api.v1 import (
+    IMAGE_TYPE,
+    Curve,
+    Item,
+    Members,
+    Node,
+    NodeSchema,
+    Output,
+    Record,
+    TypeExpr,
+)
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_image import NODES, register_types
 from dinkster_image.mask_tools import AdjustMask, CombineMasks, CreateMask, MaskFromImage, MaskInfo
 from dinkster_image.paste import CompositeImages, PasteBack
+from dinkster_schema import build_node_types, build_schemas
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
 
 
 def test_adjust_mask_grows_feathers_and_cleans_without_changing_source() -> None:
@@ -114,3 +133,60 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
     expected = background.copy()
     expected[0, 2, 4] = 0.6
     np.testing.assert_allclose(result, expected)
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.source",
+                body=(
+                    Output("destination", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("source", TypeExpr.concrete(IMAGE_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(
+                destination=np.full_like(background, [0.2, 0.8, 0.3]),
+                source=np.full_like(background, [0.7, 0.1, 0.9]),
+            )
+
+    async def imported_difference():
+        nodes = (*NODES, Source)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for factor, expected in ((0, [0.2, 0.8, 0.3]), (0.4, [0, 0.76, 0]), (1, [0, 0.7, 0])):
+            graph = migrate_node_replacements(
+                Graph(
+                    {
+                        "source": GraphNode("test.source"),
+                        "blend": GraphNode(
+                            "ImageBlend",
+                            {
+                                "image1": Link("source", "destination"),
+                                "image2": Link("source", "source"),
+                                "blend_factor": factor,
+                                "blend_mode": "difference",
+                            },
+                        ),
+                    }
+                ),
+                schemas,
+            )
+            result = await engine.run(graph, ["blend"], cache_enabled=False)
+            np.testing.assert_allclose(
+                result.outputs["blend"]["image"].resolve(),
+                np.full_like(background, expected),
+                atol=1e-7,
+            )
+
+    asyncio.run(imported_difference())

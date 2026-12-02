@@ -18,6 +18,8 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -180,6 +182,40 @@ class CompositeImages(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
+                            when=ReplacementPredicate.value_equals("blend_mode", "difference"),
+                            nodes={
+                                "factor": ReplacementNode("dinkster.image.create_mask"),
+                                "factor_image": ReplacementNode("dinkster.image.mask_to_image"),
+                                "scaled": ReplacementNode(schema.node_type),
+                            },
+                            slot_variants={
+                                "at": "position",
+                                "factor:size": "typed",
+                                "factor:shape": "solid",
+                                "scaled:at": "position",
+                            },
+                            inputs={
+                                "background": MappingSource.copy("image1"),
+                                "scaled:background": MappingSource.copy("image2"),
+                                "factor:shape.value": MappingSource.copy("blend_factor"),
+                                "factor:size.width": MappingSource.constant(1),
+                                "factor:size.height": MappingSource.constant(1),
+                                "scaled:blend_mode": MappingSource.constant("multiply"),
+                                "scaled:fit": MappingSource.constant("stretch"),
+                                "blend_mode": MappingSource.constant("subtract"),
+                                "fit": MappingSource.constant("fill"),
+                            },
+                            # Core difference is clamp(destination - factor * source), not
+                            # opacity mixed with an already-clamped subtract blend.
+                            links=(
+                                ReplacementLink("factor:mask", "factor_image:mask"),
+                                ReplacementLink("factor_image:IMAGE", "scaled:foreground"),
+                                ReplacementLink("scaled:image", "foreground"),
+                            ),
+                            outputs={"image": "IMAGE"},
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
                             slot_variants={"at": "position"},
                             inputs={
                                 "background": MappingSource.copy("image1"),
@@ -194,7 +230,6 @@ class CompositeImages(Node):
                                             "screen": "screen",
                                             "overlay": "overlay",
                                             "soft_light": "soft-light",
-                                            "difference": "subtract",
                                         }
                                     ),
                                 ),
