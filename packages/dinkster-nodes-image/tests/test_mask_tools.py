@@ -93,6 +93,11 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
     expected[1, :3, 4:6] = 0.5
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(original, np.zeros_like(original))
+    steady = PasteBack.execute(original=original, crop=crop, region=boxes[0][0])["image"]
+    expected = np.zeros_like(original)
+    expected[0, 1:3, 1:4] = 1
+    expected[1, 1:3, 1:4] = 0.5
+    np.testing.assert_array_equal(steady, expected)
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:

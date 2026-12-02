@@ -85,6 +85,8 @@ class PasteBack(Node):
         cls, *, original: Any, crop: Any, region: Any, feather: int = 0
     ) -> Mapping[str, object]:
         images, crops = array(original), array(crop)
+        if isinstance(region, dict):
+            region = [[region]]
         if len(crops) not in (1, len(images)) or len(region) not in (1, len(images)):
             raise ValueError("crop and region must have one frame or match the original count")
         result: list[Any] = []
