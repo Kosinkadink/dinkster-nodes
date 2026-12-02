@@ -144,7 +144,7 @@ class LoadImage(Node):
                         ReplacementCase.build(
                             target,
                             inputs={"image": MappingSource.copy("image")},
-                            outputs={"IMAGE": "images", "MASK": "mask"},
+                            outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
                 ),
@@ -154,7 +154,7 @@ class LoadImage(Node):
                         ReplacementCase.build(
                             target,
                             inputs={"image": MappingSource.copy("image")},
-                            outputs={"IMAGE": "images", "MASK": "mask"},
+                            outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
                 ),
@@ -167,7 +167,7 @@ class LoadImage(Node):
                                 "image": MappingSource.copy("image"),
                                 "mask_from": MappingSource.copy("channel"),
                             },
-                            outputs={"MASK": "mask"},
+                            outputs={"mask": "MASK"},
                         ),
                     ),
                 ),

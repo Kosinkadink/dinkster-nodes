@@ -128,7 +128,7 @@ def test_painter_ordinary_manifest_optional_empty_and_mounted_paint(
     Image.new("RGBA", (64, 128), (32, 96, 208, 128)).save(tmp_path / "paint.png")
     snapshot = tmp_path / "mounts.json"
     table = MountTable(snapshot, index_root=tmp_path / "index")
-    table.add(MountDef("paint", tmp_path), kind="media/image")
+    table.add(MountDef("paint", tmp_path, mode="readwrite"), kind="media/image")
     table.scan("paint")
     asset = table.bind_name("paint.png", "media/image")
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
@@ -178,7 +178,7 @@ def test_exact_image_editors_execute_through_ordinary_manifests(
     Image.new("RGB", (3, 2), (32, 96, 208)).save(tmp_path / "input.png")
     snapshot = tmp_path / "mounts.json"
     table = MountTable(snapshot, index_root=tmp_path / "index")
-    table.add(MountDef("editor", tmp_path), kind="media/image")
+    table.add(MountDef("editor", tmp_path, mode="readwrite"), kind="media/image")
     table.scan("editor")
     asset = table.bind_name("input.png", "media/image")
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
