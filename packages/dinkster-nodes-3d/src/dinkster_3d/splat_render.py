@@ -111,7 +111,7 @@ class RenderSplat(Node):
                     required=False,
                     tooltip=(
                         "Optional background plate composited behind the splat (overrides the "
-                        "solid background colour). Resized to the render size; a batch is used "
+                        "solid background color). Resized to the render size; a batch is used "
                         "per frame, "
                         "a single image for all. color/clay only."
                     ),

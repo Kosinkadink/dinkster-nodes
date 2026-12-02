@@ -29,11 +29,7 @@ from dinkster_api.v1 import (
 
 from .migration import with_v1_migration
 from .support import (
-    INTERPOLATION_OPTIONS as _INTERPOLATION_OPTIONS,
-)
-from .support import (
     MAX_DIMENSION,
-    Interpolation,
     materialized_inputs,
     with_shared,
 )
@@ -48,9 +44,6 @@ from .support import (
 )
 from .support import (
     mask_array as _mask_array,
-)
-from .support import (
-    resize_array as _resize_array,
 )
 from .types import REGION_TYPE, Region
 
@@ -486,201 +479,22 @@ def _gaussian_blur_mask(mask: np.ndarray, radius: int) -> np.ndarray:
         kernel.size,
         axis=2,
     )
-    horizontal_blur = np.einsum(
-        "bhwk,k->bhw",
-        horizontal_windows,
-        kernel,
-        dtype=np.float32,
-    )
+    horizontal_blur = np.einsum("bhwk,k->bhw", horizontal_windows, kernel, dtype=np.float32)
     vertical = np.pad(horizontal_blur, ((0, 0), (radius, radius), (0, 0)), mode="reflect")
-    vertical_windows = np.lib.stride_tricks.sliding_window_view(
-        vertical,
-        kernel.size,
-        axis=1,
-    )
-    return np.einsum(
-        "bhwk,k->bhw",
-        vertical_windows,
-        kernel,
-        dtype=np.float32,
-    )
-
-
-class ImageUncrop(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.image.uncrop",
-            display_name="Uncrop Image",
-            category="image/geometry",
-            body=(
-                Input("base", IMAGE),
-                Input("crop", IMAGE),
-                Input("region", REGION),
-                Input("mask", MASK, required=False, default=None),
-                Input(
-                    "opacity",
-                    FLOAT,
-                    required=False,
-                    default=1.0,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                ),
-                Section(
-                    "advanced",
-                    label="Advanced",
-                    collapsed=True,
-                    rows=(
-                        Input(
-                            "border_blending",
-                            FLOAT,
-                            required=False,
-                            default=0.0,
-                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                        ),
-                        _combo(
-                            "rounding",
-                            ("floor", "round", "ceil", "expand"),
-                            "expand",
-                        ),
-                        _combo(
-                            "interpolation",
-                            _INTERPOLATION_OPTIONS,
-                            "bilinear",
-                        ),
-                        _combo(
-                            "outside",
-                            ("error", "ignore"),
-                            "error",
-                        ),
-                    ),
-                ),
-                Output("image", IMAGE, preview=True),
-            ),
-            search_terms=(
-                "stitch crop",
-                "BatchUncrop",
-                "ImageUncropByMask",
-                "Uncrop (mtb)",
-                "InpaintStitchImproved",
-                "easy imageUncropFromBBOX",
-            ),
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        base: object,
-        crop: object,
-        region: Region,
-        mask: object | None = None,
-        opacity: float = 1.0,
-        border_blending: float = 0.0,
-        rounding: str = "expand",
-        interpolation: str = "bilinear",
-        outside: str = "error",
-    ) -> Mapping[str, object]:
-        if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
-            raise ValueError(f"opacity must be between 0 and 1, got {opacity}")
-        if not math.isfinite(border_blending) or not 0.0 <= border_blending <= 1.0:
-            raise ValueError(f"border_blending must be between 0 and 1, got {border_blending}")
-        if outside not in ("error", "ignore"):
-            raise ValueError(f"unknown uncrop outside-image policy: {outside}")
-        base_array = _image_array(base, subject="base")
-        crop_array = _image_array(crop, subject="crop")
-        if base_array.shape[3] != crop_array.shape[3]:
-            raise ValueError(
-                "base and crop channels must match, got "
-                f"{base_array.shape[3]} and {crop_array.shape[3]}"
-            )
-        left, top, right, bottom = _integer_region(region, cast("Rounding", rounding), padding=0)
-        target_width, target_height = right - left, bottom - top
-        if target_width < 1 or target_height < 1:
-            raise ValueError("uncrop region must have positive dimensions")
-        if crop_array.shape[1:3] != (target_height, target_width):
-            crop_array = _resize_array(
-                crop_array,
-                target_width,
-                target_height,
-                cast("Interpolation", interpolation),
-            )
-        mask_array: np.ndarray | None = None
-        if mask is not None:
-            mask_array = _mask_array(mask)
-            if mask_array.shape[1:3] != (target_height, target_width):
-                mask_array = _resize_array(
-                    mask_array,
-                    target_width,
-                    target_height,
-                    cast("Interpolation", interpolation),
-                )
-        batch = max(
-            int(base_array.shape[0]),
-            int(crop_array.shape[0]),
-            1 if mask_array is None else int(mask_array.shape[0]),
-        )
-        output = np.array(_broadcast_batch(base_array, batch, "base"), copy=True)
-        crop_array = _broadcast_batch(crop_array, batch, "crop")
-        if mask_array is not None:
-            mask_array = _broadcast_batch(mask_array, batch, "mask")
-        base_height, base_width = int(output.shape[1]), int(output.shape[2])
-        destination_left, destination_top = max(0, left), max(0, top)
-        destination_right, destination_bottom = min(base_width, right), min(base_height, bottom)
-        if destination_right <= destination_left or destination_bottom <= destination_top:
-            if outside == "ignore":
-                return cls.outputs(image=np.ascontiguousarray(output))
-            raise ValueError("uncrop region does not intersect the base image")
-        source_left, source_top = destination_left - left, destination_top - top
-        source_right = source_left + destination_right - destination_left
-        source_bottom = source_top + destination_bottom - destination_top
-        source = crop_array[:, source_top:source_bottom, source_left:source_right, :]
-        if mask_array is None:
-            alpha = np.full((*source.shape[:3], 1), opacity, dtype=np.float32)
-        else:
-            alpha = (
-                np.clip(
-                    mask_array[:, source_top:source_bottom, source_left:source_right, None],
-                    0.0,
-                    1.0,
-                )
-                * opacity
-            )
-        blend_radius = int(max(target_width, target_height) * border_blending * 0.5)
-        if blend_radius > 0:
-            blend_mask = np.zeros((batch, base_height, base_width), dtype=np.float32)
-            blend_mask[
-                :,
-                destination_top:destination_bottom,
-                destination_left:destination_right,
-            ] = 1.0
-            blurred = _gaussian_blur_mask(blend_mask, blend_radius)
-            alpha *= blurred[
-                :,
-                destination_top:destination_bottom,
-                destination_left:destination_right,
-                None,
-            ]
-        destination = output[
-            :, destination_top:destination_bottom, destination_left:destination_right, :
-        ]
-        output[:, destination_top:destination_bottom, destination_left:destination_right, :] = (
-            source * alpha + destination * (1.0 - alpha)
-        )
-        return cls.outputs(image=np.ascontiguousarray(output))
+    vertical_windows = np.lib.stride_tricks.sliding_window_view(vertical, kernel.size, axis=1)
+    return np.einsum("bhwk,k->bhw", vertical_windows, kernel, dtype=np.float32)
 
 
 GEOMETRY_NODES: tuple[type[Node], ...] = (
     MakeRegion,
     RegionInfo,
     ImageCrop,
-    ImageUncrop,
 )
 
 
 __all__ = [
     "GEOMETRY_NODES",
     "ImageCrop",
-    "ImageUncrop",
     "MakeRegion",
     "RegionInfo",
 ]

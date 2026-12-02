@@ -26,68 +26,6 @@ _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
 
 
-class TrimAudioDuration(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.audio.trim_audio_duration",
-            display_name="Trim Audio Duration",
-            description="Trim audio tensor into chosen time range.",
-            category="audio",
-            body=(
-                Input("audio", _AUDIO),
-                Input(
-                    "start_index",
-                    _FLOAT,
-                    default=0.0,
-                    widget=NumberWidget(
-                        min=-float(0xFFFFFFFFFFFFFFFF), max=float(0xFFFFFFFFFFFFFFFF), step=0.01
-                    ),
-                    tooltip=(
-                        "Start time in seconds, can be negative to count from the end "
-                        "(supports sub-seconds)."
-                    ),
-                ),
-                Input(
-                    "duration",
-                    _FLOAT,
-                    default=60.0,
-                    widget=NumberWidget(min=0.0, step=0.01),
-                    tooltip="Duration in seconds",
-                ),
-                Output("AUDIO", _AUDIO),
-            ),
-        )
-        return with_identity_replacement(schema, "TrimAudioDuration")
-
-    @classmethod
-    def execute(cls, *, audio: Any, start_index: float, duration: float) -> Mapping[str, object]:
-        if audio is None:
-            return cls.outputs(AUDIO=None)
-        initialize_inference_process()
-        audio = materialize_audio(audio)
-        waveform = audio["waveform"]
-        sample_rate = audio["sample_rate"]
-        audio_length = waveform.shape[-1]
-        if audio_length == 0:
-            return cls.outputs(AUDIO=audio)
-        if start_index < 0:
-            start_frame = audio_length + int(round(start_index * sample_rate))
-        else:
-            start_frame = int(round(start_index * sample_rate))
-        start_frame = max(0, min(start_frame, audio_length))
-        end_frame = start_frame + int(round(duration * sample_rate))
-        end_frame = max(0, min(end_frame, audio_length))
-        if start_frame >= end_frame:
-            raise ValueError(
-                "TrimAudioDuration: Start time must be less than end time and be within "
-                "the audio length."
-            )
-        return cls.outputs(
-            AUDIO={"waveform": waveform[..., start_frame:end_frame], "sample_rate": sample_rate}
-        )
-
-
 class AudioEqualizer3Band(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -189,4 +127,4 @@ class AudioEqualizer3Band(Node):
         return cls.outputs(AUDIO={"waveform": equalized, "sample_rate": sample_rate})
 
 
-AUDIO_EFFECT_NODES = (TrimAudioDuration, AudioEqualizer3Band)
+AUDIO_EFFECT_NODES = (AudioEqualizer3Band,)
