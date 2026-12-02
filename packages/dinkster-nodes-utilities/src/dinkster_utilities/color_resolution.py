@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
+    BooleanWidget,
     ColorWidget,
     ComboOption,
     ComboWidget,
@@ -207,7 +208,12 @@ class ResolutionSelector(Node):
                     widget=NumberWidget(min=0.1, max=16.0, step=0.1),
                     visible=Formula("model == 'custom'"),
                 ),
-                Input("swap", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                Input(
+                    "swap",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Note(
                     "preview",
                     text=Formula(
@@ -220,6 +226,7 @@ class ResolutionSelector(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
+                    visible=Formula("model == 'custom'"),
                     rows=(
                         Input(
                             "multiple",
