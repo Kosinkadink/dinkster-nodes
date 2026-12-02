@@ -1,0 +1,24 @@
+[pack]
+name = "dinkster-nvidia-rtx"
+version = "0.0.1"
+engine = ">=0.0.20,<0.1"
+publisher = "dinkster"
+namespaces = ["dinkster.nvidia.rtx"]
+requires = [
+    "torch",
+    "dinkster-inference",
+    "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl#sha256=cebaa12411f7e22b39293205c5c4d07b8073d14ca1e0e7727ee4375207a36445 ; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_arm64.whl#sha256=74300e3e7dfd0dd8683f4c13340cc2b15d26fb3c53f74cbcd6c1102a75f7d42d ; sys_platform == 'win32' and platform_machine == 'ARM64'",
+]
+
+[pack.sandbox]
+gpu = true
+
+[pack.contracts]
+host = "dinkster-pack-host/1"
+api = "dinkster-api/v1"
+
+[pack.entry]
+nodes = "dinkster_nvidia_rtx:NODES"
+types = "dinkster_nvidia_rtx:register_types"

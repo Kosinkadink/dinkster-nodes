@@ -1,0 +1,12 @@
+{
+  "nodes": {
+    "dinkster.nvidia.rtx.super_resolution": {"displayName": "RTX Video Super Resolution"},
+    "dinkster.nvidia.rtx.hdr": {"displayName": "RTX Video HDR"},
+    "dinkster.nvidia.rtx.frame_generation": {"displayName": "RTX Video Frame Generation"}
+  },
+  "searchTerms": {
+    "dinkster.nvidia.rtx.super_resolution": ["RTXVideoSuperResolution"],
+    "dinkster.nvidia.rtx.hdr": ["RTXTrueHDR"],
+    "dinkster.nvidia.rtx.frame_generation": ["RTXVideoFrameGeneration"]
+  }
+}

@@ -1,0 +1,28 @@
+[project]
+name = "dinkster-nvidia-rtx"
+version = "0.0.1"
+description = "NVIDIA RTX video enhancement, HDR and frame generation"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "dinkster-api>=0.0.20,<0.1",
+    "dinkster-inference",
+    "torch",
+    "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_amd64.whl#sha256=cebaa12411f7e22b39293205c5c4d07b8073d14ca1e0e7727ee4375207a36445 ; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-win_arm64.whl#sha256=74300e3e7dfd0dd8683f4c13340cc2b15d26fb3c53f74cbcd6c1102a75f7d42d ; sys_platform == 'win32' and platform_machine == 'ARM64'",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dinkster_nvidia_rtx"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"dinkster-pack.toml" = "dinkster_nvidia_rtx/dinkster-pack.toml"
+"locales" = "dinkster_nvidia_rtx/locales"
