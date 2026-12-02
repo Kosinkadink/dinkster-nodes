@@ -42,7 +42,7 @@ from dinkster_api.v1 import (
 from .scale import latent_scale
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
-_SAMPLES = Input("samples", _LATENT)
+_SAMPLES = Input("samples", _LATENT, label="latent")
 _VAE = Input("vae", TypeExpr.concrete(VAE_TYPE), required=False)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp")
 
@@ -160,12 +160,10 @@ class ResizeLatent(Node):
                     "to",
                     default="scale",
                     options=(
-                        Option(
-                            "scale", label="a scale", rows=(float_input("scale", 1.5, 0.01, 16),)
-                        ),
+                        Option("scale", rows=(float_input("scale", 1.5, 0.01, 16),)),
                         Option(
                             "size",
-                            label="a size",
+                            label="size",
                             rows=(
                                 _integer("width", 512, 0, 16384),
                                 _integer("height", 512, 0, 16384),
@@ -174,7 +172,7 @@ class ResizeLatent(Node):
                         Option("megapixels", rows=(float_input("megapixels", 1, 0.01, 256),)),
                         Option(
                             "longest_side",
-                            label="a longest side",
+                            label="longest side",
                             rows=(_integer("longest_side", 1024, 1, 16384),),
                         ),
                     ),
@@ -275,7 +273,7 @@ class PickFromLatentBatch(Node):
                     options=(
                         Option(
                             "range",
-                            label="a range",
+                            label="range",
                             rows=(
                                 _integer("start", 0, -16384, 16384),
                                 _integer("count", 1, 1, 16384),
@@ -288,7 +286,7 @@ class PickFromLatentBatch(Node):
                         ),
                         Option(
                             "indexes",
-                            label="a list of indexes",
+                            label="indexes",
                             rows=(Input("indexes", TypeExpr.concrete(CORE_STRING), default="0"),),
                         ),
                     ),
@@ -489,8 +487,8 @@ class LatentComposite(Node):
                 "dinkster.latent.latent_composite",
                 "Latent Composite",
                 (
-                    Input("samples_to", _LATENT),
-                    Input("samples_from", _LATENT),
+                    Input("samples_to", _LATENT, label="destination"),
+                    Input("samples_from", _LATENT, label="source"),
                     _VAE,
                     _integer("x", 0, 0, 16384),
                     _integer("y", 0, 0, 16384),

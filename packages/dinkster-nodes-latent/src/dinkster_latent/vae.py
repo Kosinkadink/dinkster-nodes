@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     Formula,
     Input,
     MappingSource,
@@ -57,9 +58,18 @@ def _schema(*, encode: bool) -> NodeSchema:
             display_name="VAE Encode" if encode else "VAE Decode",
             category="model/latent",
             body=(
-                Input(source, TypeExpr.concrete(IMAGE_TYPE if encode else LATENT_TYPE)),
+                Input(
+                    source,
+                    TypeExpr.concrete(IMAGE_TYPE if encode else LATENT_TYPE),
+                    label="pixels" if encode else "latent",
+                ),
                 Input("vae", TypeExpr.concrete(VAE_TYPE)),
-                Input("tiles", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                Input(
+                    "tiles",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Section(
                     "tiling",
                     label="Tiles",

@@ -134,8 +134,8 @@ class CombineLatents(Node):
             display_name="Combine Latents",
             category="model/latent",
             body=(
-                Input("samples1", _LATENT),
-                Input("samples2", _LATENT),
+                Input("samples1", _LATENT, label="latent 1"),
+                Input("samples2", _LATENT, label="latent 2"),
                 Choice(
                     "how",
                     default="add",
