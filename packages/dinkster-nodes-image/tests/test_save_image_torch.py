@@ -426,10 +426,12 @@ def test_painter_granted_rgba_retains_alpha_resize_and_base(tmp_path: Path, resi
 def test_painter_ordinary_manifest_optional_empty_and_mounted_paint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: bool
 ) -> None:
-    Image.new("RGBA", (64, 128), (32, 96, 208, 128)).save(tmp_path / "paint.png")
+    media = tmp_path / "paint"
+    media.mkdir()
+    Image.new("RGBA", (64, 128), (32, 96, 208, 128)).save(media / "paint.png")
     snapshot = tmp_path / "mounts.json"
     table = MountTable(snapshot, index_root=tmp_path / "index")
-    table.add(MountDef("paint", tmp_path), kind="media/image")
+    table.add(MountDef("paint", media), kind="media/image")
     table.scan("paint")
     asset = table.bind_name("paint.png", "media/image")
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
@@ -476,10 +478,12 @@ def test_painter_ordinary_manifest_optional_empty_and_mounted_paint(
 def test_exact_image_editors_execute_through_ordinary_manifests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_process: bool
 ) -> None:
-    Image.new("RGB", (3, 2), (32, 96, 208)).save(tmp_path / "input.png")
+    media = tmp_path / "editor"
+    media.mkdir()
+    Image.new("RGB", (3, 2), (32, 96, 208)).save(media / "input.png")
     snapshot = tmp_path / "mounts.json"
     table = MountTable(snapshot, index_root=tmp_path / "index")
-    table.add(MountDef("editor", tmp_path), kind="media/image")
+    table.add(MountDef("editor", media), kind="media/image")
     table.scan("editor")
     asset = table.bind_name("input.png", "media/image")
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
