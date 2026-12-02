@@ -173,7 +173,7 @@ class GetVideoComponents(Node):
         value = bind_video_value(
             video, resolver_from_env(), for_audio_extraction=needed is None or "audio" in needed
         )
-        if needed == {"fps"}:
+        if needed == frozenset({"fps"}):
             rate = effective_video_facts(value)["fps"]
             if rate is not None:
                 return cls.outputs(fps=float(cast(Fraction, rate)))

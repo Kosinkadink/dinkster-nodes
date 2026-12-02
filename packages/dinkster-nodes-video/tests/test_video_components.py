@@ -31,10 +31,18 @@ from dinkster_api.v1 import (
     disassemble_video,
     effective_audio_facts,
     effective_video_facts,
+    register_audio_value_type,
+    register_media_types,
+    register_video_value_type,
     video_from_source,
 )
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link
+from dinkster_schema import build_node_types, build_schemas
+from dinkster_values import TypeRegistry, register_core_types
 from dinkster_video.video_components import CreateVideo, GetVideoComponents
+from dinkster_workers import InProcessWorker
 from video_pack_fixtures import compose_video_packs
 
 from dinkster.compose import ServingComposer
@@ -200,6 +208,54 @@ def test_h264_create_encodes_then_extracts_real_components() -> None:
     assert "components" not in video
     assert video["probe"]["container"] == "mkv"
     assert video["probe"]["video_codec"] == "h264"
+
+    class VideoSource(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema("video-fps.source", body=(Output("video", _VIDEO),))
+
+        @classmethod
+        def execute(cls) -> dict[str, object]:
+            return cls.outputs(video=video)
+
+    async def selected_outputs() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_video_value_type(registry, VIDEO_TYPE)
+        register_audio_value_type(registry, AUDIO_TYPE)
+        register_media_types(registry)
+        nodes = [VideoSource, GetVideoComponents]
+        worker = InProcessWorker(build_node_types(nodes), registry)
+        try:
+            engine = Engine(
+                schemas=build_schemas(nodes),
+                worker=worker,
+                registry=registry,
+                cache=MemoryLRUCache(),
+            )
+            graph = Graph(
+                {
+                    "source": GraphNode("video-fps.source"),
+                    "components": GraphNode(
+                        "dinkster.video.get_video_components", {"video": Link("source", "video")}
+                    ),
+                }
+            )
+            first = await engine.run(
+                graph, ["components"], requested_outputs={"components": ["fps"]}
+            )
+            assert set(first.outputs["components"]) == {"fps"}
+            assert first.outputs["components"]["fps"].resolve() == float(Fraction(2997, 100))
+            later = await engine.run(graph, ["components"])
+            np.testing.assert_array_equal(later.outputs["components"]["images"].resolve(), decoded)
+            replay = await engine.run(
+                graph, ["components"], requested_outputs={"components": ["fps"]}
+            )
+            assert set(replay.cached) == {"source", "components"}
+            assert replay.outputs["components"]["fps"].resolve() == float(Fraction(2997, 100))
+        finally:
+            await worker.close()
+
     result = GetVideoComponents.execute(video=video)
     decoded = result["images"]
     assert isinstance(decoded, np.ndarray)
@@ -234,6 +290,7 @@ def test_h264_create_encodes_then_extracts_real_components() -> None:
     for index, channel in enumerate((0, 1, 2)):
         means = decoded[index].mean(axis=(0, 1))
         assert int(np.argmax(means)) == channel
+    asyncio.run(selected_outputs())
 
 
 class ComponentSource(Node):
