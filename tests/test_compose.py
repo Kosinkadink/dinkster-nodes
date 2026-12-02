@@ -726,9 +726,7 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                             "dinkster.utilities.list_element",
                             {"list": Link("list", "list"), "index": -1},
                         ),
-                        "info": GraphNode(
-                            "dinkster.image.info", {"image": Link("select", "item")}
-                        ),
+                        "info": GraphNode("dinkster.image.info", {"image": Link("select", "item")}),
                     }
                     expected = {"width": 7, "height": 3, "count": 1}
                 else:
