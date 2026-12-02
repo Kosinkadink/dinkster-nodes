@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     Choice,
     CustomWidgetDescriptor,
     Editor,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -29,6 +30,7 @@ from dinkster_api.v1 import (
     ReplacementMigration,
     ReplacementRule,
     Row,
+    Set,
     State,
     TypeExpr,
     ValueTransform,
@@ -183,6 +185,26 @@ class TrimVideo(Node):
                         ),
                     ),
                     default="time",
+                    # Switching the unit keeps the window, counted at the rate the last run saw.
+                    on_edit=tuple(
+                        Set(
+                            field,
+                            Formula(
+                                f"({value}) if previous(unit) != unit and unit == '{to}' "
+                                f"else {field}"
+                            ),
+                        )
+                        for to, field, value in (
+                            (
+                                "frames",
+                                "unit.start_frame",
+                                "max(0, round(unit.start_time * last_fps))",
+                            ),
+                            ("frames", "unit.frame_count", "round(unit.duration * last_fps)"),
+                            ("time", "unit.start_time", "unit.start_frame / last_fps"),
+                            ("time", "unit.duration", "unit.frame_count / last_fps"),
+                        )
+                    ),
                 ),
                 Input(
                     "strict_duration",

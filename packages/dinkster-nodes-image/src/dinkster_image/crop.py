@@ -22,6 +22,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     CustomWidgetDescriptor,
     Editor,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -35,8 +36,10 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Row,
+    Set,
     SlotValue,
     State,
+    Step,
     TypeChoice,
     TypeExpr,
     Use,
@@ -273,6 +276,66 @@ def _cut(frames: Any, boxes: Sequence[Box]) -> Any:
     return torch.cat(parts)
 
 
+def _side(name: str) -> str:
+    """The picture's size along a field's axis, in the field's unit."""
+    return "last_width" if name in ("x", "width", "left", "right") else "last_height"
+
+
+def _unit_steps() -> tuple[Step, ...]:
+    """A change of unit keeps the box: the four numbers are rescaled by the
+    size the last run saw."""
+    steps: list[Step] = []
+    for name in (*RECTANGLE, *EDGES):
+        field, size = f"set_by.{name}", _side(name)
+        steps.append(
+            Set(
+                field,
+                Formula(
+                    f"{field} if previous(set_by.unit) == set_by.unit else "
+                    f"(round({field} * 100 / {size}, 2) if set_by.unit == 'percent' "
+                    f"else round({field} * {size} / 100))"
+                ),
+            )
+        )
+    return tuple(steps)
+
+
+def _set_by_steps() -> tuple[Step, ...]:
+    """Switching between rectangle and edges keeps the box."""
+
+    def full(name: str) -> str:
+        return f"(100 if set_by.unit == 'percent' else {_side(name)})"
+
+    pairs = {
+        ("rectangle", "edges"): {
+            "left": "set_by.x",
+            "top": "set_by.y",
+            "right": f"{full('x')} - set_by.x - set_by.width",
+            "bottom": f"{full('y')} - set_by.y - set_by.height",
+        },
+        ("edges", "rectangle"): {
+            "x": "set_by.left",
+            "y": "set_by.top",
+            "width": f"{full('x')} - set_by.left - set_by.right",
+            "height": f"{full('y')} - set_by.top - set_by.bottom",
+        },
+    }
+    steps: list[Step] = []
+    for (before, after), fields in pairs.items():
+        for name, value in fields.items():
+            field = f"set_by.{name}"
+            steps.append(
+                Set(
+                    field,
+                    Formula(
+                        f"({value}) if previous(set_by) == '{before}' and set_by == '{after}' "
+                        f"else {field}"
+                    ),
+                )
+            )
+    return tuple(steps)
+
+
 class Crop(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -303,6 +366,7 @@ class Crop(Node):
             "pixels",
             "Whether the four numbers are pixels or percent of the picture.",
         )
+        unit = replace(unit, on_edit=_unit_steps())
         schema = NodeSchema(
             node_type="dinkster.image.crop",
             display_name="Crop",
@@ -338,6 +402,7 @@ class Crop(Node):
                 Choice(
                     "set_by",
                     shared=(unit, box),
+                    on_edit=_set_by_steps(),
                     options=(
                         Option(
                             "rectangle",
