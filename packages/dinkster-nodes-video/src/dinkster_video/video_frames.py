@@ -25,6 +25,8 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -248,9 +250,15 @@ class GetVideoFrames(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
+                            nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
                             slot_variants={"pick": "every-nth"},
                             inputs={"video": MappingSource.copy("video")},
-                            outputs={name: name for name in ("images", "audio", "fps")},
+                            links=(ReplacementLink("video", "info:video"),),
+                            outputs={
+                                **{name: name for name in ("images", "audio", "fps")},
+                                "info:bit_depth": "bit_depth",
+                                "info:color_space": "color_space",
+                            },
                         ),
                     ),
                 ),
