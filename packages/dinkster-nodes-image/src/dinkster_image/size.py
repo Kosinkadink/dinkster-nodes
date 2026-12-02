@@ -714,12 +714,24 @@ class Transform(Node):
                     flip_v=flip in ("vertical", "both"),
                 )["LAYERS"],
             )
-            # Center the rotated bounds, including half-pixel offsets on odd dimensions.
-            layers["layers"][0]["x"] = x + (canvas_width - scaled_width) / 2
-            layers["layers"][0]["y"] = y + (canvas_height - scaled_height) / 2
-            layers["canvas"] = (canvas_width, canvas_height)
-            image, _ = flatten(from_comfy_layers(layers))
-            frames.append(np.asarray(image)[0])
+            # Render bounded tiles through Add Layer's renderer without limiting image size.
+            rendered = np.empty((canvas_height, canvas_width, 4), dtype=np.float32)
+            for top in range(0, canvas_height, 2048):
+                for left in range(0, canvas_width, 2048):
+                    tile_width = min(2048, canvas_width - left)
+                    tile_height = min(2048, canvas_height - top)
+                    # Preserve fractional centering when dimensions have different parity.
+                    layers["layers"][0]["x"] = x + (canvas_width - scaled_width) / 2 - left
+                    layers["layers"][0]["y"] = y + (canvas_height - scaled_height) / 2 - top
+                    layers["canvas"] = (tile_width, tile_height)
+                    image, _ = flatten(from_comfy_layers(layers))
+                    pixels = np.asarray(image)[0]
+                    tile = rendered[top : top + tile_height, left : left + tile_width]
+                    tile[..., :3] = pixels[..., :3]
+                    tile[..., 3] = pixels[..., 3] if pixels.shape[-1] == 4 else 1.0
+            if value.shape[-1] != 4 and np.all(rendered[..., 3] == 1):
+                rendered = rendered[..., :3]
+            frames.append(rendered)
         if not mask and (value.shape[-1] == 4 or any(frame.shape[-1] == 4 for frame in frames)):
             frames = [
                 np.concatenate((frame, np.ones((*frame.shape[:2], 1), dtype=frame.dtype)), axis=-1)
