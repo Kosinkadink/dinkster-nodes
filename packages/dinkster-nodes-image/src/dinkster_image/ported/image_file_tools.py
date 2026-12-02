@@ -33,7 +33,6 @@ from dinkster_api.v1 import (
     Editor,
     Input,
     LocalAssetRef,
-    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
@@ -41,8 +40,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     OutputRepresents,
-    ReplacementCase,
-    ReplacementRule,
     Row,
     SaveTargetWidget,
     Section,
@@ -391,7 +388,7 @@ class SaveImage(Node):
 class PreviewImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
+        schema = NodeSchema(
             node_type="dinkster.image.preview_image",
             display_name="Preview Image",
             category="image",
@@ -413,22 +410,9 @@ class PreviewImage(Node):
                 "view image",
                 "display image",
                 "image viewer",
-                "PreviewImage",
-            ),
-            replacements=(
-                ReplacementRule(
-                    from_type="PreviewImage",
-                    cases=(
-                        ReplacementCase.build(
-                            "dinkster.image.preview_image",
-                            inputs={"images": MappingSource.copy("images")},
-                            outputs={"images": "images"},
-                            slot_variants={"images": "one"},
-                        ),
-                    ),
-                ),
             ),
         )
+        return with_identity_replacement(schema, "PreviewImage")
 
     @classmethod
     def execute(cls, *, images: SlotValue) -> Mapping[str, object]:
