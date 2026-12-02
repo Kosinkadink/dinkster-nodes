@@ -1,4 +1,4 @@
-"""Native ComfyUI audio output nodes backed by mounted assets."""
+"""Save audio in the selected format to a mounted place."""
 
 from __future__ import annotations
 
@@ -6,21 +6,21 @@ import importlib
 import os
 import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, BinaryIO, cast
 
 from dinkster_api.v1 import (
     AUDIO_TYPE,
     CORE_COMBO,
     CORE_STRING,
-    MEBIBYTE,
     MOUNT_TYPE,
     AssetError,
     AssetWriter,
     Choice,
     ComboWidget,
-    Deprecation,
     Editor,
     Input,
+    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
@@ -28,383 +28,208 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementPredicate,
+    ReplacementRule,
     Row,
     SaveTargetWidget,
     StringWidget,
     TypeExpr,
     Use,
     attach_saved_artifact,
-    initialize_inference_process,
     materialize_audio,
-    with_identity_replacement,
 )
 
 _AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_STRING = TypeExpr.concrete(CORE_STRING)
-_FORMATS = ("flac", "mp3", "opus")
-_MP3_QUALITIES = ("V0", "128k", "320k")
-_OPUS_QUALITIES = ("64k", "96k", "128k", "192k", "320k")
-_BIT_RATES = {
-    "64k": 64_000,
-    "96k": 96_000,
-    "128k": 128_000,
-    "192k": 192_000,
-    "320k": 320_000,
-}
-_SUFFIXES = {"flac": ".flac", "mp3": ".mp3", "opus": ".opus"}
-_MEDIA_TYPES = {"flac": "audio/flac", "mp3": "audio/mpeg", "opus": "audio/ogg"}
-_MAX_ENCODED_BYTES = 256 * MEBIBYTE
-
-
-def _writer() -> AssetWriter:
-    snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
-    if not snapshot:
-        raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
-    return AssetWriter(MountSnapshotWriter(snapshot))
-
-
-def _opus_rate(sample_rate: int) -> int:
-    for rate in (8000, 12000, 16000, 24000, 48000):
-        if sample_rate <= rate:
-            return rate
-    return 48000
-
-
-def _save_audio(
-    audio: object,
-    filename_prefix: str,
-    mount: str | None,
-    format: str,
-    quality: str | None,
-) -> None:
-    if format not in _FORMATS:
-        raise ValueError(f"Unsupported audio format: {format!r}")
-    initialize_inference_process()
-    value = materialize_audio(audio)
-    waveform: Any = value["waveform"]
-    sample_rate = cast("int", value["sample_rate"])
-    if waveform.ndim != 3:
-        raise ValueError("audio waveform must have [B, C, T] layout")
-    if waveform.shape[0] == 0:
-        raise ValueError("audio waveform must contain a batch element")
-    if waveform.shape[1] not in (1, 2):
-        raise ValueError("audio encoding requires one or two channels")
-    if waveform.shape[2] == 0:
-        raise ValueError("audio waveform must contain samples")
-    if type(sample_rate) is not int or sample_rate <= 0:
-        raise ValueError("audio sample_rate must be a positive integer")
-    if not bool(waveform.isfinite().all()):
-        raise ValueError("audio waveform contains non-finite samples")
-    if format == "opus":
-        encoded_rate = _opus_rate(sample_rate)
-        if encoded_rate != sample_rate:
-            waveform = importlib.import_module("dinkster_inference.audio").resample(
-                waveform, sample_rate, encoded_rate
-            )
-        sample_rate = encoded_rate
-
-    av: Any = importlib.import_module("av")
-    writer = _writer()
-    codec = {"flac": "flac", "mp3": "libmp3lame", "opus": "libopus"}[format]
-    for batch_index in range(waveform.shape[0]):
-        batch_target = writer.output_target(
-            filename_prefix.replace("%batch_num%", str(batch_index)), mount=mount
-        )
-        clip = waveform[batch_index].detach().cpu()
-        layout = "mono" if clip.shape[0] == 1 else "stereo"
-        with tempfile.TemporaryFile() as output:
-            with av.open(output, mode="w", format=format) as container:
-                stream = container.add_stream(codec, rate=sample_rate, layout=layout)
-                if quality in _BIT_RATES:
-                    stream.bit_rate = _BIT_RATES[quality]
-                elif quality == "V0":
-                    stream.codec_context.qscale = 1
-                frame = av.AudioFrame.from_ndarray(
-                    clip.movedim(0, 1).reshape(1, -1).float().numpy(),
-                    format="flt",
-                    layout=layout,
-                )
-                frame.sample_rate = sample_rate
-                frame.pts = 0
-                container.mux(stream.encode(frame))
-                container.mux(stream.encode(None))
-            output.seek(0, os.SEEK_END)
-            size = output.tell()
-            if size > _MAX_ENCODED_BYTES:
-                raise ValueError("encoded audio exceeds the 256 MiB output limit")
-            output.seek(0)
-            ref = writer.save_stream(
-                batch_target,
-                cast(BinaryIO, output),
-                suffix=_SUFFIXES[format],
-                media_type=_MEDIA_TYPES[format],
-                limit=size,
-            )
-            attach_saved_artifact(ref.to_wire())
-
-
-def _mount_input() -> Input:
-    return Input(
-        "mount",
-        TypeExpr.union(MOUNT_TYPE, CORE_STRING),
-        required=False,
-        default=None,
-        widget=MountWidget(),
-    )
-
-
-def _audio_output() -> tuple[Output, ...]:
-    return (Output("audio", _AUDIO, preview=True),)
+_MP3 = ("V0", "128k", "320k")
+_OPUS = ("64k", "96k", "128k", "192k", "320k")
 
 
 class SaveAudio(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        def quality(options: tuple[str, ...], default: str) -> Input:
+            return Input(
+                "quality",
+                TypeExpr.concrete(CORE_COMBO),
+                default=default,
+                widget=ComboWidget(options=options),
+            )
+
         schema = NodeSchema(
             node_type="dinkster.audio.save_audio",
-            display_name="Save Audio (FLAC) (DEPRECATED)",
-            category="audio",
-            deprecation=Deprecation("Deprecated in ComfyUI."),
-            search_visibility="deprecated",
-            search_terms=("export flac",),
-            body=(
-                Input("audio", _AUDIO),
-                Row(
-                    rows=(
-                        Input(
-                            "filename_prefix",
-                            _STRING,
-                            default="audio/ComfyUI",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        _mount_input(),
-                    )
-                ),
-                Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
-                ),
-                *_audio_output(),
-            ),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAudio")
-
-    @classmethod
-    def execute(
-        cls, *, audio: object, filename_prefix: str = "ComfyUI", mount: str | None = None
-    ) -> Mapping[str, object]:
-        if audio is None:
-            raise ValueError(
-                "SaveAudio: input audio is None (source video may have no audio track)."
-            )
-        _save_audio(audio, filename_prefix, mount, "flac", None)
-        return cls.outputs(audio=audio)
-
-
-class SaveAudioMP3(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.audio.save_audio_mp3",
-            display_name="Save Audio (MP3) (DEPRECATED)",
-            category="audio",
-            deprecation=Deprecation("Deprecated in ComfyUI."),
-            search_visibility="deprecated",
-            search_terms=("export mp3",),
-            body=(
-                Input("audio", _AUDIO),
-                Row(
-                    rows=(
-                        Input(
-                            "filename_prefix",
-                            _STRING,
-                            default="audio/ComfyUI",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        _mount_input(),
-                    )
-                ),
-                Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
-                ),
-                Input("quality", _COMBO, default="V0", widget=ComboWidget(options=_MP3_QUALITIES)),
-                *_audio_output(),
-            ),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAudioMP3")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        audio: object,
-        filename_prefix: str = "ComfyUI",
-        quality: str = "128k",
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        if audio is None:
-            raise ValueError(
-                "SaveAudioMP3: input audio is None (source video may have no audio track)."
-            )
-        if quality not in _MP3_QUALITIES:
-            raise ValueError(f"Unsupported MP3 quality: {quality!r}")
-        _save_audio(audio, filename_prefix, mount, "mp3", quality)
-        return cls.outputs(audio=audio)
-
-
-class SaveAudioOpus(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.audio.save_audio_opus",
-            display_name="Save Audio (Opus) (DEPRECATED)",
-            category="audio",
-            deprecation=Deprecation("Deprecated in ComfyUI."),
-            search_visibility="deprecated",
-            search_terms=("export opus",),
-            body=(
-                Input("audio", _AUDIO),
-                Row(
-                    rows=(
-                        Input(
-                            "filename_prefix",
-                            _STRING,
-                            default="audio/ComfyUI",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        _mount_input(),
-                    )
-                ),
-                Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
-                ),
-                Input(
-                    "quality", _COMBO, default="128k", widget=ComboWidget(options=_OPUS_QUALITIES)
-                ),
-                *_audio_output(),
-            ),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAudioOpus")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        audio: object,
-        filename_prefix: str = "ComfyUI",
-        quality: str = "128k",
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        if audio is None:
-            raise ValueError(
-                "SaveAudioOpus: input audio is None (source video may have no audio track)."
-            )
-        if quality not in _OPUS_QUALITIES:
-            raise ValueError(f"Unsupported Opus quality: {quality!r}")
-        _save_audio(audio, filename_prefix, mount, "opus", quality)
-        return cls.outputs(audio=audio)
-
-
-class SaveAudioAdvanced(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.audio.save_audio_advanced",
-            display_name="Save Audio (Advanced)",
-            description="Saves the input audio to your ComfyUI output directory.",
+            display_name="Save Audio",
             category="audio",
             search_terms=(
-                "save audio",
-                "export audio",
-                "output audio",
-                "write audio",
-                "flac",
-                "mp3",
-                "opus",
+                "Save Audio (Advanced)",
+                "Save Audio (FLAC)",
+                "Save Audio (MP3)",
+                "Save Audio (Opus)",
+                "export wav",
             ),
             body=(
-                Input("audio", _AUDIO, tooltip="The audio to save."),
+                Input("audio", _AUDIO),
                 Row(
                     rows=(
                         Input(
                             "filename_prefix",
-                            _STRING,
-                            default="audio/ComfyUI",
-                            tooltip=(
-                                "The prefix for the file to save. May include formatting tokens "
-                                "such as "
-                                "%date:yyyy-MM-dd%."
-                            ),
+                            TypeExpr.concrete(CORE_STRING),
+                            default="audio/Dinkster",
                             widget=StringWidget(multiline=False),
                         ),
-                        _mount_input(),
+                        Input(
+                            "mount",
+                            TypeExpr.union(MOUNT_TYPE, CORE_STRING),
+                            required=False,
+                            default=None,
+                            widget=MountWidget(),
+                        ),
                     )
                 ),
                 Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                    "target", SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"})
                 ),
                 Choice(
                     "format",
+                    shared=(quality(_MP3, "V0"),),
                     options=(
                         Option("flac"),
                         Option("mp3", rows=(Use("quality"),)),
                         Option(
                             "opus",
                             rows=(
-                                Use(
-                                    "quality",
-                                    default="128k",
-                                    widget=ComboWidget(options=_OPUS_QUALITIES),
+                                Use("quality", default="128k", widget=ComboWidget(options=_OPUS)),
+                            ),
+                        ),
+                        Option(
+                            "wav",
+                            rows=(
+                                Input(
+                                    "bit_depth",
+                                    TypeExpr.concrete(CORE_COMBO),
+                                    label="bit depth",
+                                    default="16",
+                                    widget=ComboWidget(options=("16", "24", "32 float")),
                                 ),
                             ),
                         ),
                     ),
-                    shared=(
-                        Input(
-                            "quality",
-                            _COMBO,
-                            default="V0",
-                            widget=ComboWidget(options=_MP3_QUALITIES),
-                        ),
-                    ),
-                    tooltip="The file format in which to save the audio.",
                 ),
-                *_audio_output(),
+                Output("audio", _AUDIO, preview=True),
             ),
-            idempotent=False,
             output_node=True,
+            idempotent=False,
         )
-        return with_identity_replacement(schema, "SaveAudioAdvanced")
+        rules: list[ReplacementRule] = []
+        for source, formats in (
+            ("SaveAudio", ("flac",)),
+            ("SaveAudioMP3", ("mp3",)),
+            ("SaveAudioOpus", ("opus",)),
+            ("SaveAudioAdvanced", ("mp3", "opus", "flac")),
+        ):
+            cases: list[ReplacementCase] = []
+            for kind in formats:
+                inputs = {
+                    "audio": MappingSource.copy("audio"),
+                    "filename_prefix": MappingSource.copy("filename_prefix"),
+                }
+                if kind != "flac":
+                    inputs["format.quality"] = MappingSource.copy("quality")
+                cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.value_equals("format", kind)
+                        if len(formats) > 1 and kind != "flac"
+                        else None,
+                        slot_variants={"format": kind},
+                        inputs=inputs,
+                        outputs={"audio": "audio"},
+                    )
+                )
+            rules.append(ReplacementRule(from_type=source, cases=tuple(cases)))
+        return replace(schema, replacements=tuple(rules))
 
     @classmethod
     def execute(
         cls,
         *,
         audio: object,
-        filename_prefix: str,
         format: Record,
+        filename_prefix: str = "audio/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
         kind = format.key
-        quality = cast(str | None, format.get("quality"))
-        if kind not in _FORMATS:
-            raise ValueError(f"Unsupported audio format: {kind!r}")
-        if kind == "mp3" and quality not in _MP3_QUALITIES:
-            raise ValueError(f"Unsupported MP3 quality: {quality!r}")
-        if kind == "opus" and quality not in _OPUS_QUALITIES:
-            raise ValueError(f"Unsupported Opus quality: {quality!r}")
-        _save_audio(audio, filename_prefix, mount, kind, quality)
+        if kind not in ("flac", "mp3", "opus", "wav"):
+            raise ValueError("unsupported audio format")
+        quality = format.get("quality")
+        if kind == "mp3" and quality not in _MP3 or kind == "opus" and quality not in _OPUS:
+            raise ValueError("unsupported audio quality")
+        bits = format.get("bit_depth", "16")
+        if kind == "wav" and bits not in ("16", "24", "32 float"):
+            raise ValueError("unsupported WAV bit depth")
+        value = materialize_audio(audio)
+        waveform: Any = value["waveform"]
+        rate = cast(int, value["sample_rate"])
+        if waveform.ndim != 3 or not waveform.shape[0] or not waveform.shape[-1]:
+            raise ValueError("audio must contain a nonempty [batch, channels, samples] waveform")
+        if waveform.shape[1] not in (1, 2) or rate <= 0 or not bool(waveform.isfinite().all()):
+            raise ValueError(
+                "audio must have one or two finite channels and a positive sample rate"
+            )
+        if kind == "opus":
+            encoded_rate = next((r for r in (8000, 12000, 16000, 24000, 48000) if rate <= r), 48000)
+            if rate != encoded_rate:
+                waveform = importlib.import_module("dinkster_inference.audio").resample(
+                    waveform, rate, encoded_rate
+                )
+                rate = encoded_rate
+        snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT")
+        if not snapshot:
+            raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
+        writer = AssetWriter(MountSnapshotWriter(snapshot))
+        av = importlib.import_module("av")
+        codec = {
+            "flac": "flac",
+            "mp3": "libmp3lame",
+            "opus": "libopus",
+            "wav": {"16": "pcm_s16le", "24": "pcm_s24le", "32 float": "pcm_f32le"}[str(bits)],
+        }[kind]
+        for index, clip in enumerate(waveform):
+            target = writer.output_target(
+                filename_prefix.replace("%batch_num%", str(index)), mount=mount
+            )
+            layout = "mono" if clip.shape[0] == 1 else "stereo"
+            with tempfile.TemporaryFile() as output:
+                with av.open(output, "w", format="ogg" if kind == "opus" else kind) as container:
+                    stream = container.add_stream(codec, rate=rate, layout=layout)
+                    if quality == "V0":
+                        stream.codec_context.qscale = 1
+                    elif quality:
+                        stream.bit_rate = int(str(quality)[:-1]) * 1000
+                    frame = av.AudioFrame.from_ndarray(
+                        clip.detach().cpu().movedim(0, 1).reshape(1, -1).float().numpy(),
+                        format="flt",
+                        layout=layout,
+                    )
+                    frame.sample_rate = rate
+                    frame.pts = 0
+                    container.mux(stream.encode(frame))
+                    container.mux(stream.encode(None))
+                size = output.tell()
+                if size > 256 * 1024 * 1024:
+                    raise ValueError("encoded audio exceeds the 256 MiB output limit")
+                output.seek(0)
+                ref = writer.save_stream(
+                    target,
+                    cast(BinaryIO, output),
+                    suffix=f".{kind}",
+                    media_type={
+                        "flac": "audio/flac",
+                        "mp3": "audio/mpeg",
+                        "opus": "audio/ogg",
+                        "wav": "audio/wav",
+                    }[kind],
+                    limit=size,
+                )
+                attach_saved_artifact(ref.to_wire())
         return cls.outputs(audio=audio)
-
-
-__all__ = ["SaveAudio", "SaveAudioAdvanced", "SaveAudioMP3", "SaveAudioOpus"]

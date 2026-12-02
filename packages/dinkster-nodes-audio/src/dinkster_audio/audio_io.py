@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -10,6 +11,7 @@ from dinkster_api.v1 import (
     ASSET_TYPE,
     AUDIO_RECORD_TYPE,
     AUDIO_TYPE,
+    CORE_FLOAT,
     AssetRef,
     AssetWidget,
     CustomWidgetDescriptor,
@@ -18,7 +20,9 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     Node,
     NodeSchema,
+    NumberWidget,
     Output,
+    Section,
     SourceFilenameSpec,
     TypeExpr,
     with_identity_replacement,
@@ -45,15 +49,51 @@ class LoadAudio(Node):
                     source_filename=SourceFilenameSpec("media/audio", "input"),
                     file_reader=FileReader("dinkster.audio.load_audio", "audio", "AUDIO"),
                 ),
-                Output("AUDIO", _AUDIO, preview=True),
+                Section(
+                    "part",
+                    label="Part",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "start",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0, step=0.01),
+                        ),
+                        Input(
+                            "duration",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0, step=0.01),
+                            tooltip="Seconds to load; 0 loads to the end.",
+                        ),
+                    ),
+                ),
+                Output("AUDIO", _AUDIO, label="audio", preview=True),
+                Output("duration", TypeExpr.concrete(CORE_FLOAT)),
             ),
         )
         return with_identity_replacement(schema, "LoadAudio")
 
     @classmethod
-    def execute(cls, *, audio: object) -> Mapping[str, object]:
+    def execute(
+        cls, *, audio: object, start: float = 0, duration: float = 0
+    ) -> Mapping[str, object]:
+        if min(start, duration) < 0 or not all(map(math.isfinite, (start, duration))):
+            raise ValueError("start and duration must be finite and nonnegative")
         if isinstance(audio, Mapping):
-            return cls.outputs(AUDIO=cast("Mapping[str, object]", audio))
+            value = cast(dict[str, Any], audio)
+            waveform = value["waveform"]
+            rate = int(value["sample_rate"])
+            first = round(start * rate)
+            last = first + round(duration * rate) if duration else None
+            if not start and not duration:
+                return cls.outputs(AUDIO=value, duration=waveform.shape[-1] / rate)
+            waveform = waveform[..., first:last]
+            return cls.outputs(
+                AUDIO={"waveform": waveform, "sample_rate": rate},
+                duration=waveform.shape[-1] / rate,
+            )
         if not isinstance(audio, (AssetRef, LocalAssetRef)):
             raise TypeError("audio must be an AssetRef or LocalAssetRef")
         av: Any = importlib.import_module("av")
@@ -65,11 +105,38 @@ class LoadAudio(Node):
             sample_rate = stream.codec_context.sample_rate
             channels = stream.channels
             frames: list[Any] = []
+            first = round(start * sample_rate)
+            last = first + round(duration * sample_rate) if duration else None
+            position = 0
+            if start and stream.time_base is not None:
+                try:
+                    container.seek(int(start / stream.time_base), stream=stream, backward=True)
+                except av.error.FFmpegError:
+                    container.seek(0)
             for frame in container.decode(streams=stream.index):
+                position = (
+                    round(float(frame.time) * sample_rate) if frame.time is not None else position
+                )
+                end = position + frame.samples
+                if last is not None and position >= last:
+                    break
+                if end <= first:
+                    position = end
+                    continue
                 samples = frame.to_ndarray()
                 if samples.shape[0] != channels:
                     samples = samples.reshape(-1, channels).T
-                frames.append(samples)
+                frames.append(
+                    samples[
+                        :,
+                        max(0, first - position) : min(frame.samples, last - position)
+                        if last is not None
+                        else None,
+                    ]
+                )
+                position = end
+                if last is not None and end >= last:
+                    break
             if not frames:
                 raise ValueError("No audio frames decoded.")
             waveform = np.concatenate(frames, axis=1)
@@ -79,10 +146,13 @@ class LoadAudio(Node):
                 waveform = waveform.astype(np.float32) / (2**31)
             elif not np.issubdtype(waveform.dtype, np.floating):
                 raise ValueError(f"Unsupported wav dtype: {waveform.dtype}")
-        return cls.outputs(AUDIO={"waveform": waveform[None], "sample_rate": sample_rate})
+        return cls.outputs(
+            AUDIO={"waveform": waveform[None], "sample_rate": sample_rate},
+            duration=waveform.shape[-1] / sample_rate,
+        )
 
 
-class RecordAudio(LoadAudio):
+class RecordAudio(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
@@ -100,6 +170,10 @@ class RecordAudio(LoadAudio):
             ),
         )
         return with_identity_replacement(schema, "RecordAudio")
+
+    @classmethod
+    def execute(cls, *, audio: object) -> Mapping[str, object]:
+        return cls.outputs(AUDIO=LoadAudio.execute(audio=audio)["AUDIO"])
 
 
 class PreviewAudio(Node):
