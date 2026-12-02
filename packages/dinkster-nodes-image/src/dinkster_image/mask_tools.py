@@ -346,7 +346,7 @@ class CreateMask(Node):
         elif shape.key == "gradient":
             angle = np.deg2rad(float(fields["angle"]))
             y, x = np.mgrid[:h, :w]
-            projection = x * np.cos(angle) + y * np.sin(angle)
+            projection: np.ndarray = x * np.cos(angle) + y * np.sin(angle)
             span = float(np.ptp(projection))
             canvas = Image.fromarray(((projection - projection.min()) / (span or 1)).astype("f"))
         mask = np.asarray(canvas, dtype=np.float32)[None]
