@@ -12,7 +12,6 @@ from dinkster_api.v1 import (
 from dinkster_image import NODES as IMAGE_NODES
 from dinkster_image.ported.post_processing import (
     ColorTransfer,
-    ResizeImageMaskNode,
 )
 from dinkster_latent import NODES as LATENT_NODES
 from dinkster_latent.post_processing import BatchLatentsNode
@@ -23,39 +22,15 @@ def _wire(node: type[Any]) -> dict[str, Any]:
 
 
 def test_post_processing_schemas_use_exact_core_ids_and_dynamic_interfaces() -> None:
-    nodes = (ResizeImageMaskNode, BatchLatentsNode, ColorTransfer)
+    nodes = (BatchLatentsNode, ColorTransfer)
     assert all(
         node in (LATENT_NODES if node is BatchLatentsNode else IMAGE_NODES) for node in nodes
     )
     schemas = {node.schema().node_type: _wire(node) for node in nodes}
     assert tuple(schemas) == (
-        "dinkster.image.resize_image_mask",
         "dinkster.latent.batch_latents",
         "dinkster.image.color_transfer",
     )
-    resize = schemas["dinkster.image.resize_image_mask"]
-    assert [item["id"] for item in resize["body"]] == [
-        "input",
-        "resize_type",
-        "scale_method",
-        "resized",
-    ]
-    assert resize["body"][0]["type"] == {
-        "kind": "variable",
-        "templateId": "input_type",
-        "allowed": ["IMAGE", "MASK"],
-    }
-    assert [option["key"] for option in resize["body"][1]["options"]] == [
-        "scale dimensions",
-        "scale by multiplier",
-        "scale longer dimension",
-        "scale shorter dimension",
-        "scale width",
-        "scale height",
-        "scale total pixels",
-        "match size",
-        "scale to multiple",
-    ]
     for node_type, family, prefix, template_name, value_type in (
         ("dinkster.latent.batch_latents", "latents", "latent", "latent", "LATENT"),
     ):

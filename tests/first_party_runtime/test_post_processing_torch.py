@@ -34,7 +34,6 @@ from dinkster_api.v1 import (  # noqa: E402
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
 from dinkster_image.ported.post_processing import (  # noqa: E402
     ColorTransfer,
-    ResizeImageMaskNode,
 )
 from dinkster_latent.post_processing import BatchLatentsNode  # noqa: E402
 
@@ -51,31 +50,6 @@ def _members(values: Mapping[str, object]) -> Members[Item]:
 
 
 def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundaries() -> None:
-    image = torch.arange(45, dtype=torch.float32).reshape(1, 3, 5, 3) / 45
-    mask = torch.arange(15, dtype=torch.float32).reshape(1, 3, 5) / 15
-    image_before, mask_before = image.clone(), mask.clone()
-
-    resized_image = ResizeImageMaskNode.execute(
-        input=image,
-        scale_method="nearest-exact",
-        resize_type=Record("scale width", {"width": 4}),
-    )["resized"]
-    resized_mask = ResizeImageMaskNode.execute(
-        input=mask,
-        scale_method="nearest-exact",
-        resize_type=Record("scale shorter dimension", {"shorter_size": 4}),
-    )["resized"]
-    assert resized_image.shape == (1, 2, 4, 3)
-    assert resized_mask.shape == (1, 4, 7)
-    torch.testing.assert_close(image, image_before)
-    torch.testing.assert_close(mask, mask_before)
-    total_pixels = ResizeImageMaskNode.execute(
-        input=torch.zeros((1, 7, 11, 3)),
-        scale_method="nearest-exact",
-        resize_type=Record("scale total pixels", {"megapixels": 0.013746166229248047}),
-    )["resized"]
-    assert total_pixels.shape == (1, 96, 150, 3)
-
     latents = BatchLatentsNode.execute(
         latents=_members(
             {
@@ -303,13 +277,14 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                         nodes={
                             "source": GraphNode("post-processing-fixture.source"),
                             "resize": GraphNode(
-                                "dinkster.image.resize_image_mask",
+                                "dinkster.image.resize",
                                 {
                                     "input": Link("source", "target"),
-                                    "scale_method": "nearest-exact",
-                                    "resize_type.width": 4,
+                                    "method": "nearest-exact",
+                                    "to.width": 4,
+                                    "to.height": 0,
                                 },
-                                slot_variants={"resize_type": "scale width"},
+                                slot_variants={"to": "size", "to.fit": "stretch"},
                             ),
                             "images": GraphNode(
                                 "BatchImagesNode",
@@ -346,7 +321,7 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                                 "post-processing-fixture.inspect",
                                 {
                                     "source": Link("source", "target"),
-                                    "resized": Link("resize", "resized"),
+                                    "resized": Link("resize", "output"),
                                     "images": Link("images", "IMAGE"),
                                     "masks": Link("masks", "MASK"),
                                     "latents": Link("latents", "LATENT"),
