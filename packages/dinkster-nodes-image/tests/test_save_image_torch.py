@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     Record,
+    SlotValue,
     TypeExpr,
     materialize_image,
     register_media_types,
@@ -298,6 +299,42 @@ def test_save_image_preserves_batch_counter_and_filename_tail(tmp_path: Path, mo
     assert existing.read_bytes() == b"existing"
     assert len(list(folder.glob("*.png"))) == 5
     assert torch.equal(images, before)
+
+
+@pytest.mark.parametrize("prefix", ("item", "%width%x%height%", "item-%batch_num%"))
+def test_save_image_list_matches_sequential_saves(tmp_path: Path, monkeypatch, prefix: str) -> None:
+    default, alternate = _mount(tmp_path, monkeypatch)
+    colors = ((17, 83, 211), (233, 29, 71), (41, 197, 109), (157, 53, 227))
+    images = [
+        torch.tensor(colors[:2], dtype=torch.float32).reshape(2, 1, 1, 3).expand(2, 2, 5, 3) / 255,
+        torch.tensor(colors[2], dtype=torch.float32).reshape(1, 1, 1, 3).expand(1, 7, 3, 3) / 255,
+        torch.tensor(colors[3], dtype=torch.float32).reshape(1, 1, 1, 3).expand(1, 4, 4, 3) / 255,
+    ]
+    for folder in (default, alternate):
+        (folder / f"{prefix}_00007_.png").write_bytes(b"existing")
+    with capture_saved_artifacts() as actual:
+        result = SaveImage.execute(images=SlotValue("many", images), filename_prefix=prefix)
+        assert result["images"] is images
+    with capture_saved_artifacts() as sequential:
+        for image in images:
+            assert (
+                SaveImage.execute(
+                    images=SlotValue("one", image), filename_prefix=prefix, mount="alternate"
+                )["images"]
+                is image
+            )
+    assert [ref["name"] for ref in actual] == [ref["name"] for ref in sequential]
+    assert len(actual) == 4
+    for ref, size, color in zip(actual, ((5, 2), (5, 2), (3, 7), (4, 4)), colors, strict=True):
+        name = str(ref["name"])
+        assert (default / name).read_bytes() == (alternate / name).read_bytes()
+        with Image.open(default / name) as saved:
+            assert saved.size == size
+            assert list(saved.getdata()) == [color] * (size[0] * size[1])
+    empty: list[object] = []
+    with capture_saved_artifacts() as saved_empty:
+        assert SaveImage.execute(images=SlotValue("many", empty))["images"] is empty
+    assert saved_empty == []
 
 
 def test_save_image_writes_each_cpu_batch_item_and_preserves_source(

@@ -284,7 +284,13 @@ class SaveImage(Node):
             category="image",
             description="Saves the input images to your ComfyUI output directory.",
             body=(
-                Input("images", _IMAGE, tooltip="The images to save."),
+                TypeChoice(
+                    "images",
+                    variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
+                    type_variable="T",
+                    default="one",
+                    tooltip="The images to save.",
+                ),
                 Row(
                     rows=(
                         Input(
@@ -312,7 +318,7 @@ class SaveImage(Node):
                     "target",
                     SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
                 ),
-                Output("images", _IMAGE),
+                Output("images", TypeExpr.variable("T")),
             ),
             idempotent=False,
             output_node=True,
@@ -331,6 +337,12 @@ class SaveImage(Node):
     def execute(
         cls, *, images: Any, filename_prefix: str = "ComfyUI", mount: str | None = None
     ) -> Mapping[str, object]:
+        if isinstance(images, SlotValue):
+            if images.variant == "many":
+                for image in cast(list[Any], images.value):
+                    cls.execute(images=image, filename_prefix=filename_prefix, mount=mount)
+                return cls.outputs(images=images.value)
+            images = images.value
         batch = image_batch(images)
         initialize_inference_process()
         submitted = (
