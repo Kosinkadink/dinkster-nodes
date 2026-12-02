@@ -86,7 +86,8 @@ def _number(name: str, tooltip: str, *, minimum: float | None = None) -> Input:
         name,
         _FLOAT,
         default=0.0,
-        widget=NumberWidget(min=minimum, step=1.0),
+        # Whole pixels, or percent in tenths.
+        widget=NumberWidget(min=minimum, step=Formula("1 if set_by.unit == 'pixels' else 0.1")),
         tooltip=tooltip,
     )
 
@@ -292,7 +293,7 @@ def _unit_steps() -> tuple[Step, ...]:
                 field,
                 Formula(
                     f"{field} if previous(set_by.unit) == set_by.unit else "
-                    f"(round({field} * 100 / {size}, 2) if set_by.unit == 'percent' "
+                    f"(round({field} * 100 / {size}, 1) if set_by.unit == 'percent' "
                     f"else round({field} * {size} / 100))"
                 ),
             )
