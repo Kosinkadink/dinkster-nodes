@@ -4,7 +4,6 @@ from dataclasses import replace
 
 import pytest
 from dinkster_api.v1 import schema_from_wire, schema_to_wire
-from dinkster_image.ported.post_processing import BatchImagesNode, BatchMasksNode
 from dinkster_schema import Node, schema_signature, validate_replacement_references
 from dinkster_utilities.list_utilities import CreateList
 from dinkster_utilities.logic import ComfyAndNode, ComfyOrNode
@@ -14,8 +13,6 @@ from dinkster_utilities.math import ComfyMathExpression
 @pytest.mark.parametrize(
     ("node", "target", "family", "template", "inputs", "outputs"),
     [
-        (BatchImagesNode, "dinkster.image.batch_images", "images", "image", (), ("IMAGE",)),
-        (BatchMasksNode, "dinkster.image.batch_masks", "masks", "mask", (), ("MASK",)),
         (ComfyAndNode, "dinkster.utilities.and", "values", "value", (), ("BOOLEAN",)),
         (ComfyOrNode, "dinkster.utilities.or", "values", "value", (), ("BOOLEAN",)),
         (CreateList, "dinkster.utilities.create_list", "inputs", "input", (), ("list",)),

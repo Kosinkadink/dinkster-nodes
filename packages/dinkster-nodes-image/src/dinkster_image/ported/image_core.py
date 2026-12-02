@@ -16,7 +16,6 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
     initialize_inference_process,
-    materialize_image,
     with_identity_replacement,
 )
 
@@ -71,36 +70,6 @@ class ImageInvert(Node):
         if image.shape[-1] == 4:
             output[..., 3] = image[..., 3]
         return cls.outputs(IMAGE=output)
-
-
-class ImageBatch(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_batch",
-                "Batch Images (DEPRECATED)",
-                "image/batch",
-                (Input("image1", _IMAGE), Input("image2", _IMAGE)),
-            ),
-            "ImageBatch",
-        )
-
-    @classmethod
-    def execute(cls, *, image1: Any, image2: Any) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        image1, image2 = materialize_image(image1), materialize_image(image2)
-        if image1.shape[-1] != image2.shape[-1]:
-            if image1.shape[-1] > image2.shape[-1]:
-                image2 = torch.nn.functional.pad(image2, (0, 1), mode="constant", value=1.0)
-            else:
-                image1 = torch.nn.functional.pad(image1, (0, 1), mode="constant", value=1.0)
-        if image1.shape[1:] != image2.shape[1:]:
-            image2 = utils.common_upscale(
-                image2.movedim(-1, 1), image1.shape[2], image1.shape[1], "bilinear", "center"
-            ).movedim(1, -1)
-        return cls.outputs(IMAGE=torch.cat((image1, image2), dim=0))
 
 
 class EmptyImage(Node):

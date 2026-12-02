@@ -105,52 +105,6 @@ class ImageCrop(Node):
         return cls.outputs(IMAGE=image[:, y : y + height, x : x + width, :])
 
 
-class RepeatImageBatch(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.repeat_image_batch",
-                "Repeat Image Batch",
-                "image/batch",
-                (Input("image", _IMAGE), _integer("amount", 1, 1, 4096)),
-            ),
-            "RepeatImageBatch",
-        )
-
-    @classmethod
-    def execute(cls, *, image: Any, amount: int) -> Mapping[str, object]:
-        image = materialize_image(image)
-        return cls.outputs(IMAGE=image.repeat((amount, 1, 1, 1)))
-
-
-class ImageFromBatch(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_from_batch",
-                "Get Image from Batch",
-                "image/batch",
-                (
-                    Input("image", _IMAGE),
-                    _integer("batch_index", 0, -_MAX_RESOLUTION, _MAX_RESOLUTION),
-                    _integer("length", 1, 1, 4096),
-                ),
-            ),
-            "ImageFromBatch",
-        )
-
-    @classmethod
-    def execute(cls, *, image: Any, batch_index: int, length: int) -> Mapping[str, object]:
-        image = materialize_image(image)
-        if batch_index < 0:
-            batch_index += image.shape[0]
-        batch_index = max(0, min(image.shape[0] - 1, batch_index))
-        length = min(image.shape[0] - batch_index, length)
-        return cls.outputs(IMAGE=image[batch_index : batch_index + length].clone())
-
-
 class ImageAddNoise(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:

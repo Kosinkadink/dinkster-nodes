@@ -11,8 +11,6 @@ from dinkster_api.v1 import (
 )
 from dinkster_image import NODES as IMAGE_NODES
 from dinkster_image.ported.post_processing import (
-    BatchImagesNode,
-    BatchMasksNode,
     ColorTransfer,
 )
 
@@ -22,25 +20,10 @@ def _wire(node: type[Any]) -> dict[str, Any]:
 
 
 def test_post_processing_schemas_use_exact_core_ids_and_dynamic_interfaces() -> None:
-    nodes = (BatchImagesNode, BatchMasksNode, ColorTransfer)
+    nodes = (ColorTransfer,)
     assert all(node in IMAGE_NODES for node in nodes)
     schemas = {node.schema().node_type: _wire(node) for node in nodes}
-    assert tuple(schemas) == (
-        "dinkster.image.batch_images",
-        "dinkster.image.batch_masks",
-        "dinkster.image.color_transfer",
-    )
-    for node_type, family, prefix, template_name, value_type in (
-        ("dinkster.image.batch_images", "images", "image", "image", "IMAGE"),
-        ("dinkster.image.batch_masks", "masks", "mask", "mask", "MASK"),
-    ):
-        body = schemas[node_type]["body"]
-        assert body[0]["kind"] == "group" and body[0]["id"] == family
-        assert body[0]["keys"] == {"numbered": {"prefix": prefix, "start": 0, "pad": 0}}
-        assert body[0]["minMembers"] == 1 and body[0]["maxMembers"] == 50
-        assert body[0]["value"]["id"] == template_name
-        assert body[0]["value"]["type"]["types"] == [value_type]
-        assert body[1]["type"]["types"] == [value_type]
+    assert tuple(schemas) == ("dinkster.image.color_transfer",)
     color = schemas["dinkster.image.color_transfer"]
     assert [item["id"] for item in color["body"]] == [
         "image_target",
