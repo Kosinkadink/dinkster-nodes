@@ -360,7 +360,7 @@ class DrawRegions(Node):
                     from_type="SAM3_TrackPreview",
                     cases=(
                         ReplacementCase.build(
-                            "dinkster.region.filter",
+                            "dinkster.image.region.filter",
                             nodes={"draw": ReplacementNode(schema.node_type)},
                             inputs={
                                 "regions": MappingSource.copy("track_data"),

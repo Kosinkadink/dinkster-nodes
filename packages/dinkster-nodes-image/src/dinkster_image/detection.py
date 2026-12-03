@@ -53,7 +53,7 @@ class CreateRegion(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.region.create",
+            node_type="dinkster.image.region.create",
             display_name="Create Region",
             category="image/region",
             search_terms=_SEARCH,
@@ -71,7 +71,7 @@ class CreateRegion(Node):
                     "PrimitiveBoundingBox",
                     cases=(
                         ReplacementCase.build(
-                            "dinkster.region.create",
+                            "dinkster.image.region.create",
                             inputs={
                                 name: MappingSource.copy(name)
                                 for name in ("x", "y", "width", "height")
@@ -113,7 +113,7 @@ class RegionInformation(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.region.information",
+            node_type="dinkster.image.region.information",
             display_name="Region Information",
             category="image/region",
             search_terms=_SEARCH,
@@ -159,7 +159,7 @@ class FilterRegions(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.region.filter",
+            node_type="dinkster.image.region.filter",
             display_name="Filter Regions",
             category="image/region",
             search_terms=_SEARCH,
@@ -232,7 +232,7 @@ class SortRegions(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.region.sort",
+            node_type="dinkster.image.region.sort",
             display_name="Sort Regions",
             category="image/region",
             search_terms=_SEARCH,
@@ -274,7 +274,7 @@ class RegionsToMasks(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.region.to_masks",
+            node_type="dinkster.image.region.to_masks",
             display_name="Regions to Masks",
             category="image/region",
             search_terms=_SEARCH,
@@ -299,7 +299,7 @@ class RegionsToMasks(Node):
                     ),
                 ),
             ),
-            nodes={"select": ReplacementNode("dinkster.region.filter")},
+            nodes={"select": ReplacementNode("dinkster.image.region.filter")},
             inputs={
                 "select:regions": MappingSource.copy("track_data"),
                 "select:object_indices": MappingSource.copy("object_indices"),
