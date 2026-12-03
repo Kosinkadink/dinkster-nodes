@@ -8,7 +8,7 @@ from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Region,
     Section,
     TypeExpr,
     initialize_inference_process,
@@ -271,7 +272,7 @@ class MediaPipeFaceLandmarker(Node):
                     "face_landmarks",
                     TypeExpr.concrete(FACE_LANDMARKS_TYPE),
                 ),
-                Output("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE)),
+                Output("bboxes", TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE)))),
             ),
         )
         return with_identity_replacement(schema, "MediaPipeFaceLandmarker")
@@ -320,24 +321,15 @@ class MediaPipeFaceLandmarker(Node):
         else:
             frames = run(detector_variant)
         _fill_missing_frames(frames, missing_frame_fallback)
-        bboxes: list[list[dict[str, Any]]] = []
+        bboxes: list[list[Region]] = []
         for frame in frames:
-            boxes: list[dict[str, Any]] = []
+            boxes: list[Region] = []
             for face in frame:
                 face["transformation_matrix"] = geometry.transformation_matrix_from_detection(
                     face, width, height, face_detection_model.canonical_data
                 )
                 x1, y1, x2, y2 = (float(v) for v in face["bbox_xyxy"])
-                boxes.append(
-                    {
-                        "x": x1,
-                        "y": y1,
-                        "width": x2 - x1,
-                        "height": y2 - y1,
-                        "label": "face",
-                        "score": float(face["score"]),
-                    }
-                )
+                boxes.append(Region(x1, y1, x2 - x1, y2 - y1))
             bboxes.append(boxes)
         return cls.outputs(
             face_landmarks={
