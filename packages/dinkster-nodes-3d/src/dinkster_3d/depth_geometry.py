@@ -20,17 +20,22 @@ from dinkster_api.v1 import (
     GEOMETRY_TYPE,
     IMAGE_TYPE,
     MESH_TYPE,
+    BodyRow,
+    Choice,
     ComboWidget,
-    InputSpec,
+    Input,
     MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
     ReplacementCase,
     ReplacementRule,
+    Section,
     TriangleMeshBatch,
     TypeExpr,
+    Use,
     initialize_inference_process,
     materialize_vision_packet,
 )
@@ -39,8 +44,79 @@ from dinkster_api.v1 import (
 def _replacement(
     source: str, target: str, geometry: str, settings: tuple[str, ...]
 ) -> ReplacementRule:
+    output = "IMAGE" if target.endswith("render_geometry") else "MESH"
+    source_rows: tuple[BodyRow, ...]
+    if output == "IMAGE":
+        if geometry == "da3_geometry":
+            source_rows = (
+                Choice(
+                    "output",
+                    shared=(
+                        Input(
+                            "normalization",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="v2_style",
+                            widget=ComboWidget(("v2_style", "min_max", "raw")),
+                        ),
+                        Input("apply_sky_clip", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                        Input("colored", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                    ),
+                    options=tuple(
+                        Option(
+                            key,
+                            rows=(Use("normalization"), Use("apply_sky_clip"))
+                            if key in ("depth", "depth_colored")
+                            else (Use("colored"),),
+                        )
+                        for key in ("depth", "depth_colored", "sky_mask", "confidence")
+                    ),
+                ),
+            )
+        else:
+            source_rows = (
+                Input(
+                    "output",
+                    TypeExpr.concrete(CORE_COMBO),
+                    default="depth",
+                    widget=ComboWidget(
+                        ("depth", "depth_colored", "normal_opengl", "normal_directx", "mask")
+                    ),
+                ),
+            )
+    else:
+        source_rows = (
+            Input(
+                "batch_index", TypeExpr.concrete(CORE_INT), default=0, widget=NumberWidget(min=0)
+            ),
+            Input("decimation", TypeExpr.concrete(CORE_INT), default=1, widget=NumberWidget(min=1)),
+            Input(
+                "discontinuity_threshold",
+                TypeExpr.concrete(CORE_FLOAT),
+                default=0.04,
+                widget=NumberWidget(min=0),
+            ),
+            *(
+                (
+                    Input(
+                        "confidence_threshold",
+                        TypeExpr.concrete(CORE_FLOAT),
+                        default=0.1,
+                        widget=NumberWidget(min=0),
+                    ),
+                    Input("use_sky_mask", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                )
+                if geometry == "da3_geometry"
+                else ()
+            ),
+            Input("texture", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+        )
     return ReplacementRule(
         from_type=source,
+        source_body=(
+            Input(geometry, TypeExpr.concrete(GEOMETRY_TYPE)),
+            *source_rows,
+            Output(output, TypeExpr.concrete(IMAGE_TYPE if output == "IMAGE" else MESH_TYPE)),
+        ),
         cases=(
             ReplacementCase.build(
                 target,
@@ -48,20 +124,16 @@ def _replacement(
                     "geometry": MappingSource.copy(geometry),
                     **{name: MappingSource.copy(name) for name in settings},
                 },
-                outputs={
-                    "IMAGE" if target.endswith("render_geometry") else "MESH": "IMAGE"
-                    if target.endswith("render_geometry")
-                    else "MESH"
-                },
+                outputs={output: output},
             ),
         ),
     )
 
 
 def _points(geometry: Any, index: int, torch: Any) -> Any:
-    if "points" in geometry:
+    if geometry.get("points") is not None:
         return geometry["points"][index].float().clone()
-    if "depth" not in geometry or "intrinsics" not in geometry:
+    if geometry.get("depth") is None or geometry.get("intrinsics") is None:
         raise ValueError("Geometry has no points or depth with a camera.")
     depth = geometry["depth"][index].float()
     height, width = depth.shape
@@ -73,14 +145,14 @@ def _points(geometry: Any, index: int, torch: Any) -> Any:
     pixels = torch.stack((u, v, torch.ones_like(u)), dim=-1)
     camera = geometry["intrinsics"][index].to(depth)
     points = (pixels @ torch.linalg.inv(camera).T) * depth.unsqueeze(-1)
-    if "extrinsics" in geometry:
+    if geometry.get("extrinsics") is not None:
         extrinsic = geometry["extrinsics"][index].to(points)
         points = (points - extrinsic[:3, 3]) @ extrinsic[:3, :3]
     return points
 
 
 def _normalize_confidence(confidence: Any, torch: Any) -> Any:
-    values = []
+    values: list[Any] = []
     for frame in confidence:
         lo, hi = frame.min(), frame.max()
         values.append((frame - lo) / (hi - lo) if hi > lo else torch.ones_like(frame))
@@ -106,9 +178,9 @@ class RenderGeometry(Node):
             node_type=target,
             display_name="Render Geometry",
             category="image/geometry estimation",
-            inputs=(
-                InputSpec("geometry", TypeExpr.concrete(GEOMETRY_TYPE)),
-                InputSpec(
+            body=(
+                Input("geometry", TypeExpr.concrete(GEOMETRY_TYPE)),
+                Input(
                     "output",
                     TypeExpr.concrete(CORE_COMBO),
                     default="depth",
@@ -124,8 +196,8 @@ class RenderGeometry(Node):
                         )
                     ),
                 ),
+                Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
             ),
-            outputs=(OutputSpec("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),),
             replacements=tuple(
                 _replacement(source, target, pin, ("output",))
                 for source, pin in (
@@ -143,21 +215,23 @@ class RenderGeometry(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         if output in ("depth", "depth_colored"):
-            if "depth" not in geometry:
+            if geometry.get("depth") is None:
                 raise ValueError("Geometry has no depth for this view.")
             result = _disparity(geometry["depth"].float(), torch)
             if output == "depth_colored":
                 result = importlib.import_module("dinkster_inference.ldm.colormap").turbo(result)
                 return cls.outputs(IMAGE=result.float())
         elif output in ("normal_opengl", "normal_directx"):
-            if "normal" in geometry:
+            if geometry.get("normal") is not None:
                 normal = geometry["normal"].float()
-            elif "points" in geometry or {"depth", "intrinsics"} <= geometry.keys():
+            elif geometry.get("points") is not None or (
+                geometry.get("depth") is not None and geometry.get("intrinsics") is not None
+            ):
                 points = torch.stack(
                     [_points(geometry, i, torch) for i in range(geometry["image"].shape[0])]
                 )
                 # Normal maps are camera-space even when the point map is world-space.
-                if "extrinsics" in geometry:
+                if geometry.get("extrinsics") is not None:
                     points = torch.einsum(
                         "bij,bhwj->bhwi", geometry["extrinsics"][:, :3, :3], points
                     )
@@ -177,7 +251,7 @@ class RenderGeometry(Node):
             return cls.outputs(IMAGE=(normal * 0.5 + 0.5).clamp(0, 1))
         elif output in ("mask", "sky_mask", "confidence"):
             field = "sky" if output == "sky_mask" else output
-            if field not in geometry:
+            if geometry.get(field) is None:
                 raise ValueError(f"Geometry has no {field} for this view.")
             result = geometry[field].float()
             if field == "confidence":
@@ -196,36 +270,44 @@ class GeometryToMesh(Node):
             node_type=target,
             display_name="Geometry to Mesh",
             category="image/geometry estimation",
-            inputs=(
-                InputSpec("geometry", TypeExpr.concrete(GEOMETRY_TYPE)),
-                InputSpec(
+            body=(
+                Input("geometry", TypeExpr.concrete(GEOMETRY_TYPE)),
+                Input(
                     "batch_index",
                     TypeExpr.concrete(CORE_INT),
                     default=0,
                     widget=NumberWidget(min=0, max=4096),
                 ),
-                InputSpec(
+                Input(
                     "decimation",
                     TypeExpr.concrete(CORE_INT),
                     default=1,
                     widget=NumberWidget(min=1, max=8),
                 ),
-                InputSpec(
+                Input(
                     "discontinuity_threshold",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.04,
                     widget=NumberWidget(min=0, max=1, step=0.01),
                 ),
-                InputSpec("texture", TypeExpr.concrete(CORE_BOOLEAN), default=True),
-                InputSpec(
-                    "confidence_threshold",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.1,
-                    widget=NumberWidget(min=0, max=1, step=0.01),
+                Input("texture", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                Section(
+                    "filtering",
+                    label="Confidence and sky",
+                    tooltip="These settings only affect geometry that includes confidence or sky.",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "confidence_threshold",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.1,
+                            widget=NumberWidget(min=0, max=1, step=0.01),
+                        ),
+                        Input("use_sky_mask", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                    ),
                 ),
-                InputSpec("use_sky_mask", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                Output("MESH", TypeExpr.concrete(MESH_TYPE)),
             ),
-            outputs=(OutputSpec("MESH", TypeExpr.concrete(MESH_TYPE)),),
             replacements=tuple(
                 _replacement(source, target, pin, settings)
                 for source, pin, settings in (
@@ -267,14 +349,14 @@ class GeometryToMesh(Node):
         torch = importlib.import_module("torch")
         points = _points(geometry, batch_index, torch)
         mask = torch.isfinite(points).all(dim=-1)
-        depth = geometry["depth"][batch_index] if "depth" in geometry else None
+        depth = geometry["depth"][batch_index] if geometry.get("depth") is not None else None
         if depth is not None:
             mask &= torch.isfinite(depth) & (depth > 0)
-        if "mask" in geometry:
+        if geometry.get("mask") is not None:
             mask &= geometry["mask"][batch_index].bool()
-        if use_sky_mask and "sky" in geometry:
+        if use_sky_mask and geometry.get("sky") is not None:
             mask &= geometry["sky"][batch_index] < 0.5
-        if confidence_threshold > 0 and "confidence" in geometry:
+        if confidence_threshold > 0 and geometry.get("confidence") is not None:
             confidence = _normalize_confidence(
                 geometry["confidence"][batch_index : batch_index + 1], torch
             )[0]
