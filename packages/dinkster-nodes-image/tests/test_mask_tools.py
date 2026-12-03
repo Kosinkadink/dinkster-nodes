@@ -13,6 +13,8 @@ from dinkster_api.v1 import (
     Output,
     Record,
     Region,
+    RegionItem,
+    Regions,
     TypeExpr,
 )
 from dinkster_caches import MemoryLRUCache
@@ -95,31 +97,46 @@ def test_mask_info_reports_each_frame_region_and_empty_frame() -> None:
     mask[0, 1:3, 2:5] = 0.5
     info = MaskInfo.execute(mask=mask)
     assert info["area"] == [6, 0] and info["empty"] == [False, True]
-    assert info["region"] == [
-        [Region(2, 1, 3, 2)],
-        [Region(0, 0, 0, 0)],
-    ]
+    assert info["region"] == Regions(
+        (
+            (RegionItem(Region(2, 1, 3, 2), mask=mask[0]),),
+            (RegionItem(Region(0, 0, 0, 0), mask=mask[1]),),
+        ),
+        (4, 7),
+    )
     np.testing.assert_allclose(info["average"], [3 / 28, 0])
 
 
 def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
     original = np.zeros((2, 4, 7, 3), dtype="f")
     crop = np.stack([np.ones((2, 2, 3), dtype="f"), np.full((2, 2, 3), 0.5, dtype="f")])
-    boxes = [
-        [Region(1, 1, 3, 2)],
-        [Region(4, 0, 2, 3)],
-    ]
+    boxes = Regions(((RegionItem(Region(1, 1, 3, 2)),), (RegionItem(Region(4, 0, 2, 3)),)))
     result = PasteBack.execute(original=original, crop=crop, region=boxes)["image"]
     expected = np.zeros_like(original)
     expected[0, 1:3, 1:4] = 1
     expected[1, :3, 4:6] = 0.5
     np.testing.assert_array_equal(result, expected)
     np.testing.assert_array_equal(original, np.zeros_like(original))
-    steady = PasteBack.execute(original=original, crop=crop, region=boxes[0][0])["image"]
+    steady = PasteBack.execute(original=original, crop=crop, region=Regions((boxes.frames[0],)))[
+        "image"
+    ]
     expected = np.zeros_like(original)
     expected[0, 1:3, 1:4] = 1
     expected[1, 1:3, 1:4] = 0.5
     np.testing.assert_array_equal(steady, expected)
+
+    soft = np.zeros((4, 7), dtype="f")
+    soft[1, 3] = 0.25
+    many = Regions(((RegionItem(Region(-1, 0, 2, 2)), RegionItem(Region(2, 1, 3, 2), mask=soft)),))
+    placed = PasteBack.execute(original=original, crop=crop, region=many)["image"]
+    expected = np.zeros_like(original)
+    expected[0, :2, 0] = 1
+    expected[1, :2, 0] = 0.5
+    expected[0, 1, 3] = 0.25
+    expected[1, 1, 3] = 0.125
+    np.testing.assert_array_equal(placed, expected)
+    empty = PasteBack.execute(original=original, crop=crop, region=Regions(((),)))["image"]
+    np.testing.assert_array_equal(empty, original)
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:

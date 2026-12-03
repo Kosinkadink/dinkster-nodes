@@ -9,7 +9,6 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    BOX_TYPE,
     COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
@@ -19,6 +18,7 @@ from dinkster_api.v1 import (
     CURVE_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
+    REGION_TYPE,
     BooleanWidget,
     Choice,
     ColorWidget,
@@ -40,6 +40,8 @@ from dinkster_api.v1 import (
     Output,
     Record,
     Region,
+    RegionItem,
+    Regions,
     ReplacementCase,
     ReplacementLink,
     ReplacementNode,
@@ -58,7 +60,6 @@ INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
 BOOL = TypeExpr.concrete(CORE_BOOLEAN)
 STRING = TypeExpr.concrete(CORE_STRING)
-BOX = TypeExpr.concrete(BOX_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 
@@ -695,7 +696,7 @@ class MaskInfo(Node):
             body=(
                 Input("mask", MASK),
                 Output("area", TypeExpr.list_of(INT)),
-                Output("region", TypeExpr.list_of(TypeExpr.list_of(BOX))),
+                Output("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 Output("empty", TypeExpr.list_of(BOOL)),
                 Output("width", INT),
                 Output("height", INT),
@@ -707,7 +708,7 @@ class MaskInfo(Node):
     @classmethod
     def execute(cls, *, mask: Any) -> Mapping[str, object]:
         masks = array(mask)
-        boxes: list[list[Region]] = []
+        boxes: list[tuple[RegionItem, ...]] = []
         areas: list[int] = []
         averages: list[float] = []
         for frame in masks:
@@ -724,10 +725,10 @@ class MaskInfo(Node):
                 if len(x)
                 else Region(x=0, y=0, width=0, height=0)
             )
-            boxes.append([box])
+            boxes.append((RegionItem(box, mask=frame),))
         return cls.outputs(
             area=areas,
-            region=boxes,
+            region=Regions(tuple(boxes), (masks.shape[1], masks.shape[2])),
             empty=[area == 0 for area in areas],
             width=masks.shape[2],
             height=masks.shape[1],
