@@ -8,8 +8,8 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_INT,
+    GEOMETRY_TYPE,
     IMAGE_TYPE,
-    MOGE_GEOMETRY_TYPE,
     MOGE_MODEL_TYPE,
     Input,
     Node,
@@ -100,7 +100,7 @@ class MoGePanoramaInference(Node):
                         ),
                     ),
                 ),
-                Output("moge_geometry", TypeExpr.concrete(MOGE_GEOMETRY_TYPE)),
+                Output("moge_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
             ),
         )
         return with_identity_replacement(schema, "MoGePanoramaInference")
@@ -207,6 +207,7 @@ class MoGePanoramaInference(Node):
             panorama.spherical_uv_to_directions(panorama._uv_grid(height, width))
         )
         geometry = {
+            "coordinates": "spherical",
             "points": (directions * depth[..., None]).unsqueeze(0),
             "depth": depth.unsqueeze(0),
             "mask": mask.unsqueeze(0),

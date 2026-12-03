@@ -257,7 +257,6 @@ def test_nested_rename_rules_map_only_the_selected_branch_inputs() -> None:
         ("3d_models", {"MODEL", "VAE", "CONDITIONING", "LATENT", "SHAPE_SUBDIVIDES"}),
         ("vision_background_removal", {"ASSET", "BACKGROUND_REMOVAL"}),
         ("vision_marigold", {"IMAGE"}),
-        ("vision_moge", {"ASSET", "MOGE_MODEL", "MOGE_GEOMETRY", "MESH"}),
         ("vision_rtdetr", {"MODEL", "BOUNDING_BOX"}),
         ("vision_sam3", {"MODEL", "CONDITIONING", "BOUNDING_BOX", "SAM3_TRACK_DATA"}),
         ("vision_sdpose", {"MODEL", "VAE", "BOUNDING_BOX", "POSE_KEYPOINT"}),

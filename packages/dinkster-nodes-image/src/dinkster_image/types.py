@@ -13,7 +13,6 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
     POSE_TYPE,
-    VECTOR_TYPE,
     Region,
     TypeRegistry,
     register_box_types,
@@ -32,10 +31,6 @@ MAX_SKELETON_EDGES = 8_192
 MAX_KEYPOINT_COORDINATE = 32_767.0
 MAX_POSE_JSON_DEPTH = 1_000
 POSE_KINDS = frozenset(("person", "face", "left_hand", "right_hand", "animal"))
-
-# Reserved for Dinkster#682; this pack intentionally provides no vector runtime.
-RESERVED_TYPE_IDS = frozenset((VECTOR_TYPE,))
-
 
 def _finite_number(value: object, subject: str) -> float:
     if type(value) not in (int, float):
@@ -403,8 +398,6 @@ __all__ = [
     "LAYERS_TYPE",
     "POSE_KINDS",
     "POSE_TYPE",
-    "RESERVED_TYPE_IDS",
-    "VECTOR_TYPE",
     "Pose",
     "PoseKeypoint",
     "PoseSkeleton",
