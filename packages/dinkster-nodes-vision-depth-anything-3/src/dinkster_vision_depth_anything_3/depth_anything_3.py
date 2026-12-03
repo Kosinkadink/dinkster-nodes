@@ -1,4 +1,4 @@
-"""Depth Anything 3 loading, geometry prediction, visualization and meshing."""
+"""Depth Anything 3 loading and geometry prediction."""
 
 from __future__ import annotations
 
@@ -15,15 +15,16 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     AssetRef,
     AssetWidget,
+    Choice,
     ComboWidget,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputSpec,
+    Input,
     LocalAssetRef,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -38,22 +39,22 @@ class LoadDA3Model(Node):
             node_type="dinkster.vision.depth.anything.3.load_da3_model",
             display_name="Load Depth Anything 3",
             category="model/loaders",
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
                     widget=AssetWidget(
                         kind="model/geometry-estimation", accept=("application/octet-stream",)
                     ),
                 ),
-                InputSpec(
+                Input(
                     "weight_dtype",
                     TypeExpr.concrete(CORE_COMBO),
                     default="default",
                     widget=ComboWidget(("default", "fp16", "bf16", "fp32")),
                 ),
+                Output("DA3_MODEL", TypeExpr.concrete(DA3_MODEL_TYPE)),
             ),
-            outputs=(OutputSpec("DA3_MODEL", TypeExpr.concrete(DA3_MODEL_TYPE)),),
         )
         return with_identity_replacement(schema, "LoadDA3Model")
 
@@ -96,33 +97,32 @@ class DA3Inference(Node):
                 "metric depth",
                 "disparity",
             ),
-            inputs=(
-                InputSpec("da3_model", TypeExpr.concrete(DA3_MODEL_TYPE)),
-                InputSpec("image", TypeExpr.concrete(IMAGE_TYPE)),
-                InputSpec(
+            body=(
+                Input("da3_model", TypeExpr.concrete(DA3_MODEL_TYPE)),
+                Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                Input(
                     "resolution",
                     TypeExpr.concrete(CORE_INT),
                     default=504,
                     widget=NumberWidget(min=140, max=2520, step=14),
-                    doc="Model processing resolution; output returns to the original size.",
+                    tooltip="Model processing resolution; output returns to the original size.",
                 ),
-                InputSpec(
+                Input(
                     "resize_method",
                     TypeExpr.concrete(CORE_COMBO),
                     default="upper_bound_resize",
                     widget=ComboWidget(("upper_bound_resize", "lower_bound_resize")),
-                    doc="Scale the longest side (upper) or shortest side (lower) to resolution.",
+                    tooltip="Scale the longest side (upper) or shortest side (lower) "
+                    "to resolution.",
                 ),
-            ),
-            combos=(
-                DynamicComboSpec(
+                Choice(
                     "mode",
                     (
-                        DynamicComboOption("mono"),
-                        DynamicComboOption(
+                        Option("mono"),
+                        Option(
                             "multiview",
                             (
-                                InputSpec(
+                                Input(
                                     "ref_view_strategy",
                                     TypeExpr.concrete(CORE_COMBO),
                                     default="saddle_balanced",
@@ -130,7 +130,7 @@ class DA3Inference(Node):
                                         ("saddle_balanced", "saddle_sim_range", "first", "middle")
                                     ),
                                 ),
-                                InputSpec(
+                                Input(
                                     "pose_method",
                                     TypeExpr.concrete(CORE_COMBO),
                                     default="cam_dec",
@@ -140,12 +140,7 @@ class DA3Inference(Node):
                         ),
                     ),
                 ),
-            ),
-            input_order=("da3_model", "image", "resolution", "resize_method", "mode"),
-            outputs=(
-                OutputSpec(
-                    "da3_geometry", TypeExpr.concrete(GEOMETRY_TYPE), display_name="geometry"
-                ),
+                Output("da3_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
             ),
         )
         return with_identity_replacement(schema, "DA3Inference")
@@ -158,16 +153,15 @@ class DA3Inference(Node):
         image: Any,
         resolution: int = 504,
         resize_method: str = "upper_bound_resize",
-        mode: str = "mono",
-        **inputs: Any,
+        mode: Record,
     ) -> Mapping[str, object]:
         image = materialize_image(image)
         assert image.ndim == 4 and image.shape[-1] == 3, (
             f"expected (B,H,W,3) IMAGE; got {tuple(image.shape)}"
         )
         diffusion = da3_model.model.diffusion_model
-        if mode != "mono":
-            pose_method = inputs["mode.pose_method"]
+        if mode.key != "mono":
+            pose_method = mode["pose_method"]
             has_camera = diffusion.cam_dec is not None
             has_dualdpt = diffusion.head_type == "dualdpt"
             if not has_camera and not has_dualdpt:
@@ -200,19 +194,19 @@ class DA3Inference(Node):
         cameras: list[Any] = []
         poses: list[Any] = []
         collected: dict[str, list[Any]] = {key: [] for key in ("depth", "confidence", "sky")}
-        for start in range(batch if mode == "mono" else 1):
-            pixels = image[start : start + 1] if mode == "mono" else image
+        for start in range(batch if mode.key == "mono" else 1):
+            pixels = image[start : start + 1] if mode.key == "mono" else image
             x = preprocess.preprocess_image(
                 pixels.to(device), process_res=resolution, method=resize_method
             ).to(dtype=dtype)
             with torch.no_grad():
                 output = (
                     diffusion(x)
-                    if mode == "mono"
+                    if mode.key == "mono"
                     else diffusion(
                         x.unsqueeze(0),
-                        use_ray_pose=inputs["mode.pose_method"] == "ray_pose",
-                        ref_view_strategy=inputs["mode.ref_view_strategy"],
+                        use_ray_pose=mode["pose_method"] == "ray_pose",
+                        ref_view_strategy=mode["ref_view_strategy"],
                     )
                 )
             for source, target in (
