@@ -422,6 +422,7 @@ class SaveVideo(Node):
                             "ping_pong",
                             _BOOL,
                             default=False,
+                            label="ping-pong",
                             tooltip=(
                                 "Plays forward, then backward without repeating either end "
                                 "picture. Sound plays forward only."
