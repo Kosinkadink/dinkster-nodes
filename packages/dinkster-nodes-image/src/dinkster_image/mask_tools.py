@@ -371,7 +371,13 @@ class CreateMask(Node):
                         Input(
                             "level",
                             TypeExpr.concrete(CURVE_TYPE),
-                            default={"points": [[0.0, 1.0], [1.0, 1.0]], "interpolation": "linear"},
+                            default={
+                                "points": [
+                                    {"position": 0.0, "value": 1.0},
+                                    {"position": 1.0, "value": 1.0},
+                                ],
+                                "interpolation": "linear",
+                            },
                             widget=CurveWidget(),
                         ),
                     ),
