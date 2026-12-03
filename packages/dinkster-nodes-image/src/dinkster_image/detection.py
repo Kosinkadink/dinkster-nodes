@@ -66,6 +66,21 @@ class CreateRegion(Node):
                 Input("mask", MASK, required=False),
                 Output("regions", REGIONS),
             ),
+            replacements=(
+                ReplacementRule(
+                    "PrimitiveBoundingBox",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.region.create",
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in ("x", "y", "width", "height")
+                            },
+                            outputs={"regions": "BOUNDING_BOX"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod

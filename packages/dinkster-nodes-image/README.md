@@ -5,17 +5,13 @@ operations. Implementations use channels-last NumPy arrays on CPU and do not
 import a tensor framework. `dinkster.image` values use BHWC layout and
 `dinkster.mask` values use BHW layout.
 
-The pack owns `dinkster.region`, the shared rectangular spatial value used by
-image, mask, detection, and segmentation operations, along with two typed
-values built on it: `dinkster.pose`, an immutable per-frame keypoint and skeleton
-value whose nodes import and export OpenPose/controlnet_aux JSON and render
-human or AP10K animal control images, and `dinkster.detection`, a labeled and
-scored region with an optional full-frame soft mask. Detections batch as
-`list<dinkster.detection>`; a segmentation result is a list of detections
-carrying masks, so no separate segmentation type exists. The region and
-detection value classes and byte codecs live in `dinkster-values` so detection
-provider packs can produce them in isolated workers; this pack registers the
-type ids and owns their node surface. Image and mask array
+The pack provides construction, selection, drawing and mask conversion for
+`REGION`: areas grouped by frame, each with a box and optional label, score,
+soft or packed mask, and stable tracking id. The value classes and byte codec
+live in `dinkster-values`. The pack also provides `dinkster.pose`, an immutable
+per-frame keypoint and skeleton value whose nodes import and export
+OpenPose/controlnet_aux JSON and render human or AP10K animal control images.
+Image and mask array
 codecs remain owned by `dinkster-nodes-media-io` and compose
 through their registered type ids.
 

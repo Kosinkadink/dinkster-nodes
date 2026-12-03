@@ -211,7 +211,16 @@ class LayersFromBoundingBoxes(Node):
             for index in range(image.shape[0]):
                 for area in bboxes.frames[index % len(bboxes.frames)] if bboxes.frames else ():
                     placements.append(
-                        (index, {**area.box.to_record(), "metadata": {"name": area.label}})
+                        (
+                            index,
+                            {
+                                **area.box.to_record(),
+                                "metadata": {"name": area.label},
+                                "coverage": area.to_mask(image.shape[2], image.shape[1])
+                                if area.mask is not None
+                                else None,
+                            },
+                        )
                     )
         else:
             boxes = _boxes(bboxes, canvas_width, canvas_height)
@@ -232,6 +241,11 @@ class LayersFromBoundingBoxes(Node):
                     frame_mask = mask[:1]
                 elif index < mask.shape[0]:
                     frame_mask = mask[index : index + 1]
+            if box.get("coverage") is not None:
+                coverage = box["coverage"][None]
+                if hasattr(image, "new_tensor"):
+                    coverage = image.new_tensor(coverage)
+                frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             x, y = _integer(box.get("x")), _integer(box.get("y"))
             box_width, box_height = _integer(box.get("width")), _integer(box.get("height"))
             cropped = False

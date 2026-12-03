@@ -10,17 +10,14 @@ from typing import cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    BOX_TYPE,
-    DETECTION_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
     POSE_TYPE,
-    SEGMENTATION_TYPE,
     VECTOR_TYPE,
-    Detection,
     Region,
     TypeRegistry,
     register_box_types,
+    register_region_type,
 )
 
 from .compositor_types import (
@@ -37,9 +34,7 @@ MAX_POSE_JSON_DEPTH = 1_000
 POSE_KINDS = frozenset(("person", "face", "left_hand", "right_hand", "animal"))
 
 # Reserved for Dinkster#682; this pack intentionally provides no vector runtime.
-# Reserved for Dinkster#677; a segmentation result is list<dinkster.detection>
-# whose members carry masks, so no separate runtime type exists.
-RESERVED_TYPE_IDS = frozenset((VECTOR_TYPE, SEGMENTATION_TYPE))
+RESERVED_TYPE_IDS = frozenset((VECTOR_TYPE,))
 
 
 def _finite_number(value: object, subject: str) -> float:
@@ -400,19 +395,16 @@ def register_image_types(registry: TypeRegistry) -> None:
     register_comfy_layers(registry)
     register_comfy_compositor(registry)
     register_box_types(registry)
+    register_region_type(registry)
 
 
 __all__ = [
-    "DETECTION_TYPE",
     "COMPOSITOR_TYPE",
     "LAYERS_TYPE",
     "POSE_KINDS",
     "POSE_TYPE",
-    "BOX_TYPE",
     "RESERVED_TYPE_IDS",
-    "SEGMENTATION_TYPE",
     "VECTOR_TYPE",
-    "Detection",
     "Pose",
     "PoseKeypoint",
     "PoseSkeleton",
