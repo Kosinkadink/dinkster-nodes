@@ -423,10 +423,7 @@ class SaveVideo(Node):
                             "metadata",
                             _BOOL,
                             default=True,
-                            tooltip=(
-                                "Saves the workflow inside the video, so dropping the video"
-                                " on the canvas opens it."
-                            ),
+                            tooltip="Saves the workflow inside the video.",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                             visible=Formula(_NOT_ANIMATED),
                         ),
