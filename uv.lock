@@ -1713,6 +1713,7 @@ source = { editable = "packages/dinkster-nodes-video" }
 dependencies = [
     { name = "av" },
     { name = "dinkster-api" },
+    { name = "dinkster-image" },
     { name = "dinkster-inference" },
     { name = "numpy" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
@@ -1725,6 +1726,7 @@ dependencies = [
 requires-dist = [
     { name = "av", specifier = ">=14" },
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" },
+    { name = "dinkster-image", editable = "packages/dinkster-nodes-image" },
     { name = "dinkster-inference" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },

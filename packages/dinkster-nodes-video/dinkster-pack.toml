@@ -14,6 +14,9 @@ gpu = true
 host = "dinkster-pack-host/1"
 api = "dinkster-api/v1"
 
+[pack.dependencies]
+dinkster-image = ">=0.0.1,<1"
+
 [pack.entry]
 nodes = "dinkster_video:NODES"
 types = "dinkster_video:register_types"

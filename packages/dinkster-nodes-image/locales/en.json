@@ -45,9 +45,6 @@
     "dinkster.image.preview_image": {
       "displayName": "Preview Image"
     },
-    "dinkster.image.save_animated_image": {
-      "displayName": "Save Animated Image"
-    },
     "dinkster.image.painter": {
       "displayName": "Painter"
     },
@@ -204,12 +201,6 @@
       "display image",
       "image viewer",
       "PreviewImage"
-    ],
-    "dinkster.image.save_animated_image": [
-      "animation",
-      "gif",
-      "Save Animated PNG",
-      "Save Animated WEBP"
     ],
     "dinkster.image.painter": [
       "Painter"

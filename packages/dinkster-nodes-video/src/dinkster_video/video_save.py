@@ -6,13 +6,16 @@ import os
 import tempfile
 from collections.abc import Mapping
 from fractions import Fraction
+from io import BytesIO
 from typing import BinaryIO, cast
 
 import numpy as np
 from dinkster_api.v1 import (
     AUDIO_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
+    CORE_INT,
     CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
@@ -20,9 +23,11 @@ from dinkster_api.v1 import (
     VIDEO_TYPE,
     AssetError,
     AssetWriter,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Editor,
+    Formula,
     Input,
     MappingSource,
     MountSnapshotWriter,
@@ -38,6 +43,7 @@ from dinkster_api.v1 import (
     ReplacementRule,
     Row,
     SaveTargetWidget,
+    Section,
     SlotValue,
     StringWidget,
     TypeChoice,
@@ -49,16 +55,79 @@ from dinkster_api.v1 import (
     bind_video_value,
     copy_media_semantics,
     current_export_snapshot,
+    disassemble_video,
     effective_video_facts,
     materialize_image,
     resolver_from_env,
     save_video_stream,
 )
+from dinkster_image.image_files import avif_crf, chosen_encoding, encoding_rows
+from dinkster_image.ported import advanced_image_encoding as encoders
 
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _STRING = TypeExpr.concrete(CORE_STRING)
-_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores")
+_INT = TypeExpr.concrete(CORE_INT)
+_BOOL = TypeExpr.concrete(CORE_BOOLEAN)
+_COMBO = TypeExpr.concrete(CORE_COMBO)
+# Animated image formats: no sound, and they loop.
+_ANIMATED = ("gif", "webp", "png", "avif")
+_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", *_ANIMATED)
+_SOUND = Formula(" and ".join(f'codec != "{key}"' for key in _ANIMATED))
+_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
+
+
+def _animated_import(
+    source: str,
+    body: tuple[Input | Choice | Output, ...],
+    formats: tuple[tuple[str, dict[str, str]], ...],
+    loops: bool,
+) -> ReplacementRule:
+    """Move an animated image saver onto Save Video with its format's settings.
+
+    ``formats`` names each format and the source fields it renames; the last
+    is the fallback. A source with a "loop" number keeps forever for 0 and
+    plays once otherwise."""
+    loop_cases = ((0, "forever"), (1, "once"), (None, "once")) if loops else ((None, "forever"),)
+    cases: list[ReplacementCase] = []
+    for index, (key, fields) in enumerate(formats):
+        for count, loop in loop_cases:
+            when = [
+                *(
+                    [ReplacementPredicate.value_equals("format", key)]
+                    if index < len(formats) - 1
+                    else []
+                ),
+                *([ReplacementPredicate.value_equals("loop", count)] if count is not None else []),
+            ]
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.video.save_video",
+                    when=ReplacementPredicate.all_of(*when) if when else None,
+                    warning="A set number of loops is not offered; this plays once."
+                    if loops and count is None
+                    else "",
+                    slot_variants={"video": "images", "codec": key, "encoding": key},
+                    inputs={
+                        "video": MappingSource.copy("images"),
+                        "video.fps": MappingSource.copy("fps"),
+                        "filename_prefix": MappingSource.copy("filename_prefix"),
+                        "mount": MappingSource.copy("mount"),
+                        "codec.loop": MappingSource.constant(loop),
+                        **{f"codec.{new}": MappingSource.copy(old) for old, new in fields.items()},
+                    },
+                    outputs={"result": "images"},
+                )
+            )
+    return ReplacementRule(from_type=source, source_body=body, cases=tuple(cases))
+
+
+def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
+    return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
+
+
+def _switch(name: str, default: bool) -> Input:
+    return Input(name, _BOOL, default=default, widget=BooleanWidget(label_on="on", label_off="off"))
 
 
 class SaveVideo(Node):
@@ -82,7 +151,7 @@ class SaveVideo(Node):
                         when=ReplacementPredicate.value_equals("codec", codec)
                         if codec == "av1"
                         else None,
-                        slot_variants={"video": "images", "codec": codec},
+                        slot_variants={"video": "images", "codec": codec, "encoding": codec},
                         inputs={
                             "video": MappingSource.copy("images"),
                             "video.fps": MappingSource.copy("fps"),
@@ -106,7 +175,7 @@ class SaveVideo(Node):
                                     "format", "mov" if codec == "prores" else codec
                                 ),
                             ),
-                            slot_variants={"video": "video", "codec": codec},
+                            slot_variants={"video": "video", "codec": codec, "encoding": codec},
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
@@ -123,7 +192,7 @@ class SaveVideo(Node):
                     ),
                     ReplacementCase.build(
                         "dinkster.video.save_video",
-                        slot_variants={"video": "video", "codec": "auto"},
+                        slot_variants={"video": "video", "codec": "auto", "encoding": "auto"},
                         inputs={
                             "video": MappingSource.copy("video"),
                             "filename_prefix": MappingSource.copy("filename_prefix"),
@@ -133,11 +202,102 @@ class SaveVideo(Node):
                 ),
             ),
         ]
+        fps = Input("fps", _FLOAT, default=6.0, widget=NumberWidget(min=0.01, max=1000))
+        prefix = Input("filename_prefix", _STRING, default="ComfyUI")
+        replacements += [
+            _animated_import(
+                "SaveAnimatedWEBP",
+                (
+                    Input("images", _IMAGE),
+                    prefix,
+                    fps,
+                    Input("lossless", _BOOL, default=True),
+                    _integer("quality", 80, 0, 100),
+                    Input(
+                        "method",
+                        _COMBO,
+                        default="default",
+                        widget=ComboWidget(options=("default", "fastest", "slowest")),
+                    ),
+                    Output("images", _IMAGE),
+                ),
+                (("webp", {"quality": "quality", "lossless": "lossless"}),),
+                loops=False,
+            ),
+            _animated_import(
+                "SaveAnimatedPNG",
+                (
+                    Input("images", _IMAGE),
+                    prefix,
+                    fps,
+                    _integer("compress_level", 4, 0, 9),
+                    Output("images", _IMAGE),
+                ),
+                (("png", {"compress_level": "compression"}),),
+                loops=False,
+            ),
+            _animated_import(
+                "dinkster.image.save_animated_image",
+                (
+                    Input("images", _IMAGE),
+                    Input("filename_prefix", _STRING, default="Dinkster"),
+                    Input("mount", TypeExpr.concrete(MOUNT_TYPE), required=False, default=None),
+                    Choice(
+                        "format",
+                        options=(
+                            Option(
+                                "webp",
+                                rows=(
+                                    _integer("quality", 80, 0, 100),
+                                    _switch("lossless", True),
+                                    Input(
+                                        "method",
+                                        _COMBO,
+                                        default="default",
+                                        widget=ComboWidget(
+                                            options=("default", "fastest", "slowest")
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            Option("png", rows=(_integer("compression", 4, 0, 9),)),
+                            Option(
+                                "gif",
+                                rows=(_integer("colors", 256, 2, 256), _switch("dither", True)),
+                            ),
+                        ),
+                    ),
+                    fps,
+                    _integer("loop", 0, 0, 65535),
+                    Output("images", _IMAGE),
+                ),
+                (
+                    (
+                        "webp",
+                        {"format.quality": "quality", "format.lossless": "lossless"},
+                    ),
+                    ("png", {"format.compression": "compression"}),
+                    ("gif", {"format.colors": "colors", "format.dither": "dither"}),
+                ),
+                loops=True,
+            ),
+        ]
         return NodeSchema(
             node_type="dinkster.video.save_video",
             display_name="Save Video",
             category="video",
-            search_terms=("image", "video", "export video", "SaveWEBM", "SaveVideo"),
+            search_terms=(
+                "image",
+                "video",
+                "export video",
+                "SaveWEBM",
+                "SaveVideo",
+                "animation",
+                "gif",
+                "Save Animated Image",
+                "Save Animated PNG",
+                "Save Animated WEBP",
+            ),
             body=(
                 TypeChoice(
                     "video",
@@ -147,7 +307,12 @@ class SaveVideo(Node):
                             "images",
                             TypeExpr.concrete(IMAGE_TYPE),
                             rows=(
-                                Input("audio", TypeExpr.concrete(AUDIO_TYPE), required=False),
+                                Input(
+                                    "audio",
+                                    TypeExpr.concrete(AUDIO_TYPE),
+                                    required=False,
+                                    visible=_SOUND,
+                                ),
                                 Input(
                                     "fps",
                                     _FLOAT,
@@ -191,6 +356,13 @@ class SaveVideo(Node):
                             widget=NumberWidget(min=0.0, max=51.0, step=1.0),
                             tooltip="Lower values keep more detail and make larger files.",
                         ),
+                        _integer("quality", 80, 0, 100),
+                        Input(
+                            "loop",
+                            _COMBO,
+                            default="forever",
+                            widget=ComboWidget(options=("forever", "once")),
+                        ),
                     ),
                     options=(
                         Option("auto"),
@@ -212,7 +384,28 @@ class SaveVideo(Node):
                                 ),
                             ),
                         ),
+                        Option(
+                            "gif",
+                            rows=(
+                                Use("loop"),
+                                _integer("colors", 256, 2, 256),
+                                _switch("dither", True),
+                            ),
+                        ),
+                        Option(
+                            "webp",
+                            rows=(Use("loop"), Use("quality"), _switch("lossless", True)),
+                        ),
+                        Option("png", rows=(Use("loop"), _integer("compression", 4, 0, 9))),
+                        Option("avif", rows=(Use("loop"), Use("quality"))),
                     ),
+                ),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    visible=Formula('codec == "avif"'),
+                    rows=(encoding_rows("codec", _CODECS, formats=("avif",)),),
                 ),
                 Output("result", TypeExpr.variable("T"), preview=True),
             ),
@@ -227,12 +420,64 @@ class SaveVideo(Node):
         *,
         video: SlotValue,
         codec: Record,
+        encoding: Record | None = None,
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
         name = codec.key
         if name not in _CODECS:
             raise ValueError(f"Unsupported video codec: {name}")
+        snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
+        if not snapshot:
+            raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
+        writer = AssetWriter(MountSnapshotWriter(snapshot))
+        if name in _ANIMATED:
+            if video.variant == "images":
+                images = materialize_image(video.value)
+                fps = float(cast(float, video.options.get("fps", 24.0)))
+            else:
+                parts = disassemble_video(bind_video_value(video.value, resolver_from_env()))
+                images = materialize_image(parts["images"])
+                fps = float(cast(float, parts["fps"]))
+            loop = 0 if codec.get("loop", "forever") == "forever" else 1
+            if name == "avif":
+                color_space, bit_depth = chosen_encoding("avif", encoding)
+                data = encoders.encode_avif(
+                    images,
+                    f"{bit_depth} YUV420",
+                    color_space,
+                    avif_crf(cast(int, codec.get("quality", 80))),
+                    fps=fps,
+                    loop_count=loop,
+                )
+            else:
+                rows = {"gif": ("colors", "dither"), "webp": ("quality", "lossless")}
+                data = encoders.encode_animation(
+                    images,
+                    name,
+                    fps,
+                    loop,
+                    {
+                        row: codec[row]
+                        for row in rows.get(name, ("compression",))
+                        if codec.get(row) is not None
+                    },
+                )
+            with BytesIO(data) as encoded:
+                ref = writer.save_stream(
+                    writer.output_target(
+                        filename_prefix,
+                        mount,
+                        image_width=int(images.shape[2]),
+                        image_height=int(images.shape[1]),
+                    ),
+                    encoded,
+                    suffix=f".{name}",
+                    media_type=f"image/{name}",
+                    limit=ENCODED_MEDIA_LIMIT_BYTES,
+                )
+            attach_saved_artifact(ref.to_wire())
+            return cls.outputs(result=video.value)
         if video.variant == "images":
             images = materialize_image(video.value)
             value = assemble_video(
@@ -243,10 +488,6 @@ class SaveVideo(Node):
         else:
             value = bind_video_value(video.value, resolver_from_env())
         facts = effective_video_facts(value)
-        snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
-        if not snapshot:
-            raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
-        writer = AssetWriter(MountSnapshotWriter(snapshot))
         target = writer.output_target(
             filename_prefix,
             mount,

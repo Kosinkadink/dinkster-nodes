@@ -3,12 +3,13 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+import av
 import numpy as np
 import pytest
 import torch
-from dinkster_api.v1 import Record
+from dinkster_api.v1 import Members, Record
 from dinkster_assets import MountDef, MountTable
-from dinkster_image.image_files import LoadImage, LoadImages, SaveAnimatedImage, SaveImage
+from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
 from dinkster_schema.reporting import capture_saved_artifacts
 from PIL import Image
 
@@ -96,20 +97,57 @@ def test_save_image_writes_formats_names_metadata_and_captions(
     assert (tmp_path / "original_00001.png").is_file()
 
 
-def test_save_animated_image_keeps_frame_order_timing_and_loop(
+def test_save_image_writes_the_chosen_bit_depth_and_color_space(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _mount(tmp_path, monkeypatch)
-    frames = torch.tensor([[[[1.0, 0.0, 0.0]]], [[[0.0, 1.0, 0.0]]], [[[0.0, 0.0, 1.0]]]])
-    for format in ("webp", "png", "gif"):
-        SaveAnimatedImage.execute(
-            images=frames, format=Record(format, {}), fps=5, loop=2, filename_prefix=format
+    pixels = torch.full((1, 16, 16, 3), 0.5)
+    pixels[..., 0] = 0.3
+
+    def save(name: str, format: str, rows: dict[str, object], **options: object) -> Path:
+        SaveImage.execute(
+            images=pixels,
+            format=Record(format, options),
+            encoding=Record(format, rows),
+            filename_prefix=name,
+            workflow=False,
+            extra=Members([Record("1", {"name": "note", "value": "kept"})]),
         )
-        with Image.open(tmp_path / f"{format}_00001.{format}") as saved:
-            assert saved.n_frames == 3
-            assert saved.info["loop"] == 2
-            for index, color in enumerate(((255, 0, 0), (0, 255, 0), (0, 0, 255))):
-                saved.seek(index)
-                assert saved.convert("RGB").getpixel((0, 0)) == color
-                if format != "webp":
-                    assert saved.info["duration"] == 200
+        return tmp_path / f"{name}_00001.{format}"
+
+    def decoded(path: Path, pixel_format: str) -> tuple[av.VideoFrame, np.ndarray]:
+        with av.open(str(path)) as container:
+            frame = next(container.decode(video=0))
+            return frame, frame.reformat(format=pixel_format).to_ndarray()
+
+    # 0.3 is 19660 in 16 bits and 76 (19532 once widened) in 8 bits.
+    frame, values = decoded(save("deep", "png", {"bit_depth": "16-bit"}), "rgb48le")
+    assert frame.format.name == "rgb48be"
+    assert values[0, 0].tolist() == [19660, 32767, 32767]
+    with Image.open(tmp_path / "deep_00001.png") as saved:
+        assert saved.info["note"] == "kept"
+    assert decoded(save("plain", "png", {}), "rgb24")[0].format.name == "rgb24"
+
+    # ISO/IEC 23091-2 codes: transfer 18 HLG, 16 PQ, 13 sRGB; primaries 9 BT.2020, 1 BT.709.
+    for name, rows, transfer in (
+        ("hlg", {"color_space": "HDR (HLG)"}, 18),
+        ("pq", {"color_space": "HDR (PQ)", "bit_depth": "8-bit"}, 16),
+        ("deep", {"bit_depth": "10-bit"}, 13),
+    ):
+        path = save(f"{name}-avif", "avif", rows, quality=90)
+        with av.open(str(path)) as container:
+            context = container.streams.video[0].codec_context
+            assert context.pix_fmt == "yuv420p10le"
+            assert context.color_trc == transfer
+            assert context.color_primaries == (1 if name == "deep" else 9)
+    with av.open(str(save("sdr-avif", "avif", {}))) as container:
+        assert container.streams.video[0].codec_context.pix_fmt == "yuv420p"
+
+    # The exr holds linear light: sRGB and HLG are converted, linear is kept.
+    for name, rows, red, green in (
+        ("srgb", {}, 0.0732, 0.2140),
+        ("hlg", {"color_space": "HDR (HLG)"}, 0.03, 1 / 12),
+        ("linear", {"color_space": "linear", "bit_depth": "32-bit float"}, 0.3, 0.5),
+    ):
+        _, values = decoded(save(f"{name}-exr", "exr", rows), "gbrpf32le")
+        np.testing.assert_allclose(values[0, 0], [red, green, green], atol=5e-4)
