@@ -2,7 +2,33 @@
 
 import numpy as np
 from dinkster_api.v1 import PackedRegionMask, Region, RegionItem, Regions
-from dinkster_image.detection import CreateRegion, FilterRegions, RegionsToMasks, SortRegions
+from dinkster_image.detection import (
+    CreateRegion,
+    FilterRegions,
+    RegionInformation,
+    RegionsToMasks,
+    SortRegions,
+)
+
+
+def test_region_coordinates_preserve_fractional_centres_and_frame_order() -> None:
+    regions = Regions(
+        (
+            (
+                RegionItem(Region(-3.5, 7.25, 5.5, 2.5)),
+                RegionItem(Region(10.25, -2.5, 1.5, 9.5)),
+            ),
+            (),
+            (RegionItem(Region(8, 12, 3, 0)),),
+        )
+    )
+    result = RegionInformation.execute(regions=regions)
+    assert result["x"] == [[-3.5, 10.25], [], [8.0]]
+    assert result["y"] == [[7.25, -2.5], [], [12.0]]
+    assert result["width"] == [[5.5, 1.5], [], [3.0]]
+    assert result["height"] == [[2.5, 9.5], [], [0.0]]
+    assert result["centre_x"] == [[-0.75, 11.0], [], [9.5]]
+    assert result["centre_y"] == [[8.5, 2.25], [], [12.0]]
 
 
 def test_box_only_region_fills_its_clipped_box() -> None:

@@ -128,12 +128,16 @@ class RegionInformation(Node):
                 Input("regions", REGIONS),
                 Output("regions", REGIONS),
                 *(
-                    Output(name, TypeExpr.list_of(TypeExpr.list_of(kind)))
+                    Output(
+                        name, TypeExpr.list_of(TypeExpr.list_of(kind)), label=name.replace("_", " ")
+                    )
                     for name, kind in (
                         ("x", FLOAT),
                         ("y", FLOAT),
                         ("width", FLOAT),
                         ("height", FLOAT),
+                        ("centre_x", FLOAT),
+                        ("centre_y", FLOAT),
                         ("label", STRING),
                         ("score", FLOAT),
                         ("area", FLOAT),
@@ -150,6 +154,12 @@ class RegionInformation(Node):
             values[name] = [
                 [float(getattr(item.box, name)) for item in frame] for frame in regions.frames
             ]
+        values["centre_x"] = [
+            [float(item.box.x + item.box.width / 2) for item in frame] for frame in regions.frames
+        ]
+        values["centre_y"] = [
+            [float(item.box.y + item.box.height / 2) for item in frame] for frame in regions.frames
+        ]
         values["label"] = [[item.label or "" for item in frame] for frame in regions.frames]
         values["score"] = [
             [item.score if item.score is not None else 0.0 for item in frame]
