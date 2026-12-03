@@ -6,12 +6,14 @@ import json
 import re
 import string
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import cast
 
 from dinkster_api.v1 import (
     ARRAY_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
+    CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
     DICT_TYPE,
@@ -609,18 +611,22 @@ class JsonExtractString(Node):
         return cls.outputs(STRING="")
 
 
-class ConvertJsonToString(Node):
+class ConvertToText(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        node_type = "dinkster.text.convert_json_to_string"
+        node_type = "dinkster.text.convert_to_text"
         return NodeSchema(
             node_type=node_type,
-            display_name="Convert json to String",
+            display_name="Convert to Text",
             category="text",
             body=(
-                Input("value", TypeExpr.concrete(JSON_TYPE), label="json"),
+                Input(
+                    "value",
+                    TypeExpr.union(CORE_STRING, CORE_INT, CORE_FLOAT, CORE_BOOLEAN, JSON_TYPE),
+                    accepts_list=True,
+                ),
                 Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
-                Output("STRING", STRING),
+                Output("text", STRING),
             ),
             replacements=tuple(
                 ReplacementRule(
@@ -637,7 +643,7 @@ class ConvertJsonToString(Node):
                                 "value": MappingSource.copy(name),
                                 "indent": MappingSource.copy("indent"),
                             },
-                            outputs={"STRING": "STRING"},
+                            outputs={"STRING": "text"},
                         ),
                     ),
                 )
@@ -650,7 +656,17 @@ class ConvertJsonToString(Node):
 
     @classmethod
     def execute(cls, *, value: object, indent: int = 2) -> Mapping[str, object]:
-        return cls.outputs(STRING=json.dumps(value, ensure_ascii=False, indent=indent or None))
+        if isinstance(value, str):
+            text = value
+        elif isinstance(value, bool):
+            text = "on" if value else "off"
+        elif isinstance(value, int):
+            text = str(value)
+        elif isinstance(value, float):
+            text = format(Decimal(str(value)), "f")
+        else:
+            text = json.dumps(value, ensure_ascii=False, indent=indent or None)
+        return cls.outputs(text=text)
 
 
 TEXT_NODES = (
@@ -667,5 +683,5 @@ TEXT_NODES = (
     RegexExtract,
     RegexReplace,
     JsonExtractString,
-    ConvertJsonToString,
+    ConvertToText,
 )

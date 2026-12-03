@@ -14,7 +14,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_text.text import (
     CaseConverter,
-    ConvertJsonToString,
+    ConvertToText,
     JsonExtractString,
     RegexExtract,
     RegexMatch,
@@ -229,10 +229,16 @@ def test_json_extract_uses_first_valid_object(text: str, key: str, expected: str
     assert JsonExtractString.execute(json_string=text, key=key) == {"STRING": expected}
 
 
-def test_json_serialization_retains_unicode_order_and_indent() -> None:
-    assert ConvertJsonToString.execute(value={"z": "\u00e9", "a": 2}) == {
-        "STRING": '{\n  "z": "\u00e9",\n  "a": 2\n}'
+def test_text_conversion_retains_digits_switches_and_json_formatting() -> None:
+    assert ConvertToText.execute(value='quoted "text"\n') == {"text": 'quoted "text"\n'}
+    assert ConvertToText.execute(value=True) == {"text": "on"}
+    assert ConvertToText.execute(value=False) == {"text": "off"}
+    assert ConvertToText.execute(value=1234567890123456789) == {"text": "1234567890123456789"}
+    assert ConvertToText.execute(value=1.25e-8) == {"text": "0.0000000125"}
+    assert ConvertToText.execute(value=-1.25e20) == {"text": "-125000000000000000000"}
+    assert ConvertToText.execute(value={"z": "\u00e9", "a": 2}) == {
+        "text": '{\n  "z": "\u00e9",\n  "a": 2\n}'
     }
-    assert ConvertJsonToString.execute(value=["\u00e9", {"b": False}], indent=0) == {
-        "STRING": '["\u00e9", {"b": false}]'
+    assert ConvertToText.execute(value=["\u00e9", {"b": False}], indent=0) == {
+        "text": '["\u00e9", {"b": false}]'
     }
