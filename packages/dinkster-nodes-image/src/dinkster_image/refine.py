@@ -18,7 +18,6 @@ from dinkster_api.v1 import (
 )
 from PIL import Image, ImageFilter
 
-from .filters import MAX_FILTER_RADIUS
 from .geometry import BOOLEAN, INT, MASK, REGION
 from .support import MAX_DIMENSION
 from .support import combo_input as _combo
@@ -32,6 +31,7 @@ INT_LIST = TypeExpr.list_of(INT)
 STRING_LIST = TypeExpr.list_of(STRING)
 
 MAX_TILE_SIZE = 8192
+MAX_FILTER_RADIUS = 31
 _PHASES = ("redraw", "seam_fix")
 _REDRAW_MODES = ("linear", "chess", "none")
 _SEAM_FIX_MODES = ("none", "band_pass", "half_tile", "half_tile_intersections")

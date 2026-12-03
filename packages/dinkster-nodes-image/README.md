@@ -19,13 +19,10 @@ type ids and owns their node surface. Image and mask array
 codecs remain owned by `dinkster-nodes-media-io` and compose
 through their registered type ids.
 
-The pack provides consolidated families for image creation and drawing; mask
-creation, text rasterization, morphology and component cleanup, composition,
-conversion, and inspection; image geometry, composition, adjustment, filtering,
-and channel operations; image and mask batch editing and combining; image list conversion
-and rebatching; grid composition and decomposition; stitching and overlapping
-tiles; image transitions; detection creation, inspection, filtering, sorting,
-and mask conversion; and checkpoint-free control-hint preprocessing.
+The pack provides image and mask I/O, resizing, batch editing, composition,
+filtering, color conversion, stitching and overlapping tiles. Mask operations
+cover creation, text rasterization, morphology and component cleanup,
+composition, conversion, and inspection.
 Small-component cleanup classifies pixels strictly above its threshold and
 processes each mask frame independently. Components use selectable 4- or
 8-neighbor connectivity; areas below `minimum_area` are removed, areas equal to
@@ -108,17 +105,5 @@ Preprocessor and pose-rendering parity are pinned to comfyui_controlnet_aux comm
 its stored seed for every value, including zero, so cached executions remain
 deterministic instead of inheriting the reference's process-global RNG state.
 
-`dinkster.image.adjust` declares a GLSL mirror covering all four adjustment
-operations (see the GLSL mirror binding contract in the dinkster-schema README).
-The parity corpus is `tests/fixtures/mirror-parity/image_adjust_v1.json`,
-regenerated with `uv run python tools/generate_image_adjust_mirror_vector.py`.
-
-`dinkster.image.filter` declares a GLSL mirror scoped by `applies` to its
-`gaussian_blur` and `sharpen` operations; the remaining filter operations are
-outside the one-shader single-pass contract and render no estimate. The
-parity corpus is
-`tests/fixtures/mirror-parity/image_filter_v1.json`, regenerated with
-`uv run python tools/generate_image_filter_mirror_vector.py`.
-
-`dinkster-pack.toml` is the public composition boundary. `IMAGE_NODES`
-and `register_image_types` are host wiring, not stable Python APIs for other packs.
+`dinkster-pack.toml` is the public composition boundary. `NODES`
+and `register_types` are host wiring, not stable Python APIs for other packs.
