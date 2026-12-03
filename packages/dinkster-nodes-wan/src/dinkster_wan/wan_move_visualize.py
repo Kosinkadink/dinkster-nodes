@@ -57,7 +57,11 @@ def _draw(
             draw.ellipse(
                 (x - circle_size, y - circle_size, x + circle_size, y + circle_size), fill=color
             )
-            points = paths[max(time - line_resolution, 0) : time + 1, track][::-1]
+            start = max(time - line_resolution, 0)
+            hidden = numpy.flatnonzero(~visible[start : time + 1, track])
+            if hidden.size:
+                start += int(hidden[-1]) + 1
+            points = paths[start : time + 1, track][::-1]
             if len(points) > 1:
                 polylines.append((points, color[:3]))
         layer = numpy.array(overlay)

@@ -31,6 +31,29 @@ def test_visualization_blends_trail_over_circle_instead_of_replacing_it() -> Non
     assert torch.equal(result[1, 2, 3], torch.tensor([76.0, 114.0, 190.0]) / 255.0)
 
 
+def test_visualization_breaks_trails_at_missing_or_hidden_points() -> None:
+    result = WanMoveVisualizeTracks.execute(
+        images=torch.zeros(3, 32, 32, 3),
+        tracks=Points(
+            32,
+            32,
+            (
+                (Point(4, 4), Point(28, 4)),
+                (Point(12, 12, False),),
+                (Point(20, 20), Point(4, 28)),
+            ),
+        ),
+        line_resolution=24,
+        circle_size=1,
+        opacity=1.0,
+        line_width=1,
+    )["IMAGE"]
+    assert result[1].sum() == 0
+    assert torch.equal(result[2, 20, 20], torch.tensor([102.0, 153.0, 255.0]) / 255.0)
+    assert torch.equal(result[2, 28, 4], torch.tensor([0.0, 255.0, 255.0]) / 255.0)
+    assert torch.count_nonzero(result[2, :18, :18]) == 0
+
+
 def test_visualization_absent_tracks_is_identity() -> None:
     images = torch.arange(24, dtype=torch.float32).reshape(1, 2, 4, 3) / 24
     assert (
