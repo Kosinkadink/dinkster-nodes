@@ -1,7 +1,17 @@
 from __future__ import annotations
 
+import io
+
+import numpy as np
 import torch
-from dinkster_api.v1 import Record, SlotValue
+from dinkster_api.v1 import (
+    Record,
+    SlotValue,
+    assemble_video,
+    disassemble_video,
+    save_video_stream,
+    video_from_source,
+)
 from dinkster_image.crop import Crop
 
 
@@ -42,3 +52,16 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         [{"x": 0, "y": 0, "width": 2, "height": 2}],
         [{"x": 6, "y": 4, "width": 2, "height": 2}],
     ]
+
+    # A video cut moves its corner down to even pixels and evens its size, as
+    # the engine records it: 5 x 3 at 1,1 keeps 4 x 2 at 0,0.
+    encoded = io.BytesIO()
+    frames = np.zeros((2, 8, 10, 3), dtype=np.uint8)
+    save_video_stream(assemble_video(frames, fps=4), encoded, container="mkv", codec="ffv1")
+    rectangle = Record(
+        "rectangle", {"unit": "pixels", "x": 1.0, "y": 1.0, "width": 5.0, "height": 3.0}
+    )
+    video = video_from_source(encoded.getvalue())
+    result = Crop.execute(input=SlotValue("video", video), set_by=rectangle, multiple_of=1)
+    assert result["region"] == {"x": 0, "y": 0, "width": 4, "height": 2}
+    assert np.asarray(disassemble_video(result["result"])["images"]).shape == (2, 2, 4, 3)

@@ -598,6 +598,8 @@ class Crop(Node):
                     materialize_image(set_by["mask"]).reshape((-1, height, width)), boxes
                 )
         if kind == "video":
+            if len(boxes) == 1:
+                boxes = [_even_video_box(boxes[0], width, height)]
             result = _crop_video(value, boxes)
         else:
             result = _cut(value, boxes)
@@ -607,6 +609,21 @@ class Crop(Node):
             region=region,
             set_by={"mask": mask_out} if set_by.key == "mask" else {},
         )
+
+
+def _even_video_box(box: Box, width: int, height: int) -> Box:
+    """The box a recorded video cut keeps: the engine moves its corner down to
+    even pixels and evens its size, and a cut that evens to nothing keeps the
+    whole frame, so the region says what was cut."""
+    left, top, right, bottom = box
+    x = min(left, width - 1) // 2 * 2
+    y = min(top, height - 1) // 2 * 2
+    w = min(right - left, width - x)
+    h = min(bottom - top, height - y)
+    if (x, y, w, h) == (0, 0, width, height):
+        return (0, 0, width, height)
+    w, h = w // 2 * 2, h // 2 * 2
+    return (x, y, x + w, y + h) if w and h else (0, 0, width, height)
 
 
 def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
