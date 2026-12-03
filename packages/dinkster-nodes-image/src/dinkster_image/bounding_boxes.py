@@ -121,8 +121,8 @@ def render_preview(
         fill = (0, 0, 0, 255) if 0.299 * r + 0.587 * g + 0.114 * b > 140 else (255,) * 4
         draw.text((x1 + 3, y1 + 1), tag, fill=fill, font=tag_font)
         body = region.get("desc", "") or ""
-        if region.get("type") == "text" and region.get("text"):
-            body = '"{}"{}'.format(region["text"], " \u2014 " + body if body else "")
+        if region.get("text"):
+            body = '"{}"{}'.format(region["text"], " - " + body if body else "")
         if body and x2 - x1 > 8:
             ty = y1 + font_size + 5
             for line in _wrap(draw, body, font, x2 - x1 - 8):
@@ -158,17 +158,36 @@ def fractions_to_pixels(box: dict[str, Any], width: int, height: int) -> dict[st
     }
 
 
-def fractions_to_bbox_frame(boxes: list[Any], width: int, height: int) -> Regions:
-    pixels = [
-        RegionItem(
-            Region(**fractions_to_pixels(cast("dict[str, Any]", box), width, height)),
-            label=cast("dict[str, Any]", box).get("text")
-            or cast("dict[str, Any]", box).get("desc")
-            or None,
+def fractions_to_bbox_frame(
+    boxes: list[Any], width: int, height: int, source: object = None
+) -> Regions:
+    if isinstance(source, SlotValue):
+        source = source.value
+    originals = source.frames[0] if isinstance(source, Regions) and source.frames else ()
+    pixels: list[RegionItem] = []
+    for box in boxes:
+        if not isinstance(box, dict):
+            continue
+        box = cast("dict[str, Any]", box)
+        properties = dict(box.get("properties") or {})
+        if box.get("text") or isinstance(properties.get("text"), str):
+            properties["text"] = box.get("text", "")
+        colors = properties.get("colors")
+        if box.get("palette") or (
+            isinstance(colors, (list, tuple))
+            and all(isinstance(color, str) for color in cast("list[Any]", colors))
+        ):
+            properties["colors"] = box.get("palette", [])[:5]
+        region = Region(**fractions_to_pixels(box, width, height))
+        index = box.get("region_index")
+        original = (
+            originals[index]
+            if type(index) is int and 0 <= index < len(originals)
+            else RegionItem(region)
         )
-        for box in boxes
-        if isinstance(box, dict)
-    ]
+        pixels.append(
+            original.with_changes(box=region, label=box.get("desc") or None, properties=properties)
+        )
     return Regions((tuple(pixels),), (height, width))
 
 
@@ -185,10 +204,12 @@ def boxes_to_regions(boxes: object, width: int, height: int) -> list[dict[str, A
         regions.append(
             {
                 **pixels_to_fractions(box, width, height),
-                "type": meta.get("type", "obj"),
+                "type": "text" if meta.get("text") else "obj",
                 "text": meta.get("text", ""),
                 "desc": meta.get("desc", ""),
                 "palette": meta.get("palette", []),
+                "properties": meta.get("properties", {}),
+                "region_index": meta.get("region_index"),
             }
         )
     return regions
@@ -258,8 +279,30 @@ def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]
         data = data.value
     if isinstance(data, Regions):
         return [
-            {**item.box.to_record(), "metadata": {"desc": item.label or ""}}
-            for item in (data.frames[0] if data.frames else ())
+            {
+                **item.box.to_record(),
+                "metadata": {
+                    "desc": item.label or "",
+                    "text": item.properties.get("text", "")
+                    if isinstance(item.properties.get("text", ""), str)
+                    else "",
+                    "palette": list(cast("tuple[Any, ...]", item.properties["colors"]))
+                    if isinstance(item.properties.get("colors"), tuple)
+                    and all(
+                        isinstance(color, str)
+                        for color in cast("tuple[Any, ...]", item.properties["colors"])
+                    )
+                    else [],
+                    "properties": {
+                        name: list(cast("tuple[Any, ...]", value))
+                        if isinstance(value, tuple)
+                        else value
+                        for name, value in item.properties.items()
+                    },
+                    "region_index": index,
+                },
+            }
+            for index, item in enumerate(data.frames[0] if data.frames else ())
         ]
     if data is None:
         return []
@@ -462,6 +505,6 @@ class CreateBoundingBoxes(Node):
             bg = Image.fromarray((array * 255).clip(0, 255).astype(np.uint8))
         return {
             "preview": render_preview(regions, width, height, bg),
-            "regions": fractions_to_bbox_frame(regions, width, height),
+            "regions": fractions_to_bbox_frame(regions, width, height, bboxes),
             "elements": build_elements(regions),
         }

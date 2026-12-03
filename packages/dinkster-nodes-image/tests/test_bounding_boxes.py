@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 from dinkster_api.v1 import Region, RegionItem, Regions
-from dinkster_image.bounding_boxes import CreateBoundingBoxes
+from dinkster_image.bounding_boxes import CreateBoundingBoxes, boxes_from_input
 
 
 def test_canvas_initialization_retains_edits_until_upstream_changes():
@@ -35,6 +35,45 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         editor_state=[edited],
     )["regions"] == Regions(((RegionItem(Region(33, 12, 50, 25)),),), (200, 400))
 
+    mask = np.zeros((200, 400), dtype=np.float32)
+    mask[29:64, 17:137] = 0.7
+    source = Regions(
+        (
+            (
+                RegionItem(
+                    Region(17, 29, 120, 35),
+                    "sign",
+                    score=0.7,
+                    mask=mask,
+                    track_id="sign-1",
+                    properties={"text": "Hello", "colors": ["#ff0000"], "unknown": [3, True]},
+                ),
+                RegionItem(
+                    Region(33, 12, 50, 25),
+                    "face",
+                    score=0.9,
+                    track_id="face-2",
+                    properties={"reviewed": False, "text": 3, "colors": False},
+                ),
+            ),
+        ),
+        (200, 400),
+    )
+    incoming = boxes_from_input(source, 400, 200)
+    edited_boxes = json.loads(json.dumps(list(reversed(incoming))))
+    edited_boxes[1]["metadata"]["text"] = "Changed"
+    replay = CreateBoundingBoxes.execute(
+        width=400,
+        height=200,
+        bboxes=source,
+        last_incoming=json.loads(json.dumps(incoming)),
+        editor_state=edited_boxes,
+    )
+    assert replay["regions"] == Regions(
+        ((source.frames[0][1], source.frames[0][0].with_changes(properties={"text": "Changed"})),),
+        (200, 400),
+    )
+
 
 def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
     result = CreateBoundingBoxes.execute(
@@ -51,7 +90,16 @@ def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
         ],
     )
     assert result["regions"] == Regions(
-        ((RegionItem(Region(100, 20, 200, 140), "Hello"),),), (200, 400)
+        (
+            (
+                RegionItem(
+                    Region(100, 20, 200, 140),
+                    "Sign",
+                    properties={"text": "Hello", "colors": ["#ff0000", "#aabbcc"]},
+                ),
+            ),
+        ),
+        (200, 400),
     )
     assert result["elements"] == [
         {
