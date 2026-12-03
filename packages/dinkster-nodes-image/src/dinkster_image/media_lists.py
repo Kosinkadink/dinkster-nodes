@@ -62,7 +62,21 @@ class ListToBatch(Node):
                 ),
                 Output("batch", _MEDIA),
             ),
-            validate=(Rule(Formula("list_count(list) > 0"), "The list is empty."),),
+            validate=(
+                Rule(Formula("list_count(list) > 0"), "The list is empty."),
+                Rule(
+                    Formula(
+                        "if_sizes_differ != 'stop' or len(sizes(list)) < 2 or "
+                        "all([size == sizes(list)[0] for size in sizes(list)])"
+                    ),
+                    Formula(
+                        "'The ' + ('masks' if kind(list) == 'mask' else 'pictures') + "
+                        "' differ in size: ' + sizes(list)[0] + ' and ' + "
+                        "[size for size in sizes(list) if size != sizes(list)[0]][0] + '.'",
+                        fallback="The items differ in size.",
+                    ),
+                ),
+            ),
             search_terms=(*_SEARCH, "Image List to Batch", "ImageListToBatch"),
         )
 
@@ -110,7 +124,10 @@ class BatchToList(Node):
             node_type="dinkster.image.batch_to_list",
             display_name="Batch to List",
             category="image/batch",
-            body=(Input("batch", _MEDIA), Output("list", _LIST)),
+            body=(
+                Input("batch", _MEDIA),
+                Output("list", _LIST, list_count=Formula("frames(batch)")),
+            ),
             search_terms=(*_SEARCH, "Image Batch to List", "ImageBatchToList"),
         )
 
