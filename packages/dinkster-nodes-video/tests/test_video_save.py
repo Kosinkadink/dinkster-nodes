@@ -7,6 +7,7 @@ import av
 import numpy as np
 import pytest
 from dinkster_api.v1 import Record, SlotValue, assemble_video
+from dinkster_protocol import ExportSnapshot, use_export_snapshot
 from dinkster_video.video_save import SaveVideo
 from PIL import Image
 
@@ -178,3 +179,39 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     )
     assert gif.slot_variants["format"] == "gif"
     assert (gif.inputs["format.colors"], gif.inputs["format.loop"]) == (16, "forever")
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_metadata_switch_controls_the_embedded_workflow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    workflow = {"nodes": [{"id": 7, "type": "SaveVideo"}], "links": []}
+    submitted = ExportSnapshot(
+        prompt={"7": {"class_type": "SaveVideo"}}, extra_pnginfo={"workflow": workflow}
+    )
+    images = np.zeros((2, 32, 48, 3), dtype=np.float32)
+    for switch in (True, False):
+        with use_export_snapshot(submitted):
+            SaveVideo.execute(
+                video=SlotValue("images", images, {"fps": 6.0}),
+                format=Record("h264", {}),
+                metadata=switch,
+                filename_prefix=f"metadata-{switch}",
+            )
+        with av.open(next(tmp_path.glob(f"metadata-{switch}_*.mp4"))) as container:
+            tags = dict(container.metadata)
+        if switch:
+            assert json.loads(tags["workflow"]) == workflow
+        else:
+            assert not {"workflow", "prompt", "comment", "dinkster_metadata"} & tags.keys()

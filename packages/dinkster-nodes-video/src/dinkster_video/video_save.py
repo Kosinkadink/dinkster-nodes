@@ -73,7 +73,8 @@ _COMBO = TypeExpr.concrete(CORE_COMBO)
 # Animated image formats: no sound, and they loop.
 _ANIMATED = ("gif", "webp", "png", "avif")
 _CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", "ffv1", *_ANIMATED)
-_SOUND = Formula(" and ".join(f'format != "{key}"' for key in _ANIMATED))
+_NOT_ANIMATED = " and ".join(f'format != "{key}"' for key in _ANIMATED)
+_SOUND = Formula(_NOT_ANIMATED)
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
@@ -416,8 +417,19 @@ class SaveVideo(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
-                    visible=Formula('format == "avif"'),
-                    rows=encoding_rows("format", ("avif",)),
+                    visible=Formula(f'({_NOT_ANIMATED}) or format == "avif"'),
+                    rows=(
+                        # Animated image formats carry no metadata, so they have no switch.
+                        Input(
+                            "metadata",
+                            _BOOL,
+                            default=True,
+                            tooltip="Saves the workflow inside the video.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            visible=Formula(_NOT_ANIMATED),
+                        ),
+                        *encoding_rows("format", ("avif",)),
+                    ),
                 ),
                 Output("result", TypeExpr.variable("T"), preview=True),
             ),
@@ -434,6 +446,7 @@ class SaveVideo(Node):
         format: Record,
         avif_color_space: str = "sRGB",
         avif_bit_depth: str = "auto",
+        metadata: bool = True,
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
@@ -509,8 +522,8 @@ class SaveVideo(Node):
             image_width=cast(int, facts["width"]),
             image_height=cast(int, facts["height"]),
         )
-        submitted = current_export_snapshot()
-        metadata = (
+        submitted = current_export_snapshot() if metadata else None
+        embedded = (
             {**(submitted.extra_pnginfo or {}), "prompt": submitted.prompt}
             if submitted is not None
             else None
@@ -524,7 +537,7 @@ class SaveVideo(Node):
                 codec=name,
                 crf=cast(float | None, format.get("crf")),
                 profile=str(format.get("profile", "auto")),
-                metadata=metadata,
+                metadata=embedded,
             )
             encoded.seek(0)
             ref = writer.save_stream(

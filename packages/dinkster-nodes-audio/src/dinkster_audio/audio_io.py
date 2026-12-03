@@ -9,7 +9,6 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    AUDIO_RECORD_TYPE,
     AUDIO_TYPE,
     CORE_FLOAT,
     AssetRef,
@@ -170,7 +169,9 @@ class RecordAudio(Node):
             body=(
                 Input(
                     "audio",
-                    TypeExpr.concrete(AUDIO_RECORD_TYPE),
+                    _AUDIO,
+                    pin=False,
+                    accepts_storage=True,
                     widget=CustomWidgetDescriptor("AUDIO_RECORD", params={"unfolded": True}),
                 ),
                 Output("AUDIO", _AUDIO),
@@ -180,7 +181,7 @@ class RecordAudio(Node):
 
     @classmethod
     def execute(cls, *, audio: object) -> Mapping[str, object]:
-        return cls.outputs(AUDIO=LoadAudio.execute(audio=audio)["AUDIO"])
+        return cls.outputs(AUDIO=audio)
 
 
 class PreviewAudio(Node):
