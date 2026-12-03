@@ -5,7 +5,7 @@ engine = ">=0.0.3,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.wan"]
 requires = ["torch", "dinkster-inference", "numpy", "scipy", "einops", "dinkster-pack-helpers>=0.0.2,<1"]
-type-namespaces = ["WAN_CAMERA_EMBEDDING", "TRACKS"]
+type-namespaces = ["WAN_CAMERA_EMBEDDING"]
 
 [pack.sandbox]
 gpu = true

@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
 from .bounding_boxes import CreateBoundingBoxes
 from .image_compositor import ImageCompositor
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
+from .points import PointsToText, TextToPoints
 from .ported import NODES as PORTED_NODES
 from .webcam import WebcamCapture
 
@@ -34,6 +35,8 @@ NODES = (
     LayersFromBoundingBoxes,
     ImageCompositor,
     WebcamCapture,
+    TextToPoints,
+    PointsToText,
 )
 
 
