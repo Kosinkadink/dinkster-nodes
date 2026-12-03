@@ -231,13 +231,51 @@ def load_image_batch(assets: Sequence[AssetRef | LocalAssetRef]) -> Any:
     for asset, frames in zip(assets, counts, strict=True):
         if frames > 1:
             # FFmpeg omits TIFF/AVIF pages and cannot decode animated WebP.
-            # Pillow seeks each frame without keeping a second decoded batch.
+            # Seek one page at a time; OpenCV retains TIFF depth and orientation.
             with asset.open() as handle, image_module.open(handle) as source:
+                output_bytes = (
+                    result.numel() * result.element_size()
+                    if result is not None
+                    else count * source.width * source.height * 12
+                )
+                encoded_tiff = None
+                if source.format == "TIFF":
+                    if (
+                        asset.size + output_bytes + source.width * source.height * 96
+                        > IMAGE_WORKING_SET_LIMIT_BYTES
+                    ):
+                        raise ValueError("decoded image batch exceeds the image working-set limit")
+                    handle.seek(0)
+                    encoded_tiff = numpy.frombuffer(handle.read(), dtype=numpy.uint8)
                 for index in range(frames):
                     source.seek(index)
                     _check_dimensions(*source.size)
-                    frame = image_ops.exif_transpose(source).convert("RGB")
-                    put(torch.from_numpy(numpy.asarray(frame, dtype=numpy.float32) / 255.0))
+                    if (
+                        output_bytes
+                        + source.width * source.height * 96
+                        + (0 if encoded_tiff is None else encoded_tiff.nbytes)
+                        > IMAGE_WORKING_SET_LIMIT_BYTES
+                    ):
+                        raise ValueError("decoded image batch exceeds the image working-set limit")
+                    if encoded_tiff is not None:
+                        cv2 = importlib.import_module("cv2")
+                        okay, pages = cv2.imdecodemulti(
+                            encoded_tiff, cv2.IMREAD_UNCHANGED, range=(index, index + 1)
+                        )
+                        if not okay or len(pages) != 1:
+                            raise ValueError("image contains an unreadable TIFF page")
+                        pixels = pages[0]
+                        maximum = numpy.iinfo(pixels.dtype).max if pixels.dtype.kind in "ui" else 1
+                        pixels = pixels.astype(numpy.float32) / maximum
+                        if pixels.ndim == 2:
+                            pixels = numpy.repeat(pixels[..., None], 3, axis=-1)
+                        else:
+                            pixels = pixels[..., 2::-1]
+                        put(torch.from_numpy(numpy.ascontiguousarray(pixels)))
+                        del pages, pixels
+                    else:
+                        frame = image_ops.exif_transpose(source).convert("RGB")
+                        put(torch.from_numpy(numpy.asarray(frame, dtype=numpy.float32) / 255.0))
         else:
             with open_image_components(
                 asset,
