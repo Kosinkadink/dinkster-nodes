@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     inference_nodes,
     register_box_types,
     register_media_types,
+    register_region_type,
     register_resident_type,
 )
 from dinkster_inference_wire.conditioning_wire import register_conditioning_type
@@ -29,6 +30,7 @@ NODES = (
 
 def register_types(registry: TypeRegistry) -> None:
     register_media_types(registry)
+    register_region_type(registry)
     register_box_types(registry)
     if CONDITIONING_TYPE not in registry:
         register_conditioning_type(registry, resident_table=default_pool())

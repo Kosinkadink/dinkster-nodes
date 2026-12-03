@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -14,12 +15,16 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
     MODEL_TYPE,
+    REGION_TYPE,
     SAM3_TRACK_DATA_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    PackedRegionMask,
+    RegionItem,
+    Regions,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
@@ -65,7 +70,18 @@ class SAM3_VideoTrack(Node):
             node_type="dinkster.vision.sam3.sam3_video_track",
             display_name="Run SAM3 Video Track",
             category="image/detection",
-            search_terms=("sam3", "video", "track", "propagate"),
+            search_terms=(
+                "sam3",
+                "video",
+                "track",
+                "propagate",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
+            ),
             body=(
                 Input(
                     "images",
@@ -112,10 +128,25 @@ class SAM3_VideoTrack(Node):
                     tooltip="Run detection every N frames (1=every frame). Higher values save "
                     "compute.",
                 ),
-                Output("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
         )
-        return with_identity_replacement(schema, "SAM3_VideoTrack")
+        declared = with_identity_replacement(schema, "SAM3_VideoTrack")
+        rule = declared.replacements[0]
+        return replace(
+            declared,
+            replacements=(
+                replace(
+                    rule,
+                    cases=(
+                        replace(
+                            rule.cases[0],
+                            outputs=(("regions", "track_data"),),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -163,8 +194,25 @@ class SAM3_VideoTrack(Node):
             target_device=device,
             target_dtype=dtype,
         )
-        result["orig_size"] = (height, width)
-        return cls.outputs(track_data=result)
+        packed = result["packed_masks"]
+        region_frames: list[tuple[RegionItem, ...]] = []
+        if packed is None:
+            region_frames = [()] * count
+        else:
+            packed = packed.detach().cpu().numpy()
+            scores = result["scores"]
+            for frame in packed:
+                areas = tuple(
+                    RegionItem.from_mask(
+                        PackedRegionMask(mask.tobytes(), mask.shape[0], mask.shape[1] * 8),
+                        image_size=(height, width),
+                        score=float(scores[index]) if index < len(scores) else None,
+                        track_id=index,
+                    )
+                    for index, mask in enumerate(frame)
+                )
+                region_frames.append(areas)
+        return cls.outputs(regions=Regions(tuple(region_frames), (height, width)))
 
 
 class SAM3_TrackToMask(Node):
