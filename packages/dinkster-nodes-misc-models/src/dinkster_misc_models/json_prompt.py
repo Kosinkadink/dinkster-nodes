@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     ARRAY_TYPE,
-    COLORS_TYPE,
+    COLOR_TYPE,
     CORE_STRING,
     DICT_TYPE,
     Choice,
@@ -73,7 +73,7 @@ class BuildJsonPromptIdeogram(Node):
                 Input("aesthetics", _STRING, default="", widget=StringWidget(multiline=False)),
                 Input("lighting", _STRING, default="", widget=StringWidget(multiline=False)),
                 Input("medium", _STRING, default="", widget=StringWidget(multiline=False)),
-                Input("color_palette", TypeExpr.concrete(COLORS_TYPE), default=[]),
+                Input("color_palette", TypeExpr.list_of(TypeExpr.concrete(COLOR_TYPE)), default=[]),
                 Output("prompt", TypeExpr.concrete(DICT_TYPE), label="prompt"),
             ),
         )
