@@ -41,7 +41,7 @@ def _schema(node_type: str, display_name: str) -> NodeSchema:
                         "min_cfg",
                         _FLOAT,
                         default=1.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.5, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.5, precision=2),
                     ),
                 ),
             ),

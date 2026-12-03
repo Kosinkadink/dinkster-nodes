@@ -73,7 +73,7 @@ class MiniMaxMusic3TextEncode(Node):
                             "cfg_scale",
                             TypeExpr.concrete(CORE_FLOAT),
                             default=1.5,
-                            widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                            widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                         ),
                         Input(
                             "top_k",

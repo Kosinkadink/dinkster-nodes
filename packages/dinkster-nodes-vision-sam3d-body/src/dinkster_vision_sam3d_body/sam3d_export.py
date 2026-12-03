@@ -167,7 +167,7 @@ class BuildPoseFile(Node):
                                                             floating,
                                                             default=0.0,
                                                             widget=NumberWidget(
-                                                                min=0.0, max=0.05, step=0.0005
+                                                                min=0.0, max=0.05, step=0.001
                                                             ),
                                                         ),
                                                     ),

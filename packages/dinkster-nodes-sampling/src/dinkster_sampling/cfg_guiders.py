@@ -75,7 +75,7 @@ def _cfg_input(default: float) -> Input:
         "cfg",
         _FLOAT,
         default=default,
-        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
     )
 
 
@@ -84,7 +84,7 @@ def _dual_cfg_input(name: str) -> Input:
         name,
         _FLOAT,
         default=8.0,
-        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
     )
 
 
