@@ -18,12 +18,14 @@ from dinkster_api.v1 import (
     register_compositor_type,
     register_media_types,
     register_mount_type,
+    register_region_type,
     resolver_from_env,
     validate_latent_encoded,
 )
 
 from .bounding_boxes import CreateBoundingBoxes
 from .crop import Crop
+from .detection import REGION_NODES
 from .image_compositor import ImageCompositor
 from .image_files import LoadImage, LoadImages, SaveAnimatedImage, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
@@ -45,6 +47,7 @@ NODES = (
     EditBatch,
     *SIZE_NODES,
     *MASK_NODES,
+    *REGION_NODES,
     PasteBack,
     CompositeImages,
     CreateBoundingBoxes,
@@ -64,6 +67,7 @@ def register_types(registry: TypeRegistry) -> None:
         register_asset_type(registry, resolver_from_env(), type_id=WEBCAM_TYPE)
     register_media_types(registry)
     register_box_types(registry)
+    register_region_type(registry)
     register_compositor_type(registry)
     if COLOR_TYPE not in registry:
         registry.register(COLOR_TYPE)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -14,6 +15,7 @@ from dinkster_api.v1 import (
     DETECTION_TYPE,
     IMAGE_TYPE,
     MODEL_TYPE,
+    REGION_TYPE,
     ComboOption,
     ComboWidget,
     Detection,
@@ -22,6 +24,8 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     Region,
+    RegionItem,
+    Regions,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -111,7 +115,6 @@ _COCO_CLASSES = (
     "toothbrush",
 )
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_BBOX = TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE)))
 
 
 class RTDETR_detect(Node):
@@ -121,7 +124,7 @@ class RTDETR_detect(Node):
             node_type="dinkster.vision.rtdetr.rtdetr_detect",
             display_name="Run Real-Time Detection (RT-DETR)",
             category="image/detection",
-            search_terms=("bbox", "bounding box", "object detection", "coco"),
+            search_terms=("box", "bbox", "bounding box", "detection", "region", "segs", "coco"),
             body=(
                 Input("model", TypeExpr.concrete(MODEL_TYPE), label="model"),
                 Input("image", _IMAGE, label="image"),
@@ -149,14 +152,17 @@ class RTDETR_detect(Node):
                         "In order of descending confidence score."
                     ),
                 ),
-                Output("bboxes", _BBOX),
-                Output(
-                    "detections",
-                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(DETECTION_TYPE))),
-                ),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
         )
-        return with_identity_replacement(schema, "RTDETR_detect")
+        declared = with_identity_replacement(schema, "RTDETR_detect")
+        rule = declared.replacements[0]
+        return replace(
+            declared,
+            replacements=(
+                replace(rule, cases=(replace(rule.cases[0], outputs=(("regions", "bboxes"),)),)),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -175,17 +181,17 @@ class RTDETR_detect(Node):
                 batch.movedim(-1, 1), 640, 640, "bilinear", crop="disabled"
             )
             results.extend(model.model.diffusion_model(image_in, (width, height)))
-        frames: list[list[Detection]] = []
+        frames: list[tuple[RegionItem, ...]] = []
         for detection in results:
             keep = detection["scores"] > threshold
             boxes = detection["boxes"][keep].cpu()
             labels = detection["labels"][keep].cpu()
             scores = detection["scores"][keep].cpu()
             frame = [
-                Detection(
+                RegionItem(
                     label=_COCO_CLASSES[int(label)],
                     score=float(score),
-                    region=Region(
+                    box=Region(
                         float(box[0]),
                         float(box[1]),
                         float(box[2] - box[0]),
@@ -195,12 +201,11 @@ class RTDETR_detect(Node):
                 for box, label, score in zip(boxes, labels, scores, strict=True)
                 if class_name == "all" or _COCO_CLASSES[int(label)] == class_name
             ]
-            frame.sort(key=lambda value: value.score, reverse=True)
-            frames.append(frame[:max_detections])
-        return cls.outputs(
-            bboxes=[[detection.region for detection in frame] for frame in frames],
-            detections=frames,
-        )
+            frame.sort(
+                key=lambda value: value.score if value.score is not None else 0, reverse=True
+            )
+            frames.append(tuple(frame[:max_detections]))
+        return cls.outputs(regions=Regions(tuple(frames), (height, width)))
 
 
 class DrawBBoxes(Node):
