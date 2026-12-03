@@ -5,37 +5,15 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from dinkster_api.v1 import Node, inference_nodes, initialize_inference_process
-from dinkster_latent import NODES
-from dinkster_latent.vae import VAEDecode, VAEDecodeTiled, VAEEncode, VAEEncodeTiled
+from dinkster_latent.vae import VAEDecode, VAEEncode
 
 
-def test_vae_core_interfaces() -> None:
-    nodes = (VAEDecode, VAEEncode, VAEDecodeTiled, VAEEncodeTiled)
-    assert [node.schema().node_type for node in nodes] == [
-        "dinkster.latent.vae_decode",
-        "dinkster.latent.vae_encode",
-        "dinkster.latent.vae_decode_tiled",
-        "dinkster.latent.vae_encode_tiled",
-    ]
-    for node in nodes:
-        assert node in NODES
-        schema = node.schema()
-        encode = "_encode" in schema.node_type
-        tiled = schema.node_type.endswith("_tiled")
-        assert [field.id for field in schema.inputs] == [
-            "pixels" if encode else "samples",
-            "vae",
-            *(["tile_size", "overlap", "temporal_size", "temporal_overlap"] if tiled else []),
-        ]
-        assert [field.id for field in schema.outputs] == ["LATENT" if encode else "IMAGE"]
-        assert schema.category == "model/latent"
-
-
-def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
+@pytest.fixture
+def tiny_vae() -> Any:
     torch = pytest.importorskip("torch")
     initialize_inference_process()
     runtime = importlib.import_module("dinkster_inference.sd")
@@ -72,11 +50,17 @@ def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
     vae.upscale_ratio = (lambda size: size, 1, 1)
     vae.downscale_ratio = (lambda size: size, 1, 1)
     vae.latent_dim = 3
+    return vae
+
+
+def test_tiled_image_vae_runtime_decodes_on_cpu(tiny_vae: Any) -> None:
+    torch = pytest.importorskip("torch")
     samples = torch.linspace(-1, 1, 4 * 3 * 5 * 7).reshape(1, 4, 3, 5, 7)
     assert not torch.is_inference_mode_enabled()
-    result = VAEDecodeTiled.execute(
-        vae=vae,
+    result = VAEDecode.execute(
+        vae=tiny_vae,
         samples={"samples": samples},
+        tiles=True,
         tile_size=4,
         overlap=1,
         temporal_size=2,
@@ -85,6 +69,27 @@ def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
     assert not torch.is_inference_mode_enabled()
     expected = torch.tensor([0.0, 0.5, 1.0]).expand(3, 5, 7, 3)
     torch.testing.assert_close(result, expected, rtol=0, atol=0)
+
+
+def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> None:
+    torch = pytest.importorskip("torch")
+    pixels = torch.linspace(0, 1, 3 * 5 * 7 * 3).reshape(3, 5, 7, 3)
+    for tiles in (False, True):
+        result = cast(
+            dict[str, Any],
+            VAEEncode.execute(
+                vae=tiny_vae,
+                pixels=pixels,
+                tiles=tiles,
+                tile_size=4,
+                overlap=1,
+                temporal_size=2,
+                temporal_overlap=1,
+            )["LATENT"],
+        )
+        torch.testing.assert_close(result["samples"], torch.zeros(1, 4, 3, 5, 7))
+        assert result["downscale_ratio_spacial"] == 1
+        assert result["picture_frames"] == 3 and result["frame_count_latent"] == 3
 
 
 @pytest.mark.parametrize("fail", (False, True))

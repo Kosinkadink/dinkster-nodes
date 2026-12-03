@@ -11,14 +11,11 @@ import numpy as np
 import pytest
 from dinkster_latent import NODES
 from dinkster_latent.latent_advanced import (
-    LatentAdd,
     LatentBatchSeedBehavior,
     LatentConcat,
     LatentCut,
     LatentCutToBatch,
-    LatentInterpolate,
     LatentMultiply,
-    LatentSubtract,
 )
 
 
@@ -118,10 +115,7 @@ def tensor_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
     nodes = (
-        LatentAdd,
-        LatentSubtract,
         LatentMultiply,
-        LatentInterpolate,
         LatentConcat,
         LatentCut,
         LatentCutToBatch,
@@ -129,28 +123,10 @@ def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
     )
     expected = (
         (
-            "dinkster.latent.latent_add",
-            "LatentAdd",
-            "model/latent/advanced",
-            ("samples1", "samples2"),
-        ),
-        (
-            "dinkster.latent.latent_subtract",
-            "LatentSubtract",
-            "model/latent/advanced",
-            ("samples1", "samples2"),
-        ),
-        (
             "dinkster.latent.latent_multiply",
             "LatentMultiply",
             "model/latent/advanced",
             ("samples", "multiplier"),
-        ),
-        (
-            "dinkster.latent.latent_interpolate",
-            "LatentInterpolate",
-            "model/latent/advanced",
-            ("samples1", "samples2", "ratio"),
         ),
         (
             "dinkster.latent.latent_concat",
@@ -190,21 +166,8 @@ def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
         assert tuple(output_spec.type.types for output_spec in schema.outputs) == (("LATENT",),)
 
 
-def test_arithmetic_preserves_first_metadata_and_repeats_second_batch() -> None:
+def test_multiply_preserves_first_metadata() -> None:
     first = {"samples": ArrayTensor(np.ones((2, 1, 2, 2))), "batch_index": [4, 8], "note": "first"}
-    second = {"samples": ArrayTensor(np.full((1, 1, 2, 2), 2.0)), "note": "second"}
-    assert _latent(LatentAdd.execute(samples1=first, samples2=second))[
-        "samples"
-    ].array.tolist() == [
-        [[[3.0, 3.0], [3.0, 3.0]]],
-        [[[3.0, 3.0], [3.0, 3.0]]],
-    ]
-    assert _latent(LatentSubtract.execute(samples1=first, samples2=second))[
-        "samples"
-    ].array.tolist() == [
-        [[[-1.0, -1.0], [-1.0, -1.0]]],
-        [[[-1.0, -1.0], [-1.0, -1.0]]],
-    ]
     multiplied = _latent(LatentMultiply.execute(samples=first, multiplier=-2.0))
     assert np.all(multiplied["samples"].array == -2.0)
     assert multiplied["note"] == "first"
@@ -221,22 +184,6 @@ def test_cut_handles_negative_and_overbound_indices_for_5d_latents(dim: str, axi
     )["samples"]
     assert negative.shape[axis] == 2
     assert overbound.shape[axis] == 1
-
-
-def test_interpolation_handles_zero_norm_and_non_endpoint_ratio() -> None:
-    zeros = {"samples": ArrayTensor(np.zeros((1, 1, 2, 2)))}
-    values = {"samples": ArrayTensor(np.array([[[[3.0, 4.0], [0.0, 5.0]]]]))}
-    assert np.all(
-        _latent(LatentInterpolate.execute(samples1=zeros, samples2=zeros, ratio=0.4))[
-            "samples"
-        ].array
-        == 0
-    )
-    blended = _latent(LatentInterpolate.execute(samples1=values, samples2=zeros, ratio=0.4))[
-        "samples"
-    ]
-    assert np.isfinite(blended.array).all()
-    assert not np.array_equal(blended.array, values["samples"].array)
 
 
 def test_concat_cut_to_batch_and_batch_index_metadata() -> None:

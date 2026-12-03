@@ -33,10 +33,7 @@ from dinkster_api.v1 import (  # noqa: E402
 )
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
 from dinkster_image.ported.post_processing import (  # noqa: E402
-    BatchImagesNode,
-    BatchMasksNode,
     ColorTransfer,
-    ResizeImageMaskNode,
 )
 from dinkster_latent.post_processing import BatchLatentsNode  # noqa: E402
 
@@ -53,48 +50,15 @@ def _members(values: Mapping[str, object]) -> Members[Item]:
 
 
 def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundaries() -> None:
-    image = torch.arange(45, dtype=torch.float32).reshape(1, 3, 5, 3) / 45
-    mask = torch.arange(15, dtype=torch.float32).reshape(1, 3, 5) / 15
-    image_before, mask_before = image.clone(), mask.clone()
-
-    resized_image = ResizeImageMaskNode.execute(
-        input=image,
-        scale_method="nearest-exact",
-        resize_type=Record("scale width", {"width": 4}),
-    )["resized"]
-    resized_mask = ResizeImageMaskNode.execute(
-        input=mask,
-        scale_method="nearest-exact",
-        resize_type=Record("scale shorter dimension", {"shorter_size": 4}),
-    )["resized"]
-    assert resized_image.shape == (1, 2, 4, 3)
-    assert resized_mask.shape == (1, 4, 7)
-    torch.testing.assert_close(image, image_before)
-    torch.testing.assert_close(mask, mask_before)
-    total_pixels = ResizeImageMaskNode.execute(
-        input=torch.zeros((1, 7, 11, 3)),
-        scale_method="nearest-exact",
-        resize_type=Record("scale total pixels", {"megapixels": 0.013746166229248047}),
-    )["resized"]
-    assert total_pixels.shape == (1, 96, 150, 3)
-
-    images = BatchImagesNode.execute(
-        images=_members({"image0": torch.zeros((1, 2, 3, 3)), "image1": torch.ones((2, 4, 5, 4))})
-    )["IMAGE"]
-    masks = BatchMasksNode.execute(
-        masks=_members({"mask0": torch.zeros((1, 2, 3)), "mask1": torch.ones((2, 4, 5))})
-    )["MASK"]
     latents = BatchLatentsNode.execute(
+        when_sizes_differ="resize_to_first",
         latents=_members(
             {
                 "latent0": {"samples": torch.ones((1, 4, 2, 3)), "batch_index": [7]},
                 "latent1": {"samples": torch.zeros((2, 4, 4, 5))},
             }
-        )
+        ),
     )["LATENT"]
-    assert images.shape == (3, 2, 3, 4)
-    assert torch.equal(images[0, ..., 3], torch.ones((2, 3)))
-    assert masks.shape == (3, 2, 3)
     assert latents["samples"].shape == (3, 4, 2, 3)
     assert latents["batch_index"] == [7, 0, 1]
 
@@ -314,13 +278,14 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                         nodes={
                             "source": GraphNode("post-processing-fixture.source"),
                             "resize": GraphNode(
-                                "dinkster.image.resize_image_mask",
+                                "dinkster.image.resize",
                                 {
                                     "input": Link("source", "target"),
-                                    "scale_method": "nearest-exact",
-                                    "resize_type.width": 4,
+                                    "method": "nearest-exact",
+                                    "to.width": 4,
+                                    "to.height": 0,
                                 },
-                                slot_variants={"resize_type": "scale width"},
+                                slot_variants={"to": "size", "to.fit": "stretch"},
                             ),
                             "images": GraphNode(
                                 "BatchImagesNode",
@@ -357,7 +322,7 @@ def test_ordinary_manifest_executes_post_processing_dynamic_nodes_with_decoded_n
                                 "post-processing-fixture.inspect",
                                 {
                                     "source": Link("source", "target"),
-                                    "resized": Link("resize", "resized"),
+                                    "resized": Link("resize", "output"),
                                     "images": Link("images", "IMAGE"),
                                     "masks": Link("masks", "MASK"),
                                     "latents": Link("latents", "LATENT"),

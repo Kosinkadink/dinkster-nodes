@@ -19,26 +19,21 @@ from .inpaint import (
 )
 from .latent import (
     EmptyLatentImage,
-    LatentBlend,
     LatentComposite,
     LatentCrop,
-    LatentFlip,
-    LatentFromBatch,
-    LatentRotate,
-    LatentUpscale,
-    LatentUpscaleBy,
+    PickFromLatentBatch,
     RepeatLatentBatch,
+    ResizeLatent,
     SetLatentNoiseMask,
+    TransformLatent,
 )
 from .latent_advanced import (
-    LatentAdd,
+    CombineLatents,
     LatentBatchSeedBehavior,
     LatentConcat,
     LatentCut,
     LatentCutToBatch,
-    LatentInterpolate,
     LatentMultiply,
-    LatentSubtract,
 )
 from .latent_file_tools import (
     LoadLatent,
@@ -52,9 +47,6 @@ from .latent_operations import (
     LatentOperationTonemapReinhard,
     ReplaceVideoLatentFrames,
 )
-from .mask import (
-    LatentCompositeMasked,
-)
 from .post_processing import (
     BatchLatentsNode,
 )
@@ -64,9 +56,7 @@ from .rebatch import (
 )
 from .vae import (
     VAEDecode,
-    VAEDecodeTiled,
     VAEEncode,
-    VAEEncodeTiled,
 )
 from .video_latent_ops import (
     NormalizeVideoLatentStart,
@@ -75,20 +65,15 @@ from .video_latent_ops import (
 
 NODES = (
     EmptyLatentImage,
-    LatentFromBatch,
+    PickFromLatentBatch,
     RepeatLatentBatch,
-    LatentUpscale,
-    LatentUpscaleBy,
-    LatentRotate,
-    LatentFlip,
+    ResizeLatent,
+    TransformLatent,
     SetLatentNoiseMask,
     LatentComposite,
-    LatentBlend,
     LatentCrop,
-    LatentAdd,
-    LatentSubtract,
+    CombineLatents,
     LatentMultiply,
-    LatentInterpolate,
     LatentConcat,
     LatentCut,
     LatentCutToBatch,
@@ -101,10 +86,7 @@ NODES = (
     ReplaceVideoLatentFrames,
     VAEDecode,
     VAEEncode,
-    VAEDecodeTiled,
-    VAEEncodeTiled,
     VAEEncodeForInpaint,
-    LatentCompositeMasked,
     GetLatentSize,
     TrimVideoLatent,
     NormalizeVideoLatentStart,

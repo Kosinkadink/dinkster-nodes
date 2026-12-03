@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import io
-import json
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
 import av
 import numpy as np
-import pytest
-from dinkster_api.v1 import VIDEO_TYPE
+from dinkster_api.v1 import VIDEO_TYPE, edit_video
 from dinkster_schema import elaborate
-from dinkster_values import TypeRegistry, effective_video_facts, encode_video, video_from_source
-from dinkster_video.video_edits import VideoCrop, VideoTrim
+from dinkster_values import TypeRegistry, video_from_source
 
 from tests.async_scenarios import run_scenario
 
@@ -47,23 +44,6 @@ def _source(*, depth: int = 8, b_frames: int = 0, container: str = "mp4", offset
     return output.getvalue()
 
 
-@pytest.mark.parametrize(
-    "widget", [{}, {"crop": {}}, {"trim": {}}, {"trim": {"start_time": -0.5, "duration": 0}}]
-)
-def test_video_edit_is_read_only_and_sections_are_independent(
-    widget: dict[str, object], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    value = video_from_source(_source())
-    snapshot = json.dumps(widget, sort_keys=True)
-    monkeypatch.setattr(av, "open", lambda *a, **kw: pytest.fail("edits/info must not probe"))
-    trimmed = VideoTrim.execute(video=value, trim=widget)["video"]
-    cropped = VideoCrop.execute(video=trimmed, crop=widget)["video"]
-    assert json.dumps(widget, sort_keys=True) == snapshot
-    info = effective_video_facts(cast(dict[str, object], cropped))
-    assert (info["width"], info["height"]) == (64, 32)
-    assert info["duration"] == (0.5 if widget.get("trim") else 2)
-
-
 def test_native_video_chain_matches_across_worker_shared_memory() -> None:
     from dinkster_protocol import Invocation
     from dinkster_schema import build_node_types
@@ -72,46 +52,31 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
     from dinkster_workers import BoundaryDiagnostic, InProcessWorker, IsolatedWorker
 
     source = video_from_source(_source(depth=10))
+    trimmed = edit_video(source, {"trim": {"start_time": 0.5, "duration": 1.0}})
 
     async def scenario() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
         register_types(registry)
 
-        async def run(worker: InProcessWorker | IsolatedWorker) -> tuple[bytes, np.ndarray]:
-            trimmed = await worker.invoke(
-                Invocation(
-                    invocation_id="trim",
-                    node_id="trim",
-                    node_type="dinkster.video.video_slice",
-                    inputs={
-                        "video": registry.wrap(VIDEO_TYPE, source),
-                        "start_time": registry.wrap("FLOAT", 0.5),
-                        "duration": registry.wrap("FLOAT", 1.0),
-                    },
-                    effective_schema=elaborate(worker.schemas["dinkster.video.video_slice"], ()),
-                )
-            )
-            assert trimmed.error is None
-            assert trimmed.outputs is not None
+        async def run(worker: InProcessWorker | IsolatedWorker) -> np.ndarray:
             frames = await worker.invoke(
                 Invocation(
                     invocation_id="frames",
                     node_id="frames",
-                    node_type="dinkster.video.get_video_components",
-                    inputs={"video": trimmed.outputs["video"]},
+                    node_type="dinkster.video.get_video_frames",
+                    inputs={"video": registry.wrap(VIDEO_TYPE, trimmed)},
                     effective_schema=elaborate(
-                        worker.schemas["dinkster.video.get_video_components"], ()
+                        worker.schemas["dinkster.video.get_video_frames"],
+                        (),
+                        slot_variants={"pick": "every-nth"},
                     ),
                 )
             )
             assert frames.error is None
             assert frames.outputs is not None
-            assert frames.outputs["bit_depth"].resolve() == 10
-            return (
-                encode_video(trimmed.outputs["video"].resolve()),
-                cast(np.ndarray, frames.outputs["images"].resolve()),
-            )
+            assert frames.outputs["frame_count"].resolve() == 10
+            return cast(np.ndarray, frames.outputs["images"].resolve())
 
         expected = await run(InProcessWorker(build_node_types(NODES), registry))
         diagnostics: list[BoundaryDiagnostic] = []
@@ -124,14 +89,13 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
         await worker.start()
         try:
             actual = await run(worker)
-            assert actual[0] == expected[0]
-            np.testing.assert_array_equal(actual[1], expected[1])
+            np.testing.assert_array_equal(actual, expected)
             assert [
                 crossing.transport
                 for diagnostic in diagnostics
                 for crossing in diagnostic.inputs
                 if crossing.type_id == VIDEO_TYPE
-            ] == ["shm", "shm"]
+            ] == ["shm"]
         finally:
             await worker.close()
 

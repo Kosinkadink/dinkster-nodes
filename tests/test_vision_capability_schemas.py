@@ -45,34 +45,6 @@ def test_background_removal_registers_without_torch_or_inference() -> None:
     )
 
 
-def test_bbox_crop_schema_registers_without_torch_or_inference() -> None:
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys\n"
-            "sys.modules['torch'] = None\n"
-            "sys.modules['dinkster_inference'] = None\n"
-            "from dinkster_image import NODES\n"
-            "from dinkster_image.ported.bbox_crop import CropByBBoxes\n"
-            "from dinkster_workers import load_manifest\n"
-            "manifest = load_manifest('packages/dinkster-nodes-image/dinkster-pack.toml')\n"
-            "schema = CropByBBoxes.define_schema()\n"
-            "assert CropByBBoxes in NODES\n"
-            "assert schema.node_type.startswith(manifest.namespaces[0] + '.')\n"
-            "assert [port.id for port in schema.inputs] == "
-            "['image', 'bboxes', 'output_width', 'output_height', 'padding', 'keep_aspect']\n"
-            "assert schema.inputs[1].pin_first\n"
-            "assert schema.inputs[1].default == {'x': 0, 'y': 0, 'width': 512, 'height': 512}\n"
-            "assert [option.value for option in schema.inputs[-1].widget.options] == "
-            "['stretch', 'pad']\n",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
 def test_native_rtdetr_schemas_register_without_torch_or_inference() -> None:
     subprocess.run(
         [
