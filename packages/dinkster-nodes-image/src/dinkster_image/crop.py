@@ -54,6 +54,7 @@ from dinkster_api.v1 import (
     disassemble_video,
     edit_video,
     effective_video_facts,
+    iter_video_pixels,
     materialize_image,
     resolver_from_env,
 )
@@ -704,7 +705,11 @@ class Crop(Node):
             value = bind_video_value(value, resolver_from_env())
             facts = effective_video_facts(value)
             width, height = int(cast(int, facts["width"])), int(cast(int, facts["height"]))
-            frame_count = int(cast(int, facts.get("frame_count") or 1))
+            frame_count = (
+                int(cast(int, facts["frame_count"]))
+                if facts["frame_count_kind"] == "header"
+                else sum(1 for _ in iter_video_pixels(value))
+            )
         else:
             value = materialize_image(value)
             if kind == "mask":

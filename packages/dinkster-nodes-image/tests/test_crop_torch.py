@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 
+import av
 import numpy as np
 import torch
 from dinkster_api.v1 import (
@@ -150,3 +151,36 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         3,
     )
     assert torch.equal(result["set_by"]["mask"], video_mask[:, 0:2, 0:4])
+
+    # A live Matroska header has no count. Each decoded frame still needs its
+    # own crop footprint, rather than silently describing only the first.
+    live = io.BytesIO()
+    with av.open(live, mode="w", format="matroska", options={"live": "1"}) as container:
+        stream = container.add_stream("ffv1", rate=4)
+        stream.width, stream.height, stream.pix_fmt = 10, 8, "bgr0"
+        for index in range(3):
+            frame = av.VideoFrame.from_ndarray(
+                np.full((8, 10, 3), index, dtype=np.uint8), format="rgb24"
+            )
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    result = Crop.execute(
+        input=SlotValue("video", video_from_source(live.getvalue())),
+        set_by=Record(
+            "region",
+            {
+                "regions": Regions(((RegionItem(Region(0, 0, 4, 4)),),), (8, 10)),
+                "areas": Record("around_all", {"size": Record("as_cropped", {})}),
+                "box": Record("steady", {}),
+            },
+        ),
+    )
+    assert result["regions"] == Regions(((RegionItem(Region(0, 0, 4, 4)),),) * 3, (8, 10))
+    assert np.asarray(disassemble_video(result["result_kind"]["result"])["images"]).shape == (
+        3,
+        4,
+        4,
+        3,
+    )
