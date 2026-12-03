@@ -138,14 +138,14 @@ class WanCameraEmbedding(Node):
                             TypeExpr.concrete(CORE_FLOAT),
                             default=0.5,
                             required=False,
-                            widget=NumberWidget(min=0, max=1, step=0.000000001),
+                            widget=NumberWidget(min=0, max=1, step=0.01, precision=9),
                         ),
                         Input(
                             "fy",
                             TypeExpr.concrete(CORE_FLOAT),
                             default=0.5,
                             required=False,
-                            widget=NumberWidget(min=0, max=1, step=0.000000001),
+                            widget=NumberWidget(min=0, max=1, step=0.01, precision=9),
                         ),
                         Input(
                             "cx",

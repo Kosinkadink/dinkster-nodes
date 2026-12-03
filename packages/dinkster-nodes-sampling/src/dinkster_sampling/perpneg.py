@@ -76,7 +76,7 @@ class PerpNegGuider(Node):
                         "cfg",
                         _FLOAT,
                         default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
                     Section(
                         "advanced",
