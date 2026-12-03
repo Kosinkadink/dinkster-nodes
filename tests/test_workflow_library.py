@@ -93,7 +93,7 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
                     video=SlotValue("video", video),
                     filename_prefix="saved/result",
                     mount="renders",
-                    codec=Record("h264", {}),
+                    format=Record("h264", {}),
                 )
             else:
                 SaveText.execute(

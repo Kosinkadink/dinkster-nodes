@@ -142,6 +142,7 @@ def test_model_latents_ordinary_manifest(tmp_path: Path, in_process: bool) -> No
                 ("dinkster-latent", "dinkster_latent"),
                 ("dinkster-conditioning", "dinkster_conditioning"),
                 ("dinkster-sampling", "dinkster_sampling"),
+                ("dinkster-image", "dinkster_image"),
                 ("dinkster-video", "dinkster_video"),
                 ("dinkster-3d-models", "dinkster_3d_models"),
                 ("dinkster-flux", "dinkster_flux"),

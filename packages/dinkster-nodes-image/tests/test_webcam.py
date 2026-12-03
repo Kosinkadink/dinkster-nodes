@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import WEBCAM_TYPE, TypeRegistry
-from dinkster_assets import LocalAssetRef, MountDef, MountTable, digest_bytes
+from dinkster_api.v1 import TypeRegistry
+from dinkster_assets import MountDef, MountTable
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, TypedLiteral
 from dinkster_image import register_types
 from dinkster_image.webcam import WebcamCapture
+from dinkster_schema import build_node_types, build_schemas
+from dinkster_values import register_core_types
+from dinkster_workers import InProcessWorker
 from PIL import Image
+
+from tests.async_scenarios import run_scenario
 
 
 @pytest.mark.parametrize("verified", [False, True])
@@ -30,28 +37,39 @@ def test_webcam_decodes_uploaded_frame_without_applying_browser_dimensions(
     assert asset is not None
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(tmp_path / "mounts.json"))
     registry = TypeRegistry()
+    register_core_types(registry)
     with registry.registering_pack(
         "dinkster-image",
         (),
         allow_bare=True,
     ):
         register_types(registry)
-    value = registry.wrap(WEBCAM_TYPE, asset.to_wire())
-    spec = registry.spec(WEBCAM_TYPE)
-    transported = spec.decode(spec.encode(value.resolve()))
-    expected_fingerprint = (
-        f"unverified-local:{asset.binding}"
-        if isinstance(asset, LocalAssetRef)
-        else digest_bytes((frames / "frame.png").read_bytes())
-    )
-    assert value.fingerprint == expected_fingerprint
-    result: Any = WebcamCapture.execute(
-        image=transported, width=400, height=200, capture_on_queue=False
-    )["IMAGE"]
-    assert result.shape == (1, 3, 5, 3)
-    np.testing.assert_allclose(result[0], pixels.astype(np.float32) / 255, rtol=0, atol=1e-7)
 
+    async def scenario() -> None:
+        nodes = (WebcamCapture,)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        result = await engine.run(
+            Graph(
+                nodes={
+                    "camera": GraphNode(
+                        "dinkster.image.webcam_capture",
+                        {
+                            "image": TypedLiteral("asset<IMAGE>", asset.to_wire()),
+                            "width": 400,
+                            "height": 200,
+                            "capture_on_queue": False,
+                        },
+                    )
+                }
+            ),
+            ["camera"],
+        )
+        image = result.outputs["camera"]["IMAGE"].resolve()
+        np.testing.assert_allclose(image, pixels[None].astype(np.float32) / 255, rtol=0, atol=1e-7)
 
-def test_webcam_refuses_ungranted_paths() -> None:
-    with pytest.raises(TypeError, match="image must be an AssetRef or LocalAssetRef"):
-        WebcamCapture.execute(image="/tmp/camera.png")
+    run_scenario(scenario())

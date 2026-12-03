@@ -26,7 +26,7 @@ def test_video_cfg_guidance_schemas_are_registered_with_canonical_types() -> Non
         ]
         assert schema.inputs[1].default == 1.0
         assert advanced_ids(schema.body) == ("min_cfg",)
-        assert schema.inputs[1].widget == NumberWidget(min=0.0, max=100.0, step=0.5, round=0.01)
+        assert schema.inputs[1].widget == NumberWidget(min=0.0, max=100.0, step=0.5, precision=2)
         assert [(item.id, item.type) for item in schema.outputs] == [
             ("MODEL", TypeExpr.concrete(MODEL_TYPE))
         ]

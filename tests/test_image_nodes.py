@@ -9,10 +9,7 @@ from typing import cast
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
-    DETECTION_TYPE,
     REGION_TYPE,
-    SEGMENTATION_TYPE,
-    VECTOR_TYPE,
     Region,
     TypeRegistry,
 )
@@ -20,7 +17,7 @@ from dinkster_image.geometry import (
     MakeRegion,
     RegionInfo,
 )
-from dinkster_image.types import RESERVED_TYPE_IDS, register_image_types
+from dinkster_image.types import register_image_types
 
 GOLDEN_PATH = Path(__file__).parent / "goldens" / "image_geometry_e20d433a.json"
 GOLDEN = cast("dict[str, object]", json.loads(GOLDEN_PATH.read_text(encoding="utf-8")))
@@ -189,13 +186,6 @@ def test_region_codec_rejects_invalid_records() -> None:
         spec.coerce({"x": 1, "y": 2, "width": 3})
     with pytest.raises(ValueError, match="invalid REGION payload"):
         spec.decode(b"not json")
-
-
-def test_future_spatial_type_names_are_reserved() -> None:
-    assert VECTOR_TYPE == "VECTOR"
-    assert SEGMENTATION_TYPE == "SEGMENTATION"
-    assert DETECTION_TYPE == "DETECTION"
-    assert RESERVED_TYPE_IDS == {VECTOR_TYPE, SEGMENTATION_TYPE}
 
 
 def test_make_region_returns_the_shared_value() -> None:
