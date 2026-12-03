@@ -20,9 +20,9 @@ from dinkster_api.v1 import (
     FILE_3D_STL_TYPE,
     FILE_3D_TYPE,
     FILE_3D_USDZ_TYPE,
+    JSON_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
-    LOAD_3D_TYPE,
     CustomWidgetDescriptor,
     Editor,
     Input,
@@ -59,7 +59,7 @@ class _Preview3D(Node):
             body=(
                 Input("model_3d", model_type),
                 Output("model_3d", model_type, preview=True),
-                State("viewport_state", TypeExpr.concrete(LOAD_3D_TYPE)),
+                State("viewport_state", TypeExpr.concrete(JSON_TYPE)),
                 Editor(
                     "viewport",
                     CustomWidgetDescriptor(

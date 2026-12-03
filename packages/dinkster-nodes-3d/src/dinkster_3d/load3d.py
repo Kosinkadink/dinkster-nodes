@@ -9,9 +9,9 @@ from dinkster_api.v1 import (
     ASSET_TYPE,
     CORE_INT,
     FILE_3D_TYPE,
+    JSON_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
-    LOAD_3D_TYPE,
     AssetRef,
     AssetWidget,
     CustomWidgetDescriptor,
@@ -47,7 +47,7 @@ class Load3DAdvanced(Node):
                     widget=AssetWidget(kind="media/model3d", allow_upload=True),
                     source_filename=SourceFilenameSpec("media/model3d", "input"),
                 ),
-                State("viewport_state", TypeExpr.concrete(LOAD_3D_TYPE)),
+                State("viewport_state", TypeExpr.concrete(JSON_TYPE)),
                 Editor(
                     "viewport",
                     CustomWidgetDescriptor(
