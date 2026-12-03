@@ -21,7 +21,6 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    Region,
     Section,
     TypeExpr,
     initialize_inference_process,
@@ -51,9 +50,9 @@ class SAM3DBody_Predict(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.union(BOX_TYPE, "list<BOX>", "list<list<BOX>>"),
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
                     required=False,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
+                    default=[[{"x": 0, "y": 0, "width": 512, "height": 512}]],
                     pin_first=True,
                     tooltip="Per-frame bounding boxes used for better detection. Can be used as an "
                     "alternative to tracking data. ",
@@ -183,13 +182,7 @@ class SAM3DBody_Predict(Node):
 
 def _detection_boxes(bboxes: Any, count: int) -> list[Any]:
     torch = importlib.import_module("torch")
-    normalized: list[Any]
-    if isinstance(bboxes, Region):
-        normalized = [[bboxes]]
-    elif bboxes and isinstance(bboxes[0], Region):
-        normalized = [bboxes]
-    else:
-        normalized = list(bboxes)
+    normalized = list(bboxes)
     if len(normalized) == 1:
         normalized *= count
     normalized = (normalized + [[]] * count)[:count]

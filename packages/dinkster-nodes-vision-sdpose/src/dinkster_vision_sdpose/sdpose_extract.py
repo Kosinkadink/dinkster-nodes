@@ -18,7 +18,6 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    Region,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -86,9 +85,9 @@ class SDPoseKeypointExtractor(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.union(BOX_TYPE, "list<BOX>", "list<list<BOX>>"),
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
                     required=False,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
+                    default=[[{"x": 0, "y": 0, "width": 512, "height": 512}]],
                     pin_first=True,
                     tooltip="Optional bounding boxes for more accurate detections. "
                     "Required for multi-person detection.",
@@ -182,12 +181,6 @@ class SDPoseKeypointExtractor(Node):
                     scores.append([sc])
                 progress.update(len(kp_batch))
         else:
-            if isinstance(bboxes, Region):
-                bboxes = [[bboxes]]
-            elif not bboxes:
-                bboxes = [None] * total
-            elif isinstance(bboxes[0], Region):
-                bboxes = [bboxes]
             box_lists = cast(list[Any], bboxes)
             for index in range(total):
                 img = image[index : index + 1]
