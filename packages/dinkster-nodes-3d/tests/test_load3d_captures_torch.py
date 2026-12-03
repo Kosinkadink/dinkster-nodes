@@ -185,6 +185,7 @@ NOT_DRAWN = (
         ("same view, local model by reference", None),
         ("other model of the same name", EARLIER),
         ("no pictures", NOT_DRAWN),
+        ("no pictures, no view state", NOT_DRAWN),
         ("no pictures, model by a wire", NOT_DRAWN),
         ("no pictures, no model", "No pictures: no model is chosen."),
     ],
@@ -263,7 +264,11 @@ def test_load3d_run_warns_on_earlier_view_and_gives_nothing_without_pictures(
         schema.node_type,
         {
             "model_file": selection,
-            "image": TypedLiteral(JSON_TYPE, value),
+            **(
+                {}
+                if case == "no pictures, no view state"
+                else {"image": TypedLiteral(JSON_TYPE, value)}
+            ),
             "width": 37,
             "height": 91,
         },
@@ -300,7 +305,9 @@ def test_load3d_run_warns_on_earlier_view_and_gives_nothing_without_pictures(
                     pixels,
                     normals,
                 )
-            assert out["camera_info"].resolve() == value["camera_info"]
+            assert out["camera_info"].resolve() == (
+                None if case == "no pictures, no view state" else value["camera_info"]
+            )
             assert (out["model_3d"].resolve() is None) == (selection == "none")
         finally:
             await composer.close()

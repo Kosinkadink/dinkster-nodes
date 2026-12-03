@@ -85,6 +85,7 @@ class Load3D(Node):
                 Input(
                     "image",
                     TypeExpr.concrete(JSON_TYPE),
+                    default={},
                     pin=False,
                     widget=CustomWidgetDescriptor(
                         "LOAD_3D",
