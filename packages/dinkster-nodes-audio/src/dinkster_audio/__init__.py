@@ -2,7 +2,6 @@
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    AUDIO_RECORD_TYPE,
     AUDIO_TYPE,
     MOUNT_TYPE,
     TypeRegistry,
@@ -38,13 +37,11 @@ NODES = (
 
 
 def register_types(registry: TypeRegistry) -> None:
-    """Preserve the host's first media registration and granted recording codec."""
+    """Preserve the host's first media registration."""
     if MOUNT_TYPE not in registry:
         register_mount_type(registry)
     if ASSET_TYPE not in registry:
         register_asset_type(registry, resolver_from_env())
-    if AUDIO_RECORD_TYPE not in registry:
-        register_asset_type(registry, resolver_from_env(), type_id=AUDIO_RECORD_TYPE)
     if AUDIO_TYPE not in registry:
         register_audio_value_type(registry, AUDIO_TYPE, resolver_from_env())
 
