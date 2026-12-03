@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     CLIP_TYPE,
     CLIP_VISION_TYPE,
     CONTROL_NET_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     MODEL_TYPE,
     STYLE_MODEL_TYPE,
@@ -168,7 +169,11 @@ def _clip_type(name: str) -> object:
 
 
 def with_gguf_replacement(
-    schema: NodeSchema, source_type: str, inputs: tuple[str, ...]
+    schema: NodeSchema,
+    source_type: str,
+    inputs: tuple[str, ...],
+    *,
+    source_defaults: Mapping[str, object] | None = None,
 ) -> NodeSchema:
     return replace(
         schema,
@@ -178,7 +183,14 @@ def with_gguf_replacement(
                 from_type=source_type,
                 migration=ReplacementMigration(inputs),
                 source_body=(
-                    *(spec for name in inputs for spec in schema.inputs if spec.id == name),
+                    *(
+                        replace(spec, default=source_defaults[name])
+                        if source_defaults is not None and name in source_defaults
+                        else spec
+                        for name in inputs
+                        for spec in schema.inputs
+                        if spec.id == name
+                    ),
                     *schema.outputs,
                 ),
                 cases=(
@@ -327,6 +339,42 @@ class UNETLoader(Node):
                                 ("default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2"),
                                 "default",
                             ),
+                            replace(
+                                _combo(
+                                    "dequant_dtype",
+                                    (
+                                        "automatic",
+                                        "default",
+                                        "target",
+                                        "float32",
+                                        "float16",
+                                        "bfloat16",
+                                    ),
+                                    "automatic",
+                                ),
+                                label="GGUF decode precision",
+                            ),
+                            replace(
+                                _combo(
+                                    "patch_dtype",
+                                    (
+                                        "automatic",
+                                        "default",
+                                        "target",
+                                        "float32",
+                                        "float16",
+                                        "bfloat16",
+                                    ),
+                                    "automatic",
+                                ),
+                                label="GGUF patch precision",
+                            ),
+                            Input(
+                                "patch_on_device",
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=False,
+                                label="Keep GGUF patches on device",
+                            ),
                         ),
                     ),
                     Output("MODEL", _MODEL),
@@ -334,10 +382,24 @@ class UNETLoader(Node):
             ),
             "UNETLoader",
         )
-        return with_gguf_replacement(schema, "UnetLoaderGGUF", ("unet_name",))
+        schema = with_gguf_replacement(schema, "UnetLoaderGGUF", ("unet_name",))
+        return with_gguf_replacement(
+            schema,
+            "UnetLoaderGGUFAdvanced",
+            ("unet_name", "dequant_dtype", "patch_dtype", "patch_on_device"),
+            source_defaults={"dequant_dtype": "default", "patch_dtype": "default"},
+        )
 
     @classmethod
-    def execute(cls, *, unet_name: object, weight_dtype: str) -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        unet_name: object,
+        weight_dtype: str,
+        dequant_dtype: str = "automatic",
+        patch_dtype: str = "automatic",
+        patch_on_device: bool = False,
+    ) -> Mapping[str, object]:
         path = _path(unet_name, "unet_name")
         initialize_inference_process()
         torch = importlib.import_module("torch")
@@ -349,6 +411,16 @@ class UNETLoader(Node):
             options.update(dtype=torch.float8_e4m3fn, fp8_optimizations=True)
         elif weight_dtype == "fp8_e5m2":
             options["dtype"] = torch.float8_e5m2
+        for name, value in (("dequant_dtype", dequant_dtype), ("patch_dtype", patch_dtype)):
+            if value == "automatic":
+                continue
+            if value not in ("default", "target", "float32", "float16", "bfloat16"):
+                raise ValueError(f"Unknown GGUF {name}: {value}")
+            options[f"gguf_{name}"] = (
+                value if value in ("default", "target") else getattr(torch, value)
+            )
+        if patch_on_device:
+            options["gguf_patch_on_device"] = True
         return cls.outputs(MODEL=sd.load_diffusion_model(path, model_options=options))
 
 
