@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Mapping
+from typing import Any
 
 from dinkster_api.v1 import (
+    ABSENT,
     IMAGE_TYPE,
+    MASK_TYPE,
     Formula,
     Input,
     MirrorBinding,
@@ -14,9 +18,29 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
     Value,
+    materialize_image,
 )
 
-_DRAWN_ON_A_PICTURE = ("MASK", "REGION", "POINTS")
+_DRAWN_ON_A_PICTURE = (MASK_TYPE, "REGION", "POINTS")
+_TINT_STRENGTH = 0.5
+
+
+def _tint(mask: Any, background: Any) -> Any:
+    """The mask as a red tint at half strength over the picture, one mask per
+    picture or one mask for all, scaled to the picture's size."""
+    torch = importlib.import_module("torch")
+    pictures = materialize_image(background)[..., :3].float()
+    masks = materialize_image(mask).float()
+    if masks.shape[0] not in (1, pictures.shape[0]):
+        raise ValueError("The mask must have one frame or one for each picture.")
+    height, width = pictures.shape[1:3]
+    if masks.shape[1:3] != (height, width):
+        masks = torch.nn.functional.interpolate(
+            masks.unsqueeze(1), size=(height, width), mode="bilinear", align_corners=False
+        ).squeeze(1)
+    alpha = masks.clamp(0, 1).unsqueeze(-1).expand(pictures.shape[0], -1, -1, 1) * _TINT_STRENGTH
+    red = torch.tensor([1.0, 0.0, 0.0], dtype=pictures.dtype, device=pictures.device)
+    return pictures * (1 - alpha) + red * alpha
 
 
 class Preview(Node):
@@ -39,10 +63,15 @@ class Preview(Node):
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
                     visible=Formula(
-                        " or ".join(
-                            f"linked_type(input) == '{kind}'" for kind in _DRAWN_ON_A_PICTURE
-                        )
+                        " or ".join(f"linked_type(input) == '{kind}'" for kind in _DRAWN_ON_A_PICTURE)
                     ),
+                ),
+                Output(
+                    "drawn",
+                    TypeExpr.concrete(IMAGE_TYPE),
+                    preview=True,
+                    visible=False,
+                    optional=True,
                 ),
                 Output(
                     "value",
@@ -72,4 +101,9 @@ class Preview(Node):
 
     @classmethod
     def execute(cls, *, input_values: Mapping[str, Value]) -> Mapping[str, object]:
-        return cls.outputs(value=input_values["input"])
+        value = input_values["input"]
+        background = input_values.get("background")
+        drawn: object = ABSENT
+        if background is not None and value.type_id == MASK_TYPE:
+            drawn = _tint(value.resolve(), background.resolve())
+        return cls.outputs(drawn=drawn, value=value)
