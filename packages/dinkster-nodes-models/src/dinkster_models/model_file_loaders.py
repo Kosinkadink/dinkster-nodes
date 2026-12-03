@@ -15,7 +15,6 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     ComboOption,
     ComboWidget,
-    Deprecation,
     Input,
     Node,
     NodeSchema,
@@ -43,7 +42,6 @@ from dinkster_pack_helpers.model_file_loaders import (
 
 __all__ = [
     "CheckpointLoaderSimple",
-    "CheckpointLoader",
     "ControlNetLoader",
     "DiffControlNetLoader",
     "UNETLoader",
@@ -212,43 +210,6 @@ class CheckpointLoaderSimple(Node):
         sd = importlib.import_module("dinkster_inference.sd")
         model, clip, vae, *_ = sd.load_checkpoint_guess_config(
             path, output_vae=True, output_clip=True, embedding_directory=_embedding_roots()
-        )
-        return cls.outputs(MODEL=model, CLIP=clip, VAE=vae)
-
-
-class CheckpointLoader(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.checkpoint_loader",
-                display_name="Load Checkpoint With Config (DEPRECATED)",
-                category="model/loaders",
-                deprecation=Deprecation("Deprecated in ComfyUI."),
-                search_terms=("load model", "model loader"),
-                body=(
-                    _asset("config_name", "model/config"),
-                    _asset("ckpt_name", "model/checkpoint"),
-                    Output("MODEL", _MODEL),
-                    Output("CLIP", _CLIP),
-                    Output("VAE", _VAE),
-                ),
-            ),
-            "CheckpointLoader",
-        )
-
-    @classmethod
-    def execute(cls, *, config_name: object, ckpt_name: object) -> Mapping[str, object]:
-        config_path = _path(config_name, "config_name")
-        checkpoint_path = _path(ckpt_name, "ckpt_name")
-        initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, clip, vae = sd.load_checkpoint(
-            config_path,
-            checkpoint_path,
-            output_vae=True,
-            output_clip=True,
-            embedding_directory=_embedding_roots(),
         )
         return cls.outputs(MODEL=model, CLIP=clip, VAE=vae)
 

@@ -92,7 +92,6 @@ from .model_advanced import (
     RescaleCFG,
 )
 from .model_file_loaders import (
-    CheckpointLoader,
     CheckpointLoaderSimple,
     CLIPLoader,
     CLIPVisionLoader,
@@ -139,7 +138,6 @@ from .model_patch_loader import (
     ModelPatchLoader,
 )
 from .model_selections import (
-    DiffusersLoader,
     VAELoader,
 )
 from .rope_and_mask import (
@@ -237,9 +235,7 @@ NODES = (
     SetClipHooks,
     ConditioningTimestepsRange,
     VAELoader,
-    DiffusersLoader,
     CheckpointLoaderSimple,
-    CheckpointLoader,
     ControlNetLoader,
     DiffControlNetLoader,
     UNETLoader,

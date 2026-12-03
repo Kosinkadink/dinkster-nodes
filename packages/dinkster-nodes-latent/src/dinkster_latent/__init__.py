@@ -29,7 +29,6 @@ from .latent import (
 )
 from .latent_advanced import (
     CombineLatents,
-    LatentBatch,
     LatentBatchSeedBehavior,
     LatentConcat,
     LatentCut,
@@ -78,7 +77,6 @@ NODES = (
     LatentConcat,
     LatentCut,
     LatentCutToBatch,
-    LatentBatch,
     LatentBatchSeedBehavior,
     LatentApplyOperation,
     LatentApplyOperationCFG,

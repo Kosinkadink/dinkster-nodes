@@ -243,14 +243,8 @@
     "dinkster.models.vae_loader": {
       "displayName": "Load VAE"
     },
-    "dinkster.models.diffusers_loader": {
-      "displayName": "Load Diffusers Model (DEPRECATED)"
-    },
     "dinkster.models.checkpoint_loader_simple": {
       "displayName": "Load Checkpoint"
-    },
-    "dinkster.models.checkpoint_loader": {
-      "displayName": "Load Checkpoint With Config (DEPRECATED)"
     },
     "dinkster.models.control_net_loader": {
       "displayName": "Load ControlNet Model"
@@ -571,10 +565,6 @@
     "dinkster.models.vae_loader": [
       "VAELoader"
     ],
-    "dinkster.models.diffusers_loader": [
-      "load diffusers model",
-      "DiffusersLoader"
-    ],
     "dinkster.models.checkpoint_loader_simple": [
       "load model",
       "checkpoint",
@@ -583,11 +573,6 @@
       "ckpt",
       "model",
       "CheckpointLoaderSimple"
-    ],
-    "dinkster.models.checkpoint_loader": [
-      "load model",
-      "model loader",
-      "CheckpointLoader"
     ],
     "dinkster.models.control_net_loader": [
       "controlnet",

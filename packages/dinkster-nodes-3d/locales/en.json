@@ -60,9 +60,6 @@
     "dinkster.3d.paint_mesh": {
       "displayName": "Paint Mesh"
     },
-    "dinkster.3d.preview3_d": {
-      "displayName": "Preview 3D & Animation (DEPRECATED)"
-    },
     "dinkster.3d.preview3_d_advanced": {
       "displayName": "Preview 3D (Advanced)"
     },
@@ -110,9 +107,6 @@
     },
     "dinkster.3d.voxel_to_mesh": {
       "displayName": "Voxel to Mesh"
-    },
-    "dinkster.3d.voxel_to_mesh_basic": {
-      "displayName": "Voxel to Mesh (Basic) (DEPRECATED)"
     },
     "dinkster.3d.weld_vertices": {
       "displayName": "Weld Vertices"
@@ -208,9 +202,6 @@
     ],
     "dinkster.3d.paint_mesh": [
       "PaintMesh"
-    ],
-    "dinkster.3d.preview3_d": [
-      "Preview3D"
     ],
     "dinkster.3d.preview3_d_advanced": [
       "preview",
@@ -308,9 +299,6 @@
     ],
     "dinkster.3d.voxel_to_mesh": [
       "VoxelToMesh"
-    ],
-    "dinkster.3d.voxel_to_mesh_basic": [
-      "VoxelToMeshBasic"
     ],
     "dinkster.3d.weld_vertices": [
       "WeldVertices"

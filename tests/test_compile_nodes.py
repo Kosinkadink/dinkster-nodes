@@ -9,27 +9,21 @@ from dinkster_api.v1 import CORE_COMBO, MODEL_TYPE, TypeExpr
 from dinkster_models import NODES as MODEL_NODES
 from dinkster_models.compile import TorchCompileModel
 from dinkster_wan import NODES as WAN_NODES
-from dinkster_wan.compile import wanBlockSwap
 
 from tests.body_rows import advanced_ids
 
 
 def test_compile_nodes_are_registered_once_with_their_public_schemas() -> None:
-    compile_schema, nop_schema = TorchCompileModel.schema(), wanBlockSwap.schema()
+    compile_schema = TorchCompileModel.schema()
 
     assert MODEL_NODES.count(TorchCompileModel) == 1
-    assert WAN_NODES.count(wanBlockSwap) == 1
     assert TorchCompileModel not in WAN_NODES
-    assert wanBlockSwap not in MODEL_NODES
     assert compile_schema.node_type == "dinkster.models.torch_compile_model"
     assert compile_schema.category == "experimental"
     assert compile_schema.inputs[0].type == TypeExpr.concrete(MODEL_TYPE)
     assert compile_schema.inputs[1].type == TypeExpr.concrete(CORE_COMBO)
     assert advanced_ids(compile_schema.body) == (compile_schema.inputs[1].id,)
     assert compile_schema.inputs[1].required is True
-    assert nop_schema.node_type == "dinkster.wan.wan_block_swap"
-    assert nop_schema.deprecation is not None
-    assert nop_schema.search_visibility == "deprecated"
 
 
 def test_compile_schemas_serialize_without_importing_torch() -> None:
@@ -40,9 +34,7 @@ def test_compile_schemas_serialize_without_importing_torch() -> None:
             "import sys; "
             "from dinkster_api.v1 import schema_to_wire; "
             "from dinkster_models.compile import TorchCompileModel; "
-            "from dinkster_wan.compile import wanBlockSwap; "
-            "assert len([schema_to_wire(node.schema()) "
-            "for node in (TorchCompileModel, wanBlockSwap)]) == 2; "
+            "schema_to_wire(TorchCompileModel.schema()); "
             "assert 'torch' not in sys.modules",
         ],
         check=True,

@@ -14,6 +14,8 @@ from dinkster_api.v1 import (
     ComboWidget,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
     MappingSource,
     Members,
@@ -21,6 +23,8 @@ from dinkster_api.v1 import (
     NodeSchema,
     Numbered,
     Output,
+    ReplacementCase,
+    ReplacementRule,
     TypeExpr,
     materialize_latent,
     with_identity_replacement,
@@ -130,7 +134,32 @@ class BatchLatentsNode(Node):
             rule.cases[0],
             inputs=(("when_sizes_differ", MappingSource.constant("resize_to_first")),),
         )
-        return replace(schema, replacements=(replace(rule, cases=(case,)),))
+        return replace(
+            schema,
+            replacements=(
+                replace(rule, cases=(case,)),
+                ReplacementRule(
+                    from_type="LatentBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"when_sizes_differ": MappingSource.constant("resize_to_first")},
+                            input_families={
+                                "latents": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "latent0", inputs={"latent": MappingSource.copy("samples1")}
+                                    ),
+                                    InputFamilyMember.build(
+                                        "latent1", inputs={"latent": MappingSource.copy("samples2")}
+                                    ),
+                                ),
+                            },
+                            outputs={"LATENT": "LATENT"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(

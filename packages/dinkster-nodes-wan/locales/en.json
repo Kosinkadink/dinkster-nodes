@@ -92,9 +92,6 @@
     },
     "dinkster.wan.wan_vace_to_video": {
       "displayName": "WanVaceToVideo"
-    },
-    "dinkster.wan.wan_block_swap": {
-      "displayName": "wanBlockSwap"
     }
   },
   "searchTerms": {
@@ -199,9 +196,6 @@
       "video conditioning",
       "video control",
       "WanVaceToVideo"
-    ],
-    "dinkster.wan.wan_block_swap": [
-      "wanBlockSwap"
     ]
   }
 }
