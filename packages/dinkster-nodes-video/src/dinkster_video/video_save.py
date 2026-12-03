@@ -417,8 +417,17 @@ class SaveVideo(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
-                    visible=Formula(f'({_NOT_ANIMATED}) or format == "avif"'),
                     rows=(
+                        Input(
+                            "ping_pong",
+                            _BOOL,
+                            default=False,
+                            tooltip=(
+                                "Plays forward, then backward without repeating either end "
+                                "picture. Sound plays forward only."
+                            ),
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
                         # Animated image formats carry no metadata, so they have no switch.
                         Input(
                             "metadata",
@@ -447,6 +456,7 @@ class SaveVideo(Node):
         avif_color_space: str = "sRGB",
         avif_bit_depth: str = "auto",
         metadata: bool = True,
+        ping_pong: bool = False,
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
@@ -477,6 +487,7 @@ class SaveVideo(Node):
                     avif_crf(cast(int, format.get("quality", 80))),
                     fps=fps,
                     loop_count=loop,
+                    ping_pong=ping_pong,
                 )
             else:
                 rows = {"gif": ("colors", "dither"), "webp": ("quality", "lossless")}
@@ -490,6 +501,7 @@ class SaveVideo(Node):
                         for row in rows.get(name, ("compression",))
                         if format.get(row) is not None
                     },
+                    ping_pong=ping_pong,
                 )
             with BytesIO(data) as encoded:
                 ref = writer.save_stream(
@@ -538,6 +550,7 @@ class SaveVideo(Node):
                 crf=cast(float | None, format.get("crf")),
                 profile=str(format.get("profile", "auto")),
                 metadata=embedded,
+                ping_pong=ping_pong,
             )
             encoded.seek(0)
             ref = writer.save_stream(
