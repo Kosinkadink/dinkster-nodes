@@ -69,6 +69,13 @@ class CreateRegion(Node):
             replacements=(
                 ReplacementRule(
                     "PrimitiveBoundingBox",
+                    source_body=(
+                        *(
+                            _number(name, INT, 0 if name in ("x", "y") else 512, step=1)
+                            for name in ("x", "y", "width", "height")
+                        ),
+                        Output("BOUNDING_BOX", REGIONS),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.region.create",
@@ -317,6 +324,11 @@ class RegionsToMasks(Node):
             replacements=(
                 ReplacementRule(
                     from_type="SAM3_TrackToMask",
+                    source_body=(
+                        Input("track_data", REGIONS),
+                        Input("object_indices", STRING, default="", widget=StringWidget()),
+                        Output("masks", MASK),
+                    ),
                     cases=(selected, all_regions),
                 ),
             ),

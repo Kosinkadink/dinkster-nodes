@@ -345,6 +345,11 @@ class DrawRegions(Node):
             replacements=(
                 ReplacementRule(
                     from_type="DrawBBoxes",
+                    source_body=(
+                        Input("image", IMAGE, required=False),
+                        Input("bboxes", TypeExpr.concrete(REGION_TYPE)),
+                        Output("out_image", IMAGE),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
@@ -358,6 +363,14 @@ class DrawRegions(Node):
                 ),
                 ReplacementRule(
                     from_type="SAM3_TrackPreview",
+                    source_body=(
+                        Input("track_data", TypeExpr.concrete(REGION_TYPE)),
+                        Output("track_data", TypeExpr.concrete(REGION_TYPE)),
+                        Input("images", IMAGE, required=False),
+                        Output("images", IMAGE, optional=True),
+                        _number("opacity", FLOAT, 0.5, minimum=0.0, maximum=1.0, step=0.05),
+                        _number("fps", FLOAT, 24.0, minimum=1.0, maximum=120.0, step=1.0),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.region.filter",
