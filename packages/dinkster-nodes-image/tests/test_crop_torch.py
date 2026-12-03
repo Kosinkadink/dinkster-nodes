@@ -54,14 +54,26 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     ]
 
     # A video cut moves its corner down to even pixels and evens its size, as
-    # the engine records it: 5 x 3 at 1,1 keeps 4 x 2 at 0,0.
+    # the engine records it: a mask kept at x 1..5, y 1..3 (5 x 3 at 1,1)
+    # keeps 4 x 2 at 0,0, and the mask is cut to the same box.
     encoded = io.BytesIO()
     frames = np.zeros((2, 8, 10, 3), dtype=np.uint8)
     save_video_stream(assemble_video(frames, fps=4), encoded, container="mkv", codec="ffv1")
-    rectangle = Record(
-        "rectangle", {"unit": "pixels", "x": 1.0, "y": 1.0, "width": 5.0, "height": 3.0}
+    video_mask = torch.zeros(2, 8, 10)
+    video_mask[:, 1:4, 1:6] = 1
+    steady = Record(
+        "mask",
+        {
+            "mask": video_mask,
+            "padding": 0,
+            "grow": 1.0,
+            "ratio": "free",
+            "if_empty": "stop",
+            "box": Record("steady", {}),
+        },
     )
     video = video_from_source(encoded.getvalue())
-    result = Crop.execute(input=SlotValue("video", video), set_by=rectangle, multiple_of=1)
+    result = Crop.execute(input=SlotValue("video", video), set_by=steady, multiple_of=1)
     assert result["region"] == {"x": 0, "y": 0, "width": 4, "height": 2}
     assert np.asarray(disassemble_video(result["result"])["images"]).shape == (2, 2, 4, 3)
+    assert torch.equal(result["set_by"]["mask"], video_mask[:, 0:2, 0:4])

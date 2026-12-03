@@ -593,13 +593,11 @@ class Crop(Node):
                 )
             else:
                 boxes = [fit_box(shaped(known[0]), width, height, multiple_of)]
-            if set_by.key == "mask":
-                mask_out = _cut(
-                    materialize_image(set_by["mask"]).reshape((-1, height, width)), boxes
-                )
+        if kind == "video" and len(boxes) == 1:
+            boxes = [_even_video_box(boxes[0], width, height)]
+        if set_by.key == "mask":
+            mask_out = _cut(materialize_image(set_by["mask"]).reshape((-1, height, width)), boxes)
         if kind == "video":
-            if len(boxes) == 1:
-                boxes = [_even_video_box(boxes[0], width, height)]
             result = _crop_video(value, boxes)
         else:
             result = _cut(value, boxes)
