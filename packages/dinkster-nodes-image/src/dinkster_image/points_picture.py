@@ -70,7 +70,7 @@ class PointsPicture(Node):
                     hidden=True,
                     pin=False,
                 ),
-                Output("points", _POINTS, preview=True),
+                Output("points", _POINTS),
             ),
             search_terms=("click points", "spline editor", "coordinates"),
         )
