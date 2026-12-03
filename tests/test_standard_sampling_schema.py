@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 
+
 def test_native_sampling_choices_match_the_installed_upstream_engine() -> None:
     result = subprocess.run(
         [
