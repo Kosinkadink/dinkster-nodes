@@ -423,10 +423,7 @@ class SaveVideo(Node):
                             _BOOL,
                             default=False,
                             label="ping-pong",
-                            tooltip=(
-                                "Plays forward, then backward without repeating either end "
-                                "picture. Sound plays forward only."
-                            ),
+                            tooltip="Plays forward, then backward. Sound plays forward only.",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         # Animated image formats carry no metadata, so they have no switch.
