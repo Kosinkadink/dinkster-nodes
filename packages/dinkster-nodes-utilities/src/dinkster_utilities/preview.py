@@ -51,7 +51,8 @@ def _tint(mask: Any, background: Any) -> Any:
 def _imports() -> tuple[ReplacementRule, ...]:
     """ComfyUI's preview nodes open as Preview. A wire from their pass-through
     output leaves Preview's "output"; Preview Any's text output becomes a
-    Convert to Text node wired from Preview's "output"."""
+    Convert to Text node wired from Preview's "output". Source outputs are
+    named as ComfyUI saves them: a display name, else the kind."""
     node = "dinkster.utilities.preview"
 
     def case(source: str, *, output: str | None = None) -> ReplacementCase:
@@ -64,7 +65,7 @@ def _imports() -> tuple[ReplacementRule, ...]:
     return (
         ReplacementRule("PreviewImage", cases=(case("images"),)),
         ReplacementRule("MaskPreview", cases=(case("mask", output="mask"),)),
-        ReplacementRule("PreviewAudio", cases=(case("audio", output="audio"),)),
+        ReplacementRule("PreviewAudio", cases=(case("audio", output="AUDIO"),)),
         ReplacementRule(
             "PreviewAny",
             cases=(

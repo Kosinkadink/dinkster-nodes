@@ -5,11 +5,20 @@ from __future__ import annotations
 import dataclasses
 
 import torch
-from dinkster_api.v1 import ABSENT, IMAGE_TYPE, MASK_TYPE, Value
+from dinkster_api.v1 import (
+    ABSENT,
+    IMAGE_TYPE,
+    MASK_TYPE,
+    MappingSource,
+    ReplacementLink,
+    ReplacementNode,
+    Value,
+)
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_schema import build_node_types, build_schemas
+from dinkster_schema import build_node_types, build_schemas, validate_replacement_references
+from dinkster_text.text import ConvertToText
 from dinkster_utilities import NODES, register_types
 from dinkster_utilities.preview import Preview
 from dinkster_values import TypeRegistry, register_core_types
@@ -83,3 +92,26 @@ def test_nothing_is_drawn_for_a_picture_or_a_mask_without_background() -> None:
     assert with_background["drawn"] is ABSENT
     alone = Preview.execute(input_values={"input": _held(MASK_TYPE, torch.zeros((1, 2, 2)))})
     assert alone["drawn"] is ABSENT
+
+
+def test_comfy_preview_nodes_import_onto_preview() -> None:
+    preview = Preview.schema()
+    converter = ConvertToText.schema()
+    schemas = {preview.node_type: preview, converter.node_type: converter}
+    assert validate_replacement_references(schemas) == ()
+    rules = {rule.from_type: rule for rule in preview.replacements}
+    assert set(rules) == {"PreviewImage", "MaskPreview", "PreviewAudio", "PreviewAny"}
+    for source, source_input, source_output in (
+        ("PreviewImage", "images", None),
+        ("MaskPreview", "mask", "mask"),
+        ("PreviewAudio", "audio", "AUDIO"),
+    ):
+        (case,) = rules[source].cases
+        assert dict(case.inputs) == {"input": MappingSource.copy(source_input)}
+        assert dict(case.outputs) == ({} if source_output is None else {"output": source_output})
+        assert case.nodes is None
+    (text,) = rules["PreviewAny"].cases
+    assert dict(text.inputs) == {"input": MappingSource.copy("source")}
+    assert dict(text.nodes or ()) == {"text": ReplacementNode("dinkster.text.convert_to_text")}
+    assert text.links == (ReplacementLink("output", "text:value"),)
+    assert dict(text.outputs) == {"text:text": "STRING"}

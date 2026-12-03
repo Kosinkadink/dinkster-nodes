@@ -2,23 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-from io import BytesIO
-
-import numpy as np
-import pytest
 import torch
-from dinkster_api.v1 import (
-    CORE_STRING,
-    IMAGE_TYPE,
-    MASK_TYPE,
-    TypeExpr,
-)
 from dinkster_image.ported.image_tiles import ImageMergeTileList, SplitImageToTileList
-from dinkster_schema import use_reporter
-from dinkster_values import TypeRegistry, register_core_types
-from dinkster_values.model import PyObjPayload
-from PIL import Image
 
 
 def test_split_and_merge_asymmetric_tiles_preserve_dtype_device_and_pixels() -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -29,11 +29,8 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    SlotValue,
     SourceFilenameSpec,
-    TypeChoice,
     TypeExpr,
-    Variant,
     materialize_image,
     open_image_components,
     render_image_png,
