@@ -748,10 +748,12 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                         "source": GraphNode(
                             "dinkster.video.load_video",
                             {"file": TypedLiteral("ASSET", {"digest": uploaded["digest"]})},
+                            slot_variants={"frames": "off"},
                         ),
                         "frames": GraphNode(
-                            "dinkster.video.get_video_components",
-                            {"video": Link("source", "VIDEO")},
+                            "dinkster.video.get_video_frames",
+                            {"video": Link("source", "video")},
+                            slot_variants={"pick": "every-nth"},
                         ),
                         "info": GraphNode(
                             "dinkster.image.info", {"image": Link("frames", "images")}

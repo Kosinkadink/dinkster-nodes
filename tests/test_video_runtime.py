@@ -98,16 +98,18 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
                 Invocation(
                     invocation_id="frames",
                     node_id="frames",
-                    node_type="dinkster.video.get_video_components",
+                    node_type="dinkster.video.get_video_frames",
                     inputs={"video": trimmed.outputs["video"]},
                     effective_schema=elaborate(
-                        worker.schemas["dinkster.video.get_video_components"], ()
+                        worker.schemas["dinkster.video.get_video_frames"],
+                        (),
+                        slot_variants={"pick": "every-nth"},
                     ),
                 )
             )
             assert frames.error is None
             assert frames.outputs is not None
-            assert frames.outputs["bit_depth"].resolve() == 10
+            assert frames.outputs["frame_count"].resolve() == 10
             return (
                 encode_video(trimmed.outputs["video"].resolve()),
                 cast(np.ndarray, frames.outputs["images"].resolve()),

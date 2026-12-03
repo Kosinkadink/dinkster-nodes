@@ -88,11 +88,15 @@ def _saved_graph(
 ) -> tuple[str, Graph]:
     graph = Graph(
         {
-            "load": GraphNode("dinkster.video.load_video", {"file": ref.to_wire()}),
+            "load": GraphNode(
+                "dinkster.video.load_video",
+                {"file": ref.to_wire()},
+                slot_variants={"frames": "off"},
+            ),
             "trim": GraphNode(
                 "dinkster.video.video_trim",
                 {
-                    "video": Link("load", "VIDEO"),
+                    "video": Link("load", "video"),
                     "trim": dict(edit),
                     "strict_duration": strict_duration,
                 },
@@ -102,7 +106,9 @@ def _saved_graph(
                 {"video": Link("trim", "video"), "crop": dict(edit)},
             ),
             "frames": GraphNode(
-                "dinkster.video.get_video_components", {"video": Link("crop", "video")}
+                "dinkster.video.get_video_frames",
+                {"video": Link("crop", "video")},
+                slot_variants={"pick": "every-nth"},
             ),
         }
     )
@@ -236,11 +242,13 @@ def test_widget_sections_are_independent_and_scalars_remain_linkable() -> None:
         {
             "load": GraphNode("dinkster.video.load_video", {"file": {}}),
             "info": GraphNode(
-                "dinkster.video.get_video_components", {"video": Link("load", "VIDEO")}
+                "dinkster.video.get_video_frames",
+                {"video": Link("load", "video")},
+                slot_variants={"pick": "every-nth"},
             ),
             "trim": GraphNode(
                 "dinkster.video.video_slice",
-                {"video": Link("load", "VIDEO"), "duration": Link("info", "fps")},
+                {"video": Link("load", "video"), "duration": Link("info", "fps")},
             ),
         }
     )

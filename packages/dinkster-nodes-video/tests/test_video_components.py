@@ -1,4 +1,4 @@
-"""CreateVideo and GetVideoComponents preserve public VIDEO components."""
+"""CreateVideo and concatenation preserve public VIDEO components."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import av
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
-    ABSENT,
     AUDIO_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
@@ -26,23 +25,13 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     TypeExpr,
-    audio_window,
     concatenate_video,
     disassemble_video,
-    effective_audio_facts,
     effective_video_facts,
-    register_audio_value_type,
-    register_media_types,
-    register_video_value_type,
     video_from_source,
 )
-from dinkster_caches import MemoryLRUCache
-from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_schema import build_node_types, build_schemas
-from dinkster_values import TypeRegistry, register_core_types
-from dinkster_video.video_components import CreateVideo, GetVideoComponents
-from dinkster_workers import InProcessWorker
+from dinkster_video.video_components import CreateVideo
 from video_pack_fixtures import compose_video_packs
 
 from dinkster.compose import ServingComposer
@@ -119,7 +108,7 @@ def _assert_components(
         (10, "sRGB", 10),
     ),
 )
-def test_create_and_get_components_preserve_inputs_without_encoding(
+def test_create_preserves_inputs_without_encoding(
     bit_depth: str | int, color_space: str, expected_depth: int
 ) -> None:
     images = _images()
@@ -146,7 +135,7 @@ def test_create_and_get_components_preserve_inputs_without_encoding(
     np.testing.assert_array_equal(images, images_before)
     np.testing.assert_array_equal(audio["waveform"], audio_before)
 
-    result = GetVideoComponents.execute(video=video)
+    result = disassemble_video(video)
     _assert_components(
         result["images"],
         result["audio"],
@@ -160,43 +149,17 @@ def test_create_and_get_components_preserve_inputs_without_encoding(
     assert result["color_space"] == color_space
 
 
-def test_create_and_get_components_allow_no_audio_without_mutating_images() -> None:
+def test_create_allows_no_audio_without_mutating_images() -> None:
     images = _images()
     before = images.copy()
     video = CreateVideo.execute(images=images, fps=24.0)["video"]
-    result = GetVideoComponents.execute(video=video)
+    result = disassemble_video(video)
     np.testing.assert_array_equal(result["images"], images)
-    assert result["audio"] is ABSENT
+    assert result["audio"] is None
     assert result["fps"] == 24.0
     assert result["bit_depth"] == 8
     assert result["color_space"] == "sRGB"
     np.testing.assert_array_equal(images, before)
-
-
-def test_get_components_keeps_component_audio_longer_than_video() -> None:
-    images = np.array(
-        [
-            [[[0.125, 0.25, 0.375]]],
-            [[[0.625, 0.75, 0.875]]],
-        ],
-        dtype=np.float32,
-    )
-    waveform = np.array(
-        [[[0.125, -0.25, 0.375, -0.5, 0.625, -0.75, 0.875, -1.0]]], dtype=np.float32
-    )
-    video = CreateVideo.execute(
-        images=images,
-        fps=4.0,
-        audio={"waveform": waveform, "sample_rate": 8},
-    )["video"]
-    result = GetVideoComponents.execute(video=video)
-    audio = result["audio"]
-    assert audio is not None
-    facts = effective_audio_facts(audio)
-    assert facts["sample_rate"] == 8
-    assert facts["frames"] == 8
-    assert facts["duration"] == 1.0
-    np.testing.assert_array_equal(audio_window(audio, 0, 8)["waveform"], waveform)
 
 
 def test_h264_create_encodes_then_extracts_real_components() -> None:
@@ -208,59 +171,11 @@ def test_h264_create_encodes_then_extracts_real_components() -> None:
     assert "components" not in video
     assert video["probe"]["container"] == "mkv"
     assert video["probe"]["video_codec"] == "h264"
-
-    class VideoSource(Node):
-        @classmethod
-        def define_schema(cls) -> NodeSchema:
-            return NodeSchema("video-fps.source", body=(Output("video", _VIDEO),))
-
-        @classmethod
-        def execute(cls) -> dict[str, object]:
-            return cls.outputs(video=video)
-
-    async def selected_outputs() -> None:
-        registry = TypeRegistry()
-        register_core_types(registry)
-        register_video_value_type(registry, VIDEO_TYPE)
-        register_audio_value_type(registry, AUDIO_TYPE)
-        register_media_types(registry)
-        nodes = [VideoSource, GetVideoComponents]
-        worker = InProcessWorker(build_node_types(nodes), registry)
-        try:
-            engine = Engine(
-                schemas=build_schemas(nodes),
-                worker=worker,
-                registry=registry,
-                cache=MemoryLRUCache(),
-            )
-            graph = Graph(
-                {
-                    "source": GraphNode("video-fps.source"),
-                    "components": GraphNode(
-                        "dinkster.video.get_video_components", {"video": Link("source", "video")}
-                    ),
-                }
-            )
-            first = await engine.run(
-                graph, ["components"], requested_outputs={"components": ["fps"]}
-            )
-            assert set(first.outputs["components"]) == {"fps"}
-            assert first.outputs["components"]["fps"].resolve() == float(Fraction(2997, 100))
-            later = await engine.run(graph, ["components"])
-            np.testing.assert_array_equal(later.outputs["components"]["images"].resolve(), decoded)
-            replay = await engine.run(
-                graph, ["components"], requested_outputs={"components": ["fps"]}
-            )
-            assert set(replay.cached) == {"source", "components"}
-            assert replay.outputs["components"]["fps"].resolve() == float(Fraction(2997, 100))
-        finally:
-            await worker.close()
-
-    result = GetVideoComponents.execute(video=video)
+    result = disassemble_video(video)
     decoded = result["images"]
     assert isinstance(decoded, np.ndarray)
     assert decoded.shape == (3, 16, 16, 3)
-    assert result["audio"] is ABSENT
+    assert result["audio"] is None
     assert result["fps"] == float(Fraction(2997, 100))
     assert result["bit_depth"] == 8
     assert result["color_space"] == "sRGB"
@@ -290,7 +205,6 @@ def test_h264_create_encodes_then_extracts_real_components() -> None:
     for index, channel in enumerate((0, 1, 2)):
         means = decoded[index].mean(axis=(0, 1))
         assert int(np.argmax(means)) == channel
-    asyncio.run(selected_outputs())
 
 
 class ComponentSource(Node):
