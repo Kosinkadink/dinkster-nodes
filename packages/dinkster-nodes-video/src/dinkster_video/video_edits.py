@@ -68,13 +68,7 @@ def _trim_video(
         with io.BytesIO() as encoded:
             save_video_stream(value, encoded, container="mp4", source_components=True)
             value = video_from_source(encoded.getvalue())
-    else:
-        # A trim after a trim replaces the earlier duration and adds the start offsets.
-        edits = cast(list[Mapping[str, object]], value["edits"])
-        for edit in edits:
-            if "trim" in edit:
-                start_time += float(cast(Mapping[str, float], edit["trim"])["start_time"])
-        value["edits"] = [edit for edit in edits if "trim" not in edit]
+    # The engine resolves each trim against what the trims before it kept.
     return edit_video(
         value,
         {
