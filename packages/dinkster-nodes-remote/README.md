@@ -56,3 +56,10 @@ fake mode (explicit fake, or an unset mode under QA). Invalid values fail pack
 configuration. Both controls are read at process startup, not from node inputs,
 and are sent only on job submissions, including retries. They do not change the
 catalog, project or saved workflow and never grant real-partner permission.
+
+## Upstream compatibility
+
+- `FishAudioInstantVoiceClone`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/573db031e5145cb51b563b777c96b279a20641d5/comfy_api_nodes/nodes_fishaudio.py).
+- `FishAudioSpeechToText`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/573db031e5145cb51b563b777c96b279a20641d5/comfy_api_nodes/nodes_fishaudio.py).
+- `FishAudioTextToSpeech`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/573db031e5145cb51b563b777c96b279a20641d5/comfy_api_nodes/nodes_fishaudio.py).
+- `FishAudioVoiceSelector`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/573db031e5145cb51b563b777c96b279a20641d5/comfy_api_nodes/nodes_fishaudio.py).
