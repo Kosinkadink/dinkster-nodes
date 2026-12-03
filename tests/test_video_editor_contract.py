@@ -88,7 +88,11 @@ def _saved_graph(
 ) -> tuple[str, Graph]:
     graph = Graph(
         {
-            "load": GraphNode("dinkster.video.load_video", {"file": ref.to_wire()}),
+            "load": GraphNode(
+                "dinkster.video.load_video",
+                {"file": ref.to_wire()},
+                slot_variants={"frames": "off"},
+            ),
             "trim": GraphNode(
                 "dinkster.video.video_trim",
                 {
