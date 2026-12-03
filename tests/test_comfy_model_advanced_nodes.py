@@ -71,7 +71,7 @@ def test_advanced_model_patch_interfaces() -> None:
             "dinkster.models.model_sampling_continuous_v",
         ):
             for item in schema.inputs[2:]:
-                assert item.widget == NumberWidget(min=0.0, max=1000.0, step=0.001, round=False)
+                assert item.widget == NumberWidget(min=0.0, max=1000.0, step=0.001)
     aura = next(node for node in MODEL_ADVANCED_NODES if node.__name__ == "ModelSamplingAuraFlow")
     assert not aura.define_schema().inputs[-1].required
     attention = MODEL_ADVANCED_NODES[-1].define_schema()

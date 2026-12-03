@@ -130,7 +130,7 @@ class LatentOperationBlend(Node):
                 category=_CATEGORY,
                 body=(
                     Input("reference", _LATENT),
-                    _float("strength", 1.0, 0.0, 1.0, 0.0001),
+                    _float("strength", 1.0, 0.0, 1.0, 0.01),
                     Output("LATENT_OPERATION", _OPERATION),
                 ),
             ),
