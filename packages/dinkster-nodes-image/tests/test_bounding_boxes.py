@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import Region
+from dinkster_api.v1 import Region, RegionItem, Regions
 from dinkster_image.bounding_boxes import CreateBoundingBoxes
 
 
@@ -14,7 +14,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     first = CreateBoundingBoxes.execute(
         width=400, height=200, bboxes=json.dumps(incoming), editor_state=[edited]
     )
-    assert first["bboxes"] == [[Region(17, 29, 120, 35)]]
+    assert first["regions"] == Regions(((RegionItem(Region(17, 29, 120, 35)),),), (200, 400))
     assert first["elements"] == [{"type": "obj", "bbox": [145, 42, 320, 342], "desc": ""}]
 
     replay = CreateBoundingBoxes.execute(
@@ -24,7 +24,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         last_incoming=[incoming],
         editor_state=[edited],
     )
-    assert replay["bboxes"] == [[Region(26, 13, 45, 77)]]
+    assert replay["regions"] == Regions(((RegionItem(Region(26, 13, 45, 77)),),), (200, 400))
     assert replay["elements"] == [{"type": "obj", "bbox": [65, 65, 450, 178], "desc": ""}]
     changed = {"x": 33, "y": 12, "width": 50, "height": 25}
     assert CreateBoundingBoxes.execute(
@@ -33,7 +33,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         bboxes=[[changed]],
         last_incoming=[incoming],
         editor_state=[edited],
-    )["bboxes"] == [[Region(33, 12, 50, 25)]]
+    )["regions"] == Regions(((RegionItem(Region(33, 12, 50, 25)),),), (200, 400))
 
 
 def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
@@ -50,7 +50,9 @@ def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
             }
         ],
     )
-    assert result["bboxes"] == [[Region(100, 20, 200, 140)]]
+    assert result["regions"] == Regions(
+        ((RegionItem(Region(100, 20, 200, 140), "Hello"),),), (200, 400)
+    )
     assert result["elements"] == [
         {
             "type": "text",
@@ -73,7 +75,7 @@ def test_canvas_empty_input_keeps_saved_state_and_background_preview():
     result = CreateBoundingBoxes.execute(
         width=140, height=60, background=background, editor_state=[], bboxes=" "
     )
-    assert result["bboxes"] == []
+    assert result["regions"] == Regions(((),), (60, 140))
     assert result["elements"] == []
     np.testing.assert_array_equal(result["preview"], np.full((1, 30, 70, 3), np.float32(63 / 255)))
 

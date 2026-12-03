@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 
 import numpy as np
 from dinkster_api.v1 import (
@@ -15,6 +16,7 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     REGION_TYPE,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
@@ -22,6 +24,11 @@ from dinkster_api.v1 import (
     Region,
     RegionItem,
     Regions,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
 )
@@ -275,7 +282,7 @@ class SortRegions(Node):
 class RegionsToMasks(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
+        schema = NodeSchema(
             node_type="dinkster.region.to_masks",
             display_name="Regions to Masks",
             category="image/region",
@@ -288,6 +295,39 @@ class RegionsToMasks(Node):
                 Input("tapered_corners", BOOLEAN, required=False, default=True),
                 Output("masks", TypeExpr.list_of(TypeExpr.list_of(MASK))),
                 Output("combined", MASK, preview=True),
+            ),
+        )
+        selected = ReplacementCase.build(
+            schema.node_type,
+            when=ReplacementPredicate.any_of(
+                ReplacementPredicate.input_connected("object_indices"),
+                ReplacementPredicate.all_of(
+                    ReplacementPredicate.value_present("object_indices"),
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.value_equals("object_indices", "")
+                    ),
+                ),
+            ),
+            nodes={"select": ReplacementNode("dinkster.region.filter")},
+            inputs={
+                "select:regions": MappingSource.copy("track_data"),
+                "select:object_indices": MappingSource.copy("object_indices"),
+            },
+            links=(ReplacementLink("select:regions", "regions"),),
+            outputs={"combined": "masks"},
+        )
+        all_regions = ReplacementCase.build(
+            schema.node_type,
+            inputs={"regions": MappingSource.copy("track_data")},
+            outputs={"combined": "masks"},
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="SAM3_TrackToMask",
+                    cases=(selected, all_regions),
+                ),
             ),
         )
 

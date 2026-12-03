@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from typing import cast
+from dataclasses import replace
 
 import numpy as np
 from dinkster_api.v1 import (
@@ -14,22 +14,29 @@ from dinkster_api.v1 import (
     CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
+    REGION_TYPE,
     Choice,
     ColorWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Option,
     Output,
+    Regions,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
+    ReplacementRule,
     Section,
     StringWidget,
-    TypeChoice,
     TypeExpr,
     Use,
-    Variant,
     image_math,
 )
+from scipy import ndimage
 
+from .detection import region_mask
 from .migration import with_v1_migration
 from .support import (
     MAX_DIMENSION,
@@ -62,14 +69,12 @@ from .support import (
 from .support import (
     validate_canvas as _validate_canvas,
 )
-from .types import BOX_TYPE, Region
 
 overlay_rgba = image_math.overlay_rgba
 text_coverage = image_math.text_coverage
 
 IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 MASK = TypeExpr.concrete(MASK_TYPE)
-REGION = TypeExpr.concrete(BOX_TYPE)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -306,154 +311,69 @@ class DrawText(Node):
         return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
 
 
-def _region_coverage(
-    width: int,
-    height: int,
-    region: Region,
-    shape: str,
-    mode: str,
-    line_width: int,
-) -> np.ndarray:
-    if line_width < 1:
-        raise ValueError("line_width must be positive")
-    rows, columns = np.ogrid[:height, :width]
+class DrawRegions(Node):
+    COLORS = (
+        "#1f78b5",
+        "#ff800d",
+        "#2ba12b",
+        "#d62629",
+        "#9466bd",
+        "#8c574a",
+        "#e378c2",
+        "#808080",
+        "#bdbd21",
+        "#17bfcf",
+        "#f0c20f",
+        "#6badd6",
+    )
 
-    def inside(inset: float) -> np.ndarray:
-        left, top = region.x + inset, region.y + inset
-        region_width, region_height = region.width - inset * 2, region.height - inset * 2
-        if region_width <= 0 or region_height <= 0:
-            return np.zeros((height, width), dtype=np.bool_)
-        if shape == "rectangle":
-            return (
-                (columns + 0.5 >= left)
-                & (columns + 0.5 < left + region_width)
-                & (rows + 0.5 >= top)
-                & (rows + 0.5 < top + region_height)
-            )
-        if shape == "ellipse":
-            center_x, center_y = left + region_width / 2, top + region_height / 2
-            return (
-                np.square((columns + 0.5 - center_x) / (region_width / 2))
-                + np.square((rows + 0.5 - center_y) / (region_height / 2))
-                <= 1.0
-            )
-        raise ValueError(f"unknown region shape: {shape}")
-
-    outer = inside(0)
-    if mode == "fill":
-        return outer.astype(np.float32)
-    if mode == "outline":
-        return np.logical_and(outer, np.logical_not(inside(line_width))).astype(np.float32)
-    raise ValueError(f"unknown region draw mode: {mode}")
-
-
-def _region_number(value: object) -> float:
-    if type(value) not in (int, float):
-        raise TypeError("legacy region coordinates must be numbers")
-    return float(cast("int | float", value))
-
-
-def _draw_regions(value: object, coordinate_format: str) -> tuple[Region, ...]:
-    if coordinate_format not in ("xywh", "xyxy"):
-        raise ValueError(f"unknown region coordinate format: {coordinate_format}")
-    if isinstance(value, Region):
-        return (value,)
-    if isinstance(value, np.ndarray):
-        value = cast("object", value.tolist())
-    elif callable(to_list := getattr(value, "tolist", None)):
-        value = to_list()
-    if isinstance(value, Mapping):
-        record = cast("Mapping[str, object]", value)
-        if not all(name in record for name in ("x", "y", "width", "height")):
-            raise ValueError("legacy region records require x, y, width, and height")
-        return (
-            Region(
-                x=_region_number(record["x"]),
-                y=_region_number(record["y"]),
-                width=_region_number(record["width"]),
-                height=_region_number(record["height"]),
-            ),
-        )
-    if isinstance(value, (list, tuple)):
-        items = cast("list[object] | tuple[object, ...]", value)
-        coordinates = items[:4]
-        if len(coordinates) == 4 and all(type(item) in (int, float) for item in coordinates):
-            x, y, third, fourth = (_region_number(item) for item in coordinates)
-            width = third - x if coordinate_format == "xyxy" else third
-            height = fourth - y if coordinate_format == "xyxy" else fourth
-            return (Region(x=x, y=y, width=width, height=height),)
-        regions = tuple(
-            region for item in items for region in _draw_regions(item, coordinate_format)
-        )
-        if regions:
-            return regions
-    raise TypeError("region must be a Region or legacy bounding-box value")
-
-
-class DrawRegion(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_v1_migration(
-            NodeSchema(
-                node_type="dinkster.image.draw_region",
-                version=2,
-                display_name="Draw Box",
-                category="image/draw",
-                body=(
-                    Input("image", IMAGE),
-                    TypeChoice(
-                        "region",
-                        variants=(
-                            Variant("box", REGION),
-                            Variant("boxes", TypeExpr.list_of(REGION)),
-                            Variant("frames", TypeExpr.list_of(TypeExpr.list_of(REGION))),
+        schema = NodeSchema(
+            node_type="dinkster.image.draw_regions",
+            display_name="Draw Regions",
+            category="image/draw",
+            search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
+            body=(
+                Input("image", IMAGE, required=False),
+                Input("regions", TypeExpr.concrete(REGION_TYPE)),
+                _number("opacity", FLOAT, 0.5, minimum=0.0, maximum=1.0, step=0.05),
+                Output("image", IMAGE, preview=True),
+            ),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="DrawBBoxes",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "regions": MappingSource.copy("bboxes"),
+                            },
+                            outputs={"image": "out_image"},
                         ),
                     ),
-                    _combo("shape", ("rectangle", "ellipse"), "rectangle"),
-                    _color_input("color", "#ff0000"),
-                    _number("opacity", FLOAT, 1.0, minimum=0.0, maximum=1.0, step=0.01),
-                    _combo("coordinate_format", ("xywh", "xyxy"), "xywh", hidden=True),
-                    Choice(
-                        "mode",
-                        options=(
-                            Option("fill"),
-                            Option(
-                                "outline",
-                                rows=(
-                                    _number(
-                                        "line_width",
-                                        INT,
-                                        1,
-                                        minimum=1,
-                                        maximum=MAX_DIMENSION,
-                                        step=1,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        default="outline",
-                    ),
-                    Section(
-                        "advanced",
-                        label="Advanced",
-                        collapsed=True,
-                        rows=(
-                            _combo(
-                                "batch_policy",
-                                ("broadcast", "pairwise_truncate"),
-                                "broadcast",
-                            ),
-                        ),
-                    ),
-                    Output("image", IMAGE, preview=True),
                 ),
-                search_terms=(
-                    "BboxVisualize",
-                    "draw bounding box",
-                    "rectangle overlay",
-                    "ellipse overlay",
+                ReplacementRule(
+                    from_type="SAM3_TrackPreview",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.region.filter",
+                            nodes={"draw": ReplacementNode(schema.node_type)},
+                            inputs={
+                                "regions": MappingSource.copy("track_data"),
+                                "draw:image": MappingSource.copy("images"),
+                                "draw:opacity": MappingSource.copy("opacity"),
+                            },
+                            links=(ReplacementLink("regions", "draw:regions"),),
+                            outputs={"regions": "track_data", "draw:image": "images"},
+                        ),
+                    ),
                 ),
-            )
+            ),
         )
 
     @classmethod
@@ -461,63 +381,61 @@ class DrawRegion(Node):
     def execute(
         cls,
         *,
-        image: object,
-        region: object,
-        shape: str = "rectangle",
-        mode: str = "outline",
-        line_width: int = 1,
-        color: str = "#ff0000",
-        opacity: float = 1.0,
-        coordinate_format: str = "xywh",
-        batch_policy: str = "broadcast",
+        regions: Regions,
+        image: object = None,
+        opacity: float = 0.5,
     ) -> Mapping[str, object]:
-        source = _image_array(image)
-        if isinstance(region, list) and all(
-            isinstance(frame, list) and all(isinstance(box, Region) for box in frame)
-            for frame in region
-        ):
-            frames = cast("list[list[Region]]", region) or [[]]
-            if len(frames) not in (1, len(source)):
-                raise ValueError("region must have one frame or match the image count")
-            coverage = np.zeros(source.shape[:3], dtype=np.float32)
-            for index in range(len(source)):
-                for box in frames[index % len(frames)]:
-                    coverage[index] = np.maximum(
-                        coverage[index],
-                        _region_coverage(
-                            int(source.shape[2]), int(source.shape[1]), box, shape, mode, line_width
-                        ),
-                    )
-            return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
-        regions = _draw_regions(region, coordinate_format)
-        if batch_policy == "broadcast":
-            coverage = np.zeros((1, *source.shape[1:3]), dtype=np.float32)
-            for box in regions:
-                coverage[0] = np.maximum(
-                    coverage[0],
-                    _region_coverage(
-                        int(source.shape[2]), int(source.shape[1]), box, shape, mode, line_width
-                    ),
-                )
-        elif batch_policy == "pairwise_truncate":
-            count = min(int(source.shape[0]), len(regions))
-            source = source[:count]
-            coverage = np.stack(
-                [
-                    _region_coverage(
-                        int(source.shape[2]),
-                        int(source.shape[1]),
-                        regions[index],
-                        shape,
-                        mode,
-                        line_width,
-                    )
-                    for index in range(count)
-                ]
-            )
+        if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+            raise ValueError("opacity must be finite and between zero and one")
+        frames = regions.frames or ((),)
+        if image is None:
+            height, width = regions.image_size or (512, 512)
+            _validate_canvas(width, height, len(frames), 3)
+            source = np.zeros((len(frames), height, width, 3), dtype=np.float32)
         else:
-            raise ValueError(f"unknown region drawing batch policy: {batch_policy}")
-        return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
+            source = _image_array(image)
+        count = max(len(frames), len(source))
+        if len(frames) not in (1, count) or len(source) not in (1, count):
+            raise ValueError("images and regions must have matching frame counts or one frame")
+        _validate_canvas(int(source.shape[2]), int(source.shape[1]), count, int(source.shape[3]))
+        rendered = np.broadcast_to(source, (count, *source.shape[1:])).copy()
+        height, width = int(source.shape[1]), int(source.shape[2])
+        for index in range(count):
+            for position, item in enumerate(frames[index % len(frames)]):
+                identity = item.track_id
+                color_index = identity if isinstance(identity, int) else position
+                if isinstance(identity, str):
+                    color_index = sum(identity.encode("utf-8"))
+                color = cls.COLORS[color_index % len(cls.COLORS)]
+                pixels = region_mask(item, width, height)
+                rendered[index : index + 1] = _overlay_color(
+                    rendered[index : index + 1], pixels[None], color, opacity
+                )
+                parts = [str(identity)] if identity is not None else []
+                if item.label:
+                    parts.append(item.label)
+                if item.score is not None:
+                    parts.append(f"{item.score:.2f}")
+                if parts and np.any(pixels > 0):
+                    text = text_coverage(
+                        width,
+                        height,
+                        " ".join(parts),
+                        max(0, min(width - 1, round(item.box.x))),
+                        max(0, min(height - 1, round(item.box.y))),
+                        max(12, height // 40),
+                        0,
+                    )
+                    rendered[index : index + 1] = _overlay_color(
+                        rendered[index : index + 1],
+                        ndimage.maximum_filter(text, size=(1, 3, 3)),
+                        "#000000",
+                        opacity,
+                    )
+                    rendered[index : index + 1] = _overlay_color(
+                        rendered[index : index + 1], text, "#ffffff", opacity
+                    )
+        return cls.outputs(image=rendered)
 
 
 class DrawMask(Node):
@@ -622,7 +540,7 @@ class DrawMask(Node):
         )
 
 
-DRAWING_NODES: tuple[type[Node], ...] = (MakeImage, DrawText, DrawRegion, DrawMask)
+DRAWING_NODES: tuple[type[Node], ...] = (MakeImage, DrawText, DrawRegions, DrawMask)
 
 
-__all__ = ["DRAWING_NODES", "DrawMask", "DrawRegion", "DrawText", "MakeImage"]
+__all__ = ["DRAWING_NODES", "DrawMask", "DrawRegions", "DrawText", "MakeImage"]

@@ -46,7 +46,7 @@ from .detection import (
     RegionsToMasks,
     SortRegions,
 )
-from .drawing import DRAWING_NODES, DrawMask, DrawRegion, DrawText, MakeImage
+from .drawing import DRAWING_NODES, DrawMask, DrawRegions, DrawText, MakeImage
 from .filters import FILTER_NODES, ImageFilter
 from .geometry import (
     GEOMETRY_NODES,
@@ -236,7 +236,7 @@ __all__ = [
     "ImageTileSplit",
     "ImageTransition",
     "DrawMask",
-    "DrawRegion",
+    "DrawRegions",
     "DrawText",
     "ImageFilter",
     "InpaintHintPreprocessor",

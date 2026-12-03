@@ -11,12 +11,10 @@ from dinkster_api.v1 import (
     CONDITIONING_TYPE,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
     MODEL_TYPE,
     REGION_TYPE,
-    SAM3_TRACK_DATA_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -25,7 +23,6 @@ from dinkster_api.v1 import (
     PackedRegionMask,
     RegionItem,
     Regions,
-    StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -215,67 +212,4 @@ class SAM3_VideoTrack(Node):
         return cls.outputs(regions=Regions(tuple(region_frames), (height, width)))
 
 
-class SAM3_TrackToMask(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.vision.sam3.sam3_track_to_mask",
-            display_name="SAM3 Track to Mask",
-            category="image/detection",
-            body=(
-                Input("track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)),
-                Input(
-                    "object_indices",
-                    TypeExpr.concrete(CORE_STRING),
-                    default="",
-                    widget=StringWidget(multiline=False),
-                    tooltip=(
-                        "Comma-separated object indices to include (e.g. '0,2,3'). "
-                        "Empty = all objects."
-                    ),
-                ),
-                Output("masks", TypeExpr.concrete(MASK_TYPE), label="masks"),
-            ),
-        )
-        return with_identity_replacement(schema, "SAM3_TrackToMask")
-
-    @classmethod
-    def execute(cls, *, track_data: Any, object_indices: str = "") -> Mapping[str, object]:
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        functional = importlib.import_module("torch.nn.functional")
-        tracker = importlib.import_module("dinkster_inference.ldm.sam3.tracker")
-        management = importlib.import_module("dinkster_inference.model_management")
-        track_data = materialize_latent(track_data)
-        packed = track_data["packed_masks"]
-        height, width = track_data["orig_size"]
-        if packed is None:
-            return cls.outputs(
-                masks=torch.zeros(
-                    track_data["n_frames"], height, width, device=management.intermediate_device()
-                )
-            )
-        count, objects = packed.shape[:2]
-        if object_indices.strip():
-            indices = [
-                int(index.strip()) for index in object_indices.split(",") if index.strip().isdigit()
-            ]
-            indices = [index for index in indices if 0 <= index < objects]
-        else:
-            indices = list(range(objects))
-        if not indices:
-            return cls.outputs(
-                masks=torch.zeros(count, height, width, device=management.intermediate_device())
-            )
-        union_packed = packed[:, indices[0]].clone()
-        for index in indices[1:]:
-            union_packed |= packed[:, index]
-        union = tracker.unpack_masks(union_packed).unsqueeze(1).float()
-        return cls.outputs(
-            masks=functional.interpolate(
-                union, size=(height, width), mode="bilinear", align_corners=False
-            )[:, 0]
-        )
-
-
-SAM3_TRACKING_NODES = (SAM3_VideoTrack, SAM3_TrackToMask)
+SAM3_TRACKING_NODES = (SAM3_VideoTrack,)

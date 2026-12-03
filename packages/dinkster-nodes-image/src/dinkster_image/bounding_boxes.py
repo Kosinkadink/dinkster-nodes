@@ -10,10 +10,10 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ARRAY_TYPE,
-    BOX_TYPE,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
+    REGION_TYPE,
     Input,
     MappingSource,
     Node,
@@ -21,6 +21,8 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Region,
+    RegionItem,
+    Regions,
     ReplacementCase,
     ReplacementRule,
     SlotValue,
@@ -158,13 +160,18 @@ def fractions_to_pixels(box: dict[str, Any], width: int, height: int) -> dict[st
     }
 
 
-def fractions_to_bbox_frame(boxes: list[Any], width: int, height: int) -> list[Any]:
+def fractions_to_bbox_frame(boxes: list[Any], width: int, height: int) -> Regions:
     pixels = [
-        Region(**fractions_to_pixels(cast("dict[str, Any]", box), width, height))
+        RegionItem(
+            Region(**fractions_to_pixels(cast("dict[str, Any]", box), width, height)),
+            label=cast("dict[str, Any]", box).get("text")
+            or cast("dict[str, Any]", box).get("desc")
+            or None,
+        )
         for box in boxes
         if isinstance(box, dict)
     ]
-    return [pixels] if pixels else []
+    return Regions((tuple(pixels),), (height, width))
 
 
 def boxes_to_regions(boxes: object, width: int, height: int) -> list[dict[str, Any]]:
@@ -251,6 +258,11 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
 def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]:
     if isinstance(data, SlotValue):
         data = data.value
+    if isinstance(data, Regions):
+        return [
+            {**item.box.to_record(), "metadata": {"desc": item.label or ""}}
+            for item in (data.frames[0] if data.frames else ())
+        ]
     if data is None:
         return []
     if isinstance(data, Region):
@@ -339,7 +351,15 @@ class CreateBoundingBoxes(Node):
                 "Draw bounding boxes in a canvas. Outputs Ideogram prompt elements, "
                 "pixel-space bounding boxes, and a preview image."
             ),
-            search_terms=("CreateBoundingBoxes",),
+            search_terms=(
+                "CreateBoundingBoxes",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
+            ),
             output_node=True,
             body=(
                 Input(
@@ -350,13 +370,9 @@ class CreateBoundingBoxes(Node):
                 ),
                 TypeChoice(
                     "bboxes",
+                    label="regions",
                     variants=(
-                        Variant("box", TypeExpr.concrete(BOX_TYPE)),
-                        Variant("boxes", TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
-                        Variant(
-                            "frames",
-                            TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
-                        ),
+                        Variant("regions", TypeExpr.concrete(REGION_TYPE)),
                         Variant("elements", TypeExpr.concrete(ARRAY_TYPE)),
                         Variant("json", TypeExpr.concrete(CORE_STRING)),
                     ),
@@ -393,9 +409,8 @@ class CreateBoundingBoxes(Node):
                 State("last_incoming", TypeExpr.concrete(ARRAY_TYPE), default=[]),
                 Output("preview", TypeExpr.concrete(IMAGE_TYPE), label="preview"),
                 Output(
-                    "bboxes",
-                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
-                    label="bboxes",
+                    "regions",
+                    TypeExpr.concrete(REGION_TYPE),
                 ),
                 Output("elements", TypeExpr.concrete(ARRAY_TYPE), label="elements"),
             ),
@@ -412,7 +427,11 @@ class CreateBoundingBoxes(Node):
                                 **{spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
                                 "bboxes": MappingSource.copy("bboxes"),
                             },
-                            outputs={spec.id: spec.id for spec in schema.outputs},
+                            outputs={
+                                "preview": "preview",
+                                "regions": "bboxes",
+                                "elements": "elements",
+                            },
                         ),
                     ),
                 ),
@@ -444,6 +463,6 @@ class CreateBoundingBoxes(Node):
             bg = Image.fromarray((array * 255).clip(0, 255).astype(np.uint8))
         return {
             "preview": render_preview(regions, width, height, bg),
-            "bboxes": fractions_to_bbox_frame(regions, width, height),
+            "regions": fractions_to_bbox_frame(regions, width, height),
             "elements": build_elements(regions),
         }

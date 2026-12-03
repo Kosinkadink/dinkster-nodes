@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
 from .bounding_boxes import CreateBoundingBoxes
 from .crop import Crop
 from .detection import REGION_NODES
+from .drawing import DrawRegions
 from .image_compositor import ImageCompositor
 from .image_files import LoadImage, LoadImages, SaveAnimatedImage, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
@@ -48,6 +49,7 @@ NODES = (
     *SIZE_NODES,
     *MASK_NODES,
     *REGION_NODES,
+    DrawRegions,
     PasteBack,
     CompositeImages,
     CreateBoundingBoxes,
