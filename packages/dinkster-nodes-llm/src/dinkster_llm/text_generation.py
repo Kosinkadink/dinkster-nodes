@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Input,
@@ -128,6 +129,7 @@ class TextGenerate(Node):
                     TypeExpr.concrete(CORE_BOOLEAN),
                     required=False,
                     default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                     tooltip="Operate in thinking mode if the model supports it.",
                 ),
                 Input(
