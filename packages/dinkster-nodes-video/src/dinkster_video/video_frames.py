@@ -79,7 +79,9 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     default=0,
                     label="frame count",
                     automatic=Formula(
-                        f"max(0, ceil(frames({source}) * fps / fps({source})) - start_frame)"
+                        f"ceil(max(0, ceil(frames({source}) * "
+                        f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
+                        "(pick.nth if pick == 'every-nth' else 1))"
                     ),
                     widget=NumberWidget(min=0, step=1),
                 ),
@@ -183,10 +185,13 @@ def window_outputs(
     selection = (
         {"kind": pick.key, **dict(pick)} if pick is not None else {"kind": "every-nth", "nth": 1}
     )
+    source_count = frame_count
+    if selection["kind"] == "every-nth":
+        source_count *= cast(int, selection.get("nth", 1))
     facts = effective_video_facts(value)
     if (
         start_frame
-        or (frame_count and frame_count != facts["frame_count"])
+        or (source_count and source_count != facts["frame_count"])
         or (fps and fps != facts["fps"])
         or selection != {"kind": "every-nth", "nth": 1}
     ):
@@ -195,7 +200,7 @@ def window_outputs(
             {
                 "frames": {
                     "start_frame": start_frame,
-                    "frame_count": frame_count,
+                    "frame_count": source_count,
                     "pick": selection,
                     "fps": fps,
                 }
@@ -203,13 +208,17 @@ def window_outputs(
         )
         facts = effective_video_facts(value)
     if (width and width != facts["width"]) or (height and height != facts["height"]):
+        source_width = cast(int, facts["width"])
+        source_height = cast(int, facts["height"])
+        out_width = width or max(2, round(source_width * height / source_height / 2) * 2)
+        out_height = height or max(2, round(source_height * width / source_width / 2) * 2)
         value = edit_video(
             value,
             {
                 "scale": {
-                    "width": width or facts["width"],
-                    "height": height or facts["height"],
-                    "fit": "stretch",
+                    "width": out_width,
+                    "height": out_height,
+                    "fit": "crop" if width and height else "stretch",
                     "interpolation": "bilinear",
                 }
             },
