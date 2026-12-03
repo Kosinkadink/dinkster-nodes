@@ -2,8 +2,8 @@
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    DA3_GEOMETRY_TYPE,
     DA3_MODEL_TYPE,
+    GEOMETRY_TYPE,
     TypeRegistry,
     comfy_resident_meta,
     default_pool,
@@ -16,12 +16,10 @@ from dinkster_api.v1 import (
     resolver_from_env,
 )
 
-from .depth_anything_3 import DA3GeometryToMesh, DA3Inference, DA3Render, LoadDA3Model
+from .depth_anything_3 import DA3Inference, LoadDA3Model
 
 NODES = (
-    DA3GeometryToMesh,
     DA3Inference,
-    DA3Render,
     LoadDA3Model,
 )
 
@@ -35,7 +33,7 @@ def register_types(registry: TypeRegistry) -> None:
         register_resident_type(
             registry, DA3_MODEL_TYPE, table=default_pool(), meta=comfy_resident_meta
         )
-    register_vision_packet_types(registry, type_ids=(DA3_GEOMETRY_TYPE,))
+    register_vision_packet_types(registry, type_ids=(GEOMETRY_TYPE,))
 
 
 inference_nodes(NODES)
