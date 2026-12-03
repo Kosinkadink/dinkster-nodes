@@ -3,6 +3,7 @@
 import asyncio
 
 import numpy as np
+import pytest
 from dinkster_api.v1 import (
     IMAGE_TYPE,
     Curve,
@@ -49,7 +50,7 @@ def test_create_mask_sizes_from_image_and_animates_level() -> None:
             {"x": 3, "y": 2, "shape_width": 3, "shape_height": 2, "origin": "center"},
         ),
         frames=2,
-        level=Curve(((0, 0.25), (1, 0.75)), "linear"),
+        level=Record("curve", {"curve": Curve(((0, 0.25), (1, 0.75)), "linear")}),
     )["mask"]
     expected = np.zeros((2, 4, 7), dtype="f")
     expected[0, 1:3, 2:5] = 0.25
@@ -60,6 +61,48 @@ def test_create_mask_sizes_from_image_and_animates_level() -> None:
         size=Record("typed", {"width": 6, "height": 1}), shape=Record("gradient", ends)
     )["mask"]
     np.testing.assert_allclose(gradient, [[[0, 0.25, 0.5, 0.75, 1, 1]]])
+
+
+def point(x: float, y: float, visible: bool = True) -> dict[str, object]:
+    return {"x": x, "y": y, "visible": visible}
+
+
+def test_create_mask_follows_wired_points_and_levels() -> None:
+    # Points placed on an 8 x 4 frame, one polygon per frame, drawn on a 16 x 8 mask.
+    corners = [
+        [point(0, 0), point(2, 0), point(2, 2), point(0, 2)],
+        [point(4, 1), point(6, 1), point(6, 3), point(4, 3)],
+    ]
+    moving = CreateMask.execute(
+        size=Record("typed", {"width": 16, "height": 8}),
+        shape=Record("polygon", {"points": {"width": 8, "height": 4, "frames": corners}}),
+        frames=5,
+        frames_from_wires=True,
+    )["mask"]
+    assert moving.shape == (2, 8, 16)
+    assert moving[0, 2, 2] == 1 and moving[0, 5, 9] == 0
+    assert moving[1, 2, 2] == 0 and moving[1, 5, 9] == 1
+    # One frame of three points is a path: the shape's top left sits on each in turn, at each level.
+    path = {"width": 10, "height": 6, "frames": [[point(0, 0), point(5, 1), point(7, 4, False)]]}
+    bounds = {"x": 0, "y": 0, "shape_width": 2, "shape_height": 1, "origin": "top left"}
+    followed = CreateMask.execute(
+        size=Record("typed", {"width": 10, "height": 6}),
+        shape=Record("rectangle", {**bounds, "position": path}),
+        frames=1,
+        frames_from_wires=True,
+        level=Record("values", {"values": [1.0, 0.5, 0.25]}),
+    )["mask"]
+    expected = np.zeros((3, 6, 10), dtype="f")
+    expected[0, 0, 0:2] = 1
+    expected[1, 1, 5:7] = 0.5
+    np.testing.assert_array_equal(followed, expected)
+    with pytest.raises(ValueError, match="position 3, values 2"):
+        CreateMask.execute(
+            size=Record("typed", {"width": 10, "height": 6}),
+            shape=Record("ellipse", {**bounds, "position": path}),
+            frames_from_wires=True,
+            level=Record("values", {"values": [1.0, 0.5]}),
+        )
 
 
 def test_mask_from_image_selects_color_and_wrapped_hue() -> None:

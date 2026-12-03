@@ -192,6 +192,7 @@ class CompositeImages(Node):
                                 "at": "position",
                                 "factor:size": "typed",
                                 "factor:shape": "solid",
+                                "factor:level": "curve",
                                 "scaled:at": "position",
                             },
                             inputs={
