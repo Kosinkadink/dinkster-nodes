@@ -40,13 +40,13 @@ from .mesh_render import RenderMesh
 from .mesh_texture import ApplyTextureToMesh, MeshTextureToImage
 from .mesh_unwrap import UnwrapMesh
 from .mesh_weld import WeldVertices
-from .preview3d import Preview3D, Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud
+from .preview3d import Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud
 from .save3d import Save3DAdvanced, SaveGaussianSplat, SavePointCloud
 from .splat_files import File3DToSplat, SplatToFile3D
 from .splat_mesh import SplatToMesh
 from .splat_render import RenderSplat
 from .uv_atlas import RenderUVAtlas
-from .voxel_mesh import VoxelToMesh, VoxelToMeshBasic
+from .voxel_mesh import VoxelToMesh
 from .voxel_texture import BakeTextureFromVoxel
 
 NODES = (
@@ -70,7 +70,6 @@ NODES = (
     MeshTextureToImage,
     MeshToFile3D,
     PaintMesh,
-    Preview3D,
     Preview3DAdvanced,
     PreviewGaussianSplat,
     PreviewPointCloud,
@@ -88,7 +87,6 @@ NODES = (
     TransformSplat,
     UnwrapMesh,
     VoxelToMesh,
-    VoxelToMeshBasic,
     WeldVertices,
 )
 

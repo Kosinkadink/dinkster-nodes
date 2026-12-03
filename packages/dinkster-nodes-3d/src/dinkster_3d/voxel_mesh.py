@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -13,12 +14,14 @@ from dinkster_api.v1 import (
     VOXEL_TYPE,
     ComboOption,
     ComboWidget,
-    Deprecation,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementRule,
     TriangleMeshBatch,
     TypeExpr,
     materialize_voxel,
@@ -270,29 +273,6 @@ _THRESHOLD = Input(
 )
 
 
-class VoxelToMeshBasic(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.3d.voxel_to_mesh_basic",
-            display_name="Voxel to Mesh (Basic) (DEPRECATED)",
-            category="3d",
-            description="Converts a voxel grid to a mesh.",
-            deprecation=Deprecation(message="Use VoxelToMesh instead."),
-            search_visibility="deprecated",
-            body=(
-                Input("voxel", _VOXEL),
-                _THRESHOLD,
-                Output("MESH", _MESH),
-            ),
-        )
-        return with_identity_replacement(schema, "VoxelToMeshBasic")
-
-    @classmethod
-    def execute(cls, *, voxel: object, threshold: float) -> Mapping[str, object]:
-        return cls.outputs(MESH=_extract(voxel, "basic", threshold))
-
-
 class VoxelToMesh(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -313,11 +293,31 @@ class VoxelToMesh(Node):
                 Output("MESH", _MESH),
             ),
         )
-        return with_identity_replacement(schema, "VoxelToMesh")
+        schema = with_identity_replacement(schema, "VoxelToMesh")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="VoxelToMeshBasic",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "voxel": MappingSource.copy("voxel"),
+                                "threshold": MappingSource.copy("threshold"),
+                                "algorithm": MappingSource.constant("basic"),
+                            },
+                            outputs={"MESH": "MESH"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, voxel: object, algorithm: str, threshold: float) -> Mapping[str, object]:
         return cls.outputs(MESH=_extract(voxel, algorithm, threshold))
 
 
-VOXEL_MESH_NODES = (VoxelToMeshBasic, VoxelToMesh)
+VOXEL_MESH_NODES = (VoxelToMesh,)

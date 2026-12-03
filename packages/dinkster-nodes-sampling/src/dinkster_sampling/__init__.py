@@ -49,7 +49,6 @@ from .noise_guidance import (
     TemporalScoreRescaling,
 )
 from .perpneg import (
-    PerpNeg,
     PerpNegGuider,
 )
 from .sampler_factories import (
@@ -118,7 +117,6 @@ NODES = (
     Mahiro,
     NAGuidance,
     RenormCFG,
-    PerpNeg,
     PerpNegGuider,
     VideoLinearCFGGuidance,
     VideoTriangleCFGGuidance,

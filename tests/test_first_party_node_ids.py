@@ -15,7 +15,18 @@ from dinkster_schema.replace import rule_to_wire, validate_replacement_reference
 from dinkster_schema.wire import schema_from_wire, schema_to_wire
 from dinkster_text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
+from dinkster_workers.catalog import read_catalog
+from dinkster_workers.doctor import prepare_catalog
 from dinkster_workers.manifest import resolve_entry
+
+
+@pytest.mark.parametrize(
+    "manifest_path", sorted(Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"))
+)
+def test_first_party_catalogs_prepare_for_runtime(manifest_path: Path) -> None:
+    report = prepare_catalog(manifest_path)
+    assert report.ok, report.to_json()
+    assert read_catalog(load_manifest(manifest_path)) is not None
 
 
 def test_first_party_nodes_show_names_instead_of_ids() -> None:
@@ -57,6 +68,19 @@ def _source_schemas() -> dict[str, NodeSchema]:
                 assert rule.from_type not in schemas
                 schemas[rule.from_type] = schema
     return schemas
+
+
+def test_first_party_nodes_do_not_serve_deprecated_titles() -> None:
+    deprecated = []
+    for path in Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"):
+        manifest = load_manifest(path)
+        nodes = resolve_entry(manifest.nodes_entry)
+        assert isinstance(nodes, (list, tuple))
+        for node in nodes:
+            schema = node.schema()
+            if "DEPRECATED" in schema.display_name.upper() or schema.deprecation is not None:
+                deprecated.append(schema.node_type)
+    assert not deprecated, f"Deprecated first-party nodes are still served: {sorted(deprecated)}"
 
 
 @pytest.mark.parametrize("display_name", ["", "Authored name"])
@@ -185,13 +209,14 @@ def test_translation_interfaces_retain_positional_order_after_json_round_trip() 
 def test_renamed_prefixed_families_validate_without_serving_the_source(source: str) -> None:
     schema = _source_schemas()[source]
     original = replace(schema, replacements=())
-    assert with_identity_replacement(original, source) == schema
+    assert with_identity_replacement(original, source) == replace(
+        schema, replacements=schema.replacements[:1]
+    )
     assert validate_replacement_references({schema.node_type: schema}) == ()
     assert schema.body == original.body
-    assert len(schema.replacements) == 1
     assert schema.replacements[0].from_type == source
     assert schema.replacements[0].migration is None
-    for case in schema.replacements[-1].cases:
+    for case in schema.replacements[0].cases:
         for family, mapping in case.input_families:
             assert mapping.source_family == family
             assert mapping.member_ids is None
