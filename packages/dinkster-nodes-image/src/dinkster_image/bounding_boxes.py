@@ -256,7 +256,6 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
             ymin, xmin, ymax, xmax = (float(value) / 1000.0 for value in cast("list[Any]", bbox))
         except (TypeError, ValueError):
             raise ValueError("bboxes element 'bbox' must contain four numbers") from None
-        kind = "text" if element.get("type") == "text" else "obj"
         boxes.append(
             {
                 "x": round(min(xmin, xmax) * width),
@@ -264,8 +263,7 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
                 "width": round(abs(xmax - xmin) * width),
                 "height": round(abs(ymax - ymin) * height),
                 "metadata": {
-                    "type": kind,
-                    "text": element.get("text", "") if kind == "text" else "",
+                    "text": element.get("text", ""),
                     "desc": element.get("desc", ""),
                     "palette": element.get("color_palette", []) or [],
                 },
@@ -441,7 +439,7 @@ class CreateBoundingBoxes(Node):
                     TypeExpr.concrete(ARRAY_TYPE),
                     default=[],
                     tooltip=(
-                        "Draw bounding boxes and set each box type, text, description, color "
+                        "Draw bounding boxes and set each box text, description, color "
                         "palette. Start with background element first and foreground last."
                     ),
                 ),

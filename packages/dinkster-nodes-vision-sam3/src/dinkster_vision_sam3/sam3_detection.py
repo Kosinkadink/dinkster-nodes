@@ -308,7 +308,8 @@ class SAM3_Detect(Node):
                     RegionItem.from_mask(plane.detach().cpu().numpy()) for plane in pixels
                 )
             if boxes is not None and not prompts:
-                for box in boxes[0]:
+                source_regions = regions.frames[index % len(regions.frames)] if regions else ()
+                for box_index, box in enumerate(boxes[0]):
                     cx, cy, bw, bh = box.tolist()
                     corners = torch.tensor(
                         [
@@ -328,9 +329,13 @@ class SAM3_Detect(Node):
                     )
                     pixels = (mask[0] > 0).float()
                     frame_masks.append(pixels)
-                    frame_regions.extend(
-                        RegionItem.from_mask(plane.detach().cpu().numpy()) for plane in pixels
-                    )
+                    for plane in pixels:
+                        segmented = RegionItem.from_mask(plane.detach().cpu().numpy())
+                        frame_regions.append(
+                            source_regions[box_index].with_changes(
+                                box=segmented.box, mask=segmented.mask
+                            )
+                        )
             for embedding, text_mask, maximum in prompts:
                 result = sam(
                     frame,

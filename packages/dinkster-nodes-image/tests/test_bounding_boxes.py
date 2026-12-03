@@ -81,7 +81,7 @@ def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
         height=200,
         bboxes=[
             {
-                "type": "text",
+                "type": "obj",
                 "bbox": [800, 750, 100, 250],
                 "text": "Hello",
                 "desc": "Sign",
