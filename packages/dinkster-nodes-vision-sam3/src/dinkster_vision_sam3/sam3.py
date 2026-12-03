@@ -135,6 +135,10 @@ class SAM3_VideoTrack(Node):
             replacements=(
                 replace(
                     rule,
+                    source_body=tuple(
+                        replace(row, id="track_data") if isinstance(row, Output) else row
+                        for row in schema.body
+                    ),
                     cases=(
                         replace(
                             rule.cases[0],

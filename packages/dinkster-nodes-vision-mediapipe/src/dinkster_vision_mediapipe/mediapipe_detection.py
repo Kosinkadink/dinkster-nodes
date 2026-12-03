@@ -285,6 +285,12 @@ class MediaPipeFaceLandmarker(Node):
             replacements=(
                 replace(
                     rule,
+                    source_body=tuple(
+                        replace(row, id="bboxes")
+                        if isinstance(row, Output) and row.id == "regions"
+                        else row
+                        for row in schema.body
+                    ),
                     cases=(
                         replace(
                             rule.cases[0],

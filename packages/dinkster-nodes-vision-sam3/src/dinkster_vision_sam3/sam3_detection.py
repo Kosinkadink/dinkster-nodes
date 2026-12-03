@@ -189,6 +189,12 @@ class SAM3_Detect(Node):
             replacements=(
                 replace(
                     rule,
+                    source_body=tuple(
+                        replace(row, id="bboxes")
+                        if isinstance(row, (Input, Output)) and row.id == "regions"
+                        else row
+                        for row in schema.body
+                    ),
                     cases=(
                         replace(
                             case,

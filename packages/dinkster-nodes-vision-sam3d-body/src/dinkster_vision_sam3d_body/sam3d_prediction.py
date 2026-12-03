@@ -92,6 +92,17 @@ class SAM3DBody_Predict(Node):
             replacements=(
                 ReplacementRule(
                     from_type="SAM3DBody_Predict",
+                    source_body=(
+                        *schema.body[:2],
+                        Input("track_data", TypeExpr.concrete(REGION_TYPE), required=False),
+                        Input(
+                            "bboxes",
+                            TypeExpr.concrete(REGION_TYPE),
+                            required=False,
+                            pin_first=True,
+                        ),
+                        *schema.body[3:],
+                    ),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,

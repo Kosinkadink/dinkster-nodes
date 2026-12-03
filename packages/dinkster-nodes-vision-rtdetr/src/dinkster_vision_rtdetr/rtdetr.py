@@ -157,7 +157,14 @@ class RTDETR_detect(Node):
         return replace(
             declared,
             replacements=(
-                replace(rule, cases=(replace(rule.cases[0], outputs=(("regions", "bboxes"),)),)),
+                replace(
+                    rule,
+                    source_body=tuple(
+                        replace(row, id="bboxes") if isinstance(row, Output) else row
+                        for row in schema.body
+                    ),
+                    cases=(replace(rule.cases[0], outputs=(("regions", "bboxes"),)),),
+                ),
             ),
         )
 
