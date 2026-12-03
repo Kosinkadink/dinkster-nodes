@@ -1,0 +1,14 @@
+{
+  "version": 0.4,
+  "nodes": [
+    {"id": 1, "type": "UNETLoader", "pos": [40, 60], "widgets_values": ["wan2.1_t2v_1.3B_fp16.safetensors", "default"], "outputs": [{"name": "MODEL", "type": "MODEL", "links": [1]}]},
+    {"id": 2, "type": "CLIPLoaderGGUF", "pos": [40, 240], "widgets_values": ["umt5-xxl-encoder-Q8_0.gguf", "wan"], "outputs": [{"name": "CLIP", "type": "CLIP", "links": [2, 3]}]},
+    {"id": 3, "type": "VAELoader", "pos": [40, 420], "widgets_values": ["wan_2.1_vae.safetensors"], "outputs": [{"name": "VAE", "type": "VAE", "links": [4]}]},
+    {"id": 4, "type": "CLIPTextEncode", "pos": [400, 60], "inputs": [{"name": "clip", "type": "CLIP", "link": 2}], "widgets_values": ["A red fox beside a blue ceramic teapot, detailed photograph, soft morning light"], "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [5]}]},
+    {"id": 5, "type": "CLIPTextEncode", "pos": [400, 240], "inputs": [{"name": "clip", "type": "CLIP", "link": 3}], "widgets_values": ["blurry, distorted, low quality"], "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [6]}]},
+    {"id": 6, "type": "EmptyHunyuanLatentVideo", "pos": [400, 420], "widgets_values": [320, 192, 9, 1], "outputs": [{"name": "LATENT", "type": "LATENT", "links": [7]}]},
+    {"id": 7, "type": "KSampler", "pos": [780, 60], "inputs": [{"name": "model", "type": "MODEL", "link": 1}, {"name": "positive", "type": "CONDITIONING", "link": 5}, {"name": "negative", "type": "CONDITIONING", "link": 6}, {"name": "latent_image", "type": "LATENT", "link": 7}], "widgets_values": [459, "fixed", 20, 6.0, "euler", "normal", 1.0], "outputs": [{"name": "LATENT", "type": "LATENT", "links": [8]}]},
+    {"id": 8, "type": "VAEDecode", "pos": [1100, 60], "inputs": [{"name": "samples", "type": "LATENT", "link": 8}, {"name": "vae", "type": "VAE", "link": 4}], "outputs": [{"name": "IMAGE", "type": "IMAGE", "links": []}]}
+  ],
+  "links": [[1, 1, 0, 7, 0, "MODEL"], [2, 2, 0, 4, 0, "CLIP"], [3, 2, 0, 5, 0, "CLIP"], [4, 3, 0, 8, 1, "VAE"], [5, 4, 0, 7, 1, "CONDITIONING"], [6, 5, 0, 7, 2, "CONDITIONING"], [7, 6, 0, 7, 3, "LATENT"], [8, 7, 0, 8, 0, "LATENT"]]
+}
