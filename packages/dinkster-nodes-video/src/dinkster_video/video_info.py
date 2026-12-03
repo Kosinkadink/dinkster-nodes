@@ -21,6 +21,8 @@ from dinkster_api.v1 import (
     effective_video_facts,
 )
 
+from .video_frames import warn_estimated_timing
+
 
 class VideoInfo(Node):
     @classmethod
@@ -51,6 +53,7 @@ class VideoInfo(Node):
         facts = effective_video_facts(value)
         if facts["fps"] is None or facts["duration"] is None or facts["frame_count"] is None:
             raise ValueError("This video has no recorded frame rate, length or frame count.")
+        warn_estimated_timing(facts)
         if "timeline" in value:
             from dinkster_api.v1 import timeline_render
 

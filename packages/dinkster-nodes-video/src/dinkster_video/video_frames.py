@@ -41,12 +41,22 @@ from dinkster_api.v1 import (
     edit_video,
     effective_video_facts,
     needed_outputs,
+    report_log,
     resolver_from_env,
 )
 
 _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
+
+
+def warn_estimated_timing(facts: Mapping[str, object]) -> None:
+    if facts["frame_count_kind"] == "estimated":
+        report_log(
+            "warning",
+            "Frame count and duration are estimated and may be slightly off.",
+            data={"code": "video.estimated_timing"},
+        )
 
 
 def window_rows(source: str) -> tuple[Section, Editor]:
@@ -223,6 +233,8 @@ def window_outputs(
         if "audio" in requested:
             result["audio"] = components["audio"] if components["audio"] is not None else ABSENT
         facts = {**facts, "fps": components["fps"], "frame_count": components["frame_count"]}
+    if "images" not in requested:
+        warn_estimated_timing(facts)
     if "fps" in requested:
         if facts["fps"] is None:
             raise ValueError("This video has no recorded frame rate.")
