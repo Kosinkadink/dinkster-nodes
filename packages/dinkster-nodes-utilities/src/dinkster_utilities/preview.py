@@ -63,7 +63,9 @@ class Preview(Node):
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
                     visible=Formula(
-                        " or ".join(f"linked_type(input) == '{kind}'" for kind in _DRAWN_ON_A_PICTURE)
+                        " or ".join(
+                            f"linked_type(input) == '{kind}'" for kind in _DRAWN_ON_A_PICTURE
+                        )
                     ),
                 ),
                 Output(
