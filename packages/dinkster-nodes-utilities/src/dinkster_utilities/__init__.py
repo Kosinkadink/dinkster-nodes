@@ -44,6 +44,7 @@ from .loops import (
 from .math import (
     ComfyMathExpression,
 )
+from .preview import Preview
 from .primitive import (
     Mount,
     Primitive,
@@ -53,7 +54,6 @@ from .primitive import (
     PrimitiveInt,
     PrimitiveString,
 )
-from .preview import Preview
 from .switch import (
     Switch,
 )
