@@ -139,7 +139,7 @@ class WanMoveTracksFromCoords(Node):
                 Input("track_mask", _MASK, required=False),
                 Input("width", _INT, default=832, widget=NumberWidget(min=1)),
                 Input("height", _INT, default=480, widget=NumberWidget(min=1)),
-                Output("points", _POINTS),
+                Output("points", _POINTS, preview=True),
                 Output("track_length", _INT),
             ),
         )
@@ -276,7 +276,7 @@ class GenerateTracks(Node):
                     required=False,
                     tooltip="Optional mask to indicate visible frames.",
                 ),
-                Output("points", _POINTS),
+                Output("points", _POINTS, preview=True),
                 Output("track_length", _INT),
             ),
         )
@@ -381,7 +381,7 @@ class WanMoveConcatTrack(Node):
             body=(
                 Input("tracks_1", _POINTS),
                 Input("tracks_2", _POINTS, required=False),
-                Output("points", _POINTS),
+                Output("points", _POINTS, preview=True),
             ),
         )
         return _points_replacement(schema, "WanMoveConcatTrack")

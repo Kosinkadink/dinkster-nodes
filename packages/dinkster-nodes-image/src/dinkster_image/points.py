@@ -43,7 +43,7 @@ class TextToPoints(Node):
                 Input("text", _STRING, default="[]", widget=StringWidget(multiline=True)),
                 Input("width", _INT, default=832, widget=NumberWidget(min=1)),
                 Input("height", _INT, default=480, widget=NumberWidget(min=1)),
-                Output("points", _POINTS),
+                Output("points", _POINTS, preview=True),
             ),
         )
 
@@ -111,7 +111,7 @@ class PointsAlongPath(Node):
                     default=True,
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
-                Output("points", _POINTS),
+                Output("points", _POINTS, preview=True),
             ),
         )
 
