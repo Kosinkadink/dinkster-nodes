@@ -3,6 +3,7 @@
 from dinkster_api.v1 import (
     ASSET_TYPE,
     COLOR_TYPE,
+    GEOMETRY_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
     MOUNT_TYPE,
@@ -19,12 +20,14 @@ from dinkster_api.v1 import (
     register_mount_type,
     register_splat_type,
     register_video_value_type,
+    register_vision_packet_types,
     register_voxel_type,
     resolver_from_env,
 )
 
 from .camera_angle import CameraAngle
 from .camera_info import CreateCameraInfo
+from .depth_geometry import GeometryToMesh, RenderGeometry
 from .gaussian_splat import GetSplatCount, MergeSplat, TransformSplat
 from .load3d import Load3DAdvanced
 from .load3d_captures import Load3D
@@ -62,6 +65,7 @@ NODES = (
     Get3DComponents,
     GetMeshInfo,
     GetSplatCount,
+    GeometryToMesh,
     Load3D,
     Load3DAdvanced,
     MergeMeshes,
@@ -75,6 +79,7 @@ NODES = (
     PreviewPointCloud,
     RemeshMesh,
     RenderMesh,
+    RenderGeometry,
     RenderSplat,
     RenderUVAtlas,
     RotateMesh,
@@ -98,6 +103,7 @@ def register_types(registry: TypeRegistry) -> None:
         register_asset_type(registry, resolver_from_env())
     register_media_types(registry)
     register_mesh_type(registry)
+    register_vision_packet_types(registry, type_ids=(GEOMETRY_TYPE,))
     register_splat_type(registry)
     register_voxel_type(registry)
     if COLOR_TYPE not in registry:
