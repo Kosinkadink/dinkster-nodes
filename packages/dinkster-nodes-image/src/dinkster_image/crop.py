@@ -292,7 +292,7 @@ def _sized_crop(value: Any, kind: str, size: Record) -> Any:
         result = resize(pixels, width, height, "bilinear")
     if parts:
         return assemble_video(
-            result,
+            result.cpu().numpy(),
             audio=parts["audio"],
             fps=parts["fps"],
             bit_depth=str(parts["bit_depth"] or "auto"),
@@ -318,8 +318,6 @@ def _crop_regions(
     areas = cast(Record, set_by["areas"])
     size = cast(Record, areas["size"])
     each = areas.key == "each_one"
-    if kind == "video" and each and size.key == "set":
-        raise ValueError("Crop: each one with set size is not available for video")
     padding = int(cast(int, set_by.get("padding", 0)))
     follow = cast(Record, set_by["box"])
     groups: list[list[RegionItem | None]]
@@ -376,7 +374,7 @@ def _crop_regions(
         for index, source in enumerate(sources):
             box = _region(boxes[min(index, len(boxes) - 1)])
             output_frames[index].append(source.with_changes(box=box) if each else RegionItem(box))
-    if each and size.key == "as_cropped":
+    if each and (kind == "video" or size.key == "as_cropped"):
         result = crops
     elif each:
         import torch

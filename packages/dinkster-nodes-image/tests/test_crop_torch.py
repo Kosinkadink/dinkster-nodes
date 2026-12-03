@@ -184,3 +184,44 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         4,
         3,
     )
+
+    frames = np.zeros((3, 8, 10, 3), dtype=np.uint8)
+    for index in range(3):
+        frames[index, :4, :4, 0] = 30 + index
+        frames[index, :6, 6:8, 1] = 90 + index
+    encoded = io.BytesIO()
+    save_video_stream(assemble_video(frames, fps=4), encoded, container="mkv", codec="ffv1")
+    clip_regions = Regions(
+        ((RegionItem(Region(0, 0, 4, 4), "left"), RegionItem(Region(6, 0, 2, 6), "right")),),
+        (8, 10),
+    )
+    for fit in ("stretch", "pad"):
+        result = Crop.execute(
+            input=SlotValue("video", video_from_source(encoded.getvalue())),
+            set_by=Record(
+                "region",
+                {
+                    "regions": clip_regions,
+                    "areas": Record(
+                        "each_one",
+                        {"size": Record("set", {"width": 8, "height": 8, "fit": fit})},
+                    ),
+                    "box": Record("steady", {}),
+                },
+            ),
+        )
+        clips = result["result_kind"]["result"]
+        assert isinstance(clips, list) and len(clips) == 2
+        assert result["regions"] == Regions(clip_regions.frames * 3, (8, 10))
+        for ordinal, clip in enumerate(clips):
+            decoded = disassemble_video(clip)
+            pixels = np.asarray(decoded["images"])
+            assert pixels.shape == (3, 8, 8, 3)
+            assert decoded["fps"] == 4
+            expected = np.zeros((3, 8, 8, 3), dtype=pixels.dtype)
+            for index in range(3):
+                if ordinal == 1 and fit == "pad":
+                    expected[index, :, 2:5, 1] = 90 + index
+                else:
+                    expected[index, :, :, ordinal] = (30 if ordinal == 0 else 90) + index
+            np.testing.assert_array_equal(pixels, expected)
