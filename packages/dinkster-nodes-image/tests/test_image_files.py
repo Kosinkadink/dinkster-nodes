@@ -55,10 +55,31 @@ def test_load_images_reads_current_place_and_applies_folder_range(
     result = LoadImages.execute(place="mounts/images", start=1, limit=1)
     assert result["file_names"] == ["b.png"]
     np.testing.assert_array_equal(
-        result["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
+        result["load_as"]["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
     )
     recursive = LoadImages.execute(place="mounts/images", include_subfolders=True)
     assert recursive["file_names"] == ["a.png", "b.png", "c.png"]
+
+
+def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    # The wide picture's outer red columns are cropped, not stretched into the batch.
+    wide = np.full((2, 8, 3), (211, 11, 37), dtype=np.uint8)
+    wide[:, 2:6] = (31, 151, 67)
+    Image.fromarray(wide).save(tmp_path / "b.png")
+    frames = [Image.new("RGB", (4, 2), color) for color in [(19, 41, 101), (167, 59, 13)]]
+    frames[0].save(tmp_path / "c.webp", save_all=True, append_images=frames[1:], lossless=True)
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))
+    images = result["load_as"]["images"]
+    expected = torch.tensor([(17, 83, 209), (31, 151, 67), (19, 41, 101), (167, 59, 13)])
+    torch.testing.assert_close(images * 255, expected[:, None, None, :].expand(4, 2, 4, 3).float())
+    assert result["file_names"] == ["a.png", "b.png", "c.webp"]
+    assert LoadImages.execute(place="mounts/images", start=3)["load_as"]["images"] == []
+    with pytest.raises(ValueError, match="No pictures in this folder"):
+        LoadImages.execute(place="mounts/images", start=3, load_as=Record("batch", {}))
 
 
 def test_save_image_writes_formats_names_metadata_and_captions(

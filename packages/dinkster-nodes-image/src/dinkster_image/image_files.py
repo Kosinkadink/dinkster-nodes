@@ -58,7 +58,7 @@ from dinkster_api.v1 import (
 )
 
 from .ported import advanced_image_encoding as encoders
-from .ported.image_file_tools import image_batch, image_writer, load_image
+from .ported.image_file_tools import image_batch, image_writer, load_image, load_image_batch
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
@@ -318,7 +318,15 @@ class LoadImages(Node):
                         ),
                     ),
                 ),
-                Output("images", TypeExpr.list_of(_IMAGE)),
+                Choice(
+                    "load_as",
+                    label="as",
+                    default="list",
+                    options=(
+                        Option("list", rows=(Output("images", TypeExpr.list_of(_IMAGE)),)),
+                        Option("batch", rows=(Output("images", _IMAGE),)),
+                    ),
+                ),
                 Output("file_names", TypeExpr.list_of(_STRING)),
             ),
             idempotent=False,
@@ -330,6 +338,7 @@ class LoadImages(Node):
         cls,
         *,
         place: str,
+        load_as: Record | None = None,
         sort: str = "name",
         start: int = 0,
         limit: int = 0,
@@ -338,9 +347,14 @@ class LoadImages(Node):
         files = image_place_files(
             place, recursive=include_subfolders, sort=sort, start=start, limit=limit
         )
-        return cls.outputs(
-            images=[load_image(ref)[0] for _, ref in files], file_names=[name for name, _ in files]
+        if load_as is not None and load_as.key == "batch" and not files:
+            raise ValueError("input 'place': No pictures in this folder.")
+        images = (
+            load_image_batch([ref for _, ref in files])
+            if load_as is not None and load_as.key == "batch"
+            else [load_image(ref)[0] for _, ref in files]
         )
+        return cls.outputs(load_as={"images": images}, file_names=[name for name, _ in files])
 
 
 class SaveImage(Node):

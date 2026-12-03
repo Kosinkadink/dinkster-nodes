@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -180,6 +180,76 @@ def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
     if not images:
         raise ValueError("image contains no readable frames")
     return torch.stack(images), torch.stack(masks)
+
+
+def load_image_batch(assets: Sequence[AssetRef | LocalAssetRef]) -> Any:
+    """Fill one batch in file/frame order, retaining only decoder scratch beside it."""
+    if not assets:
+        raise ValueError("No pictures in this folder.")
+    torch = importlib.import_module("torch")
+    image_module = importlib.import_module("PIL.Image")
+    image_ops = importlib.import_module("PIL.ImageOps")
+    numpy = importlib.import_module("numpy")
+    counts: list[int] = []
+    for asset in assets:
+        if asset.size > IMAGE_WORKING_SET_LIMIT_BYTES:
+            raise ValueError("image asset exceeds the input byte limit")
+        if asset.media_type in {"image/x-exr", "image/exr", "image/vnd.radiance"}:
+            counts.append(1)
+        else:
+            with asset.open() as handle, image_module.open(handle) as source:
+                _check_dimensions(*source.size)
+                counts.append(getattr(source, "n_frames", 1))
+    count = sum(counts)
+    if count > _MAX_IMAGE_FRAMES:
+        raise ValueError("image batch exceeds the frame limit")
+    result = None
+    position = 0
+
+    def put(image: Any) -> None:
+        nonlocal result, position
+        if result is None:
+            height, width = image.shape[:2]
+            # Half stays available to the current frame's decoder and resize scratch.
+            if count * height * width * 3 * 4 > IMAGE_WORKING_SET_LIMIT_BYTES // 2:
+                raise ValueError("decoded image batch exceeds the image working-set limit")
+            result = torch.empty((count, height, width, 3), dtype=torch.float32)
+        if position >= count:
+            raise ValueError("image frame count changed while loading")
+        if image.shape[:2] != result.shape[1:3]:
+            utils = importlib.import_module("dinkster_inference.utils")
+            image = utils.common_upscale(
+                image.movedim(-1, 0).unsqueeze(0),
+                result.shape[2],
+                result.shape[1],
+                "bilinear",
+                "center",
+            )[0].movedim(0, -1)
+        result[position].copy_(image)
+        position += 1
+
+    for asset, frames in zip(assets, counts, strict=True):
+        if frames > 1:
+            # FFmpeg omits TIFF/AVIF pages and cannot decode animated WebP.
+            # Pillow seeks each frame without keeping a second decoded batch.
+            with asset.open() as handle, image_module.open(handle) as source:
+                for index in range(frames):
+                    source.seek(index)
+                    _check_dimensions(*source.size)
+                    frame = image_ops.exif_transpose(source).convert("RGB")
+                    put(torch.from_numpy(numpy.asarray(frame, dtype=numpy.float32) / 255.0))
+        else:
+            with open_image_components(
+                asset,
+                max_dimension=_MAX_IMAGE_DIMENSION,
+                max_source_bytes=IMAGE_WORKING_SET_LIMIT_BYTES,
+                max_working_set_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 2,
+            ) as decoded:
+                for components in decoded:
+                    put(torch.from_numpy(components.pixels))
+    if result is None or position != count:
+        raise ValueError("image frame count changed while loading")
+    return result
 
 
 class PreviewImage(Node):
