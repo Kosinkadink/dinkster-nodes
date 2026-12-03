@@ -43,8 +43,8 @@ def main() -> None:
     def asset(path: Path, kind: str) -> object:
         path = path.resolve(strict=True)
         mounts.add(MountDef(id=f"weights-{len(files)}", path=path.parent), kind=kind)
-        bound = mounts.bind_name(path.name, kind)
-        if bound is None or bound.local_path() != path:
+        bound = mounts.bind_relative_file(kind, path.parent, path.name)
+        if bound.local_path() != path:
             raise ValueError(f"Model binding differs from the requested file: {path}")
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
