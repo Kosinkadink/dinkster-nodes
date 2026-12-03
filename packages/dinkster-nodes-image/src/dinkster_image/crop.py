@@ -1,0 +1,799 @@
+"""One Crop for an image, a mask or a video, with the region the cut came from."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import Any, cast
+
+import numpy as np
+from dinkster_api.v1 import (
+    ABSENT,
+    BOUNDING_BOX_TYPE,
+    CORE_COMBO,
+    CORE_FLOAT,
+    CORE_INT,
+    IMAGE_TYPE,
+    MASK_TYPE,
+    VIDEO_TYPE,
+    Choice,
+    ComboOption,
+    ComboWidget,
+    CustomWidgetDescriptor,
+    Editor,
+    Formula,
+    Input,
+    MappingSource,
+    Node,
+    NodeSchema,
+    NumberWidget,
+    Option,
+    Output,
+    Record,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
+    Row,
+    Set,
+    SlotValue,
+    State,
+    Step,
+    TypeChoice,
+    TypeExpr,
+    Use,
+    ValueTransform,
+    Variant,
+    assemble_video,
+    bind_video_value,
+    coerce_video,
+    disassemble_video,
+    edit_video,
+    effective_video_facts,
+    materialize_image,
+    resolver_from_env,
+)
+
+_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
+_MASK = TypeExpr.concrete(MASK_TYPE)
+_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
+_BOX = TypeExpr.concrete(BOUNDING_BOX_TYPE)
+_FLOAT = TypeExpr.concrete(CORE_FLOAT)
+_INT = TypeExpr.concrete(CORE_INT)
+_COMBO = TypeExpr.concrete(CORE_COMBO)
+
+RATIOS = ("free", "1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16")
+RECTANGLE = ("x", "y", "width", "height")
+EDGES = ("left", "top", "right", "bottom")
+
+type Box = tuple[int, int, int, int]
+"""Left, top, right and bottom in whole pixels."""
+
+
+def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Input:
+    return Input(
+        name,
+        _COMBO,
+        default=default,
+        widget=ComboWidget(tuple(ComboOption(option) for option in options)),
+        tooltip=tooltip,
+    )
+
+
+def _number(name: str, tooltip: str, *, minimum: float | None = None) -> Input:
+    return Input(
+        name,
+        _FLOAT,
+        default=0.0,
+        # Whole pixels, or percent in tenths.
+        widget=NumberWidget(min=minimum, step=Formula("1 if set_by.unit == 'pixels' else 0.1")),
+        tooltip=tooltip,
+    )
+
+
+def round_half_up(value: float) -> int:
+    """Whole pixels round halves up, the same way the editor's picture does."""
+    return math.floor(value + 0.5)
+
+
+def typed_box(
+    set_by: str, unit: str, numbers: Sequence[float], width: int, height: int
+) -> tuple[float, float, float, float]:
+    """The box the typed numbers name, in pixels and before clipping."""
+    first, second, third, fourth = numbers
+    if unit == "percent":
+        first, third = first * width / 100, third * width / 100
+        second, fourth = second * height / 100, fourth * height / 100
+    elif unit != "pixels":
+        raise ValueError(f"unknown crop unit: {unit}")
+    if set_by == "rectangle":
+        left, top = round_half_up(first), round_half_up(second)
+        return left, top, left + round_half_up(third), top + round_half_up(fourth)
+    if set_by == "edges":
+        return (
+            round_half_up(first),
+            round_half_up(second),
+            width - round_half_up(third),
+            height - round_half_up(fourth),
+        )
+    raise ValueError(f"unknown crop setting: {set_by}")
+
+
+def fit_box(box: Sequence[float], width: int, height: int, multiple: int) -> Box:
+    """Clip the box to the picture, then shrink it toward its own middle to a
+    multiple, never below one multiple; an empty box is refused."""
+    left, top = max(0, int(box[0])), max(0, int(box[1]))
+    right, bottom = min(width, int(box[2])), min(height, int(box[3]))
+    if right <= left or bottom <= top:
+        raise ValueError(
+            f"the crop keeps nothing of the {width} x {height} picture; "
+            "check its numbers or the region it was given"
+        )
+    left, right = _snap(left, right, width, multiple)
+    top, bottom = _snap(top, bottom, height, multiple)
+    return left, top, right, bottom
+
+
+def _snap(start: int, end: int, size: int, multiple: int) -> tuple[int, int]:
+    length = end - start
+    kept = max(multiple, length // multiple * multiple)
+    kept = min(kept, size)
+    start += (length - kept) // 2
+    start = min(max(0, start), size - kept)
+    return start, start + kept
+
+
+def _mask_frames(mask: object) -> np.ndarray:
+    array = np.asarray(materialize_image(mask).detach().cpu().float())
+    return array.reshape((-1, array.shape[-2], array.shape[-1]))
+
+
+def _mask_box(frame: np.ndarray) -> Box | None:
+    rows = np.flatnonzero(frame.max(axis=1) > 0)
+    if not rows.size:
+        return None
+    columns = np.flatnonzero(frame.max(axis=0) > 0)
+    return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
+
+
+def _union(boxes: Sequence[Box]) -> Box:
+    return (
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    )
+
+
+def _region_boxes(region: object) -> list[Box | None]:
+    """One box, or one per frame for the per-frame form; several boxes in one
+    frame join into the box around them."""
+
+    def one(item: object) -> Box:
+        data = cast("Mapping[str, float]", item)
+        x, y = float(data["x"]), float(data["y"])
+        return (
+            round_half_up(x),
+            round_half_up(y),
+            round_half_up(x + float(data["width"])),
+            round_half_up(y + float(data["height"])),
+        )
+
+    if isinstance(region, Mapping):
+        return [one(cast(object, region))]
+    items = cast("list[object]", region)
+    if items and isinstance(items[0], list):
+        frames = cast("list[list[object]]", items)
+        return [_union([one(item) for item in frame]) if frame else None for frame in frames]
+    return [_union([one(item) for item in items])] if items else [None]
+
+
+def _shape_box(
+    box: Box, *, padding: int, grow: float, ratio: str, width: int, height: int
+) -> tuple[float, float, float, float]:
+    """Grow a found box about its middle, pad it, then widen its short side to the ratio."""
+    center_x, center_y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    half_width = (box[2] - box[0]) * grow / 2 + padding
+    half_height = (box[3] - box[1]) * grow / 2 + padding
+    if ratio != "free":
+        across, down = (float(part) for part in ratio.split(":"))
+        if half_width * down < half_height * across:
+            half_width = half_height * across / down
+        else:
+            half_height = half_width * down / across
+    left, right = _inside(center_x - half_width, center_x + half_width, width)
+    top, bottom = _inside(center_y - half_height, center_y + half_height, height)
+    return round_half_up(left), round_half_up(top), round_half_up(right), round_half_up(bottom)
+
+
+def _inside(start: float, end: float, size: int) -> tuple[float, float]:
+    """Slide a span back inside the picture before clipping, so a box near an
+    edge keeps its size where it can."""
+    if end - start >= size:
+        return 0.0, float(size)
+    shift = max(0.0, -start) - max(0.0, end - size)
+    return start + shift, end + shift
+
+
+def follow_boxes(
+    boxes: Sequence[Box], *, smoothing: float, width: int, height: int, multiple: int
+) -> list[Box]:
+    """One box per frame, all the size of the largest, centred on each frame's
+    box with its middle smoothed over the frames before it."""
+    box_width = max(box[2] - box[0] for box in boxes)
+    box_height = max(box[3] - box[1] for box in boxes)
+    left, top, right, bottom = fit_box(
+        (0, 0, min(box_width, width), min(box_height, height)), width, height, multiple
+    )
+    box_width, box_height = right - left, bottom - top
+    result: list[Box] = []
+    center: tuple[float, float] | None = None
+    for box in boxes:
+        target = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+        center = (
+            target
+            if center is None
+            else (
+                smoothing * center[0] + (1 - smoothing) * target[0],
+                smoothing * center[1] + (1 - smoothing) * target[1],
+            )
+        )
+        x = min(max(0, round_half_up(center[0] - box_width / 2)), width - box_width)
+        y = min(max(0, round_half_up(center[1] - box_height / 2)), height - box_height)
+        result.append((x, y, x + box_width, y + box_height))
+    return result
+
+
+def _filled(boxes: Sequence[Box | None]) -> list[Box]:
+    """Frames with nothing found take the box of the nearest frame that has one."""
+    known = [index for index, box in enumerate(boxes) if box is not None]
+    return [
+        cast(Box, boxes[min(known, key=lambda other: abs(other - index))])
+        for index in range(len(boxes))
+    ]
+
+
+def _region(box: Box) -> dict[str, int]:
+    return {"x": box[0], "y": box[1], "width": box[2] - box[0], "height": box[3] - box[1]}
+
+
+def _cut(frames: Any, boxes: Sequence[Box]) -> Any:
+    """Cut a [frames, height, width, ...] batch: one box for all, or one per frame."""
+    if len(boxes) == 1:
+        left, top, right, bottom = boxes[0]
+        return frames[:, top:bottom, left:right, ...]
+    count = int(frames.shape[0])
+    parts = [
+        frames[index : index + 1, top:bottom, left:right, ...]
+        for index, (left, top, right, bottom) in (
+            (index, boxes[min(index, len(boxes) - 1)]) for index in range(count)
+        )
+    ]
+    if isinstance(frames, np.ndarray):
+        return np.concatenate(parts)
+    import torch
+
+    return torch.cat(parts)
+
+
+def _side(name: str) -> str:
+    """The picture's size along a field's axis, in the field's unit."""
+    return "last_width" if name in ("x", "width", "left", "right") else "last_height"
+
+
+def _unit_steps() -> tuple[Step, ...]:
+    """A change of unit keeps the box: the four numbers are rescaled by the
+    size the last run saw."""
+    steps: list[Step] = []
+    for name in (*RECTANGLE, *EDGES):
+        field, size = f"set_by.{name}", _side(name)
+        steps.append(
+            Set(
+                field,
+                Formula(
+                    f"{field} if previous(set_by.unit) == set_by.unit else "
+                    f"(round({field} * 100 / {size}, 1) if set_by.unit == 'percent' "
+                    f"else round({field} * {size} / 100))"
+                ),
+            )
+        )
+    return tuple(steps)
+
+
+def _set_by_steps() -> tuple[Step, ...]:
+    """Switching between rectangle and edges keeps the box."""
+
+    def full(name: str) -> str:
+        return f"(100 if set_by.unit == 'percent' else {_side(name)})"
+
+    pairs = {
+        ("rectangle", "edges"): {
+            "left": "set_by.x",
+            "top": "set_by.y",
+            "right": f"{full('x')} - set_by.x - set_by.width",
+            "bottom": f"{full('y')} - set_by.y - set_by.height",
+        },
+        ("edges", "rectangle"): {
+            "x": "set_by.left",
+            "y": "set_by.top",
+            "width": f"{full('x')} - set_by.left - set_by.right",
+            "height": f"{full('y')} - set_by.top - set_by.bottom",
+        },
+    }
+    steps: list[Step] = []
+    for (before, after), fields in pairs.items():
+        for name, value in fields.items():
+            field = f"set_by.{name}"
+            steps.append(
+                Set(
+                    field,
+                    Formula(
+                        f"({value}) if previous(set_by) == '{before}' and set_by == '{after}' "
+                        f"else {field}"
+                    ),
+                )
+            )
+    return tuple(steps)
+
+
+class Crop(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        box = Choice(
+            "box",
+            options=(
+                Option("steady"),
+                Option(
+                    "follow",
+                    rows=(
+                        Input(
+                            "smoothing",
+                            _FLOAT,
+                            default=0.5,
+                            widget=NumberWidget(min=0.0, max=0.99, step=0.01),
+                            tooltip="How slowly the box follows: 0 jumps to each frame's box.",
+                        ),
+                    ),
+                ),
+            ),
+            default="steady",
+            tooltip="For a batch or a video: one box for every frame, or a box that "
+            "follows each frame.",
+        )
+        unit = _combo(
+            "unit",
+            ("pixels", "percent"),
+            "pixels",
+            "Whether the four numbers are pixels or percent of the picture.",
+        )
+        unit = replace(unit, on_edit=_unit_steps())
+        schema = NodeSchema(
+            node_type="dinkster.image.crop",
+            display_name="Crop",
+            category="image/transform",
+            description="Cut a part out of an image, a mask or a video, and give the region it "
+            "came from.",
+            body=(
+                TypeChoice(
+                    "input",
+                    variants=(
+                        Variant("image", _IMAGE),
+                        Variant("mask", _MASK),
+                        Variant("video", _VIDEO),
+                    ),
+                    type_variable="T",
+                    default="image",
+                ),
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "CROP",
+                        {"unfolded": True, "fromInputs": True},
+                        reads={"input": "input"},
+                        writes={
+                            **{name: f"set_by.{name}" for name in (*RECTANGLE, *EDGES)},
+                            "unit": "set_by.unit",
+                            "multiple_of": "multiple_of",
+                            "last_width": "last_width",
+                            "last_height": "last_height",
+                        },
+                    ),
+                ),
+                Choice(
+                    "set_by",
+                    shared=(unit, box),
+                    on_edit=_set_by_steps(),
+                    options=(
+                        Option(
+                            "rectangle",
+                            rows=(
+                                Use("unit"),
+                                Row(
+                                    rows=(
+                                        _number("x", "Left side of the kept part."),
+                                        _number("y", "Top of the kept part."),
+                                    )
+                                ),
+                                Row(
+                                    rows=(
+                                        _number("width", "Width kept.", minimum=0.0),
+                                        _number("height", "Height kept.", minimum=0.0),
+                                    )
+                                ),
+                            ),
+                        ),
+                        Option(
+                            "edges",
+                            rows=(
+                                Use("unit"),
+                                Row(
+                                    rows=(
+                                        _number("left", "Removed from the left."),
+                                        _number("top", "Removed from the top."),
+                                    )
+                                ),
+                                Row(
+                                    rows=(
+                                        _number("right", "Removed from the right."),
+                                        _number("bottom", "Removed from the bottom."),
+                                    )
+                                ),
+                            ),
+                        ),
+                        Option(
+                            "mask",
+                            rows=(
+                                Input("mask", _MASK, tooltip="The crop keeps the box around it."),
+                                Input(
+                                    "padding",
+                                    _INT,
+                                    default=0,
+                                    widget=NumberWidget(min=0, max=16384, step=1),
+                                    tooltip="Pixels added on every side of the box.",
+                                ),
+                                Input(
+                                    "grow",
+                                    _FLOAT,
+                                    default=1.0,
+                                    widget=NumberWidget(min=1.0, max=8.0, step=0.05),
+                                    tooltip="Grow the box about its middle by this factor.",
+                                ),
+                                _combo(
+                                    "ratio",
+                                    RATIOS,
+                                    "free",
+                                    "Widen the box's short side to this width to height ratio.",
+                                ),
+                                _combo(
+                                    "if_empty",
+                                    ("stop", "whole", "skip"),
+                                    "stop",
+                                    "With an empty mask: stop the run, keep the whole picture, "
+                                    "or skip this node and the nodes after it.",
+                                ),
+                                Use("box"),
+                                Output("mask", _MASK, tooltip="The mask cut the same way."),
+                            ),
+                        ),
+                        Option(
+                            "region",
+                            rows=(
+                                Input(
+                                    "region",
+                                    _BOX,
+                                    tooltip="A bounding box, or one per frame.",
+                                ),
+                                Use("box"),
+                            ),
+                        ),
+                    ),
+                    default="edges",
+                ),
+                Input(
+                    "multiple_of",
+                    _INT,
+                    default=1,
+                    widget=NumberWidget(min=1, max=1024, step=1),
+                    tooltip="Shrink the kept size to a multiple of this; 1 is off.",
+                ),
+                State("last_width", _INT, part_of_run=False),
+                State("last_height", _INT, part_of_run=False),
+                Output("result", TypeExpr.variable("T"), preview=True),
+                Output("region", _BOX, tooltip="Where the cut came from, in pixels."),
+            ),
+            search_terms=(
+                "crop",
+                "cut",
+                "crop image",
+                "crop mask",
+                "crop video",
+                "image",
+                "mask",
+                "video",
+                "region",
+                "bounding box",
+                "crop to mask",
+                "crop by bounding boxes",
+                "inpaint crop",
+            ),
+        )
+        return _with_comfy_rules(schema)
+
+    @classmethod
+    def execute(
+        cls, *, input: SlotValue, set_by: Record, multiple_of: int = 1
+    ) -> Mapping[str, object]:
+        kind = input.variant
+        value: Any = input.value
+        if kind == "video":
+            value = bind_video_value(value, resolver_from_env())
+            facts = effective_video_facts(value)
+            width, height = int(cast(int, facts["width"])), int(cast(int, facts["height"]))
+        else:
+            value = materialize_image(value)
+            if kind == "mask":
+                value = value.reshape((-1, value.shape[-2], value.shape[-1]))
+            width, height = int(value.shape[2]), int(value.shape[1])
+        mask_out: object = ABSENT
+        if set_by.key in ("rectangle", "edges"):
+            names = RECTANGLE if set_by.key == "rectangle" else EDGES
+            numbers = [float(cast(float, set_by.get(name, 0.0))) for name in names]
+            unit = str(set_by.get("unit", "pixels"))
+            boxes = [
+                fit_box(
+                    typed_box(set_by.key, unit, numbers, width, height), width, height, multiple_of
+                )
+            ]
+        else:
+            if set_by.key == "mask":
+                masks = _mask_frames(set_by["mask"])
+                if masks.shape[1:] != (height, width):
+                    raise ValueError(
+                        f"the mask is {masks.shape[2]} x {masks.shape[1]} and the picture is "
+                        f"{width} x {height}"
+                    )
+                found = [_mask_box(frame) for frame in masks]
+            else:
+                found = _region_boxes(set_by["region"])
+            if all(box is None for box in found):
+                choice = str(set_by.get("if_empty", "stop"))
+                if choice == "skip":
+                    return cls.outputs(result=ABSENT, region=ABSENT, set_by={"mask": ABSENT})
+                if choice != "whole":
+                    raise ValueError("the mask is empty, so there is nothing to crop to")
+                found = [(0, 0, width, height)]
+            follow = cast(Record, set_by["box"])
+            known = _filled(found)
+            if follow.key != "follow" or len(known) == 1:
+                known = [_union(known)]
+
+            def shaped(box: Box) -> Box:
+                if set_by.key != "mask":
+                    return box
+                return cast(
+                    Box,
+                    _shape_box(
+                        box,
+                        padding=int(cast(int, set_by.get("padding", 0))),
+                        grow=float(cast(float, set_by.get("grow", 1.0))),
+                        ratio=str(set_by.get("ratio", "free")),
+                        width=width,
+                        height=height,
+                    ),
+                )
+
+            if len(known) > 1:
+                boxes = follow_boxes(
+                    [fit_box(shaped(box), width, height, 1) for box in known],
+                    smoothing=float(cast(float, follow.get("smoothing", 0.5))),
+                    width=width,
+                    height=height,
+                    multiple=multiple_of,
+                )
+            else:
+                boxes = [fit_box(shaped(known[0]), width, height, multiple_of)]
+        if kind == "video" and len(boxes) == 1:
+            boxes = [_even_video_box(boxes[0], width, height)]
+        if set_by.key == "mask":
+            mask_out = _cut(materialize_image(set_by["mask"]).reshape((-1, height, width)), boxes)
+        if kind == "video":
+            result = _crop_video(value, boxes)
+        else:
+            result = _cut(value, boxes)
+        region: object = _region(boxes[0]) if len(boxes) == 1 else [[_region(box)] for box in boxes]
+        return cls.outputs(
+            result=result,
+            region=region,
+            set_by={"mask": mask_out} if set_by.key == "mask" else {},
+        )
+
+
+def _even_video_box(box: Box, width: int, height: int) -> Box:
+    """The box a recorded video cut keeps: the engine moves its corner down to
+    even pixels and evens its size, and a cut that evens to nothing keeps the
+    whole frame, so the region says what was cut."""
+    left, top, right, bottom = box
+    x = min(left, width - 1) // 2 * 2
+    y = min(top, height - 1) // 2 * 2
+    w = min(right - left, width - x)
+    h = min(bottom - top, height - y)
+    if (x, y, w, h) == (0, 0, width, height):
+        return (0, 0, width, height)
+    w, h = w // 2 * 2, h // 2 * 2
+    return (x, y, x + w, y + h) if w and h else (0, 0, width, height)
+
+
+def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
+    """One box is recorded on the video and cut when it is saved or decoded;
+    a box per frame needs the frames."""
+    if len(boxes) == 1:
+        left, top, right, bottom = boxes[0]
+        facts = effective_video_facts(value)
+        if (left, top, right, bottom) == (0, 0, facts["width"], facts["height"]):
+            return value
+        edited = edit_video(
+            value, {"crop": {"x": left, "y": top, "width": right - left, "height": bottom - top}}
+        )
+        if "components" not in value or value["edits"]:
+            return edited
+        # Frames held in memory are cut now; the whole sound is kept.
+        components = dict(cast("Mapping[str, object]", value["components"]))
+        pixels = coerce_video(
+            {"components": {**components, "audio": None}, "edits": edited["edits"]}
+        )
+        return assemble_video(
+            disassemble_video(pixels)["images"],
+            audio=components["audio"],
+            fps=components["fps"],
+            bit_depth=str(components["bit_depth"]),
+            color_space="sRGB",
+        )
+    parts = disassemble_video(coerce_video(value))
+    return assemble_video(
+        _cut(parts["images"], boxes),
+        audio=parts["audio"],
+        fps=parts["fps"],
+        bit_depth=str(parts["bit_depth"] or "auto"),
+        color_space="sRGB",
+    )
+
+
+def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
+    """ComfyUI workflows with a crop node open on Crop with their values."""
+    target = schema.node_type
+
+    def rectangle(
+        inputs: Mapping[str, MappingSource], variant: str, output: str
+    ) -> ReplacementCase:
+        return ReplacementCase.build(
+            target,
+            inputs={
+                "input": inputs["input"],
+                "set_by.unit": MappingSource.constant("pixels"),
+                **{f"set_by.{name}": inputs[name] for name in RECTANGLE},
+            },
+            outputs={"result": output},
+            slot_variants={"input": variant, "set_by": "rectangle"},
+        )
+
+    def copied(*names: str) -> dict[str, MappingSource]:
+        return {name: MappingSource.copy(name) for name in names}
+
+    def field(source: str, *path: str) -> MappingSource:
+        return MappingSource.from_value(source, ValueTransform.field(*path))
+
+    whole_edges = {
+        "set_by.unit": MappingSource.constant("pixels"),
+    }
+    rules = (
+        ReplacementRule(
+            from_type="ImageCrop",
+            cases=(
+                rectangle(
+                    {"input": MappingSource.copy("image"), **copied(*RECTANGLE)}, "image", "IMAGE"
+                ),
+            ),
+            migration=ReplacementMigration(("image", "width", "height", "x", "y")),
+        ),
+        ReplacementRule(
+            from_type="CropMask",
+            cases=(
+                rectangle(
+                    {"input": MappingSource.copy("mask"), **copied(*RECTANGLE)}, "mask", "MASK"
+                ),
+            ),
+            migration=ReplacementMigration(("mask", "x", "y", "width", "height")),
+        ),
+        ReplacementRule(
+            from_type="ImageCropV2",
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    when=ReplacementPredicate.input_connected("crop_region"),
+                    inputs={
+                        "input": MappingSource.copy("image"),
+                        "set_by.region": MappingSource.link("crop_region"),
+                    },
+                    outputs={"result": "IMAGE"},
+                    slot_variants={"input": "image", "set_by": "region", "set_by.box": "steady"},
+                ),
+                rectangle(
+                    {
+                        "input": MappingSource.copy("image"),
+                        **{name: field("crop_region", name) for name in RECTANGLE},
+                    },
+                    "image",
+                    "IMAGE",
+                ),
+            ),
+            migration=ReplacementMigration(("image", "crop_region")),
+        ),
+        ReplacementRule(
+            from_type="VideoCrop",
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    when=ReplacementPredicate.any_of(
+                        ReplacementPredicate.not_(ReplacementPredicate.value_present("crop")),
+                        ReplacementPredicate.value_equals(
+                            "crop", {"crop": {"x": 0, "y": 0, "width": 0, "height": 0}}
+                        ),
+                    ),
+                    inputs={"input": MappingSource.copy("video"), **whole_edges},
+                    outputs={"result": "video"},
+                    slot_variants={"input": "video", "set_by": "edges"},
+                ),
+                rectangle(
+                    {
+                        "input": MappingSource.copy("video"),
+                        **{name: field("crop", "crop", name) for name in RECTANGLE},
+                    },
+                    "video",
+                    "video",
+                ),
+            ),
+            migration=ReplacementMigration(("video", "crop")),
+        ),
+        ReplacementRule(
+            from_type="ImageCropToMask",
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    inputs={
+                        "input": MappingSource.copy("images"),
+                        "set_by.mask": MappingSource.copy("masks"),
+                        "set_by.grow": MappingSource.copy("pad_factor"),
+                        "set_by.ratio": MappingSource.constant("1:1"),
+                    },
+                    outputs={"result": "IMAGE"},
+                    slot_variants={"input": "image", "set_by": "mask", "set_by.box": "steady"},
+                ),
+            ),
+            migration=ReplacementMigration(
+                ("images", "masks", "width", "height", "pad_factor", "grow_mask", "background")
+            ),
+        ),
+        ReplacementRule(
+            from_type="CropByBBoxes",
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    inputs={
+                        "input": MappingSource.copy("image"),
+                        "set_by.region": MappingSource.copy("bboxes"),
+                        "set_by.box.smoothing": MappingSource.constant(0.0),
+                    },
+                    outputs={"result": "IMAGE"},
+                    slot_variants={"input": "image", "set_by": "region", "set_by.box": "follow"},
+                ),
+            ),
+            migration=ReplacementMigration(
+                ("image", "bboxes", "output_width", "output_height", "padding", "keep_aspect")
+            ),
+        ),
+    )
+    return replace(schema, replacements=rules)
+
+
+__all__ = ["Crop"]

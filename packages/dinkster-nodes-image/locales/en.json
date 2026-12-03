@@ -6,9 +6,6 @@
     "dinkster.image.glsl_shader": {
       "displayName": "GLSL Shader"
     },
-    "dinkster.image.crop_by_b_boxes": {
-      "displayName": "Crop By Bounding Boxes"
-    },
     "dinkster.image.porter_duff_image_composite": {
       "displayName": "Porter-Duff Image Composite"
     },
@@ -33,11 +30,8 @@
     "dinkster.image.empty_image": {
       "displayName": "Empty Image"
     },
-    "dinkster.image.image_crop_to_mask": {
-      "displayName": "Crop Image to Mask"
-    },
-    "dinkster.image.image_crop_v2": {
-      "displayName": "Crop Image"
+    "dinkster.image.crop": {
+      "displayName": "Crop"
     },
     "dinkster.image.save_image": {
       "displayName": "Save Image"
@@ -81,9 +75,6 @@
     "dinkster.image.image_merge_tile_list": {
       "displayName": "Merge List of Tiles to Image"
     },
-    "dinkster.image.image_crop": {
-      "displayName": "Crop Image (DEPRECATED)"
-    },
     "dinkster.image.edit_batch": {
       "displayName": "Edit Batch"
     },
@@ -101,9 +92,6 @@
     },
     "dinkster.image.invert_mask": {
       "displayName": "Invert Mask"
-    },
-    "dinkster.image.crop_mask": {
-      "displayName": "Crop Mask"
     },
     "dinkster.image.mask_preview": {
       "displayName": "Preview Mask"
@@ -128,14 +116,6 @@
     }
   },
   "searchTerms": {
-    "dinkster.image.crop_by_b_boxes": [
-      "crop",
-      "face crop",
-      "bbox crop",
-      "pose",
-      "bounding box",
-      "CropByBBoxes"
-    ],
     "dinkster.image.porter_duff_image_composite": [
       "alpha composite",
       "blend modes",
@@ -171,21 +151,20 @@
     "dinkster.image.empty_image": [
       "EmptyImage"
     ],
-    "dinkster.image.image_crop_to_mask": [
-      "crop to mask",
-      "mask crop",
-      "crop mask",
-      "mask crop resize",
-      "crop mask resize",
-      "trellis2",
-      "pixal3d",
-      "ImageCropToMask"
-    ],
-    "dinkster.image.image_crop_v2": [
+    "dinkster.image.crop": [
       "crop",
       "cut",
-      "trim",
-      "ImageCropV2"
+      "crop image",
+      "crop mask",
+      "crop video",
+      "image",
+      "mask",
+      "video",
+      "region",
+      "bounding box",
+      "crop to mask",
+      "crop by bounding boxes",
+      "inpaint crop"
     ],
     "dinkster.image.save_image": [
       "save",
@@ -263,9 +242,6 @@
       "slice image",
       "ImageMergeTileList"
     ],
-    "dinkster.image.image_crop": [
-      "ImageCrop"
-    ],
     "dinkster.image.edit_batch": [
       "image", "mask", "video", "Repeat Image Batch", "RepeatImageBatch"
     ],
@@ -283,9 +259,6 @@
     ],
     "dinkster.image.invert_mask": [
       "InvertMask"
-    ],
-    "dinkster.image.crop_mask": [
-      "CropMask"
     ],
     "dinkster.image.mask_preview": [
       "preview",

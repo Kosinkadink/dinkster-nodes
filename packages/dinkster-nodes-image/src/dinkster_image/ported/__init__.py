@@ -1,8 +1,5 @@
 """First-party ComfyUI-origin image nodes."""
 
-from .bbox_crop import (
-    CropByBBoxes,
-)
 from .compare import NativeImageCompare
 from .compositing import (
     JoinImageWithAlpha,
@@ -17,10 +14,6 @@ from .image_color_conversion import (
 from .image_core import (
     EmptyImage,
     ImageInvert,
-)
-from .image_crop import (
-    ImageCropToMask,
-    ImageCropV2,
 )
 from .image_file_tools import (
     Painter,
@@ -44,11 +37,9 @@ from .image_tiles import (
 )
 from .image_transform import (
     ImageAddNoise,
-    ImageCrop,
     ImageStitch,
 )
 from .mask import (
-    CropMask,
     InvertMask,
     MaskToImage,
 )
@@ -71,7 +62,6 @@ from .text_overlay import (
 )
 
 NODES = (
-    CropByBBoxes,
     PorterDuffImageComposite,
     SplitImageWithAlpha,
     JoinImageWithAlpha,
@@ -79,8 +69,6 @@ NODES = (
     ImageColorSpace,
     ImageInvert,
     EmptyImage,
-    ImageCropToMask,
-    ImageCropV2,
     PreviewImage,
     Painter,
     ImageBlur,
@@ -91,12 +79,10 @@ NODES = (
     AddLayer,
     SplitImageToTileList,
     ImageMergeTileList,
-    ImageCrop,
     ImageAddNoise,
     ImageStitch,
     MaskToImage,
     InvertMask,
-    CropMask,
     MaskPreview,
     Morphology,
     ImageRGBToYUV,

@@ -15,7 +15,6 @@ from dinkster_3d.mesh_render import RenderMesh
 from dinkster_3d.splat_render import RenderSplat
 from dinkster_api.v1 import ColorWidget, Input, Node, Record, TriangleMeshBatch
 from dinkster_image.drawing import DrawMask, DrawRegion, DrawText, MakeImage
-from dinkster_image.ported.image_crop import ImageCropToMask
 from dinkster_image.ported.image_file_tools import Painter
 from dinkster_image.ported.text_overlay import TextOverlay
 from dinkster_image.types import Region
@@ -222,22 +221,6 @@ CASES = {
             background=color,
             render_style="color",
             camera_info=_CAMERA,
-        ),
-        eight_digits_gave_black=True,
-    ),
-    "ImageCropToMask.background": Case(
-        ImageCropToMask,
-        "background",
-        False,
-        # The padded crop around the masked block shows the background.
-        lambda color: ImageCropToMask.execute(
-            images=torch.tensor([0.9, 0.1, 0.5]).expand(1, 8, 12, 3).clone(),
-            masks=torch.from_numpy(_region_mask()[:, :8, :12]),
-            width=64,
-            height=64,
-            pad_factor=1.5,
-            grow_mask=0,
-            background=color,
         ),
         eight_digits_gave_black=True,
     ),

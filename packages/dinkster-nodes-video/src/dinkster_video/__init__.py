@@ -25,7 +25,7 @@ from .interpolation import FrameInterpolate
 from .interpolation_loader import FrameInterpolationModelLoader
 from .optical_flow import OpticalFlowLoader
 from .video_components import ConcatenateVideo, CreateVideo
-from .video_edits import VideoCrop, VideoSlice, VideoTrim
+from .video_edits import TrimVideo
 from .video_frames import GetVideoFrames
 from .video_info import VideoInfo
 from .video_load import LoadVideo
@@ -40,10 +40,8 @@ NODES = (
     LoadVideo,
     OpticalFlowLoader,
     SaveVideo,
-    VideoCrop,
+    TrimVideo,
     VideoInfo,
-    VideoSlice,
-    VideoTrim,
 )
 
 
