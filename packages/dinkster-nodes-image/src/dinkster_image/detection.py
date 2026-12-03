@@ -20,7 +20,6 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
-    PackedRegionMask,
     Region,
     RegionItem,
     Regions,
@@ -32,7 +31,6 @@ from dinkster_api.v1 import (
     StringWidget,
     TypeExpr,
 )
-from PIL import Image
 from scipy import ndimage
 
 from .support import MAX_DIMENSION
@@ -49,28 +47,6 @@ FLOAT = TypeExpr.concrete(CORE_FLOAT)
 STRING = TypeExpr.concrete(CORE_STRING)
 _SEARCH = ("box", "bbox", "bounding box", "detection", "region", "segs")
 _SORT_KEYS = ("score", "area", "left", "top", "label")
-
-
-def region_mask(item: RegionItem, width: int, height: int) -> np.ndarray:
-    """Use the exact outline when present, otherwise fill the clipped box."""
-    if item.mask is not None:
-        pixels = item.mask.unpack() if isinstance(item.mask, PackedRegionMask) else item.mask
-        if pixels.shape != (height, width):
-            pixels = np.asarray(
-                Image.fromarray(pixels.astype(np.float32)).resize(
-                    (width, height), Image.Resampling.BILINEAR
-                )
-            )
-        return pixels.astype(np.float32, copy=True)
-    mask = np.zeros((height, width), dtype=np.float32)
-    box = item.box
-    if box.width > 0 and box.height > 0:
-        left = math.floor(min(max(box.x, 0), width))
-        top = math.floor(min(max(box.y, 0), height))
-        right = math.ceil(min(max(box.right, 0), width))
-        bottom = math.ceil(min(max(box.bottom, 0), height))
-        mask[top:bottom, left:right] = 1
-    return mask
 
 
 class CreateRegion(Node):
@@ -349,7 +325,7 @@ class RegionsToMasks(Node):
         for index, frame in enumerate(regions.frames):
             frame_masks: list[np.ndarray] = []
             for item in frame:
-                pixels = region_mask(item, width, height)
+                pixels = item.to_mask(width, height)
                 if dilation:
                     footprint = ndimage.generate_binary_structure(2, 1 if tapered_corners else 2)
                     operation = ndimage.maximum_filter if dilation > 0 else ndimage.minimum_filter

@@ -36,7 +36,6 @@ from dinkster_api.v1 import (
 )
 from scipy import ndimage
 
-from .detection import region_mask
 from .migration import with_v1_migration
 from .support import (
     MAX_DIMENSION,
@@ -407,7 +406,7 @@ class DrawRegions(Node):
                 if isinstance(identity, str):
                     color_index = sum(identity.encode("utf-8"))
                 color = cls.COLORS[color_index % len(cls.COLORS)]
-                pixels = region_mask(item, width, height)
+                pixels = item.to_mask(width, height)
                 rendered[index : index + 1] = _overlay_color(
                     rendered[index : index + 1], pixels[None], color, opacity
                 )
