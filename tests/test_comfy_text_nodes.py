@@ -14,8 +14,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_text.text import (
     CaseConverter,
-    ConvertArrayToString,
-    ConvertDictionaryToString,
+    ConvertJsonToString,
     JsonExtractString,
     RegexExtract,
     RegexMatch,
@@ -231,9 +230,9 @@ def test_json_extract_uses_first_valid_object(text: str, key: str, expected: str
 
 
 def test_json_serialization_retains_unicode_order_and_indent() -> None:
-    assert ConvertDictionaryToString.execute(dictionary={"z": "\u00e9", "a": 2}) == {
+    assert ConvertJsonToString.execute(value={"z": "\u00e9", "a": 2}) == {
         "STRING": '{\n  "z": "\u00e9",\n  "a": 2\n}'
     }
-    assert ConvertArrayToString.execute(array=["\u00e9", {"b": False}], indent=0) == {
+    assert ConvertJsonToString.execute(value=["\u00e9", {"b": False}], indent=0) == {
         "STRING": '["\u00e9", {"b": false}]'
     }

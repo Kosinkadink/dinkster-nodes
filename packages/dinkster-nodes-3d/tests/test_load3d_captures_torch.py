@@ -20,7 +20,7 @@ from dinkster_3d.load3d_captures import Load3D
 from dinkster_api.v1 import (
     ASSET_TYPE,
     CORE_STRING,
-    LOAD_3D_TYPE,
+    JSON_TYPE,
     AbsentOutput,
     AssetRef,
     AssetVault,
@@ -263,7 +263,7 @@ def test_load3d_run_warns_on_earlier_view_and_gives_nothing_without_pictures(
         schema.node_type,
         {
             "model_file": selection,
-            "image": TypedLiteral(LOAD_3D_TYPE, value),
+            "image": TypedLiteral(JSON_TYPE, value),
             "width": 37,
             "height": 91,
         },

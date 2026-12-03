@@ -14,7 +14,6 @@ from dinkster_api.v1 import (
     register_file3d_types,
     register_load3d_camera_type,
     register_load3d_model_info_type,
-    register_load3d_type,
     register_media_types,
     register_mesh_type,
     register_mount_type,
@@ -115,7 +114,6 @@ def register_types(registry: TypeRegistry) -> None:
     if VIDEO_TYPE not in registry:
         register_video_value_type(registry, VIDEO_TYPE, resolver_from_env())
     register_file3d_types(registry, resolver_from_env())
-    register_load3d_type(registry)
 
 
 inference_nodes(NODES)

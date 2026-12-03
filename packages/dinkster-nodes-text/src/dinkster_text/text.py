@@ -15,17 +15,21 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     DICT_TYPE,
+    JSON_TYPE,
     ComboWidget,
     Formula,
     Group,
     Input,
     Item,
+    MappingSource,
     Members,
     Named,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementRule,
     Section,
     StringWidget,
     TypeExpr,
@@ -605,44 +609,48 @@ class JsonExtractString(Node):
         return cls.outputs(STRING="")
 
 
-class ConvertDictionaryToString(Node):
+class ConvertJsonToString(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.text.convert_dictionary_to_string",
-            display_name="Convert Dictionary to String",
+        node_type = "dinkster.text.convert_json_to_string"
+        return NodeSchema(
+            node_type=node_type,
+            display_name="Convert json to String",
             category="text",
             body=(
-                Input("dictionary", TypeExpr.concrete(DICT_TYPE)),
+                Input("value", TypeExpr.concrete(JSON_TYPE), label="json"),
                 Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
                 Output("STRING", STRING),
             ),
-        )
-        return with_identity_replacement(schema, "ConvertDictionaryToString")
-
-    @classmethod
-    def execute(cls, *, dictionary: dict[str, object], indent: int = 2) -> Mapping[str, object]:
-        return cls.outputs(STRING=json.dumps(dictionary, ensure_ascii=False, indent=indent or None))
-
-
-class ConvertArrayToString(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.text.convert_array_to_string",
-            display_name="Convert Array to String",
-            category="text",
-            body=(
-                Input("array", TypeExpr.concrete(ARRAY_TYPE)),
-                Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
-                Output("STRING", STRING),
+            replacements=tuple(
+                ReplacementRule(
+                    from_type=source,
+                    source_body=(
+                        Input(name, TypeExpr.concrete(type_id)),
+                        Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
+                        Output("STRING", STRING),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            node_type,
+                            inputs={
+                                "value": MappingSource.copy(name),
+                                "indent": MappingSource.copy("indent"),
+                            },
+                            outputs={"STRING": "STRING"},
+                        ),
+                    ),
+                )
+                for source, name, type_id in (
+                    ("ConvertDictionaryToString", "dictionary", DICT_TYPE),
+                    ("ConvertArrayToString", "array", ARRAY_TYPE),
+                )
             ),
         )
-        return with_identity_replacement(schema, "ConvertArrayToString")
 
     @classmethod
-    def execute(cls, *, array: list[object], indent: int = 2) -> Mapping[str, object]:
-        return cls.outputs(STRING=json.dumps(array, ensure_ascii=False, indent=indent or None))
+    def execute(cls, *, value: object, indent: int = 2) -> Mapping[str, object]:
+        return cls.outputs(STRING=json.dumps(value, ensure_ascii=False, indent=indent or None))
 
 
 TEXT_NODES = (
@@ -659,6 +667,5 @@ TEXT_NODES = (
     RegexExtract,
     RegexReplace,
     JsonExtractString,
-    ConvertDictionaryToString,
-    ConvertArrayToString,
+    ConvertJsonToString,
 )
