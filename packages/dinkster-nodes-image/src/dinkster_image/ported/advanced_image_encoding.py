@@ -103,7 +103,9 @@ def encode_exr_preview(image: Any, colorspace: str) -> bytes:
         return stream.getvalue()
 
 
-def encode_image(image: Any, file_format: str, bit_depth: str, colorspace: str) -> bytes:
+def encode_image(
+    image: Any, file_format: str, bit_depth: str, colorspace: str, compression: int = 4
+) -> bytes:
     numpy = importlib.import_module("numpy")
     av = importlib.import_module("av")
     torch = _torch()
@@ -143,6 +145,8 @@ def encode_image(image: Any, file_format: str, bit_depth: str, colorspace: str) 
             "format": "half" if bit_depth == "16-bit float" else "float",
             "compression": "zip16",
         }
+    else:
+        codec.options = {"compression_level": str(compression)}
     frame = av.VideoFrame.from_ndarray(image_array, format=frame_format)
     if frame_format != stream_format:
         frame = frame.reformat(format=stream_format)
@@ -159,32 +163,16 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     )
 
 
-def inject_png_metadata(
-    png_bytes: bytes, prompt: JsonMapping | None, extra_pnginfo: JsonMapping | None
-) -> bytes:
-    if not png_bytes.startswith(_PNG_SIGNATURE):
+def inject_png_metadata(png_bytes: bytes, text: dict[str, str]) -> bytes:
+    """Add one tEXt chunk per entry right after the header, as Pillow writes them."""
+    if not png_bytes.startswith(_PNG_SIGNATURE) or not text:
         return png_bytes
-    chunks: list[bytes] = []
-    if prompt is not None:
-        chunks.append(
-            _png_chunk(
-                b"tEXt", b"prompt\x00" + json.dumps(prompt).encode("latin-1", errors="replace")
-            )
-        )
-    if extra_pnginfo:
-        chunks.extend(
-            _png_chunk(
-                b"tEXt",
-                key.encode("latin-1")
-                + b"\x00"
-                + json.dumps(value).encode("latin-1", errors="replace"),
-            )
-            for key, value in extra_pnginfo.items()
-        )
-    if not chunks:
-        return png_bytes
+    chunks = b"".join(
+        _png_chunk(b"tEXt", key.encode("latin-1") + b"\x00" + value.encode("latin-1", "replace"))
+        for key, value in text.items()
+    )
     ihdr_end = 8 + 8 + struct.unpack(">I", png_bytes[8:12])[0] + 4
-    return png_bytes[:ihdr_end] + b"".join(chunks) + png_bytes[ihdr_end:]
+    return png_bytes[:ihdr_end] + chunks + png_bytes[ihdr_end:]
 
 
 def _exr_attribute(name: str, attr_type: str, value: bytes) -> bytes:
@@ -522,36 +510,77 @@ def _avif_frame(image: Any, bit_depth: str, colorspace: str, pixel_format: str) 
     return frame
 
 
-def save_avif(
+def encode_avif(
     images: Any,
-    output_path: str,
     bit_depth: str,
     colorspace: str,
     crf: int,
     fps: float = 1.0,
     loop_count: int | None = None,
     metadata: JsonMapping | None = None,
-) -> None:
+) -> bytes:
+    """AVIF bytes of one image or, with ``loop_count``, an animation (0 loops forever)."""
     av = importlib.import_module("av")
+    if images.shape[1] <= 8 and images.shape[2] <= 8:
+        # The bundled SVT-AV1 corrupts its heap and takes the process down on these.
+        raise ValueError("this AVIF needs an image wider or taller than 8 pixels")
     if bit_depth == "auto":
         bit_depth = "10-bit YUV420" if colorspace in ("HDR", "HDR PQ") else "8-bit YUV420"
     pixel_format, options = (
         ("yuv420p10le" if bit_depth == "10-bit YUV420" else "yuv420p"),
         ({"loop": str(loop_count)} if loop_count is not None else None),
     )
-    with av.open(output_path, mode="w", format="avif", options=options) as container:
-        stream = container.add_stream("libsvtav1", rate=Fraction(round(fps * 1000), 1000))
-        stream.width, stream.height, stream.pix_fmt, stream.options = (
-            images.shape[2],
-            images.shape[1],
-            pixel_format,
-            {"crf": str(crf), "preset": "8"},
-        )
-        _set_avif_color_properties(stream.codec_context, colorspace)
-        for image in images:
-            for packet in stream.encode(_avif_frame(image, bit_depth, colorspace, pixel_format)):
+    with tempfile.TemporaryDirectory() as directory:
+        output_path = os.path.join(directory, "image.avif")
+        with av.open(output_path, mode="w", format="avif", options=options) as container:
+            stream = container.add_stream("libsvtav1", rate=Fraction(round(fps * 1000), 1000))
+            stream.width, stream.height, stream.pix_fmt, stream.options = (
+                images.shape[2],
+                images.shape[1],
+                pixel_format,
+                {"crf": str(crf), "preset": "8"},
+            )
+            _set_avif_color_properties(stream.codec_context, colorspace)
+            for image in images:
+                for packet in stream.encode(
+                    _avif_frame(image, bit_depth, colorspace, pixel_format)
+                ):
+                    container.mux(packet)
+            for packet in stream.encode(None):
                 container.mux(packet)
-        for packet in stream.encode(None):
-            container.mux(packet)
-    if metadata:
-        inject_avif_metadata(output_path, metadata)
+        if metadata:
+            inject_avif_metadata(output_path, metadata)
+        with open(output_path, "rb") as encoded:
+            return encoded.read()
+
+
+def encode_animation(
+    images: Any, file_format: str, fps: float, loop: int, options: JsonMapping
+) -> bytes:
+    """Animated gif, webp or png bytes. ``loop`` 0 plays forever, 1 plays once."""
+    pil, torch = importlib.import_module("PIL.Image"), _torch()
+    pixels = (images.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
+    frames = [pil.fromarray(frame[..., 0] if frame.shape[-1] == 1 else frame) for frame in pixels]
+    settings: JsonMapping = {"duration": max(1, round(1000 / fps)), **options}
+    if file_format == "gif":
+        dither = pil.Dither.FLOYDSTEINBERG if settings.pop("dither", True) else pil.Dither.NONE
+        colors = settings.pop("colors", 256)
+        frames = [frame.convert("RGB").quantize(colors=colors, dither=dither) for frame in frames]
+        # A GIF without a loop count plays once.
+        if loop != 1:
+            settings["loop"] = loop
+    elif file_format == "png":
+        settings.update(loop=loop, compress_level=settings.pop("compression", 4))
+    elif file_format == "webp":
+        settings["loop"] = loop
+    else:
+        raise ValueError("animated format must be gif, webp or png")
+    with BytesIO() as stream:
+        frames[0].save(
+            stream,
+            format=file_format.upper(),
+            save_all=True,
+            append_images=frames[1:],
+            **settings,
+        )
+        return stream.getvalue()
