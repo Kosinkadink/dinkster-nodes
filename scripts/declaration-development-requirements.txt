@@ -1,5 +1,5 @@
 # Development only: landed feature/node-declaration, not published engine inputs.
-dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@26ede1f872638431c27f38750322c18a76743aec
-dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@26ede1f872638431c27f38750322c18a76743aec#subdirectory=packages/dinkster-api
-dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@26ede1f872638431c27f38750322c18a76743aec#subdirectory=packages/dinkster-engine
-dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@26ede1f872638431c27f38750322c18a76743aec#subdirectory=packages/dinkster-supervisor
+dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@1183bf5a9702144a6e37f7228f4545d307f6e1a2
+dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@1183bf5a9702144a6e37f7228f4545d307f6e1a2#subdirectory=packages/dinkster-api
+dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@1183bf5a9702144a6e37f7228f4545d307f6e1a2#subdirectory=packages/dinkster-engine
+dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@1183bf5a9702144a6e37f7228f4545d307f6e1a2#subdirectory=packages/dinkster-supervisor
