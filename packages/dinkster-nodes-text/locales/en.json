@@ -13,8 +13,7 @@
     "dinkster.text.regex_extract": {"displayName": "Extract Text"},
     "dinkster.text.regex_replace": {"displayName": "Replace Text (Regex)"},
     "dinkster.text.json_extract_string": {"displayName": "Extract Text from JSON"},
-    "dinkster.text.convert_dictionary_to_string": {"displayName": "Convert Dictionary to String"},
-    "dinkster.text.convert_array_to_string": {"displayName": "Convert Array to String"},
+    "dinkster.text.convert_to_text": {"displayName": "Convert to Text"},
     "dinkster.text.save_text": {"displayName": "Save Text"}
   },
   "searchTerms": {
@@ -31,8 +30,7 @@
     "dinkster.text.regex_extract": ["RegexExtract"],
     "dinkster.text.regex_replace": ["RegexReplace"],
     "dinkster.text.json_extract_string": ["JsonExtractString"],
-    "dinkster.text.convert_dictionary_to_string": ["ConvertDictionaryToString"],
-    "dinkster.text.convert_array_to_string": ["ConvertArrayToString"],
+    "dinkster.text.convert_to_text": ["ConvertDictionaryToString", "ConvertArrayToString"],
     "dinkster.text.save_text": ["save text", "write text", "export text", "SaveText"]
   }
 }

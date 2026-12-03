@@ -394,11 +394,11 @@ def _side(name: str) -> str:
     return "last_width" if name in ("x", "width", "left", "right") else "last_height"
 
 
-def _unit_steps() -> tuple[Step, ...]:
+def _unit_steps(names: Sequence[str]) -> tuple[Step, ...]:
     """A change of unit keeps the box: the four numbers are rescaled by the
     size the last run saw."""
     steps: list[Step] = []
-    for name in (*RECTANGLE, *EDGES):
+    for name in names:
         field, size = f"set_by.{name}", _side(name)
         steps.append(
             Set(
@@ -479,7 +479,6 @@ class Crop(Node):
             "pixels",
             "Whether the four numbers are pixels or percent of the picture.",
         )
-        unit = replace(unit, on_edit=_unit_steps())
         size = Choice(
             "size",
             options=(
@@ -551,7 +550,7 @@ class Crop(Node):
                         Option(
                             "rectangle",
                             rows=(
-                                Use("unit"),
+                                Use("unit", on_edit=_unit_steps(RECTANGLE)),
                                 Row(
                                     rows=(
                                         _number("x", "Left side of the kept part."),
@@ -569,7 +568,7 @@ class Crop(Node):
                         Option(
                             "edges",
                             rows=(
-                                Use("unit"),
+                                Use("unit", on_edit=_unit_steps(EDGES)),
                                 Row(
                                     rows=(
                                         _number("left", "Removed from the left."),
