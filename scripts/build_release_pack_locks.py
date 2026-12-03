@@ -19,6 +19,7 @@ from dinkster_supervisor.environment_artifacts import (
 from dinkster_supervisor.environment_channels import engine_publication_names
 from dinkster_supervisor.environment_state import content_digest
 from dinkster_workers.pack_lock import LockedWheel, PackLock
+from packaging.version import Version
 
 from scripts.build_official_packs import build
 from scripts.prepare_admission_engine import read_runtime
@@ -53,7 +54,8 @@ def build_locks(
     catalog = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
     if not catalog.packs:
         raise ValueError("independent pack publication requires selected sources")
-    _, release_tag = engine_publication_names(engine, engine_identity, "main")
+    channel = "main" if Version(engine["version"]).is_prerelease else "stable"
+    _, release_tag = engine_publication_names(engine, engine_identity, channel)
     for row in engine["artifacts"]:
         path = release / row["name"]
         if path.stat().st_size != row["size"] or content_digest(path) != "sha256:" + row["sha256"]:
