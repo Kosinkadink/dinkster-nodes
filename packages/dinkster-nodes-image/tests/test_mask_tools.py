@@ -44,7 +44,10 @@ def test_adjust_mask_grows_feathers_and_cleans_without_changing_source() -> None
 def test_create_mask_sizes_from_image_and_animates_level() -> None:
     result = CreateMask.execute(
         size=Record("image", {"image": np.zeros((1, 4, 7, 3), dtype="f")}),
-        shape=Record("rectangle", {"x": 2, "y": 1, "shape_width": 3, "shape_height": 2}),
+        shape=Record(
+            "rectangle",
+            {"x": 3, "y": 2, "shape_width": 3, "shape_height": 2, "origin": "center"},
+        ),
         frames=2,
         level=Curve(((0, 0.25), (1, 0.75)), "linear"),
     )["mask"]
@@ -52,6 +55,11 @@ def test_create_mask_sizes_from_image_and_animates_level() -> None:
     expected[0, 1:3, 2:5] = 0.25
     expected[1, 1:3, 2:5] = 0.75
     np.testing.assert_array_equal(result, expected)
+    ends = {"start_x": 4, "start_y": 0, "end_x": 0, "end_y": 0}
+    gradient = CreateMask.execute(
+        size=Record("typed", {"width": 6, "height": 1}), shape=Record("gradient", ends)
+    )["mask"]
+    np.testing.assert_allclose(gradient, [[[0, 0.25, 0.5, 0.75, 1, 1]]])
 
 
 def test_mask_from_image_selects_color_and_wrapped_hue() -> None:
