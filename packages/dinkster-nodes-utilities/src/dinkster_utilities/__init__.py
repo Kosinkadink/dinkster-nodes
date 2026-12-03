@@ -51,6 +51,7 @@ from .primitive import (
     PrimitiveInt,
     PrimitiveString,
 )
+from .preview import Preview
 from .switch import (
     Switch,
 )
@@ -89,6 +90,7 @@ NODES = (
     ComfyNumberConvert,
     SeedNode,
     PreviewAny,
+    Preview,
     MakeList,
     ListElement,
     OrElse,
