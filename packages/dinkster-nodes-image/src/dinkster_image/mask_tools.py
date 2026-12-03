@@ -436,6 +436,8 @@ class CreateMask(Node):
                                             "values",
                                             FLOAT,
                                             accepts_list=True,
+                                            required=False,
+                                            pin_first=True,
                                             tooltip="Each frame's level, or one level for all.",
                                         ),
                                     ),
