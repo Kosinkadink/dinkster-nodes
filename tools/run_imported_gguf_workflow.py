@@ -29,6 +29,7 @@ def main() -> None:
     from dinkster_api.v1 import (
         materialize_image,
         register_inference_types,
+        resolve_asset_selection,
         schema_to_wire,
     )
     from dinkster_assets import AssetRef, MountDef, MountTable, register_asset_type
@@ -51,8 +52,16 @@ def main() -> None:
     output = args.output.resolve()
     mounts = MountTable(output / "mounts.json")
     mounts.add(MountDef(id="vae", path=args.vae.resolve(strict=True).parent), kind="model/vae")
+    mounts.bind_relative_file("model/vae", args.vae.resolve().parent, args.vae.name)
     mounts.write_snapshot()
     os.environ["DINKSTER_MOUNTS_SNAPSHOT"] = str(output / "mounts.json")
+    selected_vae = resolve_asset_selection("model/vae", args.vae.name)
+    if (
+        selected_vae is None
+        or isinstance(selected_vae, tuple)
+        or selected_vae.local_path() != args.vae.resolve()
+    ):
+        raise ValueError("VAE selection differs from the requested file")
     resolutions: dict[str, AssetResolution] = {}
     bindings: dict[str, dict[str, object]] = {}
 
