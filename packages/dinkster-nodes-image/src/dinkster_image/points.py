@@ -6,21 +6,27 @@ import json
 from collections.abc import Mapping
 from typing import cast
 
+import numpy as np
 from dinkster_api.v1 import (
+    CORE_BOOLEAN,
     CORE_INT,
     CORE_STRING,
     POINTS_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Point,
     Points,
     StringWidget,
     TypeExpr,
     coerce_points,
 )
+from scipy.interpolate import CubicSpline
 
+_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 _INT = TypeExpr.concrete(CORE_INT)
 _STRING = TypeExpr.concrete(CORE_STRING)
 _POINTS = TypeExpr.concrete(POINTS_TYPE)
@@ -87,3 +93,51 @@ class PointsToText(Node):
             width=value.width,
             height=value.height,
         )
+
+
+class PointsAlongPath(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.image.points_along_path",
+            display_name="Points along path",
+            category="image/points",
+            body=(
+                Input("points", _POINTS),
+                Input("frames", _INT, default=81, widget=NumberWidget(min=1, step=1)),
+                Input(
+                    "smooth",
+                    _BOOLEAN,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Output("points", _POINTS),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, points: Points, frames: int = 81, smooth: bool = True
+    ) -> Mapping[str, object]:
+        path = coerce_points(points)
+        if len(path.frames) != 1:
+            raise ValueError("a path must contain one frame of control points")
+        if frames < 1:
+            raise ValueError("frames must be positive")
+        controls = [point for point in path.frames[0] if point.visible]
+        if not controls:
+            raise ValueError("a path needs at least one visible point")
+        if len(controls) == 1:
+            positions = ((controls[0],),) * frames
+        else:
+            knots = np.arange(len(controls))
+            samples = np.linspace(0, len(controls) - 1, frames)
+            coordinates = np.array([(point.x, point.y) for point in controls])
+            if smooth:
+                sampled = CubicSpline(knots, coordinates, bc_type="natural")(samples)
+            else:
+                sampled = np.column_stack(
+                    [np.interp(samples, knots, coordinates[:, axis]) for axis in (0, 1)]
+                )
+            positions = tuple((Point(float(x), float(y)),) for x, y in sampled)
+        return cls.outputs(points=Points(path.width, path.height, positions))
