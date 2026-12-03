@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Region,
     TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
@@ -70,7 +71,7 @@ class SDPoseFaceBBoxes(Node):
                 ),
                 Output(
                     "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
                     tooltip="Face bounding boxes per frame, compatible with "
                     "SDPoseKeypointExtractor "
                     "bboxes input.",
@@ -84,10 +85,10 @@ class SDPoseFaceBBoxes(Node):
         cls, *, keypoints: list[dict[str, Any]], scale: float, force_square: bool
     ) -> Mapping[str, object]:
         np = importlib.import_module("numpy")
-        all_bboxes: list[list[dict[str, int]]] = []
+        all_bboxes: list[list[Region]] = []
         for frame in keypoints:
             h, w = frame["canvas_height"], frame["canvas_width"]
-            frame_bboxes: list[dict[str, int]] = []
+            frame_bboxes: list[Region] = []
             for person in frame["people"]:
                 face_flat = person.get("face_keypoints_2d", [])
                 if not face_flat:
@@ -106,7 +107,7 @@ class SDPoseFaceBBoxes(Node):
                             x1, y1 = max(0, cx - half), max(0, cy - half)
                             x2, y2 = min(w, x1 + side), min(h, y1 + side)
                             x1, y1 = max(0, x2 - side), max(0, y2 - side)
-                    frame_bboxes.append({"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1})
+                    frame_bboxes.append(Region(x1, y1, x2 - x1, y2 - y1))
             all_bboxes.append(frame_bboxes)
         return cls.outputs(bboxes=all_bboxes)
 

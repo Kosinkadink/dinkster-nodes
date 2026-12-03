@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_INT,
     IMAGE_TYPE,
     MODEL_TYPE,
@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Region,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -85,7 +86,7 @@ class SDPoseKeypointExtractor(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
+                    TypeExpr.union(BOX_TYPE, "list<BOX>", "list<list<BOX>>"),
                     required=False,
                     default={"x": 0, "y": 0, "width": 512, "height": 512},
                     pin_first=True,
@@ -181,10 +182,12 @@ class SDPoseKeypointExtractor(Node):
                     scores.append([sc])
                 progress.update(len(kp_batch))
         else:
-            if not isinstance(bboxes, list):
+            if isinstance(bboxes, Region):
                 bboxes = [[bboxes]]
             elif not bboxes:
                 bboxes = [None] * total
+            elif isinstance(bboxes[0], Region):
+                bboxes = [bboxes]
             box_lists = cast(list[Any], bboxes)
             for index in range(total):
                 img = image[index : index + 1]
@@ -193,9 +196,9 @@ class SDPoseKeypointExtractor(Node):
                 frame_sc: list[Any] = []
                 if boxes:
                     for box in boxes:
-                        x1, y1 = max(0, int(box["x"])), max(0, int(box["y"]))
-                        x2 = min(width, int(box["x"] + box["width"]))
-                        y2 = min(height, int(box["y"] + box["height"]))
+                        x1, y1 = max(0, int(box.x)), max(0, int(box.y))
+                        x2 = min(width, int(box.right))
+                        y2 = min(height, int(box.bottom))
                         if x2 <= x1 or y2 <= y1:
                             continue
                         resized, sx, sy = resize(img[:, y1:y2, x1:x2, :])

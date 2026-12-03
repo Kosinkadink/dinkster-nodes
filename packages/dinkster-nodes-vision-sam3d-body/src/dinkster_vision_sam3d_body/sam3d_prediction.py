@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Region,
     Section,
     TypeExpr,
     initialize_inference_process,
@@ -50,7 +51,7 @@ class SAM3DBody_Predict(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
+                    TypeExpr.union(BOX_TYPE, "list<BOX>", "list<list<BOX>>"),
                     required=False,
                     default={"x": 0, "y": 0, "width": 512, "height": 512},
                     pin_first=True,
@@ -183,9 +184,9 @@ class SAM3DBody_Predict(Node):
 def _detection_boxes(bboxes: Any, count: int) -> list[Any]:
     torch = importlib.import_module("torch")
     normalized: list[Any]
-    if isinstance(bboxes, dict):
-        normalized = [[cast(dict[str, Any], bboxes)]]
-    elif isinstance(bboxes[0], dict):
+    if isinstance(bboxes, Region):
+        normalized = [[bboxes]]
+    elif bboxes and isinstance(bboxes[0], Region):
         normalized = [bboxes]
     else:
         normalized = list(bboxes)
@@ -194,7 +195,7 @@ def _detection_boxes(bboxes: Any, count: int) -> list[Any]:
     normalized = (normalized + [[]] * count)[:count]
     return [
         torch.tensor(
-            [[d["x"], d["y"], d["x"] + d["width"], d["y"] + d["height"]] for d in frame],
+            [[d.x, d.y, d.right, d.bottom] for d in frame],
             dtype=torch.float32,
         )
         if frame
