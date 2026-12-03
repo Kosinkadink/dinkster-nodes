@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 
 from dinkster_api.v1 import (
     CLIP_TYPE,
@@ -16,9 +17,13 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     TypeExpr,
     initialize_inference_process,
@@ -162,6 +167,32 @@ def _clip_type(name: str) -> object:
     return getattr(sd.CLIPType, name.upper(), sd.CLIPType.STABLE_DIFFUSION)
 
 
+def with_gguf_replacement(
+    schema: NodeSchema, source_type: str, inputs: tuple[str, ...]
+) -> NodeSchema:
+    return replace(
+        schema,
+        replacements=(
+            *schema.replacements,
+            ReplacementRule(
+                from_type=source_type,
+                migration=ReplacementMigration(inputs),
+                source_body=(
+                    *(spec for name in inputs for spec in schema.inputs if spec.id == name),
+                    *schema.outputs,
+                ),
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={name: MappingSource.copy(name) for name in inputs},
+                        outputs={spec.id: spec.id for spec in schema.outputs},
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
 class CheckpointLoaderSimple(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -279,7 +310,7 @@ class DiffControlNetLoader(Node):
 class UNETLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.unet_loader",
                 display_name="Load Diffusion Model",
@@ -303,6 +334,7 @@ class UNETLoader(Node):
             ),
             "UNETLoader",
         )
+        return with_gguf_replacement(schema, "UnetLoaderGGUF", ("unet_name",))
 
     @classmethod
     def execute(cls, *, unet_name: object, weight_dtype: str) -> Mapping[str, object]:
@@ -323,7 +355,7 @@ class UNETLoader(Node):
 class CLIPLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.clip_loader",
                 display_name="Load CLIP",
@@ -351,6 +383,7 @@ class CLIPLoader(Node):
             ),
             "CLIPLoader",
         )
+        return with_gguf_replacement(schema, "CLIPLoaderGGUF", ("clip_name", "type"))
 
     @classmethod
     def execute(
@@ -371,7 +404,7 @@ class CLIPLoader(Node):
 class DualCLIPLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.dual_clip_loader",
                 display_name="Load CLIP (Dual)",
@@ -399,6 +432,9 @@ class DualCLIPLoader(Node):
                 ),
             ),
             "DualCLIPLoader",
+        )
+        return with_gguf_replacement(
+            schema, "DualCLIPLoaderGGUF", ("clip_name1", "clip_name2", "type")
         )
 
     @classmethod
