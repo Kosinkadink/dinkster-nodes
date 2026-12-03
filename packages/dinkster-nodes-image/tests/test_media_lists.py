@@ -41,14 +41,14 @@ def test_list_batch_stops_for_sizes_or_resizes_to_first_without_reordering() -> 
         )["batch"]
         torch.testing.assert_close(joined, torch.cat((first, torch.full_like(first[:1], 0.75))))
         torch.testing.assert_close(second, torch.full_like(second, 0.75))
-        wide = torch.arange(12, dtype=torch.float32).reshape(1, 2, 6)
+        wide = torch.arange(14, dtype=torch.float32).reshape(1, 2, 7)
         if channels:
-            wide = wide.unsqueeze(-1).expand(1, 2, 6, 3)
+            wide = wide.unsqueeze(-1).expand(1, 2, 7, 3)
         cropped = ListToBatch.execute(
             list=[first, wide],
             if_sizes_differ=Record("resize to the first", {"interpolation": "nearest-exact"}),
         )["batch"]
-        torch.testing.assert_close(cropped[2:], wide[:, :, 1:4])
+        torch.testing.assert_close(cropped[2:], wide[:, :, 2:5])
     with pytest.raises(ValueError, match="The list is empty"):
         ListToBatch.execute(list=[], if_sizes_differ=Record("stop", {}))
     with pytest.raises(ValueError, match="cannot mix pictures and masks"):
