@@ -28,7 +28,7 @@ from .crop import Crop
 from .detection import REGION_NODES
 from .drawing import DrawRegions
 from .image_compositor import ImageCompositor
-from .image_files import LoadImage, LoadImages, SaveAnimatedImage, SaveImage
+from .image_files import LoadImage, LoadImages, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
 from .mask_tools import NODES as MASK_NODES
 from .media_batch import Batch, EditBatch, PickFromBatch
@@ -42,7 +42,6 @@ NODES = (
     LoadImage,
     LoadImages,
     SaveImage,
-    SaveAnimatedImage,
     Batch,
     PickFromBatch,
     EditBatch,

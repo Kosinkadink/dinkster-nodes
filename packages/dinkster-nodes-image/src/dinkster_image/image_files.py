@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     Editor,
     FileReader,
+    Formula,
     Group,
     Input,
     MappingSource,
@@ -49,13 +50,14 @@ from dinkster_api.v1 import (
     TypeChoice,
     TypeExpr,
     Use,
+    ValueTransform,
     Variant,
     attach_saved_artifact,
     current_export_snapshot,
     image_place_files,
 )
 
-from .ported import advanced_image_encoding as encoding
+from .ported import advanced_image_encoding as encoders
 from .ported.image_file_tools import image_batch, image_writer, load_image
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
@@ -84,6 +86,89 @@ def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> I
 
 def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
     return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
+
+
+_BIT_DEPTHS = {
+    "png": ("auto", "8-bit", "16-bit"),
+    "avif": ("auto", "8-bit", "10-bit"),
+    "exr": ("auto", "16-bit float", "32-bit float"),
+}
+_COLOR_SPACES = {
+    "avif": ("sRGB", "HDR (HLG)", "HDR (PQ)"),
+    "exr": ("sRGB", "HDR (HLG)", "linear", "linear ACEScg"),
+}
+# The names the encoders use for the color space choices.
+_ENCODER_COLOR_SPACES = {"HDR (HLG)": "HDR", "HDR (PQ)": "HDR PQ"}
+
+
+def encoding_rows(leader: str, formats: tuple[str, ...]) -> tuple[Input, ...]:
+    """The "color space" and "bit depth" rows of ``formats``, each shown only while
+    ``leader`` holds its format. An HDR avif is always 10-bit, so its bit depth
+    is not shown. A row's id is its format and name, such as ``avif_bit_depth``."""
+    rows: list[Input] = []
+    for key in formats:
+        chosen = f'{leader} == "{key}"'
+        if key in _COLOR_SPACES:
+            rows.append(
+                Input(
+                    f"{key}_color_space",
+                    _COMBO,
+                    default="sRGB",
+                    label="color space",
+                    widget=ComboWidget(options=_COLOR_SPACES[key]),
+                    visible=Formula(chosen),
+                )
+            )
+        rows.append(
+            Input(
+                f"{key}_bit_depth",
+                _COMBO,
+                default="auto",
+                label="bit depth",
+                widget=ComboWidget(options=_BIT_DEPTHS[key]),
+                visible=Formula(
+                    f'{chosen} and avif_color_space == "sRGB"' if key == "avif" else chosen
+                ),
+            )
+        )
+    return tuple(rows)
+
+
+def chosen_encoding(file_format: str, rows: Mapping[str, str]) -> tuple[str, str]:
+    """The encoder's color space and bit depth from the rows of ``encoding_rows``."""
+    color_space = rows.get(f"{file_format}_color_space", "sRGB")
+    bit_depth = rows.get(f"{file_format}_bit_depth", "auto")
+    if file_format == "avif" and color_space != "sRGB":
+        bit_depth = "10-bit"
+    if bit_depth == "auto":
+        bit_depth = "16-bit float" if file_format == "exr" else "8-bit"
+    return _ENCODER_COLOR_SPACES.get(color_space, color_space), bit_depth
+
+
+def avif_crf(quality: int) -> int:
+    """The AV1 crf for a quality: 100 minus it, up to crf's limit of 63.
+
+    Save Image (Advanced) imports its crf as 100 minus crf, so it keeps its crf."""
+    return min(63, 100 - quality)
+
+
+def _avif_import(quality_in: str) -> dict[str, MappingSource]:
+    """Save Image (Advanced)'s avif rows: crf becomes quality, its names become ours."""
+    return {
+        f"{quality_in}.quality": MappingSource.from_value(
+            "format.crf", ValueTransform.scale(-1, 100)
+        ),
+        "avif_color_space": MappingSource.from_value(
+            "format.input_color_space",
+            ValueTransform.enum_rename({"sRGB": "sRGB", "HDR": "HDR (HLG)", "HDR PQ": "HDR (PQ)"}),
+        ),
+        "avif_bit_depth": MappingSource.from_value(
+            "format.bit_depth",
+            ValueTransform.enum_rename(
+                {"auto": "auto", "8-bit YUV420": "8-bit", "10-bit YUV420": "10-bit"}
+            ),
+        ),
+    }
 
 
 def _target() -> tuple[Row, Editor]:
@@ -291,9 +376,7 @@ class SaveImage(Node):
                             ),
                         ),
                         Option("avif", rows=(Use("quality"),)),
-                        Option(
-                            "exr", rows=(_combo("bit_depth", ("16-bit float", "32-bit float")),)
-                        ),
+                        Option("exr"),
                     ),
                     shared=(_integer("quality", 80, 1, 100),),
                 ),
@@ -302,6 +385,7 @@ class SaveImage(Node):
                     label="Advanced",
                     collapsed=True,
                     rows=(
+                        *encoding_rows("format", ("png", "avif", "exr")),
                         Section(
                             "naming",
                             label="Naming",
@@ -446,49 +530,92 @@ class SaveImage(Node):
                         ),
                         Output("images", _IMAGE),
                     ),
-                    cases=tuple(
-                        ReplacementCase.build(
-                            "dinkster.image.save_image",
-                            when=when,
-                            warning=warning,
-                            inputs={
-                                **{
-                                    name: MappingSource.copy(name)
-                                    for name in ("images", "filename_prefix", "mount")
-                                },
-                                **(
-                                    {"format.bit_depth": MappingSource.copy("format.bit_depth")}
-                                    if key == "exr"
-                                    else {}
-                                ),
-                            },
-                            slot_variants={"format": key},
-                            outputs={"images": "images"},
-                        )
-                        for key, when, warning in (
-                            (
-                                "avif",
-                                ReplacementPredicate.all_of(
+                    cases=(
+                        *(
+                            ReplacementCase.build(
+                                "dinkster.video.save_video",
+                                when=ReplacementPredicate.all_of(
                                     ReplacementPredicate.value_equals("format", "avif"),
                                     ReplacementPredicate.value_equals(
                                         "format.save_mode", "animated"
                                     ),
+                                    *(
+                                        (ReplacementPredicate.input_connected("images"),)
+                                        if wired
+                                        else ()
+                                    ),
+                                    *(
+                                        (
+                                            ReplacementPredicate.value_equals(
+                                                "format.save_mode.loop_count", count
+                                            ),
+                                        )
+                                        if count is not None
+                                        else ()
+                                    ),
                                 ),
-                                "Animated AVIF is not offered; "
-                                "this saves each frame as a still AVIF.",
-                            ),
-                            (
-                                "png",
-                                ReplacementPredicate.all_of(
-                                    ReplacementPredicate.value_equals("format", "png"),
-                                    ReplacementPredicate.value_equals("format.bit_depth", "16-bit"),
+                                warning=""
+                                if count is not None
+                                else "A set number of loops is not offered; this plays once.",
+                                inputs={
+                                    "video": MappingSource.copy("images"),
+                                    **(
+                                        {"video.fps": MappingSource.copy("format.save_mode.fps")}
+                                        if wired
+                                        else {}
+                                    ),
+                                    "filename_prefix": MappingSource.copy("filename_prefix"),
+                                    "format.loop": MappingSource.constant(loop),
+                                    **_avif_import("format"),
+                                },
+                                slot_variants={"video": "images", "format": "avif"},
+                                outputs={"result": "images"},
+                            )
+                            # Save Video's fps row exists only while images are wired.
+                            for wired in (True, False)
+                            for count, loop in ((0, "forever"), (1, "once"), (None, "once"))
+                        ),
+                        *(
+                            ReplacementCase.build(
+                                "dinkster.image.save_image",
+                                when=None
+                                if key == "png"
+                                else ReplacementPredicate.value_equals("format", key),
+                                inputs={
+                                    **{
+                                        name: MappingSource.copy(name)
+                                        for name in ("images", "filename_prefix", "mount")
+                                    },
+                                    **imported,
+                                },
+                                slot_variants={"format": key},
+                                outputs={"images": "images"},
+                            )
+                            for key, imported in (
+                                (
+                                    "exr",
+                                    {
+                                        "exr_bit_depth": MappingSource.copy("format.bit_depth"),
+                                        "exr_color_space": MappingSource.from_value(
+                                            "format.input_color_space",
+                                            ValueTransform.enum_rename(
+                                                {
+                                                    "sRGB": "sRGB",
+                                                    "HDR": "HDR (HLG)",
+                                                    "linear": "linear",
+                                                    "linear ACEScg": "linear ACEScg",
+                                                }
+                                            ),
+                                        ),
+                                    },
                                 ),
-                                "16-bit PNG is not offered; this saves 8-bit PNG.",
-                            ),
-                            ("exr", ReplacementPredicate.value_equals("format", "exr"), ""),
-                            ("avif", ReplacementPredicate.value_equals("format", "avif"), ""),
-                            ("png", None, ""),
-                        )
+                                ("avif", _avif_import("format")),
+                                (
+                                    "png",
+                                    {"png_bit_depth": MappingSource.copy("format.bit_depth")},
+                                ),
+                            )
+                        ),
                     ),
                 ),
             ),
@@ -500,6 +627,11 @@ class SaveImage(Node):
         *,
         images: Any,
         format: Record,
+        png_bit_depth: str = "auto",
+        avif_color_space: str = "sRGB",
+        avif_bit_depth: str = "auto",
+        exr_color_space: str = "sRGB",
+        exr_bit_depth: str = "auto",
         filename_prefix: str = "Dinkster",
         mount: str | None = None,
         file_names: list[str] | None = None,
@@ -530,6 +662,18 @@ class SaveImage(Node):
             metadata.update(
                 {key: json.dumps(value) for key, value in (submitted.extra_pnginfo or {}).items()}
             )
+        if format.key not in {"png", "jpeg", "webp", "avif", "exr"}:
+            raise ValueError("format must be png, jpeg, webp, avif or exr")
+        color_space, bit_depth = chosen_encoding(
+            format.key,
+            {
+                "png_bit_depth": png_bit_depth,
+                "avif_color_space": avif_color_space,
+                "avif_bit_depth": avif_bit_depth,
+                "exr_color_space": exr_color_space,
+                "exr_bit_depth": exr_bit_depth,
+            },
+        )
         writer = image_writer()
         pil = importlib.import_module("PIL.Image")
         torch = importlib.import_module("torch")
@@ -550,14 +694,29 @@ class SaveImage(Node):
             for frame in batch:
                 with BytesIO() as stream:
                     if format.key == "exr":
-                        encoded = encoding.encode_image(
-                            frame,
-                            "exr",
-                            cast(str, format.get("bit_depth", "16-bit float")),
-                            "linear",
+                        encoded = encoders.encode_image(frame, "exr", bit_depth, color_space)
+                        stream.write(
+                            encoders.inject_exr_metadata(encoded, None, metadata, color_space)
                         )
-                        encoded = encoding.inject_exr_metadata(encoded, None, metadata, "linear")
-                        stream.write(encoded)
+                    elif format.key == "png" and bit_depth == "16-bit":
+                        encoded = encoders.encode_image(
+                            frame,
+                            "png",
+                            "16-bit",
+                            "sRGB",
+                            compression=cast(int, format.get("compression", 4)),
+                        )
+                        stream.write(encoders.inject_png_metadata(encoded, metadata))
+                    elif format.key == "avif" and bit_depth == "10-bit":
+                        stream.write(
+                            encoders.encode_avif(
+                                frame.unsqueeze(0),
+                                "10-bit YUV420",
+                                color_space,
+                                avif_crf(cast(int, format.get("quality", 80))),
+                                metadata=metadata,
+                            )
+                        )
                     else:
                         pixels = (frame.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
                         image = pil.fromarray(pixels[..., 0] if pixels.shape[-1] == 1 else pixels)
@@ -579,8 +738,6 @@ class SaveImage(Node):
                                 options["exif"] = exif
                             if format.key == "jpeg":
                                 image = image.convert("RGB")
-                        else:
-                            raise ValueError("format must be png, jpeg, webp, avif or exr")
                         image.save(stream, format=format.key.upper(), **options)
                     ref = writer.save_stream(
                         target,
@@ -609,166 +766,3 @@ class SaveImage(Node):
                             limit=ENCODED_MEDIA_LIMIT_BYTES,
                         )
         return cls.outputs(images=original)
-
-
-class SaveAnimatedImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        target = "dinkster.image.save_animated_image"
-        return NodeSchema(
-            target,
-            display_name="Save Animated Image",
-            category="image",
-            body=(
-                Input("images", _IMAGE),
-                *_target(),
-                Choice(
-                    "format",
-                    options=(
-                        Option(
-                            "webp",
-                            rows=(
-                                _integer("quality", 80, 0, 100),
-                                Input(
-                                    "lossless",
-                                    _BOOL,
-                                    default=True,
-                                    widget=BooleanWidget(label_on="on", label_off="off"),
-                                ),
-                                _combo("method", ("default", "fastest", "slowest")),
-                            ),
-                        ),
-                        Option("png", rows=(_integer("compression", 4, 0, 9),)),
-                        Option(
-                            "gif",
-                            rows=(
-                                _integer("colors", 256, 2, 256),
-                                Input(
-                                    "dither",
-                                    _BOOL,
-                                    default=True,
-                                    widget=BooleanWidget(label_on="on", label_off="off"),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                Input(
-                    "fps", _FLOAT, default=6.0, widget=NumberWidget(min=0.01, max=1000, step=0.01)
-                ),
-                Input(
-                    "loop",
-                    _INT,
-                    default=0,
-                    widget=NumberWidget(min=0, max=65535, special={0: "forever"}),
-                ),
-                Output("images", _IMAGE),
-            ),
-            idempotent=False,
-            output_node=True,
-            search_terms=("animation", "gif", "Save Animated PNG", "Save Animated WEBP"),
-            replacements=tuple(
-                ReplacementRule(
-                    from_type=source,
-                    source_body=(
-                        Input("images", _IMAGE),
-                        Input("filename_prefix", _STRING, default="ComfyUI"),
-                        Input("fps", _FLOAT, default=6.0, widget=NumberWidget(min=0.01, max=1000)),
-                        *(
-                            (
-                                Input("lossless", _BOOL, default=True),
-                                _integer("quality", 80, 0, 100),
-                                _combo("method", ("default", "fastest", "slowest")),
-                            )
-                            if format_name == "webp"
-                            else (_integer("compress_level", 4, 0, 9),)
-                        ),
-                        Output("images", _IMAGE),
-                    ),
-                    cases=(
-                        ReplacementCase.build(
-                            target,
-                            inputs={
-                                **{
-                                    name: MappingSource.copy(name)
-                                    for name in ("images", "filename_prefix", "fps", "mount")
-                                },
-                                **{f"format.{new}": MappingSource.copy(old) for old, new in fields},
-                            },
-                            outputs={"images": "images"},
-                            slot_variants={"format": format_name},
-                        ),
-                    ),
-                )
-                for source, format_name, fields in (
-                    (
-                        "SaveAnimatedWEBP",
-                        "webp",
-                        (("lossless", "lossless"), ("quality", "quality"), ("method", "method")),
-                    ),
-                    ("SaveAnimatedPNG", "png", (("compress_level", "compression"),)),
-                )
-            ),
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        images: Any,
-        format: Record,
-        fps: float = 6.0,
-        loop: int = 0,
-        filename_prefix: str = "Dinkster",
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        if fps <= 0 or not 0 <= loop <= 65535:
-            raise ValueError("fps must be positive and loop between 0 and 65535")
-        batch = image_batch(images)
-        pil = importlib.import_module("PIL.Image")
-        pixels = (batch.clamp(0, 1) * 255).to(importlib.import_module("torch").uint8).cpu().numpy()
-        frames = [
-            pil.fromarray(frame[..., 0] if frame.shape[-1] == 1 else frame) for frame in pixels
-        ]
-        options: dict[str, Any] = {"duration": max(1, round(1000 / fps)), "loop": loop}
-        if format.key == "webp":
-            options.update(
-                quality=format.get("quality", 80),
-                lossless=format.get("lossless", True),
-                method={"default": 4, "fastest": 0, "slowest": 6}[
-                    cast(str, format.get("method", "default"))
-                ],
-            )
-        elif format.key == "png":
-            options["compress_level"] = format.get("compression", 4)
-        elif format.key == "gif":
-            dither = pil.Dither.FLOYDSTEINBERG if format.get("dither", True) else pil.Dither.NONE
-            colors = cast(int, format.get("colors", 256))
-            frames = [
-                frame.convert("RGB").quantize(colors=colors, dither=dither) for frame in frames
-            ]
-        else:
-            raise ValueError("format must be webp, png or gif")
-        writer = image_writer()
-        with BytesIO() as stream:
-            frames[0].save(
-                stream,
-                format=format.key.upper(),
-                save_all=True,
-                append_images=frames[1:],
-                **options,
-            )
-            ref = writer.save_stream(
-                writer.output_target(
-                    filename_prefix,
-                    mount=mount,
-                    image_width=int(batch.shape[2]),
-                    image_height=int(batch.shape[1]),
-                ),
-                stream,
-                suffix=f".{format.key}",
-                media_type=f"image/{format.key}",
-                limit=ENCODED_MEDIA_LIMIT_BYTES,
-            )
-        attach_saved_artifact(ref.to_wire())
-        return cls.outputs(images=images)
