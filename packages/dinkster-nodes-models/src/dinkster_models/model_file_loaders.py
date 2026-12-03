@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     ComboOption,
     ComboWidget,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -353,6 +354,9 @@ class UNETLoader(Node):
                                     "automatic",
                                 ),
                                 label="GGUF decode precision",
+                                visible=Formula(
+                                    'known(filename(unet_name)) and endswith(lower(filename(unet_name)), ".gguf")'
+                                ),
                             ),
                             replace(
                                 _combo(
@@ -368,12 +372,18 @@ class UNETLoader(Node):
                                     "automatic",
                                 ),
                                 label="GGUF patch precision",
+                                visible=Formula(
+                                    'known(filename(unet_name)) and endswith(lower(filename(unet_name)), ".gguf")'
+                                ),
                             ),
                             Input(
                                 "patch_on_device",
                                 TypeExpr.concrete(CORE_BOOLEAN),
                                 default=False,
                                 label="Keep GGUF patches on device",
+                                visible=Formula(
+                                    'known(filename(unet_name)) and endswith(lower(filename(unet_name)), ".gguf")'
+                                ),
                             ),
                         ),
                     ),
