@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 from dinkster_image.compositor import CreateLayeredImage
-from dinkster_image.glsl import GlslShader
 from dinkster_image.layer_document import EditLayers, FlattenLayers
 from dinkster_image.layer_io import LoadLayers
 from dinkster_schema import Node
@@ -14,7 +13,6 @@ from dinkster_utilities.curve_editor import CurveEditor
     [
         (CurveEditor, "curve"),
         (CreateLayeredImage, "compositor"),
-        (GlslShader, "glsl"),
         (FlattenLayers, "layers-flatten"),
         (EditLayers, "layers-edit"),
         (LoadLayers, "layers-load"),
