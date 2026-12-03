@@ -200,8 +200,8 @@ _log = pack_logger("dinkster-image")
 # Civitai's reader reads only these.
 _SETTINGS_TEXT_FORMATS = " or ".join(f'format == "{key}"' for key in ("png", "jpeg", "webp"))
 _SETTINGS_TEXT_TOOLTIP = (
-    "Writes the prompt and settings into the file as plain text, the way Automatic1111 does. "
-    "Civitai and image browsers read it. The workflow is saved separately and is not affected."
+    "Writes the prompt and settings into the file as plain text that Civitai and image "
+    "browsers read. The workflow is saved separately and is not affected."
 )
 
 
