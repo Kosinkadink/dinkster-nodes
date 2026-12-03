@@ -358,6 +358,7 @@ class CreateBoundingBoxes(Node):
                 "bounding box",
                 "detection",
                 "region",
+                "regions",
                 "segs",
             ),
             output_node=True,
