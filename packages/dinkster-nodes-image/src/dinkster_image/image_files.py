@@ -205,9 +205,9 @@ _SETTINGS_TEXT_TOOLTIP = (
 )
 
 
-def _settings_rows() -> tuple[Input, ...]:
-    """The "settings text" switch and the rows it shows, each found by the editor
-    in the workflow behind the images."""
+def _settings_rows() -> tuple[Input | Section, ...]:
+    """The "settings text" switch and, while it is on, a closed "Settings" group
+    whose rows the editor fills from the workflow behind the images."""
     shown = Formula(f"settings_text and ({_SETTINGS_TEXT_FORMATS})")
 
     def found(
@@ -224,7 +224,6 @@ def _settings_rows() -> tuple[Input, ...]:
             required=False,
             label=label,
             widget=widget,
-            visible=shown,
             automatic=Upstream(input="images", setting=name),
         )
 
@@ -238,15 +237,23 @@ def _settings_rows() -> tuple[Input, ...]:
             widget=BooleanWidget(label_on="on", label_off="off"),
             visible=Formula(_SETTINGS_TEXT_FORMATS),
         ),
-        found("prompt", _STRING, widget=StringWidget(multiline=True)),
-        found("negative_prompt", _STRING, "negative prompt", StringWidget(multiline=True)),
-        found("seed", _INT),
-        found("steps", _INT),
-        found("cfg", _FLOAT),
-        found("sampler", _STRING),
-        found("scheduler", _STRING),
-        # No model kind, so the editor does not count Save Image as using a model.
-        found("model", TypeExpr.concrete(ASSET_TYPE), widget=AssetWidget()),
+        Section(
+            "settings",
+            label="Settings",
+            collapsed=True,
+            visible=shown,
+            rows=(
+                found("prompt", _STRING, widget=StringWidget(multiline=True)),
+                found("negative_prompt", _STRING, "negative prompt", StringWidget(multiline=True)),
+                found("seed", _INT),
+                found("steps", _INT),
+                found("cfg", _FLOAT),
+                found("sampler", _STRING),
+                found("scheduler", _STRING),
+                # No model kind, so the editor does not count Save Image as using a model.
+                found("model", TypeExpr.concrete(ASSET_TYPE), widget=AssetWidget()),
+            ),
+        ),
     )
 
 
