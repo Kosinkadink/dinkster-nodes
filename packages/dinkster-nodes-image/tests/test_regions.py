@@ -44,11 +44,25 @@ def test_tracked_regions_keep_identity_across_frames_and_selection() -> None:
     regions = Regions(
         (
             (
-                RegionItem(Region(0, 0, 2, 1), "cat", 0.9, PackedRegionMask(b"\x03\x00", 2, 8), 17),
+                RegionItem(
+                    Region(0, 0, 2, 1),
+                    "cat",
+                    0.9,
+                    PackedRegionMask(b"\x03\x00", 2, 8),
+                    17,
+                    {"future": "first", "colors": ["#123456"]},
+                ),
                 RegionItem(Region(5, 1, 1, 1), "dog", 0.8, track_id=4),
             ),
             (
-                RegionItem(Region(2, 0, 2, 1), "cat", 0.6, PackedRegionMask(b"\x0c\x00", 2, 8), 17),
+                RegionItem(
+                    Region(2, 0, 2, 1),
+                    "cat",
+                    0.6,
+                    PackedRegionMask(b"\x0c\x00", 2, 8),
+                    17,
+                    {"future": "second", "colors": ["#abcdef"]},
+                ),
                 RegionItem(Region(6, 1, 1, 1), "dog", 0.95, track_id=4),
             ),
         ),
@@ -57,6 +71,10 @@ def test_tracked_regions_keep_identity_across_frames_and_selection() -> None:
     ordered = SortRegions.execute(regions=regions, key="score")["regions"]
     selected = FilterRegions.execute(regions=ordered, labels="cat")["regions"]
     assert [frame[0].track_id for frame in selected.frames] == [17, 17]
+    assert [dict(frame[0].properties) for frame in selected.frames] == [
+        {"future": "first", "colors": ("#123456",)},
+        {"future": "second", "colors": ("#abcdef",)},
+    ]
     result = RegionsToMasks.execute(regions=selected)
     expected = np.zeros((2, 2, 8), dtype=np.float32)
     expected[0, 0, :2] = 1

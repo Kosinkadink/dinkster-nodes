@@ -32,6 +32,7 @@ MAX_KEYPOINT_COORDINATE = 32_767.0
 MAX_POSE_JSON_DEPTH = 1_000
 POSE_KINDS = frozenset(("person", "face", "left_hand", "right_hand", "animal"))
 
+
 def _finite_number(value: object, subject: str) -> float:
     if type(value) not in (int, float):
         raise TypeError(f"{subject} must be a number")
