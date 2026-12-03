@@ -355,7 +355,8 @@ class UNETLoader(Node):
                                 ),
                                 label="GGUF decode precision",
                                 visible=Formula(
-                                    'known(filename(unet_name)) and endswith(lower(filename(unet_name)), ".gguf")'
+                                    "known(filename(unet_name)) and "
+                                    'endswith(lower(filename(unet_name)), ".gguf")'
                                 ),
                             ),
                             replace(
@@ -373,7 +374,8 @@ class UNETLoader(Node):
                                 ),
                                 label="GGUF patch precision",
                                 visible=Formula(
-                                    'known(filename(unet_name)) and endswith(lower(filename(unet_name)), ".gguf")'
+                                    "known(filename(unet_name)) and "
+                                    'endswith(lower(filename(unet_name)), ".gguf")'
                                 ),
                             ),
                             Input(
@@ -382,7 +384,8 @@ class UNETLoader(Node):
                                 default=False,
                                 label="Keep GGUF patches on device",
                                 visible=Formula(
-                                    'known(filename(unet_name)) and endswith(lower(filename(unet_name)), ".gguf")'
+                                    "known(filename(unet_name)) and "
+                                    'endswith(lower(filename(unet_name)), ".gguf")'
                                 ),
                             ),
                         ),
