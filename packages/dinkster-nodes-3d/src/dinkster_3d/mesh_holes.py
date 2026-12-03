@@ -165,14 +165,14 @@ class FillHoles(Node):
                     "max_perimeter",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.03,
-                    widget=NumberWidget(min=0.0, step=0.0001),
+                    widget=NumberWidget(min=0.0, step=0.001),
                     tooltip="Max hole perimeter to fill. 0 disables.",
                 ),
                 Input(
                     "weld_epsilon_rel",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=1e-5,
-                    widget=NumberWidget(min=0.0, step=1e-6),
+                    widget=NumberWidget(min=0.0, step=0.001),
                     tooltip="Pre-weld tolerance (fraction of bounding box diagonal); "
                     "boundary detection needs welded vertices. 0 skips.",
                 ),

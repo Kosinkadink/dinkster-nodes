@@ -73,7 +73,7 @@ class WeldVertices(Node):
                     "epsilon_rel",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=1e-5,
-                    widget=NumberWidget(min=0.0, step=1e-6),
+                    widget=NumberWidget(min=0.0, step=0.001),
                     tooltip="Weld tolerance (fraction of bbox diagonal). 1e-5 for float dedup; "
                     "1e-3 for visibly-close-but-distinct verts.",
                 ),
@@ -81,7 +81,7 @@ class WeldVertices(Node):
                     "epsilon_abs",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.0,
-                    widget=NumberWidget(min=0.0, step=1e-6),
+                    widget=NumberWidget(min=0.0, step=0.001),
                     tooltip="Absolute weld tolerance (overrides epsilon_rel when > 0).",
                 ),
                 Output("mesh", TypeExpr.concrete(MESH_TYPE)),

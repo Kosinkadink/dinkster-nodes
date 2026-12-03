@@ -41,7 +41,7 @@ class LTXVDualCFGGuider(Node):
                         name,
                         TypeExpr.concrete(CORE_FLOAT),
                         default=default,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     )
                     for name, default in (("video_cfg", 3.0), ("audio_cfg", 7.0))
                 ),
