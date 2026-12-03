@@ -10,7 +10,6 @@ from dinkster_engine import Engine, Invocation
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_utilities import NODES, register_types
-from dinkster_utilities.utilities import PreviewAny
 from dinkster_values import (
     EncodedPayload,
     TypeRegistry,
@@ -69,7 +68,7 @@ def test_first_party_primitives_execute_and_feed_preview() -> None:
             )
             for key, leaf, _output, type_id, value in cases
         }
-        nodes["p"] = GraphNode("dinkster.utilities.preview_any", {"source": Link("i", "INT")})
+        nodes["p"] = GraphNode("dinkster.utilities.preview", {"input": Link("i", "INT")})
         nodes["mount_copy"] = GraphNode(
             "dinkster.utilities.mount", {"value": Link("mount", "mount")}
         )
@@ -78,84 +77,9 @@ def test_first_party_primitives_execute_and_feed_preview() -> None:
             actual = result.outputs[key][output]
             assert actual.type_id == type_id
             assert actual.resolve() == value
-        assert result.outputs["p"]["STRING"].resolve() == "7"
-        assert result.outputs["p"]["source"].type_id == "INT"
-        assert result.outputs["p"]["source"].resolve() == 7
+        assert result.outputs["p"]["output"].type_id == "INT"
+        assert result.outputs["p"]["output"].resolve() == 7
         assert result.outputs["mount_copy"]["mount"].type_id == api.MOUNT_TYPE
         assert result.outputs["mount_copy"]["mount"].resolve() == "render-37"
-
-    run_scenario(scenario())
-
-
-def test_preview_text_formats_like_comfy_preview_any() -> None:
-    registry = TypeRegistry()
-    register_core_types(registry)
-    donor = registry.wrap("STRING", "x")
-    for source, text in (
-        (None, "None"),
-        ("already text", "already text"),
-        (7, "7"),
-        (0.5, "0.5"),
-        (True, "True"),
-        ({"a": 1}, '{\n    "a": 1\n}'),
-        ([1, 2], "[\n    1,\n    2\n]"),
-    ):
-        envelope = dataclasses.replace(donor, payload=PyObjPayload(source))
-        result = PreviewAny.execute(input_values={"source": envelope})
-        assert result["STRING"] == text and result["source"] is envelope
-
-    class OnlyStr:
-        def __str__(self) -> str:
-            return "stringified"
-
-    source = OnlyStr()
-    envelope = dataclasses.replace(donor, payload=PyObjPayload(source))
-    result = PreviewAny.execute(input_values={"source": envelope})
-    assert result["STRING"] == "stringified" and result["source"] is envelope
-
-    class Hostile:
-        def __str__(self) -> str:
-            raise RuntimeError("no")
-
-    source = Hostile()
-    envelope = dataclasses.replace(donor, payload=PyObjPayload(source))
-    result = PreviewAny.execute(input_values={"source": envelope})
-    assert result["STRING"] == "source exists, but could not be serialized."
-    assert result["source"] is envelope
-
-
-def test_preview_text_passes_unregistered_values_through() -> None:
-    async def scenario() -> None:
-        registry = TypeRegistry()
-        register_core_types(registry)
-        worker = InProcessWorker(build_node_types((PreviewAny,)), registry)
-        donor = registry.wrap("STRING", "x")
-        image = dataclasses.replace(
-            donor,
-            type_id="IMAGE",
-            payload=EncodedPayload(type_id="IMAGE", data=b"\x00", decoder=None),
-        )
-        schema = PreviewAny.schema()
-        for source, text in (
-            (image, "This input cannot be displayed as text (IMAGE)."),
-            (
-                make_list_value("IMAGE", (image, image)),
-                "This input cannot be displayed as text (list<IMAGE>).",
-            ),
-        ):
-            result = await worker.invoke(
-                Invocation(
-                    invocation_id=source.type_id,
-                    node_id="p",
-                    node_type=schema.node_type,
-                    inputs={"source": source},
-                    effective_schema=schema,
-                )
-            )
-            assert result.error is None
-            assert result.outputs is not None
-            assert result.outputs["STRING"].resolve() == text
-            assert result.outputs["source"].type_id == source.type_id
-            assert result.outputs["source"].fingerprint == source.fingerprint
 
     run_scenario(scenario())

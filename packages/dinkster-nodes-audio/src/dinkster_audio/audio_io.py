@@ -182,29 +182,3 @@ class RecordAudio(Node):
     @classmethod
     def execute(cls, *, audio: object) -> Mapping[str, object]:
         return cls.outputs(AUDIO=audio)
-
-
-class PreviewAudio(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.audio.preview_audio",
-            display_name="Preview Audio",
-            category="audio",
-            description="Preview the audio without saving it to the ComfyUI output directory.",
-            search_terms=("preview", "preview audio", "play audio"),
-            body=(
-                Input("audio", _AUDIO),
-                Output("audio", _AUDIO, preview=True),
-            ),
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "PreviewAudio")
-
-    @classmethod
-    def execute(cls, *, audio: object) -> Mapping[str, object]:
-        if audio is None:
-            raise ValueError(
-                "PreviewAudio: input audio is None (source video may have no audio track)."
-            )
-        return cls.outputs(audio=audio)
