@@ -643,7 +643,7 @@ class ConvertToText(Node):
                                 "value": MappingSource.copy(name),
                                 "indent": MappingSource.copy("indent"),
                             },
-                            outputs={"STRING": "text"},
+                            outputs={"text": "STRING"},
                         ),
                     ),
                 )
