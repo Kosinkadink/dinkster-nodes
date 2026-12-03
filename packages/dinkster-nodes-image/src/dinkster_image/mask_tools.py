@@ -512,13 +512,13 @@ class CreateMask(Node):
             value = grow_mask(mask, grow_per_frame * index)[0]
             if isinstance(values, list):
                 value = value * values[index % len(values)]
-            elif isinstance(values, float):
-                value = value * values
-            elif values is not None:
+            elif isinstance(values, Curve):
                 position = index / max(1, frames - 1)
                 value = value * values.evaluate(
                     values.start * (1 - position) + values.end * position
                 )
+            elif values is not None:
+                value = value * values
             result.append(value)
         return cls.outputs(mask=np.clip(np.stack(result), 0, 1))
 

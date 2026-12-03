@@ -27,6 +27,7 @@ from dinkster_api.v1 import (
 _INT = TypeExpr.concrete(CORE_INT)
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _POINTS = TypeExpr.concrete(POINTS_TYPE)
+_EMPTY_POINTS: dict[str, Any] = {"width": 512, "height": 512, "frames": [[]]}
 
 
 def _side(name: str) -> Input:
@@ -66,7 +67,7 @@ class PointsPicture(Node):
                 Input(
                     "placed",
                     _POINTS,
-                    default={"width": 512, "height": 512, "frames": [[]]},
+                    default=_EMPTY_POINTS,
                     hidden=True,
                     pin=False,
                 ),
