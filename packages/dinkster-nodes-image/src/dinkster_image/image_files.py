@@ -257,40 +257,6 @@ def _settings_rows() -> tuple[Input | Section, ...]:
     )
 
 
-# Automatic1111's labels for ComfyUI's sampler and scheduler ids, from
-# AUTOMATIC1111/stable-diffusion-webui modules/sd_samplers_kdiffusion.py
-# samplers_k_diffusion and modules/sd_schedulers.py schedulers.
-_A1111_SAMPLERS = {
-    "dpmpp_2m": "DPM++ 2M",
-    "dpmpp_sde": "DPM++ SDE",
-    "dpmpp_2m_sde": "DPM++ 2M SDE",
-    "dpmpp_2s_ancestral": "DPM++ 2S a",
-    "dpmpp_3m_sde": "DPM++ 3M SDE",
-    "euler_ancestral": "Euler a",
-    "euler": "Euler",
-    "lms": "LMS",
-    "heun": "Heun",
-    "dpm_2": "DPM2",
-    "dpm_2_ancestral": "DPM2 a",
-    "dpm_fast": "DPM fast",
-    "dpm_adaptive": "DPM adaptive",
-}
-_A1111_SCHEDULERS = {
-    "automatic": "Automatic",
-    "uniform": "Uniform",
-    "karras": "Karras",
-    "exponential": "Exponential",
-    "polyexponential": "Polyexponential",
-    "sgm_uniform": "SGM Uniform",
-    "kl_optimal": "KL Optimal",
-    "align_your_steps": "Align Your Steps",
-    "simple": "Simple",
-    "normal": "Normal",
-    "ddim": "DDIM",
-    "beta": "Beta",
-}
-
-
 def _quote(value: object) -> str:
     """Automatic1111's infotext_utils.quote: a value holding a comma, colon or
     line break is written as a JSON string."""
@@ -327,8 +293,8 @@ def automatic1111_text(
         cfg = int(cfg)
     params = {
         "Steps": steps,
-        "Sampler": _A1111_SAMPLERS.get(sampler, sampler) if sampler else None,
-        "Schedule type": _A1111_SCHEDULERS.get(scheduler, scheduler) if scheduler else None,
+        "Sampler": sampler or None,
+        "Schedule type": scheduler or None,
         "CFG scale": cfg,
         "Seed": seed,
         "Size": f"{width}x{height}",

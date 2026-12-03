@@ -171,7 +171,7 @@ def test_save_image_writes_automatic1111_settings_text_beside_the_workflow(
         assert saved.info["workflow"] == '{"id": 7}'
         assert saved.info["parameters"] == (
             "a cat, on a mat\nNegative prompt: blurry\n"
-            "Steps: 23, Sampler: Euler a, CFG scale: 6.5, Seed: 1234567, Size: 3x2"
+            "Steps: 23, Sampler: euler_ancestral, CFG scale: 6.5, Seed: 1234567, Size: 3x2"
         )
     with Image.open(save("off", "png", prompt="a cat", steps=23)) as saved:
         assert "parameters" not in saved.info and saved.info["workflow"] == '{"id": 7}'
@@ -191,7 +191,7 @@ def test_save_image_writes_automatic1111_settings_text_beside_the_workflow(
         comment = exif.get_ifd(0x8769)[0x9286]
         assert comment[:8] == b"UNICODE\x00"
         assert comment[8:].decode("utf-16-be") == (
-            "caf\u00e9\nSteps: 30, Sampler: DPM++ 2M, Schedule type: Karras, CFG scale: 7, "
+            "caf\u00e9\nSteps: 30, Sampler: dpmpp_2m, Schedule type: karras, CFG scale: 7, "
             "Size: 3x2"
         )
         assert exif[0x010F] == 'workflow:{"id": 7}'
