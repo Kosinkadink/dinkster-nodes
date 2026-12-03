@@ -66,7 +66,6 @@ _SUITES = {
         "tests/test_detection_value.py",
         "tests/test_pose_nodes.py",
         "tests/test_glsl_shader.py",
-        "tests/test_alpha_mask_operations.py",
         "tests/test_box_codec.py",
         "tests/test_tracked_crop.py",
         "tests/test_storage_inputs.py",

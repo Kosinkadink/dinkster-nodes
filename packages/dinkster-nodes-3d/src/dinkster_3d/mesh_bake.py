@@ -75,7 +75,7 @@ class BakeAmbientOcclusion(Node):
                     "bias",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.01,
-                    widget=NumberWidget(min=0.0001, max=0.2, step=0.0005),
+                    widget=NumberWidget(min=0.0001, max=0.2, step=0.001),
                     tooltip="Ray origin lift off the surface, as a fraction of the bounding box "
                     "diagonal. Raise if even surfaces show dark blotches/holes.",
                 ),

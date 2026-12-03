@@ -78,7 +78,7 @@ class TextGenerate(Node):
                                     "temperature",
                                     TypeExpr.concrete(CORE_FLOAT),
                                     default=0.7,
-                                    widget=NumberWidget(min=0.01, max=2.0, step=0.000001),
+                                    widget=NumberWidget(min=0.01, max=2.0, step=0.05),
                                 ),
                                 Input(
                                     "top_k",

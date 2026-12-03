@@ -61,7 +61,7 @@ def _sigma(name: str, default: float) -> Input:
         name,
         _FLOAT,
         default=default,
-        widget=NumberWidget(min=0.0, max=1000.0, step=0.001, round=False),
+        widget=NumberWidget(min=0.0, max=1000.0, step=0.001),
     )
 
 
