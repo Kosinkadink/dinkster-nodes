@@ -50,14 +50,10 @@ padding, anchor, apply-condition, and divisibility intents; and provides
 constant, edge-average, edge-pixel, and blurred-background padding. Legacy
 native, KJNodes, and Essentials workflows migrate to this single schema.
 
-`Tracked Crop` and `Tracked Uncrop` process one mask or Region/Detection per
-IMAGE or VIDEO frame without temporal broadcasting. Crops use the largest
-visible padded selection as a fixed pixel-preserving window, retain empty
-frames, and reinsert processed crops with masks and opacity. VIDEO frame rate,
-audio, bit depth, and numeric color metadata are retained. Encoded or edited
-VIDEO is materialized without re-encoding; inputs whose color space is unknown
-or whose bit depth is not 8 or 10 are rejected because component VIDEO cannot
-represent that metadata.
+`Crop` provides steady or following selections for images, masks and videos.
+`Paste Back` places cropped images into each supplied region, with soft mask
+coverage and optional feathering. A single regions frame applies to every
+image in a batch.
 
 Graph-native composition uses `dinkster.layers` as the ordered runtime value and
 keeps source pixels in graph topology. Add Layer appends an image batch and its
