@@ -96,31 +96,40 @@ class SaveVideo(Node):
             ),
             ReplacementRule(
                 from_type="SaveVideo",
-                cases=tuple(
+                cases=(
+                    *(
+                        ReplacementCase.build(
+                            "dinkster.video.save_video",
+                            when=ReplacementPredicate.any_of(
+                                ReplacementPredicate.value_equals(source, codec),
+                                ReplacementPredicate.value_equals(
+                                    "format", "mov" if codec == "prores" else codec
+                                ),
+                            ),
+                            slot_variants={"video": "video", "codec": codec},
+                            inputs={
+                                "video": MappingSource.copy("video"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                                **(
+                                    {"codec.crf": MappingSource.copy(f"{source}.encoding.crf")}
+                                    if codec in ("h264", "av1")
+                                    else {}
+                                ),
+                            },
+                            outputs={"result": "video"},
+                        )
+                        for codec in ("h264", "av1", "prores")
+                        for source in ("format.codec", "codec")
+                    ),
                     ReplacementCase.build(
                         "dinkster.video.save_video",
-                        when=ReplacementPredicate.any_of(
-                            ReplacementPredicate.value_equals("format.codec", codec),
-                            ReplacementPredicate.value_equals("codec", codec),
-                            ReplacementPredicate.value_equals(
-                                "format", "mov" if codec == "prores" else codec
-                            ),
-                        )
-                        if codec != "auto"
-                        else None,
-                        slot_variants={"video": "video", "codec": codec},
+                        slot_variants={"video": "video", "codec": "auto"},
                         inputs={
                             "video": MappingSource.copy("video"),
                             "filename_prefix": MappingSource.copy("filename_prefix"),
-                            **(
-                                {"codec.crf": MappingSource.copy("format.codec.encoding.crf")}
-                                if codec in ("h264", "av1")
-                                else {}
-                            ),
                         },
                         outputs={"result": "video"},
-                    )
-                    for codec in ("h264", "av1", "prores", "auto")
+                    ),
                 ),
             ),
         ]
