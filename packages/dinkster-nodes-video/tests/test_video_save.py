@@ -41,6 +41,7 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
         ("av1", "webm", "av1"),
         ("vp9", "webm", "vp9"),
         ("prores", "mov", "prores"),
+        ("ffv1", "mkv", "ffv1"),
     ):
         for kind, value, options in (("images", images, {"fps": 6.0}), ("video", video, {})):
             result = SaveVideo.execute(
@@ -57,7 +58,12 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
                 frames = np.stack(
                     [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
                 )
-            np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
+            if name == "ffv1":
+                np.testing.assert_array_equal(
+                    frames[:, 0, 0], [[191, 0, 0], [0, 128, 0], [0, 0, 64]]
+                )
+            else:
+                np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
 
 
 @pytest.mark.usefixtures("saved_artifact_context")

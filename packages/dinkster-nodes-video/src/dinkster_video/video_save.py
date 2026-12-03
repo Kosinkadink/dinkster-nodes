@@ -72,7 +72,7 @@ _BOOL = TypeExpr.concrete(CORE_BOOLEAN)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
 # Animated image formats: no sound, and they loop.
 _ANIMATED = ("gif", "webp", "png", "avif")
-_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", *_ANIMATED)
+_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", "ffv1", *_ANIMATED)
 _SOUND = Formula(" and ".join(f'format != "{key}"' for key in _ANIMATED))
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -381,6 +381,7 @@ class SaveVideo(Node):
                         Option("h265", label="H.265", rows=quality(18.0, 51.0)),
                         Option("av1", label="AV1", rows=quality(24.0, 63.0)),
                         Option("vp9", label="VP9 (WebM)", rows=quality(32.0, 63.0)),
+                        Option("ffv1", label="FFV1"),
                         Option(
                             "prores",
                             label="ProRes (mov)",
@@ -514,7 +515,7 @@ class SaveVideo(Node):
             if submitted is not None
             else None
         )
-        container = {"vp9": "webm", "av1": "webm", "prores": "mov"}.get(name, "mp4")
+        container = {"vp9": "webm", "av1": "webm", "prores": "mov", "ffv1": "mkv"}.get(name, "mp4")
         with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
             suffix, mime = save_video_stream(
                 value,
