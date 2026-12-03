@@ -77,7 +77,7 @@ def test_random_pick_replays_without_duplicates_in_source_order() -> None:
     assert torch.equal(state, torch.random.get_rng_state())
     for batch in (source, source[:0]):
         with pytest.raises(
-            ValueError, match=f"pick.count.*Asked for 12 frames, but the batch has {len(batch)}"
+            ValueError, match=f"pick.count.*Asked for 12, but the batch has {len(batch)}"
         ):
             PickFromBatch.execute(batch=batch, pick=Record("random", {"count": 12, "seed": 17}))
         skipped = PickFromBatch.execute(

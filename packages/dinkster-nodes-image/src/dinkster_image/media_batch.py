@@ -315,7 +315,7 @@ class PickFromBatch(Node):
                 raise ValueError("input 'pick.count': count must be positive")
             if count > size and not skip_missing:
                 raise ValueError(
-                    f"input 'pick.count': Asked for {count} frames, but the batch has {size}."
+                    f"input 'pick.count': Asked for {count}, but the batch has {size}."
                 )
             generator = torch.Generator(device="cpu").manual_seed(cast(int, pick["seed"]))
             indexes = torch.randperm(size, generator=generator)[:count].sort().values
