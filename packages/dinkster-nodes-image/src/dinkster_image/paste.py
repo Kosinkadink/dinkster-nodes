@@ -17,13 +17,18 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Region,
     ReplacementCase,
     ReplacementLink,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    SlotValue,
+    TypeChoice,
+    TypeExpr,
     ValueTransform,
+    Variant,
     blend,
 )
 
@@ -82,7 +87,14 @@ class PasteBack(Node):
             body=(
                 Input("original", IMAGE),
                 Input("crop", IMAGE),
-                Input("region", BOX),
+                TypeChoice(
+                    "region",
+                    variants=(
+                        Variant("box", BOX),
+                        Variant("boxes", TypeExpr.list_of(BOX)),
+                        Variant("frames", TypeExpr.list_of(TypeExpr.list_of(BOX))),
+                    ),
+                ),
                 number("feather", 0),
                 Output("image", IMAGE),
             ),
@@ -93,8 +105,12 @@ class PasteBack(Node):
         cls, *, original: Any, crop: Any, region: Any, feather: int = 0
     ) -> Mapping[str, object]:
         images, crops = array(original), array(crop)
-        if isinstance(region, dict):
+        if isinstance(region, SlotValue):
+            region = region.value
+        if isinstance(region, Region):
             region = [[region]]
+        elif region and isinstance(region[0], Region):
+            region = [[box] for box in region]
         if len(crops) not in (1, len(images)) or len(region) not in (1, len(images)):
             raise ValueError("crop and region must have one frame or match the original count")
         result: list[Any] = []
@@ -103,13 +119,13 @@ class PasteBack(Node):
             if len(boxes) != 1:
                 raise ValueError("Paste Back needs one region per frame")
             box = boxes[0]
-            w, h = int(box["width"]), int(box["height"])
+            w, h = int(box.width), int(box.height)
             if w <= 0 or h <= 0:
                 result.append(image.copy())
                 continue
             source = cv2.resize(crops[index % len(crops)], (w, h), interpolation=cv2.INTER_LINEAR)
             mask = feather_mask(np.ones((1, h, w), dtype="f"), *([feather] * 4))[0]
-            result.append(place(image, source, int(box["x"]), int(box["y"]), mask))
+            result.append(place(image, source, int(box.x), int(box.y), mask))
         return cls.outputs(image=np.stack(result))
 
 

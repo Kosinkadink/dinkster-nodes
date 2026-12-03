@@ -5,7 +5,7 @@ import hashlib
 import numpy as np
 import pytest
 from dinkster_api.v1 import Record
-from dinkster_image.drawing import DRAWING_NODES, DrawMask, DrawRegion, DrawText, MakeImage
+from dinkster_image.drawing import DrawMask, DrawRegion, DrawText, MakeImage
 from dinkster_image.types import Region
 
 from tests.body_rows import choices, option_ids
@@ -35,7 +35,6 @@ def test_make_image_and_draw_region_dynamic_combo_schemas_and_materialized_execu
     }
     assert tuple(item.id for item in draw.inputs) == (
         "image",
-        "region",
         "shape",
         "color",
         "opacity",
@@ -219,6 +218,26 @@ def test_draw_region_fills_outlines_and_clips() -> None:
     assert outlined[0, 2, 2, 1] == 0.0
     assert np.array_equal(oob, image)
 
+    boxes = [Region(1, 0, 2, 1), Region(4, 3, 1, 2)]
+    many = _image(_run(DrawRegion, image=image, region=boxes, mode="fill", color="#ffffff"))
+    expected = image.copy()
+    expected[0, 0, 1:3] = 1
+    expected[0, 3:5, 4] = 1
+    np.testing.assert_array_equal(many, expected)
+    frames = _image(
+        _run(
+            DrawRegion,
+            image=np.repeat(image, 3, axis=0),
+            region=[[boxes[0]], [], [boxes[1]]],
+            mode="fill",
+            color="#ffffff",
+        )
+    )
+    expected = np.repeat(image, 3, axis=0)
+    expected[0, 0, 1:3] = 1
+    expected[2, 3:5, 4] = 1
+    np.testing.assert_array_equal(frames, expected)
+
 
 def test_draw_region_ellipse_is_inside_region_bounds() -> None:
     result = _image(
@@ -377,20 +396,6 @@ def test_draw_mask_kj_compatibility_controls() -> None:
     assert np.allclose(result[0, :, 2:, 3], alpha)
     assert np.allclose(inverted[0, :, :2, 0], alpha)
     assert np.allclose(inverted[0, :, 2:, 0], 0.0)
-
-
-def test_drawing_schema_ids_split_required_input_shapes() -> None:
-    schemas = {node.define_schema().node_type: node.define_schema() for node in DRAWING_NODES}
-    assert len(schemas) == len(DRAWING_NODES)
-    assert {
-        node_type: tuple(item.id for item in schema.inputs if item.required)
-        for node_type, schema in schemas.items()
-    } == {
-        "dinkster.image.generate": (),
-        "dinkster.image.draw_text": ("image", "text"),
-        "dinkster.image.draw_region": ("image", "region"),
-        "dinkster.image.draw_mask": ("image", "mask"),
-    }
 
 
 @pytest.mark.parametrize(

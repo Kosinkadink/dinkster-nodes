@@ -9,8 +9,8 @@ from typing import cast
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
+    BOX_TYPE,
     DETECTION_TYPE,
-    REGION_TYPE,
     SEGMENTATION_TYPE,
     VECTOR_TYPE,
     Region,
@@ -138,7 +138,7 @@ def test_region_is_frozen_validated_and_has_deterministic_codec() -> None:
     registry = TypeRegistry()
     register_image_types(registry)
     register_image_types(registry)
-    spec = registry.spec(REGION_TYPE)
+    spec = registry.spec(BOX_TYPE)
     assert spec.encode(region) == b'{"height":4,"width":3,"x":1,"y":2.5}'
     assert spec.decode(spec.encode(region)) == region
     assert spec.coerce is not None
@@ -181,13 +181,13 @@ def test_region_rejects_invalid_coordinates(
 def test_region_codec_rejects_invalid_records() -> None:
     registry = TypeRegistry()
     register_image_types(registry)
-    spec = registry.spec(REGION_TYPE)
+    spec = registry.spec(BOX_TYPE)
     assert spec.coerce is not None
     with pytest.raises(TypeError, match="expects an object"):
         spec.coerce([])
     with pytest.raises(ValueError, match="requires exactly"):
         spec.coerce({"x": 1, "y": 2, "width": 3})
-    with pytest.raises(ValueError, match="invalid REGION payload"):
+    with pytest.raises(ValueError, match="invalid BOX payload"):
         spec.decode(b"not json")
 
 

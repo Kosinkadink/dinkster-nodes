@@ -10,27 +10,17 @@ from typing import cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
+    BOX_TYPE,
     DETECTION_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
     POSE_TYPE,
-    REGION_TYPE,
     SEGMENTATION_TYPE,
     VECTOR_TYPE,
     Detection,
     Region,
     TypeRegistry,
-    coerce_detection,
-    coerce_region,
-    decode_detection,
-    decode_region,
-    detection_meta,
-    encode_detection,
-    encode_region,
-    region_meta,
     register_box_types,
-    validate_detection_encoded,
-    validate_region_encoded,
 )
 
 from .compositor_types import (
@@ -375,26 +365,6 @@ def register_image_types(registry: TypeRegistry) -> None:
         document = migrate_layers(obj)
         return ImageDocument(document.data, document.bind or bind)
 
-    if REGION_TYPE not in registry:
-        registry.register(
-            REGION_TYPE,
-            encode=encode_region,
-            decode=decode_region,
-            coerce=coerce_region,
-            meta=region_meta,
-            validate_encoded=validate_region_encoded,
-            asset_references_complete=True,
-        )
-    if DETECTION_TYPE not in registry:
-        registry.register(
-            DETECTION_TYPE,
-            encode=encode_detection,
-            decode=decode_detection,
-            coerce=coerce_detection,
-            meta=detection_meta,
-            validate_encoded=validate_detection_encoded,
-            asset_references_complete=True,
-        )
     if POSE_TYPE not in registry:
         registry.register(
             POSE_TYPE,
@@ -438,7 +408,7 @@ __all__ = [
     "LAYERS_TYPE",
     "POSE_KINDS",
     "POSE_TYPE",
-    "REGION_TYPE",
+    "BOX_TYPE",
     "RESERVED_TYPE_IDS",
     "SEGMENTATION_TYPE",
     "VECTOR_TYPE",

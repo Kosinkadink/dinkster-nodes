@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from dinkster_api.v1 import (
     Record,
+    Region,
     SlotValue,
     assemble_video,
     disassemble_video,
@@ -27,7 +28,7 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     )
     result = Crop.execute(input=SlotValue("image", image), set_by=edges, multiple_of=4)
     assert torch.equal(result["result"], image[:, 3:7, 2:6])
-    assert result["region"] == {"x": 2, "y": 3, "width": 4, "height": 4}
+    assert result["region"] == [[Region(2, 3, 4, 4)]]
 
     # A box that follows each frame of a mask keeps one size and moves.
     mask = torch.zeros(2, 8, 10)
@@ -49,9 +50,20 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     assert torch.equal(result["result"][1], image[1, 4:6, 6:8])
     assert torch.equal(result["set_by"]["mask"], torch.ones(2, 2, 2))
     assert result["region"] == [
-        [{"x": 0, "y": 0, "width": 2, "height": 2}],
-        [{"x": 6, "y": 4, "width": 2, "height": 2}],
+        [Region(0, 0, 2, 2)],
+        [Region(6, 4, 2, 2)],
     ]
+
+    by_boxes = Record(
+        "region",
+        {
+            "region": SlotValue("frames", [[Region(0, 0, 2, 2)], [Region(6, 4, 2, 2)]]),
+            "box": Record("follow", {"smoothing": 0.0}),
+        },
+    )
+    from_boxes = Crop.execute(input=SlotValue("image", image), set_by=by_boxes, multiple_of=1)
+    assert torch.equal(from_boxes["result"], result["result"])
+    assert from_boxes["region"] == result["region"]
 
     # A video cut moves its corner down to even pixels and evens its size, as
     # the engine records it: a mask kept at x 1..5, y 1..3 (5 x 3 at 1,1)
@@ -74,6 +86,6 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     )
     video = video_from_source(encoded.getvalue())
     result = Crop.execute(input=SlotValue("video", video), set_by=steady, multiple_of=1)
-    assert result["region"] == {"x": 0, "y": 0, "width": 4, "height": 2}
+    assert result["region"] == [[Region(0, 0, 4, 2)]]
     assert np.asarray(disassemble_video(result["result"])["images"]).shape == (2, 2, 4, 3)
     assert torch.equal(result["set_by"]["mask"], video_mask[:, 0:2, 0:4])

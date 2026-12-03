@@ -4,7 +4,6 @@ from functools import partial
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    BOUNDING_BOXES_TYPE,
     COLOR_TYPE,
     LAYERS_TYPE,
     MOUNT_TYPE,
@@ -66,9 +65,8 @@ def register_types(registry: TypeRegistry) -> None:
     register_media_types(registry)
     register_box_types(registry)
     register_compositor_type(registry)
-    for type_id in (BOUNDING_BOXES_TYPE, COLOR_TYPE):
-        if type_id not in registry:
-            registry.register(type_id)
+    if COLOR_TYPE not in registry:
+        registry.register(COLOR_TYPE)
     if LAYERS_TYPE not in registry:
         registry.register(
             LAYERS_TYPE,

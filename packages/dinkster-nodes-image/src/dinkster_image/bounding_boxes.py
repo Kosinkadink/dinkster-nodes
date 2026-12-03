@@ -10,8 +10,7 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ARRAY_TYPE,
-    BOUNDING_BOX_TYPE,
-    BOUNDING_BOXES_TYPE,
+    BOX_TYPE,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
@@ -21,10 +20,14 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Region,
     ReplacementCase,
     ReplacementRule,
+    SlotValue,
     State,
+    TypeChoice,
     TypeExpr,
+    Variant,
 )
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
@@ -157,7 +160,7 @@ def fractions_to_pixels(box: dict[str, Any], width: int, height: int) -> dict[st
 
 def fractions_to_bbox_frame(boxes: list[Any], width: int, height: int) -> list[Any]:
     pixels = [
-        fractions_to_pixels(cast("dict[str, Any]", box), width, height)
+        Region(**fractions_to_pixels(cast("dict[str, Any]", box), width, height))
         for box in boxes
         if isinstance(box, dict)
     ]
@@ -188,16 +191,21 @@ def boxes_to_regions(boxes: object, width: int, height: int) -> list[dict[str, A
 
 def normalize_incoming_boxes(bboxes: object) -> list[dict[str, Any]]:
     frame: list[Any]
-    if isinstance(bboxes, dict):
+    if isinstance(bboxes, Region):
+        frame = [bboxes]
+    elif isinstance(bboxes, dict):
         frame = [cast("dict[str, Any]", bboxes)]
     elif not isinstance(bboxes, list) or not bboxes:
         frame = []
-    elif isinstance(bboxes[0], dict):
+    elif isinstance(bboxes[0], (dict, Region)):
         frame = cast("list[Any]", bboxes)
     else:
         frame = cast("list[Any]", bboxes[0]) if isinstance(bboxes[0], list) else []
     boxes: list[dict[str, Any]] = []
     for box in frame:
+        if isinstance(box, Region):
+            boxes.append(box.to_record())
+            continue
         if not isinstance(box, dict):
             continue
         box = cast("dict[str, Any]", box)
@@ -241,8 +249,12 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
 
 
 def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]:
+    if isinstance(data, SlotValue):
+        data = data.value
     if data is None:
         return []
+    if isinstance(data, Region):
+        return [data.to_record()]
     if isinstance(data, str):
         text = data.strip()
         if not text:
@@ -270,7 +282,7 @@ def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]
         return []
     data = cast("list[Any]", data)
     first: Any = data[0]
-    if isinstance(first, list):
+    if isinstance(first, (list, Region)):
         return normalize_incoming_boxes(data)
     if isinstance(first, dict):
         first = cast("dict[str, Any]", first)
@@ -336,11 +348,19 @@ class CreateBoundingBoxes(Node):
                     required=False,
                     tooltip="Optional image used as background in the canvas and preview.",
                 ),
-                Input(
+                TypeChoice(
                     "bboxes",
-                    TypeExpr.union(BOUNDING_BOX_TYPE, ARRAY_TYPE, CORE_STRING),
+                    variants=(
+                        Variant("box", TypeExpr.concrete(BOX_TYPE)),
+                        Variant("boxes", TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                        Variant(
+                            "frames",
+                            TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                        ),
+                        Variant("elements", TypeExpr.concrete(ARRAY_TYPE)),
+                        Variant("json", TypeExpr.concrete(CORE_STRING)),
+                    ),
                     required=False,
-                    pin_first=True,
                     tooltip=(
                         "Bounding boxes, elements, or a JSON string to initialize the canvas. "
                         "A new upstream value initializes the canvas; edits made on the canvas "
@@ -363,16 +383,20 @@ class CreateBoundingBoxes(Node):
                 ),
                 Input(
                     "editor_state",
-                    TypeExpr.concrete(BOUNDING_BOXES_TYPE),
+                    TypeExpr.concrete(ARRAY_TYPE),
                     default=[],
                     tooltip=(
                         "Draw bounding boxes and set each box type, text, description, color "
                         "palette. Start with background element first and foreground last."
                     ),
                 ),
-                State("last_incoming", TypeExpr.concrete(BOUNDING_BOXES_TYPE), default=[]),
+                State("last_incoming", TypeExpr.concrete(ARRAY_TYPE), default=[]),
                 Output("preview", TypeExpr.concrete(IMAGE_TYPE), label="preview"),
-                Output("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE), label="bboxes"),
+                Output(
+                    "bboxes",
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                    label="bboxes",
+                ),
                 Output("elements", TypeExpr.concrete(ARRAY_TYPE), label="elements"),
             ),
         )
@@ -384,7 +408,10 @@ class CreateBoundingBoxes(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
+                            inputs={
+                                **{spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
+                                "bboxes": MappingSource.copy("bboxes"),
+                            },
                             outputs={spec.id: spec.id for spec in schema.outputs},
                         ),
                     ),

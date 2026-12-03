@@ -10,11 +10,10 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     BLEND_MODES,
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     COMFY_ARRAY_TYPE,
     CORE_STRING,
     DETECTION_TYPE,
-    REGION_TYPE,
     CompositorWidget,
     Editor,
     ImageDocument,
@@ -23,9 +22,12 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     Section,
+    SlotValue,
     State,
     StringWidget,
+    TypeChoice,
     TypeExpr,
+    Variant,
     append_raster,
     copy_media_semantics,
     empty_document,
@@ -155,7 +157,7 @@ class LayersFromBoundingBoxes(Node):
                 Input("image", IMAGE),
                 Input(
                     "bounding_boxes",
-                    TypeExpr.list_of(TypeExpr.union(REGION_TYPE, DETECTION_TYPE)),
+                    TypeExpr.list_of(TypeExpr.union(BOX_TYPE, DETECTION_TYPE)),
                     required=False,
                     default=None,
                 ),
@@ -169,12 +171,19 @@ class LayersFromBoundingBoxes(Node):
                 ),
                 Input("canvas_width", INT, required=False, default=0),
                 Input("canvas_height", INT, required=False, default=0),
-                Input(
+                TypeChoice(
                     "bboxes",
-                    TypeExpr.union(CORE_STRING, BOUNDING_BOX_TYPE, COMFY_ARRAY_TYPE),
+                    variants=(
+                        Variant("box", TypeExpr.concrete(BOX_TYPE)),
+                        Variant("boxes", TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                        Variant(
+                            "frames",
+                            TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                        ),
+                        Variant("elements", TypeExpr.concrete(COMFY_ARRAY_TYPE)),
+                        Variant("json", TypeExpr.concrete(CORE_STRING)),
+                    ),
                     required=False,
-                    default=None,
-                    pin_first=True,
                 ),
                 Input("crop_to_content", BOOLEAN, required=False, default=True),
                 Output("layers", LAYERS),
@@ -197,10 +206,15 @@ class LayersFromBoundingBoxes(Node):
         source = image_array(image)
         metadata: list[dict[str, Any]] = [{} for _ in source]
         if bounding_boxes is None:
+            if isinstance(bboxes, SlotValue):
+                bboxes = bboxes.value
             raw: Any = json.loads(bboxes) if isinstance(bboxes, str) else bboxes
-            items: list[Any] = [] if raw is None else [raw] if isinstance(raw, Mapping) else raw
+            items: list[Any] = (
+                [] if raw is None else [raw] if isinstance(raw, (Mapping, Region)) else raw
+            )
             if items and isinstance(items[0], list):
                 items = cast(list[Any], items[0])
+            items = [item.to_record() if isinstance(item, Region) else item for item in items]
             boxes = cast(list[dict[str, Any]], items)
             parsed_regions: list[Region] = []
             for index, frame in enumerate(source):

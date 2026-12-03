@@ -9,10 +9,10 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
+    BOX_TYPE,
     CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
-    REGION_TYPE,
     ImageDocument,
     Input,
     Node,
@@ -167,7 +167,7 @@ class SplitLayers(Node):
                     mask_polarity="transparency",
                     mask_semantic="alpha",
                 ),
-                Output("regions", TypeExpr.list_of(TypeExpr.concrete(REGION_TYPE))),
+                Output("regions", TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
             ),
         )
 

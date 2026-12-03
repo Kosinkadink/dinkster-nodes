@@ -25,11 +25,11 @@ from dinkster_api.v1 import (
 from .support import (
     combo_input as _combo,
 )
-from .types import REGION_TYPE, Region
+from .types import BOX_TYPE, Region
 
 IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 MASK = TypeExpr.concrete(MASK_TYPE)
-REGION = TypeExpr.concrete(REGION_TYPE)
+REGION = TypeExpr.concrete(BOX_TYPE)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -42,7 +42,7 @@ class MakeRegion(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.region.make",
-            display_name="Create Region",
+            display_name="Make Box",
             category="image/region",
             body=(
                 Input("x", FLOAT, required=False, default=0.0, widget=NumberWidget(step=1.0)),
@@ -78,7 +78,7 @@ class RegionInfo(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.region.info",
-            display_name="Region Information",
+            display_name="Box Information",
             category="image/region",
             body=(
                 Input("region", REGION),

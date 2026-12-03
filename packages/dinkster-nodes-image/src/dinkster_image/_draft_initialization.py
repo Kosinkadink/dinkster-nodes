@@ -87,9 +87,9 @@ from .refine import REFINE_NODES, TileBlendMask, TileRefinePlan
 from .tiles import TILE_NODES, ImageTileMerge, ImageTileSplit
 from .transition import TRANSITION_NODES, ImageTransition
 from .types import (
+    BOX_TYPE,
     DETECTION_TYPE,
     POSE_TYPE,
-    REGION_TYPE,
     RESERVED_TYPE_IDS,
     SEGMENTATION_TYPE,
     VECTOR_TYPE,
@@ -186,7 +186,7 @@ __all__ = [
     "POSE_TYPE",
     "PREPROCESSOR_NODES",
     "REFINE_NODES",
-    "REGION_TYPE",
+    "BOX_TYPE",
     "RESERVED_TYPE_IDS",
     "SEGMENTATION_TYPE",
     "SEGMENT_PROVIDER_CHOICE",

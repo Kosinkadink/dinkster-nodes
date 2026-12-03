@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     Record,
+    Region,
     TypeExpr,
 )
 from dinkster_caches import MemoryLRUCache
@@ -95,8 +96,8 @@ def test_mask_info_reports_each_frame_region_and_empty_frame() -> None:
     info = MaskInfo.execute(mask=mask)
     assert info["area"] == [6, 0] and info["empty"] == [False, True]
     assert info["region"] == [
-        [{"x": 2, "y": 1, "width": 3, "height": 2}],
-        [{"x": 0, "y": 0, "width": 0, "height": 0}],
+        [Region(2, 1, 3, 2)],
+        [Region(0, 0, 0, 0)],
     ]
     np.testing.assert_allclose(info["average"], [3 / 28, 0])
 
@@ -105,8 +106,8 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
     original = np.zeros((2, 4, 7, 3), dtype="f")
     crop = np.stack([np.ones((2, 2, 3), dtype="f"), np.full((2, 2, 3), 0.5, dtype="f")])
     boxes = [
-        [{"x": 1, "y": 1, "width": 3, "height": 2}],
-        [{"x": 4, "y": 0, "width": 2, "height": 3}],
+        [Region(1, 1, 3, 2)],
+        [Region(4, 0, 2, 3)],
     ]
     result = PasteBack.execute(original=original, crop=crop, region=boxes)["image"]
     expected = np.zeros_like(original)

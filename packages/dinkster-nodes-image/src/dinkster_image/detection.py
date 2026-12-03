@@ -28,10 +28,10 @@ from .support import combo_input as _combo
 from .support import mask_array as _mask_array
 from .support import number_input as _number
 from .support import validate_canvas as _validate_canvas
-from .types import DETECTION_TYPE, REGION_TYPE, Detection, Region
+from .types import BOX_TYPE, DETECTION_TYPE, Detection, Region
 
 MASK = TypeExpr.concrete(MASK_TYPE)
-REGION = TypeExpr.concrete(REGION_TYPE)
+REGION = TypeExpr.concrete(BOX_TYPE)
 DETECTION = TypeExpr.concrete(DETECTION_TYPE)
 DETECTIONS = TypeExpr.list_of(DETECTION)
 MASKS = TypeExpr.list_of(MASK)

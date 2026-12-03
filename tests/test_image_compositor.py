@@ -8,7 +8,7 @@ from typing import cast
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     COMFY_ARRAY_TYPE,
     CompositorWidget,
     Detection,
@@ -212,7 +212,7 @@ def test_compositor_support_schemas_and_runtime_types() -> None:
     assert boxes.kind == "list"
     assert boxes.element is not None
     assert boxes.element.kind == "union"
-    assert boxes.element.types == ("REGION", "DETECTION")
+    assert boxes.element.types == ("BOX", "DETECTION")
 
     registry = _registry()
     assert registry.spec(LAYERS_TYPE).type_id == LAYERS_TYPE
@@ -682,13 +682,13 @@ def test_layers_from_bounding_boxes_accepts_regions_and_detections_in_order() ->
     "type_id,payload,expected,name",
     [
         (
-            BOUNDING_BOX_TYPE,
-            {"x": -3, "y": 2.5, "width": 0, "height": 0},
+            BOX_TYPE,
+            Region(-3, 2.5, 0, 0),
             (-3, 2.5, 5, 3),
             "Layer 1",
         ),
         (
-            BOUNDING_BOX_TYPE,
+            COMFY_ARRAY_TYPE,
             [
                 [
                     {
@@ -722,16 +722,15 @@ def test_layers_from_bounding_boxes_accepts_regions_and_detections_in_order() ->
             "Outside",
         ),
         (COMFY_ARRAY_TYPE, [], (0, 0, 5, 3), "Layer 1"),
-        (BOUNDING_BOX_TYPE, [[], []], (0, 0, 5, 3), "Layer 1"),
+        ("list<list<BOX>>", [[], []], (0, 0, 5, 3), "Layer 1"),
     ],
 )
-def test_structured_box_transport_preserves_layer_placement_and_first_frame(
+def test_box_values_preserve_layer_placement_and_first_frame(
     type_id: str, payload: object, expected: tuple[float, ...], name: str
 ) -> None:
     registry = TypeRegistry()
     register_image_types(registry)
-    spec = registry.spec(type_id)
-    restored = spec.decode(spec.encode(payload))
+    restored = registry.wrap(type_id, payload).resolve()
     result = LayersFromBoundingBoxes.execute(
         image=_solid((1.0, 0.0, 0.0), width=5, height=3),
         bboxes=restored,
@@ -747,7 +746,7 @@ def test_structured_box_transport_preserves_layer_placement_and_first_frame(
     )
     if name == "Crop":
         assert layer["z_index"] == -2
-    if type_id == COMFY_ARRAY_TYPE and payload:
+    if name == "Outside":
         with pytest.raises(ValueError, match="canvas dimensions"):
             LayersFromBoundingBoxes.execute(image=_solid((1.0, 0.0, 0.0)), bboxes=restored)
 

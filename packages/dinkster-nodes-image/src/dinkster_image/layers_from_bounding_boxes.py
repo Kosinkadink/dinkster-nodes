@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     ARRAY_TYPE,
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_BOOLEAN,
     CORE_INT,
     CORE_STRING,
@@ -24,7 +24,10 @@ from dinkster_api.v1 import (
     Output,
     ReplacementCase,
     ReplacementRule,
+    SlotValue,
+    TypeChoice,
     TypeExpr,
+    Variant,
 )
 
 from .bounding_boxes import boxes_from_input
@@ -47,6 +50,8 @@ def _canvas(document: Any) -> tuple[int, int] | None:
 
 
 def _boxes(value: Any, width: int, height: int) -> list[dict[str, Any]]:
+    if isinstance(value, SlotValue):
+        value = value.value
     if value is None:
         return []
     if isinstance(value, str):
@@ -91,9 +96,18 @@ class LayersFromBoundingBoxes(Node):
                     TypeExpr.concrete(IMAGE_TYPE),
                     tooltip="Image batch; each frame becomes one layer.",
                 ),
-                Input(
+                TypeChoice(
                     "bboxes",
-                    TypeExpr.union(BOUNDING_BOX_TYPE, ARRAY_TYPE, CORE_STRING),
+                    variants=(
+                        Variant("box", TypeExpr.concrete(BOX_TYPE)),
+                        Variant("boxes", TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                        Variant(
+                            "frames",
+                            TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
+                        ),
+                        Variant("elements", TypeExpr.concrete(ARRAY_TYPE)),
+                        Variant("json", TypeExpr.concrete(CORE_STRING)),
+                    ),
                     tooltip=(
                         "Placement boxes, index-aligned with the image batch. Accepts bounding "
                         "boxes (x, y, width, height), normalized elements (with a 'bbox' - these "
@@ -161,7 +175,10 @@ class LayersFromBoundingBoxes(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
+                            inputs={
+                                **{spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
+                                "bboxes": MappingSource.copy("bboxes"),
+                            },
                             outputs={spec.id: spec.id for spec in schema.outputs},
                         ),
                     ),

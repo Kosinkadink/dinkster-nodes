@@ -23,8 +23,10 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
+    TypeChoice,
     TypeExpr,
     Use,
+    Variant,
     image_math,
 )
 
@@ -60,14 +62,14 @@ from .support import (
 from .support import (
     validate_canvas as _validate_canvas,
 )
-from .types import REGION_TYPE, Region
+from .types import BOX_TYPE, Region
 
 overlay_rgba = image_math.overlay_rgba
 text_coverage = image_math.text_coverage
 
 IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 MASK = TypeExpr.concrete(MASK_TYPE)
-REGION = TypeExpr.concrete(REGION_TYPE)
+REGION = TypeExpr.concrete(BOX_TYPE)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -395,11 +397,18 @@ class DrawRegion(Node):
             NodeSchema(
                 node_type="dinkster.image.draw_region",
                 version=2,
-                display_name="Draw Region on Image",
+                display_name="Draw Box",
                 category="image/draw",
                 body=(
                     Input("image", IMAGE),
-                    Input("region", REGION),
+                    TypeChoice(
+                        "region",
+                        variants=(
+                            Variant("box", REGION),
+                            Variant("boxes", TypeExpr.list_of(REGION)),
+                            Variant("frames", TypeExpr.list_of(TypeExpr.list_of(REGION))),
+                        ),
+                    ),
                     _combo("shape", ("rectangle", "ellipse"), "rectangle"),
                     _color_input("color", "#ff0000"),
                     _number("opacity", FLOAT, 1.0, minimum=0.0, maximum=1.0, step=0.01),
@@ -463,18 +472,33 @@ class DrawRegion(Node):
         batch_policy: str = "broadcast",
     ) -> Mapping[str, object]:
         source = _image_array(image)
+        if isinstance(region, list) and all(
+            isinstance(frame, list) and all(isinstance(box, Region) for box in frame)
+            for frame in region
+        ):
+            frames = cast("list[list[Region]]", region) or [[]]
+            if len(frames) not in (1, len(source)):
+                raise ValueError("region must have one frame or match the image count")
+            coverage = np.zeros(source.shape[:3], dtype=np.float32)
+            for index in range(len(source)):
+                for box in frames[index % len(frames)]:
+                    coverage[index] = np.maximum(
+                        coverage[index],
+                        _region_coverage(
+                            int(source.shape[2]), int(source.shape[1]), box, shape, mode, line_width
+                        ),
+                    )
+            return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
         regions = _draw_regions(region, coordinate_format)
         if batch_policy == "broadcast":
-            if len(regions) != 1:
-                raise ValueError("broadcast region drawing requires exactly one region")
-            coverage = _region_coverage(
-                int(source.shape[2]),
-                int(source.shape[1]),
-                regions[0],
-                shape,
-                mode,
-                line_width,
-            )[None, :, :]
+            coverage = np.zeros((1, *source.shape[1:3]), dtype=np.float32)
+            for box in regions:
+                coverage[0] = np.maximum(
+                    coverage[0],
+                    _region_coverage(
+                        int(source.shape[2]), int(source.shape[1]), box, shape, mode, line_width
+                    ),
+                )
         elif batch_policy == "pairwise_truncate":
             count = min(int(source.shape[0]), len(regions))
             source = source[:count]

@@ -9,7 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
@@ -39,6 +39,7 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Region,
     ReplacementCase,
     ReplacementLink,
     ReplacementNode,
@@ -57,7 +58,7 @@ INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
 BOOL = TypeExpr.concrete(CORE_BOOLEAN)
 STRING = TypeExpr.concrete(CORE_STRING)
-BOX = TypeExpr.concrete(BOUNDING_BOX_TYPE)
+BOX = TypeExpr.concrete(BOX_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 
@@ -694,7 +695,7 @@ class MaskInfo(Node):
             body=(
                 Input("mask", MASK),
                 Output("area", TypeExpr.list_of(INT)),
-                Output("region", BOX),
+                Output("region", TypeExpr.list_of(TypeExpr.list_of(BOX))),
                 Output("empty", TypeExpr.list_of(BOOL)),
                 Output("width", INT),
                 Output("height", INT),
@@ -706,7 +707,7 @@ class MaskInfo(Node):
     @classmethod
     def execute(cls, *, mask: Any) -> Mapping[str, object]:
         masks = array(mask)
-        boxes: list[list[dict[str, int]]] = []
+        boxes: list[list[Region]] = []
         areas: list[int] = []
         averages: list[float] = []
         for frame in masks:
@@ -714,14 +715,14 @@ class MaskInfo(Node):
             areas.append(int(len(x)))
             averages.append(float(frame.mean()))
             box = (
-                {
-                    "x": int(x.min()),
-                    "y": int(y.min()),
-                    "width": int(x.max() - x.min() + 1),
-                    "height": int(y.max() - y.min() + 1),
-                }
+                Region(
+                    x=int(x.min()),
+                    y=int(y.min()),
+                    width=int(x.max() - x.min() + 1),
+                    height=int(y.max() - y.min() + 1),
+                )
                 if len(x)
-                else {"x": 0, "y": 0, "width": 0, "height": 0}
+                else Region(x=0, y=0, width=0, height=0)
             )
             boxes.append([box])
         return cls.outputs(

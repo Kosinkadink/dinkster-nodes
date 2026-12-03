@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from dinkster_api.v1 import Region
 from dinkster_image.bounding_boxes import CreateBoundingBoxes
 
 
@@ -13,7 +14,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     first = CreateBoundingBoxes.execute(
         width=400, height=200, bboxes=json.dumps(incoming), editor_state=[edited]
     )
-    assert first["bboxes"] == [[incoming]]
+    assert first["bboxes"] == [[Region(17, 29, 120, 35)]]
     assert first["elements"] == [{"type": "obj", "bbox": [145, 42, 320, 342], "desc": ""}]
 
     replay = CreateBoundingBoxes.execute(
@@ -23,7 +24,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         last_incoming=[incoming],
         editor_state=[edited],
     )
-    assert replay["bboxes"] == [[{"x": 26, "y": 13, "width": 45, "height": 77}]]
+    assert replay["bboxes"] == [[Region(26, 13, 45, 77)]]
     assert replay["elements"] == [{"type": "obj", "bbox": [65, 65, 450, 178], "desc": ""}]
     changed = {"x": 33, "y": 12, "width": 50, "height": 25}
     assert CreateBoundingBoxes.execute(
@@ -32,7 +33,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         bboxes=[[changed]],
         last_incoming=[incoming],
         editor_state=[edited],
-    )["bboxes"] == [[changed]]
+    )["bboxes"] == [[Region(33, 12, 50, 25)]]
 
 
 def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
@@ -49,7 +50,7 @@ def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
             }
         ],
     )
-    assert result["bboxes"] == [[{"x": 100, "y": 20, "width": 200, "height": 140}]]
+    assert result["bboxes"] == [[Region(100, 20, 200, 140)]]
     assert result["elements"] == [
         {
             "type": "text",

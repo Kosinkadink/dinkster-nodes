@@ -10,7 +10,7 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
@@ -31,6 +31,7 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Region,
     ReplacementCase,
     ReplacementMigration,
     ReplacementPredicate,
@@ -58,7 +59,8 @@ from dinkster_api.v1 import (
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_BOX = TypeExpr.concrete(BOUNDING_BOX_TYPE)
+_BOX = TypeExpr.concrete(BOX_TYPE)
+_BOX_FRAMES = TypeExpr.list_of(TypeExpr.list_of(_BOX))
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -171,16 +173,18 @@ def _region_boxes(region: object) -> list[Box | None]:
     frame join into the box around them."""
 
     def one(item: object) -> Box:
-        data = cast("Mapping[str, float]", item)
-        x, y = float(data["x"]), float(data["y"])
+        data = cast(Region, item)
+        x, y = data.x, data.y
         return (
             round_half_up(x),
             round_half_up(y),
-            round_half_up(x + float(data["width"])),
-            round_half_up(y + float(data["height"])),
+            round_half_up(x + data.width),
+            round_half_up(y + data.height),
         )
 
-    if isinstance(region, Mapping):
+    if isinstance(region, SlotValue):
+        region = region.value
+    if isinstance(region, Region):
         return [one(cast(object, region))]
     items = cast("list[object]", region)
     if items and isinstance(items[0], list):
@@ -254,8 +258,8 @@ def _filled(boxes: Sequence[Box | None]) -> list[Box]:
     ]
 
 
-def _region(box: Box) -> dict[str, int]:
-    return {"x": box[0], "y": box[1], "width": box[2] - box[0], "height": box[3] - box[1]}
+def _region(box: Box) -> Region:
+    return Region(x=box[0], y=box[1], width=box[2] - box[0], height=box[3] - box[1])
 
 
 def _cut(frames: Any, boxes: Sequence[Box]) -> Any:
@@ -479,9 +483,13 @@ class Crop(Node):
                         Option(
                             "region",
                             rows=(
-                                Input(
+                                TypeChoice(
                                     "region",
-                                    _BOX,
+                                    variants=(
+                                        Variant("box", _BOX),
+                                        Variant("boxes", TypeExpr.list_of(_BOX)),
+                                        Variant("frames", _BOX_FRAMES),
+                                    ),
                                     tooltip="A bounding box, or one per frame.",
                                 ),
                                 Use("box"),
@@ -500,7 +508,9 @@ class Crop(Node):
                 State("last_width", _INT, part_of_run=False),
                 State("last_height", _INT, part_of_run=False),
                 Output("result", TypeExpr.variable("T"), preview=True),
-                Output("region", _BOX, tooltip="Where the cut came from, in pixels."),
+                Output(
+                    "region", _BOX_FRAMES, tooltip="Where each frame's cut came from, in pixels."
+                ),
             ),
             search_terms=(
                 "crop",
@@ -601,7 +611,7 @@ class Crop(Node):
             result = _crop_video(value, boxes)
         else:
             result = _cut(value, boxes)
-        region: object = _region(boxes[0]) if len(boxes) == 1 else [[_region(box)] for box in boxes]
+        region = [[_region(box)] for box in boxes]
         return cls.outputs(
             result=result,
             region=region,
