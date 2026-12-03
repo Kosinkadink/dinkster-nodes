@@ -212,7 +212,7 @@ class PerturbedAttentionGuidance(Node):
                         "scale",
                         _FLOAT,
                         default=3.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.01, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.01, precision=2),
                     ),
                     Output("MODEL", _MODEL),
                 ),
