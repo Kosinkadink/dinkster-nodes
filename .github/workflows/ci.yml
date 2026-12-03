@@ -36,6 +36,13 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pyright
       - run: uv run --no-sync pyright --pythonplatform Windows
+      - name: Prepare every pack runtime catalog
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          DINKSTER_ACCELERATOR: cpu
+        run: >-
+          uv run --no-sync pytest -q tests/test_first_party_node_ids.py
+          -k catalogs_prepare_for_runtime --timeout=180
 
   published-inputs:
     name: Verified published sources (unpublished declaration refs skip)

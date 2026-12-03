@@ -15,7 +15,18 @@ from dinkster_schema.replace import rule_to_wire, validate_replacement_reference
 from dinkster_schema.wire import schema_from_wire, schema_to_wire
 from dinkster_text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
+from dinkster_workers.catalog import read_catalog
+from dinkster_workers.doctor import prepare_catalog
 from dinkster_workers.manifest import resolve_entry
+
+
+@pytest.mark.parametrize(
+    "manifest_path", sorted(Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"))
+)
+def test_first_party_catalogs_prepare_for_runtime(manifest_path: Path) -> None:
+    report = prepare_catalog(manifest_path)
+    assert report.ok, report.to_json()
+    assert read_catalog(load_manifest(manifest_path)) is not None
 
 
 def test_first_party_nodes_show_names_instead_of_ids() -> None:
