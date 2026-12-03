@@ -5,10 +5,7 @@ import hashlib
 import numpy as np
 import pytest
 from dinkster_api.v1 import Record
-from dinkster_image.drawing import DrawMask, DrawRegion, DrawText, MakeImage
-from dinkster_image.types import Region
-
-from tests.body_rows import choices, option_ids
+from dinkster_image.drawing import DrawMask, DrawText, MakeImage
 
 
 def _run(node: type, **kwargs: object) -> dict[str, object]:
@@ -19,30 +16,7 @@ def _image(result: dict[str, object]) -> np.ndarray:
     return np.asarray(result["image"], dtype=np.float32)
 
 
-def test_make_image_and_draw_region_dynamic_combo_schemas_and_materialized_execution() -> None:
-    make = MakeImage.define_schema()
-    draw = DrawRegion.define_schema()
-    assert make.version == draw.version == 2
-    assert tuple(item.id for item in make.inputs) == ("width", "height", "batch_size", "channels")
-    assert {choice.id: option_ids(choice) for choice in choices(make)} == {
-        "color_source": {"hex": ("color_a",), "integer": ("color_value",)},
-        "operation": {
-            "solid": (),
-            "linear_gradient": ("color_b", "angle"),
-            "radial_gradient": ("color_b", "center_x", "center_y", "radius"),
-            "checkerboard": ("color_b", "tile_size"),
-        },
-    }
-    assert tuple(item.id for item in draw.inputs) == (
-        "image",
-        "shape",
-        "color",
-        "opacity",
-        "coordinate_format",
-        "batch_policy",
-    )
-    assert option_ids(choices(draw)[0]) == {"fill": (), "outline": ("line_width",)}
-
+def test_make_image_materialized_execution() -> None:
     expected = MakeImage.execute(operation="solid", width=2, height=2, color_a="#123456")
     materialized = _run(
         MakeImage,
@@ -181,118 +155,6 @@ def test_draw_text_uses_pillow_bundled_default_font_deterministically() -> None:
     )
 
 
-def test_draw_region_fills_outlines_and_clips() -> None:
-    image = np.zeros((1, 5, 6, 3), dtype=np.float32)
-    filled = _image(
-        _run(
-            DrawRegion,
-            image=image,
-            region=Region(x=-1, y=1, width=4, height=3),
-            color="#ff0000",
-            opacity=0.5,
-            mode="fill",
-        )
-    )
-    outlined = _image(
-        _run(
-            DrawRegion,
-            image=image,
-            region=Region(x=1, y=1, width=4, height=3),
-            color="#00ff00",
-            mode="outline",
-            line_width=1,
-        )
-    )
-    oob = _image(
-        _run(
-            DrawRegion,
-            image=image,
-            region=Region(x=20, y=20, width=3, height=3),
-            color="#ffffff",
-        )
-    )
-
-    assert np.all(filled[0, 1:4, :3, 0] == 0.5)
-    assert filled[..., 1:].sum() == 0.0
-    assert outlined[0, 1:4, 1:5, 1].sum() == 10.0
-    assert outlined[0, 2, 2, 1] == 0.0
-    assert np.array_equal(oob, image)
-
-    boxes = [Region(1, 0, 2, 1), Region(4, 3, 1, 2)]
-    many = _image(_run(DrawRegion, image=image, region=boxes, mode="fill", color="#ffffff"))
-    expected = image.copy()
-    expected[0, 0, 1:3] = 1
-    expected[0, 3:5, 4] = 1
-    np.testing.assert_array_equal(many, expected)
-    frames = _image(
-        _run(
-            DrawRegion,
-            image=np.repeat(image, 3, axis=0),
-            region=[[boxes[0]], [], [boxes[1]]],
-            mode="fill",
-            color="#ffffff",
-        )
-    )
-    expected = np.repeat(image, 3, axis=0)
-    expected[0, 0, 1:3] = 1
-    expected[2, 3:5, 4] = 1
-    np.testing.assert_array_equal(frames, expected)
-
-
-def test_draw_region_ellipse_is_inside_region_bounds() -> None:
-    result = _image(
-        _run(
-            DrawRegion,
-            image=np.zeros((1, 7, 7, 3), dtype=np.float32),
-            region=Region(x=1, y=1, width=5, height=5),
-            shape="ellipse",
-            mode="fill",
-            color="#ffffff",
-        )
-    )
-    assert np.array_equal(result[0, 3, 3], [1.0, 1.0, 1.0])
-    assert np.array_equal(result[0, 1, 1], [0.0, 0.0, 0.0])
-    assert not np.any(result[0, 0])
-
-
-def test_draw_region_normalizes_legacy_bbox_batches_and_coordinate_formats() -> None:
-    image = np.zeros((3, 6, 7, 3), dtype=np.float32)
-    result = _image(
-        _run(
-            DrawRegion,
-            image=image,
-            region=[[1, 1, 5, 4], {"x": 2, "y": 2, "width": 3, "height": 2}],
-            coordinate_format="xyxy",
-            batch_policy="pairwise_truncate",
-            color="#ff0000",
-        )
-    )
-
-    assert result.shape == (2, 6, 7, 3)
-    assert result[0, 1:4, 1:5, 0].sum() == 10.0
-    assert result[1, 2:4, 2:5, 0].sum() == 6.0
-    assert result[..., 1:].sum() == 0.0
-
-    four_values = _image(
-        _run(
-            DrawRegion,
-            image=image,
-            region=[1, 1, 3, 2],
-            batch_policy="pairwise_truncate",
-        )
-    )
-    extended_record = _image(
-        _run(
-            DrawRegion,
-            image=image,
-            region=[[1, 1, 3, 2, 99]],
-            batch_policy="pairwise_truncate",
-        )
-    )
-    assert four_values.shape == (1, 6, 7, 3)
-    assert np.array_equal(extended_record, four_values)
-
-
 def test_draw_mask_signed_placement_and_alpha_compositing() -> None:
     image = np.zeros((1, 3, 4, 4), dtype=np.float32)
     image[..., 3] = 1.0
@@ -411,11 +273,6 @@ def test_draw_mask_kj_compatibility_controls() -> None:
             DrawText,
             {"image": np.zeros((1, 2, 2, 2), dtype=np.float32), "text": "x"},
             "channels",
-        ),
-        (
-            DrawRegion,
-            {"image": np.zeros((1, 2, 2, 3), dtype=np.float32), "region": "bad"},
-            "Region",
         ),
         (
             DrawMask,

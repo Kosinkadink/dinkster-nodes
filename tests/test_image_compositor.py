@@ -671,7 +671,7 @@ def test_layers_from_bounding_boxes_accepts_regions_with_masks_in_order() -> Non
     assert (record["canvas"]["width"], record["canvas"]["height"]) == (16, 20)
 
     broadcast = LayersFromBoundingBoxes.execute(image=images, bboxes=Regions((boxes.frames[0],)))
-    assert len(broadcast["layers"].to_record()["layers"]) == 2
+    assert len(cast("ImageDocument", broadcast["layers"]).to_record()["layers"]) == 2
 
 
 @pytest.mark.parametrize(
