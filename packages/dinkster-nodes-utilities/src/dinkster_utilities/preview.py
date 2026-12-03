@@ -74,10 +74,9 @@ class Preview(Node):
                     optional=True,
                 ),
                 Output(
-                    "value",
+                    "output",
                     shown,
                     preview=True,
-                    visible=False,
                     mirror=Formula("held if known(held) else held_list"),
                 ),
             ),
@@ -106,4 +105,4 @@ class Preview(Node):
         drawn: object = ABSENT
         if background is not None and value.type_id == MASK_TYPE:
             drawn = _tint(value.resolve(), background.resolve())
-        return cls.outputs(drawn=drawn, value=value)
+        return cls.outputs(drawn=drawn, output=value)
