@@ -45,7 +45,7 @@ def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
             register_sam3_track_type(registry)
     return tuple(
         registry.spec(type_id) if type_id in registry else register_wan_type(registry, type_id)
-        for type_id in ("WAN_CAMERA_EMBEDDING", "TRACKS")
+        for type_id in ("WAN_CAMERA_EMBEDDING",)
     )
 
 
