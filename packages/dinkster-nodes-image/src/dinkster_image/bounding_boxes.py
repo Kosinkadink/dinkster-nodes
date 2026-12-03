@@ -27,9 +27,7 @@ from dinkster_api.v1 import (
     ReplacementRule,
     SlotValue,
     State,
-    TypeChoice,
     TypeExpr,
-    Variant,
 )
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
@@ -369,15 +367,12 @@ class CreateBoundingBoxes(Node):
                     required=False,
                     tooltip="Optional image used as background in the canvas and preview.",
                 ),
-                TypeChoice(
+                Input(
                     "bboxes",
+                    TypeExpr.union(REGION_TYPE, ARRAY_TYPE, CORE_STRING),
                     label="regions",
-                    variants=(
-                        Variant("regions", TypeExpr.concrete(REGION_TYPE)),
-                        Variant("elements", TypeExpr.concrete(ARRAY_TYPE)),
-                        Variant("json", TypeExpr.concrete(CORE_STRING)),
-                    ),
                     required=False,
+                    pin_first=True,
                     tooltip=(
                         "Bounding boxes, elements, or a JSON string to initialize the canvas. "
                         "A new upstream value initializes the canvas; edits made on the canvas "
@@ -421,13 +416,16 @@ class CreateBoundingBoxes(Node):
             replacements=(
                 ReplacementRule(
                     from_type="CreateBoundingBoxes",
+                    source_body=tuple(
+                        replace(row, id="bboxes")
+                        if isinstance(row, Output) and row.id == "regions"
+                        else row
+                        for row in schema.body
+                    ),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={
-                                **{spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
-                                "bboxes": MappingSource.copy("bboxes"),
-                            },
+                            inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
                             outputs={
                                 "preview": "preview",
                                 "regions": "bboxes",

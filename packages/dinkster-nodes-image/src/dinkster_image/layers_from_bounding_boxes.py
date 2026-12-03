@@ -26,9 +26,7 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementRule,
     SlotValue,
-    TypeChoice,
     TypeExpr,
-    Variant,
 )
 
 from .bounding_boxes import boxes_from_input
@@ -104,14 +102,10 @@ class LayersFromBoundingBoxes(Node):
                     TypeExpr.concrete(IMAGE_TYPE),
                     tooltip="Image batch; each frame becomes one layer.",
                 ),
-                TypeChoice(
+                Input(
                     "bboxes",
+                    TypeExpr.union(REGION_TYPE, ARRAY_TYPE, CORE_STRING),
                     label="regions",
-                    variants=(
-                        Variant("regions", TypeExpr.concrete(REGION_TYPE)),
-                        Variant("elements", TypeExpr.concrete(ARRAY_TYPE)),
-                        Variant("json", TypeExpr.concrete(CORE_STRING)),
-                    ),
                     tooltip=(
                         "Each region places a separate layer at its box and supplies its name. "
                         "Normalized elements (with a 'bbox') need canvas_width/canvas_height "
@@ -179,10 +173,7 @@ class LayersFromBoundingBoxes(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={
-                                **{spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
-                                "bboxes": MappingSource.copy("bboxes"),
-                            },
+                            inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
                             outputs={spec.id: spec.id for spec in schema.outputs},
                         ),
                     ),

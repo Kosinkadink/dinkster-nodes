@@ -3,7 +3,7 @@
 import copy
 
 import pytest
-from dinkster_api.v1 import Region
+from dinkster_api.v1 import Region, RegionItem, Regions
 from dinkster_vision_sdpose.sdpose import SDPoseFaceBBoxes
 
 
@@ -27,7 +27,7 @@ def test_face_bbox_area_scale_and_asymmetric_vertical_expansion(
     ]
     before = copy.deepcopy(keypoints)
     assert SDPoseFaceBBoxes.execute(keypoints=keypoints, scale=scale, force_square=square) == {
-        "bboxes": [[expected]]
+        "bboxes": Regions(((RegionItem(expected, "face"),),), (32, 64))
     }
     assert keypoints == before
 
@@ -49,9 +49,17 @@ def test_face_boxes_keep_frame_person_order_and_reanchor_square_at_edge() -> Non
         {"canvas_width": 32, "canvas_height": 64, "people": []},
     ]
     assert SDPoseFaceBBoxes.execute(keypoints=keypoints, scale=1, force_square=True) == {
-        "bboxes": [
-            [Region(48, 20, 12, 12), Region(0, 2, 12, 12)],
-            [],
-        ]
+        "bboxes": Regions(
+            (
+                (
+                    RegionItem(Region(48, 20, 12, 12), "face"),
+                    RegionItem(Region(0, 2, 12, 12), "face"),
+                ),
+                (),
+            ),
+            (32, 64),
+        )
     }
-    assert SDPoseFaceBBoxes.execute(keypoints=[], scale=1, force_square=False) == {"bboxes": []}
+    assert SDPoseFaceBBoxes.execute(keypoints=[], scale=1, force_square=False) == {
+        "bboxes": Regions(())
+    }
