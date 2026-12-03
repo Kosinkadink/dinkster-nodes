@@ -116,7 +116,7 @@ class SaveConditioning(Node):
                             ),
                             Input(
                                 "mount",
-                                TypeExpr.union(MOUNT_TYPE, CORE_STRING),
+                                TypeExpr.concrete(MOUNT_TYPE),
                                 required=False,
                                 default=None,
                                 widget=MountWidget(),

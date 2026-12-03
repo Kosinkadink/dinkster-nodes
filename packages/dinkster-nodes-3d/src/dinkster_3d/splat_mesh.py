@@ -34,7 +34,7 @@ class SplatToMesh(Node):
             node_type="dinkster.3d.splat_to_mesh",
             display_name="Extract Mesh from Splat",
             category="3d/splat",
-            description="Extract a coloured mesh from a gaussian splat.",
+            description="Extract a colored mesh from a gaussian splat.",
             search_terms=(
                 "SplatToMesh",
                 "splat to mesh",

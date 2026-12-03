@@ -21,8 +21,8 @@ from dinkster_api.v1 import (
     StringWidget,
     TypeExpr,
 )
+from scipy import ndimage
 
-from .mask import dilate_mask
 from .support import MAX_DIMENSION
 from .support import combo_input as _combo
 from .support import mask_array as _mask_array
@@ -284,7 +284,11 @@ class DetectionsToMasks(Node):
                     bottom = math.ceil(min(max(region.bottom, 0), height))
                     if left < right and top < bottom:
                         mask[:, top:bottom, left:right] = 1.0
-            mask = dilate_mask(mask, dilation, tapered_corners)
+            if dilation:
+                footprint = ndimage.generate_binary_structure(2, 1 if tapered_corners else 2)
+                operation = ndimage.maximum_filter if dilation > 0 else ndimage.minimum_filter
+                for _ in range(abs(dilation)):
+                    mask[0] = operation(mask[0], footprint=footprint, mode="constant", cval=0)
             masks.append(mask)
             np.maximum(combined, mask, out=combined)
         return cls.outputs(masks=masks, combined=combined)

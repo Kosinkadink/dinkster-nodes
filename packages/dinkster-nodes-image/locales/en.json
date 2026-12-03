@@ -21,29 +21,17 @@
     "dinkster.image.image_color_space": {
       "displayName": "Convert Image Color Space"
     },
-    "dinkster.image.image_scale": {
-      "displayName": "Upscale Image"
-    },
-    "dinkster.image.image_scale_by": {
-      "displayName": "Upscale Image By"
-    },
     "dinkster.image.image_invert": {
       "displayName": "Invert Image Colors"
     },
-    "dinkster.image.image_batch": {
-      "displayName": "Batch Images (DEPRECATED)"
+    "dinkster.image.batch": {
+      "displayName": "Batch"
     },
     "dinkster.image.empty_image": {
       "displayName": "Empty Image"
     },
-    "dinkster.image.image_pad_for_outpaint": {
-      "displayName": "Pad Image for Outpainting"
-    },
     "dinkster.image.crop": {
       "displayName": "Crop"
-    },
-    "dinkster.image.get_image_size": {
-      "displayName": "Get Image Size"
     },
     "dinkster.image.save_image": {
       "displayName": "Save Image"
@@ -51,11 +39,8 @@
     "dinkster.image.preview_image": {
       "displayName": "Preview Image"
     },
-    "dinkster.image.save_animated_webp": {
-      "displayName": "Save Animated WEBP"
-    },
-    "dinkster.image.save_animated_png": {
-      "displayName": "Save Animated PNG"
+    "dinkster.image.save_animated_image": {
+      "displayName": "Save Animated Image"
     },
     "dinkster.image.painter": {
       "displayName": "Painter"
@@ -63,14 +48,8 @@
     "dinkster.image.load_image": {
       "displayName": "Load Image"
     },
-    "dinkster.image.load_image_mask": {
-      "displayName": "Load Image (as Mask)"
-    },
-    "dinkster.image.load_image_output": {
-      "displayName": "Load Image (from Outputs)"
-    },
-    "dinkster.image.image_blend": {
-      "displayName": "Blend Images"
+    "dinkster.image.load_images": {
+      "displayName": "Load Images"
     },
     "dinkster.image.image_blur": {
       "displayName": "Blur Image"
@@ -80,9 +59,6 @@
     },
     "dinkster.image.image_sharpen": {
       "displayName": "Sharpen Image"
-    },
-    "dinkster.image.image_scale_to_total_pixels": {
-      "displayName": "Scale Image to Total Pixels"
     },
     "dinkster.image.canny": {
       "displayName": "Detect Edges (Canny)"
@@ -99,11 +75,11 @@
     "dinkster.image.image_merge_tile_list": {
       "displayName": "Merge List of Tiles to Image"
     },
-    "dinkster.image.repeat_image_batch": {
-      "displayName": "Repeat Image Batch"
+    "dinkster.image.edit_batch": {
+      "displayName": "Edit Batch"
     },
-    "dinkster.image.image_from_batch": {
-      "displayName": "Get Image from Batch"
+    "dinkster.image.pick_from_batch": {
+      "displayName": "Pick from Batch"
     },
     "dinkster.image.image_add_noise": {
       "displayName": "Add Noise to Image"
@@ -111,50 +87,11 @@
     "dinkster.image.image_stitch": {
       "displayName": "Stitch Images"
     },
-    "dinkster.image.resize_and_pad_image": {
-      "displayName": "Resize And Pad Image"
-    },
-    "dinkster.image.image_rotate": {
-      "displayName": "Rotate Image"
-    },
-    "dinkster.image.image_flip": {
-      "displayName": "Flip Image"
-    },
-    "dinkster.image.image_scale_to_max_dimension": {
-      "displayName": "Scale Image to Max Dimension"
-    },
-    "dinkster.image.pad_image": {
-      "displayName": "Pad Image"
-    },
-    "dinkster.image.image_composite_masked": {
-      "displayName": "Image Composite Masked"
-    },
     "dinkster.image.mask_to_image": {
       "displayName": "Convert Mask to Image"
     },
-    "dinkster.image.image_to_mask": {
-      "displayName": "Convert Image to Mask"
-    },
-    "dinkster.image.image_color_to_mask": {
-      "displayName": "Convert Image Color to Mask"
-    },
-    "dinkster.image.solid_mask": {
-      "displayName": "Create Solid Mask"
-    },
     "dinkster.image.invert_mask": {
       "displayName": "Invert Mask"
-    },
-    "dinkster.image.mask_composite": {
-      "displayName": "Combine Masks"
-    },
-    "dinkster.image.feather_mask": {
-      "displayName": "Feather Mask"
-    },
-    "dinkster.image.grow_mask": {
-      "displayName": "Grow Mask"
-    },
-    "dinkster.image.threshold_mask": {
-      "displayName": "Threshold Mask"
     },
     "dinkster.image.mask_preview": {
       "displayName": "Preview Mask"
@@ -168,20 +105,8 @@
     "dinkster.image.image_yuv_to_rgb": {
       "displayName": "Image YUV to RGB"
     },
-    "dinkster.image.resize_image_mask": {
-      "displayName": "Resize Image/Mask"
-    },
-    "dinkster.image.batch_images": {
-      "displayName": "Batch Images"
-    },
-    "dinkster.image.batch_masks": {
-      "displayName": "Batch Masks"
-    },
     "dinkster.image.color_transfer": {
       "displayName": "Transfer Color"
-    },
-    "dinkster.image.save_image_advanced": {
-      "displayName": "Save Image (Advanced)"
     },
     "dinkster.image.save_svg": {
       "displayName": "Save SVG"
@@ -217,23 +142,14 @@
     "dinkster.image.image_color_space": [
       "ImageColorSpace"
     ],
-    "dinkster.image.image_scale": [
-      "ImageScale"
-    ],
-    "dinkster.image.image_scale_by": [
-      "ImageScaleBy"
-    ],
     "dinkster.image.image_invert": [
       "ImageInvert"
     ],
-    "dinkster.image.image_batch": [
-      "ImageBatch"
+    "dinkster.image.batch": [
+      "image", "mask", "video", "Batch Images", "Batch Masks", "ImageBatch"
     ],
     "dinkster.image.empty_image": [
       "EmptyImage"
-    ],
-    "dinkster.image.image_pad_for_outpaint": [
-      "ImagePadForOutpaint"
     ],
     "dinkster.image.crop": [
       "crop",
@@ -249,12 +165,6 @@
       "crop to mask",
       "crop by bounding boxes",
       "inpaint crop"
-    ],
-    "dinkster.image.get_image_size": [
-      "dimensions",
-      "resolution",
-      "image info",
-      "GetImageSize"
     ],
     "dinkster.image.save_image": [
       "save",
@@ -274,11 +184,11 @@
       "image viewer",
       "PreviewImage"
     ],
-    "dinkster.image.save_animated_webp": [
-      "SaveAnimatedWEBP"
-    ],
-    "dinkster.image.save_animated_png": [
-      "SaveAnimatedPNG"
+    "dinkster.image.save_animated_image": [
+      "animation",
+      "gif",
+      "Save Animated PNG",
+      "Save Animated WEBP"
     ],
     "dinkster.image.painter": [
       "Painter"
@@ -293,19 +203,10 @@
       "image loader",
       "LoadImage"
     ],
-    "dinkster.image.load_image_mask": [
-      "import mask",
-      "alpha mask",
-      "channel mask",
-      "LoadImageMask"
-    ],
-    "dinkster.image.load_image_output": [
-      "output image",
-      "previous generation",
-      "LoadImageOutput"
-    ],
-    "dinkster.image.image_blend": [
-      "ImageBlend"
+    "dinkster.image.load_images": [
+      "image folder",
+      "load directory",
+      "image files"
     ],
     "dinkster.image.image_blur": [
       "ImageBlur"
@@ -315,9 +216,6 @@
     ],
     "dinkster.image.image_sharpen": [
       "ImageSharpen"
-    ],
-    "dinkster.image.image_scale_to_total_pixels": [
-      "ImageScaleToTotalPixels"
     ],
     "dinkster.image.canny": [
       "edge detection",
@@ -344,11 +242,11 @@
       "slice image",
       "ImageMergeTileList"
     ],
-    "dinkster.image.repeat_image_batch": [
-      "RepeatImageBatch"
+    "dinkster.image.edit_batch": [
+      "image", "mask", "video", "Repeat Image Batch", "RepeatImageBatch"
     ],
-    "dinkster.image.image_from_batch": [
-      "ImageFromBatch"
+    "dinkster.image.pick_from_batch": [
+      "image", "mask", "video", "Get Image from Batch", "ImageFromBatch"
     ],
     "dinkster.image.image_add_noise": [
       "ImageAddNoise"
@@ -356,58 +254,11 @@
     "dinkster.image.image_stitch": [
       "ImageStitch"
     ],
-    "dinkster.image.resize_and_pad_image": [
-      "ResizeAndPadImage"
-    ],
-    "dinkster.image.image_rotate": [
-      "ImageRotate"
-    ],
-    "dinkster.image.image_flip": [
-      "ImageFlip"
-    ],
-    "dinkster.image.image_scale_to_max_dimension": [
-      "ImageScaleToMaxDimension"
-    ],
-    "dinkster.image.pad_image": [
-      "pad",
-      "pad image",
-      "padding",
-      "reflect",
-      "mirror",
-      "extend canvas",
-      "expand image",
-      "border",
-      "PadImageNode"
-    ],
-    "dinkster.image.image_composite_masked": [
-      "ImageCompositeMasked"
-    ],
     "dinkster.image.mask_to_image": [
       "MaskToImage"
     ],
-    "dinkster.image.image_to_mask": [
-      "ImageToMask"
-    ],
-    "dinkster.image.image_color_to_mask": [
-      "ImageColorToMask"
-    ],
-    "dinkster.image.solid_mask": [
-      "SolidMask"
-    ],
     "dinkster.image.invert_mask": [
       "InvertMask"
-    ],
-    "dinkster.image.mask_composite": [
-      "MaskComposite"
-    ],
-    "dinkster.image.feather_mask": [
-      "FeatherMask"
-    ],
-    "dinkster.image.grow_mask": [
-      "GrowMask"
-    ],
-    "dinkster.image.threshold_mask": [
-      "ThresholdMask"
     ],
     "dinkster.image.mask_preview": [
       "preview",
@@ -431,25 +282,8 @@
       "color space conversion",
       "ImageYUVToRGB"
     ],
-    "dinkster.image.resize_image_mask": [
-      "ResizeImageMaskNode"
-    ],
-    "dinkster.image.batch_images": [
-      "BatchImagesNode"
-    ],
-    "dinkster.image.batch_masks": [
-      "BatchMasksNode"
-    ],
     "dinkster.image.color_transfer": [
       "ColorTransfer"
-    ],
-    "dinkster.image.save_image_advanced": [
-      "save",
-      "save image",
-      "export image",
-      "output image",
-      "write image",
-      "SaveImageAdvanced"
     ],
     "dinkster.image.save_svg": [
       "export vector",

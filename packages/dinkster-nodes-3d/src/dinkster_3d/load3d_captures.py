@@ -34,7 +34,7 @@ from dinkster_api.v1 import (
     report_log,
     with_identity_replacement,
 )
-from dinkster_image.ported.image_file_tools import LoadImage
+from dinkster_image.ported.image_file_tools import load_image
 
 EARLIER_VIEW = (
     "These pictures show an earlier view. Queue the run from the editor to take new ones."
@@ -145,12 +145,12 @@ class Load3D(Node):
         pictures = {name: image.get(name) for name in ("image", "mask", "normal")}
         if all(pictures.values()):
             loaded = {
-                name: LoadImage.execute(image=cast("AssetRef | LocalAssetRef", ref))
+                name: load_image(cast("AssetRef | LocalAssetRef", ref))
                 for name, ref in pictures.items()
             }
-            output_image = loaded["image"]["IMAGE"]
-            output_mask = loaded["mask"]["MASK"]
-            normal = loaded["normal"]["IMAGE"]
+            output_image = loaded["image"][0]
+            output_mask = loaded["mask"][1]
+            normal = loaded["normal"][0]
             # The app stores the view its pictures show; a value without it is not known.
             pictured = image.get("pictures_view")
             if isinstance(pictured, Mapping):

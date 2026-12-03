@@ -12,8 +12,11 @@ from dinkster_api.v1 import (
     AssetError,
     AssetIntegrityError,
     AssetRef,
+    Record,
+    disassemble_video,
 )
 from dinkster_assets import LocalAssetRef, MountDef, MountTable, digest_file
+from dinkster_schema.execution import use_needed_outputs
 from dinkster_values import video_source
 from dinkster_video.video_load import LoadVideo
 
@@ -89,9 +92,10 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     table.scan("video")
     selected = table.bind_name(path.name, "media/video")
     assert isinstance(selected, AssetRef)
-    loaded_from_local = LoadVideo.execute(file=local)["VIDEO"]
-    loaded = LoadVideo.execute(file=selected)["VIDEO"]
-    assert LoadVideo.execute(file=loaded)["VIDEO"] is loaded
+    loaded_from_local = LoadVideo.execute(file=local)["video"]
+    loaded = LoadVideo.execute(file=selected)["video"]
+    assert LoadVideo.execute(file=selected, frames=Record("off", {}))["video"] == loaded
+    assert LoadVideo.execute(file=loaded)["video"] == loaded
     assert video_source(loaded_from_local).digest == selected.digest
     source = video_source(loaded)
     assert isinstance(source, AssetRef)
@@ -106,6 +110,14 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     assert not (tmp_path / "vault").exists()
     assert not (tmp_path / "scratch").exists()
     assert path.read_bytes() == original
+
+    extracted = LoadVideo.execute(file=selected, frames=Record("on", {"start_frame": 1}))
+    np.testing.assert_array_equal(extracted["frames"]["images"], expected[1:])
+    np.testing.assert_array_equal(disassemble_video(extracted["video"])["images"], expected[1:])
+    with use_needed_outputs(("video", "frames.fps", "frames.frame_count")):
+        metadata = LoadVideo.execute(file=selected, frames=Record("on", {"frame_count": 1}))
+    assert set(metadata["frames"]) == {"fps", "frame_count"}
+    assert metadata["frames"]["frame_count"] == 1
 
     path.write_bytes(original + b"changed")
     with pytest.raises(AssetIntegrityError):
