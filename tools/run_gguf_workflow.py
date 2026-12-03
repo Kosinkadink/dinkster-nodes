@@ -107,7 +107,7 @@ def main() -> None:
         raise ValueError("Non-finite generated output")
     pixels = np.clip(images * 255.0, 0, 255).astype(np.uint8)
     image_hashes = []
-    for index, image in enumerate(pixels):
+    for index, image in enumerate(pixels.reshape(-1, *pixels.shape[-3:])):
         path = args.output / f"frame-{index:04d}.png"
         Image.fromarray(image).save(path)
         image_hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
