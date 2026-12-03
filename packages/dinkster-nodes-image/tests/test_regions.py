@@ -11,7 +11,7 @@ from dinkster_image.detection import (
 )
 
 
-def test_region_coordinates_preserve_fractional_centres_and_frame_order() -> None:
+def test_region_coordinates_preserve_fractional_centers_and_frame_order() -> None:
     regions = Regions(
         (
             (
@@ -27,8 +27,8 @@ def test_region_coordinates_preserve_fractional_centres_and_frame_order() -> Non
     assert result["y"] == [[7.25, -2.5], [], [12.0]]
     assert result["width"] == [[5.5, 1.5], [], [3.0]]
     assert result["height"] == [[2.5, 9.5], [], [0.0]]
-    assert result["centre_x"] == [[-0.75, 11.0], [], [9.5]]
-    assert result["centre_y"] == [[8.5, 2.25], [], [12.0]]
+    assert result["center_x"] == [[-0.75, 11.0], [], [9.5]]
+    assert result["center_y"] == [[8.5, 2.25], [], [12.0]]
 
 
 def test_box_only_region_fills_its_clipped_box() -> None:

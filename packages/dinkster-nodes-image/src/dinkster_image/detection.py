@@ -136,8 +136,8 @@ class RegionInformation(Node):
                         ("y", FLOAT),
                         ("width", FLOAT),
                         ("height", FLOAT),
-                        ("centre_x", FLOAT),
-                        ("centre_y", FLOAT),
+                        ("center_x", FLOAT),
+                        ("center_y", FLOAT),
                         ("label", STRING),
                         ("score", FLOAT),
                         ("area", FLOAT),
@@ -154,10 +154,10 @@ class RegionInformation(Node):
             values[name] = [
                 [float(getattr(item.box, name)) for item in frame] for frame in regions.frames
             ]
-        values["centre_x"] = [
+        values["center_x"] = [
             [float(item.box.x + item.box.width / 2) for item in frame] for frame in regions.frames
         ]
-        values["centre_y"] = [
+        values["center_y"] = [
             [float(item.box.y + item.box.height / 2) for item in frame] for frame in regions.frames
         ]
         values["label"] = [[item.label or "" for item in frame] for frame in regions.frames]
