@@ -114,7 +114,7 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
     SaveVideo.execute(
         video=SlotValue("images", images, {"fps": 5.0}),
         codec=Record("avif", {"loop": "forever"}),
-        encoding=Record("avif", {"color_space": "HDR (PQ)"}),
+        avif_color_space="HDR (PQ)",
         filename_prefix="hdr",
     )
     with av.open(str(tmp_path / "hdr_00001.avif")) as container:
@@ -139,7 +139,7 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
 
     png = imported("SaveImageAdvanced", {"format": "png"}, **{"format.bit_depth": "16-bit"})
     assert png.node_type == "dinkster.image.save_image"
-    assert png.inputs["encoding.bit_depth"] == "16-bit"
+    assert png.inputs["png_bit_depth"] == "16-bit"
     avif = imported(
         "SaveImageAdvanced",
         {"format": "avif", "format.save_mode": "still images"},
@@ -147,14 +147,14 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     )
     assert (avif.node_type, avif.slot_variants["format"]) == ("dinkster.image.save_image", "avif")
     assert avif.inputs["format.quality"] == 82
-    assert avif.inputs["encoding.color_space"] == "HDR (PQ)"
+    assert avif.inputs["avif_color_space"] == "HDR (PQ)"
     animated = imported(
         "SaveImageAdvanced",
         {"format": "avif", "format.save_mode": "animated"},
         **{"format.crf": 30, "format.save_mode.fps": 12.0, "format.save_mode.loop_count": 1},
     )
     assert animated.node_type == "dinkster.video.save_video"
-    assert dict(animated.slot_variants) == {"video": "images", "codec": "avif", "encoding": "avif"}
+    assert dict(animated.slot_variants) == {"video": "images", "codec": "avif"}
     assert animated.inputs["video"] == Link("up", "IMAGE")
     assert (animated.inputs["video.fps"], animated.inputs["codec.loop"]) == (12.0, "once")
     assert animated.inputs["codec.quality"] == 70

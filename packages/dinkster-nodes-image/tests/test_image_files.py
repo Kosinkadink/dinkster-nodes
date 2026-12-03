@@ -104,11 +104,11 @@ def test_save_image_writes_the_chosen_bit_depth_and_color_space(
     pixels = torch.full((1, 16, 16, 3), 0.5)
     pixels[..., 0] = 0.3
 
-    def save(name: str, format: str, rows: dict[str, object], **options: object) -> Path:
+    def save(name: str, format: str, rows: dict[str, str], **options: object) -> Path:
         SaveImage.execute(
             images=pixels,
             format=Record(format, options),
-            encoding=Record(format, rows),
+            **{f"{format}_{row}": value for row, value in rows.items()},
             filename_prefix=name,
             workflow=False,
             extra=Members([Record("1", {"name": "note", "value": "kept"})]),

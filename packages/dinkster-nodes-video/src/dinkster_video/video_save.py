@@ -90,35 +90,46 @@ def _animated_import(
     plays once otherwise."""
     loop_cases = ((0, "forever"), (1, "once"), (None, "once")) if loops else ((None, "forever"),)
     cases: list[ReplacementCase] = []
-    for index, (key, fields) in enumerate(formats):
-        for count, loop in loop_cases:
-            when = [
-                *(
-                    [ReplacementPredicate.value_equals("format", key)]
-                    if index < len(formats) - 1
-                    else []
-                ),
-                *([ReplacementPredicate.value_equals("loop", count)] if count is not None else []),
-            ]
-            cases.append(
-                ReplacementCase.build(
-                    "dinkster.video.save_video",
-                    when=ReplacementPredicate.all_of(*when) if when else None,
-                    warning="A set number of loops is not offered; this plays once."
-                    if loops and count is None
-                    else "",
-                    slot_variants={"video": "images", "codec": key, "encoding": key},
-                    inputs={
-                        "video": MappingSource.copy("images"),
-                        "video.fps": MappingSource.copy("fps"),
-                        "filename_prefix": MappingSource.copy("filename_prefix"),
-                        "mount": MappingSource.copy("mount"),
-                        "codec.loop": MappingSource.constant(loop),
-                        **{f"codec.{new}": MappingSource.copy(old) for old, new in fields.items()},
-                    },
-                    outputs={"result": "images"},
+    # The fps row exists only while images are wired, so an unwired saver keeps
+    # its other settings and Save Video's own fps.
+    for wired in (True, False):
+        for index, (key, fields) in enumerate(formats):
+            for count, loop in loop_cases:
+                when = [
+                    *([ReplacementPredicate.input_connected("images")] if wired else []),
+                    *(
+                        [ReplacementPredicate.value_equals("format", key)]
+                        if index < len(formats) - 1
+                        else []
+                    ),
+                    *(
+                        [ReplacementPredicate.value_equals("loop", count)]
+                        if count is not None
+                        else []
+                    ),
+                ]
+                cases.append(
+                    ReplacementCase.build(
+                        "dinkster.video.save_video",
+                        when=ReplacementPredicate.all_of(*when) if when else None,
+                        warning="A set number of loops is not offered; this plays once."
+                        if loops and count is None
+                        else "",
+                        slot_variants={"video": "images", "codec": key},
+                        inputs={
+                            "video": MappingSource.copy("images"),
+                            **({"video.fps": MappingSource.copy("fps")} if wired else {}),
+                            "filename_prefix": MappingSource.copy("filename_prefix"),
+                            "mount": MappingSource.copy("mount"),
+                            "codec.loop": MappingSource.constant(loop),
+                            **{
+                                f"codec.{new}": MappingSource.copy(old)
+                                for old, new in fields.items()
+                            },
+                        },
+                        outputs={"result": "images"},
+                    )
                 )
-            )
     return ReplacementRule(from_type=source, source_body=body, cases=tuple(cases))
 
 
@@ -151,7 +162,7 @@ class SaveVideo(Node):
                         when=ReplacementPredicate.value_equals("codec", codec)
                         if codec == "av1"
                         else None,
-                        slot_variants={"video": "images", "codec": codec, "encoding": codec},
+                        slot_variants={"video": "images", "codec": codec},
                         inputs={
                             "video": MappingSource.copy("images"),
                             "video.fps": MappingSource.copy("fps"),
@@ -175,7 +186,7 @@ class SaveVideo(Node):
                                     "format", "mov" if codec == "prores" else codec
                                 ),
                             ),
-                            slot_variants={"video": "video", "codec": codec, "encoding": codec},
+                            slot_variants={"video": "video", "codec": codec},
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
@@ -192,7 +203,7 @@ class SaveVideo(Node):
                     ),
                     ReplacementCase.build(
                         "dinkster.video.save_video",
-                        slot_variants={"video": "video", "codec": "auto", "encoding": "auto"},
+                        slot_variants={"video": "video", "codec": "auto"},
                         inputs={
                             "video": MappingSource.copy("video"),
                             "filename_prefix": MappingSource.copy("filename_prefix"),
@@ -405,7 +416,7 @@ class SaveVideo(Node):
                     label="Advanced",
                     collapsed=True,
                     visible=Formula('codec == "avif"'),
-                    rows=(encoding_rows("codec", _CODECS, formats=("avif",)),),
+                    rows=encoding_rows("codec", ("avif",)),
                 ),
                 Output("result", TypeExpr.variable("T"), preview=True),
             ),
@@ -420,7 +431,8 @@ class SaveVideo(Node):
         *,
         video: SlotValue,
         codec: Record,
-        encoding: Record | None = None,
+        avif_color_space: str = "sRGB",
+        avif_bit_depth: str = "auto",
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
@@ -441,7 +453,9 @@ class SaveVideo(Node):
                 fps = float(cast(float, parts["fps"]))
             loop = 0 if codec.get("loop", "forever") == "forever" else 1
             if name == "avif":
-                color_space, bit_depth = chosen_encoding("avif", encoding)
+                color_space, bit_depth = chosen_encoding(
+                    "avif", {"avif_color_space": avif_color_space, "avif_bit_depth": avif_bit_depth}
+                )
                 data = encoders.encode_avif(
                     images,
                     f"{bit_depth} YUV420",

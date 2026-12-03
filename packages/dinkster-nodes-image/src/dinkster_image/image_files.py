@@ -101,47 +101,43 @@ _COLOR_SPACES = {
 _ENCODER_COLOR_SPACES = {"HDR (HLG)": "HDR", "HDR (PQ)": "HDR PQ"}
 
 
-def encoding_rows(
-    leader: str, keys: tuple[str, ...], formats: tuple[str, ...] = ("png", "avif", "exr")
-) -> Choice:
-    """The "color space" and "bit depth" rows of the file format chosen in ``leader``.
-
-    ``keys`` are all the choices of ``leader``; only those in ``formats`` have
-    rows. An HDR avif is always 10-bit, so its bit depth is not shown."""
-    return Choice(
-        "encoding",
-        leader=Formula(leader),
-        shared=(
-            _combo("color_space", ("sRGB",)),
+def encoding_rows(leader: str, formats: tuple[str, ...]) -> tuple[Input, ...]:
+    """The "color space" and "bit depth" rows of ``formats``, each shown only while
+    ``leader`` holds its format. An HDR avif is always 10-bit, so its bit depth
+    is not shown. A row's id is its format and name, such as ``avif_bit_depth``."""
+    rows: list[Input] = []
+    for key in formats:
+        chosen = f'{leader} == "{key}"'
+        if key in _COLOR_SPACES:
+            rows.append(
+                Input(
+                    f"{key}_color_space",
+                    _COMBO,
+                    default="sRGB",
+                    label="color space",
+                    widget=ComboWidget(options=_COLOR_SPACES[key]),
+                    visible=Formula(chosen),
+                )
+            )
+        rows.append(
             Input(
-                "bit_depth",
+                f"{key}_bit_depth",
                 _COMBO,
                 default="auto",
-                widget=ComboWidget(options=("auto",)),
-                visible=Formula(f'{leader} != "avif" or color_space == "sRGB"'),
-            ),
-        ),
-        options=tuple(
-            Option(
-                key,
-                rows=tuple(
-                    Use(row, widget=ComboWidget(options=table[key]))
-                    for row, table in (("color_space", _COLOR_SPACES), ("bit_depth", _BIT_DEPTHS))
-                    if key in table and key in formats
+                label="bit depth",
+                widget=ComboWidget(options=_BIT_DEPTHS[key]),
+                visible=Formula(
+                    f'{chosen} and avif_color_space == "sRGB"' if key == "avif" else chosen
                 ),
             )
-            for key in keys
-        ),
-    )
+        )
+    return tuple(rows)
 
 
-def chosen_encoding(file_format: str, encoding: Record | None) -> tuple[str, str]:
-    """The encoder's color space and bit depth for the rows of ``encoding_rows``."""
-    values: Mapping[str, object] = (
-        {} if encoding is None or encoding.key != file_format else encoding
-    )
-    color_space = cast(str, values.get("color_space", "sRGB"))
-    bit_depth = cast(str, values.get("bit_depth", "auto"))
+def chosen_encoding(file_format: str, rows: Mapping[str, str]) -> tuple[str, str]:
+    """The encoder's color space and bit depth from the rows of ``encoding_rows``."""
+    color_space = rows.get(f"{file_format}_color_space", "sRGB")
+    bit_depth = rows.get(f"{file_format}_bit_depth", "auto")
     if file_format == "avif" and color_space != "sRGB":
         bit_depth = "10-bit"
     if bit_depth == "auto":
@@ -162,11 +158,11 @@ def _avif_import(quality_in: str) -> dict[str, MappingSource]:
         f"{quality_in}.quality": MappingSource.from_value(
             "format.crf", ValueTransform.scale(-1, 100)
         ),
-        "encoding.color_space": MappingSource.from_value(
+        "avif_color_space": MappingSource.from_value(
             "format.input_color_space",
             ValueTransform.enum_rename({"sRGB": "sRGB", "HDR": "HDR (HLG)", "HDR PQ": "HDR (PQ)"}),
         ),
-        "encoding.bit_depth": MappingSource.from_value(
+        "avif_bit_depth": MappingSource.from_value(
             "format.bit_depth",
             ValueTransform.enum_rename(
                 {"auto": "auto", "8-bit YUV420": "8-bit", "10-bit YUV420": "10-bit"}
@@ -389,7 +385,7 @@ class SaveImage(Node):
                     label="Advanced",
                     collapsed=True,
                     rows=(
-                        encoding_rows("format", ("png", "jpeg", "webp", "avif", "exr")),
+                        *encoding_rows("format", ("png", "avif", "exr")),
                         Section(
                             "naming",
                             label="Naming",
@@ -451,7 +447,7 @@ class SaveImage(Node):
                                 name: MappingSource.copy(name)
                                 for name in ("images", "filename_prefix", "mount")
                             },
-                            slot_variants={"format": "png", "encoding": "png"},
+                            slot_variants={"format": "png"},
                             outputs={"images": "images"},
                         ),
                     ),
@@ -544,6 +540,11 @@ class SaveImage(Node):
                                         "format.save_mode", "animated"
                                     ),
                                     *(
+                                        (ReplacementPredicate.input_connected("images"),)
+                                        if wired
+                                        else ()
+                                    ),
+                                    *(
                                         (
                                             ReplacementPredicate.value_equals(
                                                 "format.save_mode.loop_count", count
@@ -558,18 +559,20 @@ class SaveImage(Node):
                                 else "A set number of loops is not offered; this plays once.",
                                 inputs={
                                     "video": MappingSource.copy("images"),
-                                    "video.fps": MappingSource.copy("format.save_mode.fps"),
+                                    **(
+                                        {"video.fps": MappingSource.copy("format.save_mode.fps")}
+                                        if wired
+                                        else {}
+                                    ),
                                     "filename_prefix": MappingSource.copy("filename_prefix"),
                                     "codec.loop": MappingSource.constant(loop),
                                     **_avif_import("codec"),
                                 },
-                                slot_variants={
-                                    "video": "images",
-                                    "codec": "avif",
-                                    "encoding": "avif",
-                                },
+                                slot_variants={"video": "images", "codec": "avif"},
                                 outputs={"result": "images"},
                             )
+                            # Save Video's fps row exists only while images are wired.
+                            for wired in (True, False)
                             for count, loop in ((0, "forever"), (1, "once"), (None, "once"))
                         ),
                         *(
@@ -585,17 +588,15 @@ class SaveImage(Node):
                                     },
                                     **imported,
                                 },
-                                slot_variants={"format": key, "encoding": key},
+                                slot_variants={"format": key},
                                 outputs={"images": "images"},
                             )
                             for key, imported in (
                                 (
                                     "exr",
                                     {
-                                        "encoding.bit_depth": MappingSource.copy(
-                                            "format.bit_depth"
-                                        ),
-                                        "encoding.color_space": MappingSource.from_value(
+                                        "exr_bit_depth": MappingSource.copy("format.bit_depth"),
+                                        "exr_color_space": MappingSource.from_value(
                                             "format.input_color_space",
                                             ValueTransform.enum_rename(
                                                 {
@@ -611,7 +612,7 @@ class SaveImage(Node):
                                 ("avif", _avif_import("format")),
                                 (
                                     "png",
-                                    {"encoding.bit_depth": MappingSource.copy("format.bit_depth")},
+                                    {"png_bit_depth": MappingSource.copy("format.bit_depth")},
                                 ),
                             )
                         ),
@@ -626,7 +627,11 @@ class SaveImage(Node):
         *,
         images: Any,
         format: Record,
-        encoding: Record | None = None,
+        png_bit_depth: str = "auto",
+        avif_color_space: str = "sRGB",
+        avif_bit_depth: str = "auto",
+        exr_color_space: str = "sRGB",
+        exr_bit_depth: str = "auto",
         filename_prefix: str = "Dinkster",
         mount: str | None = None,
         file_names: list[str] | None = None,
@@ -659,7 +664,16 @@ class SaveImage(Node):
             )
         if format.key not in {"png", "jpeg", "webp", "avif", "exr"}:
             raise ValueError("format must be png, jpeg, webp, avif or exr")
-        color_space, bit_depth = chosen_encoding(format.key, encoding)
+        color_space, bit_depth = chosen_encoding(
+            format.key,
+            {
+                "png_bit_depth": png_bit_depth,
+                "avif_color_space": avif_color_space,
+                "avif_bit_depth": avif_bit_depth,
+                "exr_color_space": exr_color_space,
+                "exr_bit_depth": exr_bit_depth,
+            },
+        )
         writer = image_writer()
         pil = importlib.import_module("PIL.Image")
         torch = importlib.import_module("torch")
