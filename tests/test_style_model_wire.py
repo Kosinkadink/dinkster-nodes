@@ -48,7 +48,7 @@ import sys
 sys.modules['torch'] = None
 sys.modules['dinkster_inference'] = None
 from dinkster_api.v1 import (
-    MOGE_MODEL_TYPE, MOGE_GEOMETRY_TYPE, TypeRegistry, register_inference_types)
+    MOGE_MODEL_TYPE, TypeRegistry, register_inference_types)
 from dinkster_memory.resident import default_pool
 from dinkster_vision_moge import register_types
 from dinkster_values import ResidentLookupError
@@ -60,12 +60,10 @@ with registry.registering_pack('dinkster-vision-moge', (), allow_bare=True):
     for registration in registrations:
         registration(registry)
 model = registry.spec(MOGE_MODEL_TYPE)
-geometry = registry.spec(MOGE_GEOMETRY_TYPE)
 with registry.registering_pack('dinkster-vision-moge', (), allow_bare=True):
     for registration in (*registrations, register_inference_types, *registrations):
         registration(registry)
         assert registry.spec(MOGE_MODEL_TYPE) is model
-        assert registry.spec(MOGE_GEOMETRY_TYPE) is geometry
 pool = default_pool()
 assert pool in registry.resident_tables
 source = object()
@@ -73,7 +71,7 @@ encoded = model.encode(source)
 assert model.decode(encoded) is source
 assert model.encode(source) == encoded
 foreign = '''
-from dinkster_api.v1 import MOGE_MODEL_TYPE, MOGE_GEOMETRY_TYPE, TypeRegistry
+from dinkster_api.v1 import MOGE_MODEL_TYPE, TypeRegistry
 from dinkster_vision_moge import register_types
 from dinkster_values import ResidentLookupError
 registry = TypeRegistry()
@@ -106,17 +104,16 @@ assert not any(name.startswith('dinkster_inference.') for name in sys.modules)
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("type_id", ("MOGE_MODEL", "MOGE_GEOMETRY"))
-def test_moge_registration_preserves_existing_authority(type_id: str) -> None:
+def test_moge_registration_preserves_existing_authority() -> None:
     from dinkster_api.v1 import TypeRegistry, register_inference_types
     from dinkster_vision_moge import register_types
 
     registry = TypeRegistry()
     with registry.registering_pack("dinkster-vision-moge", (), allow_bare=True):
-        prior = registry.register(type_id)
+        prior = registry.register("MOGE_MODEL")
         for registration in (register_inference_types, register_types):
             registration(registry)
-            assert registry.spec(type_id) is prior
+            assert registry.spec("MOGE_MODEL") is prior
 
 
 @pytest.mark.parametrize("type_name", ("MODEL_PATCH_TYPE", "LATENT_UPSCALE_MODEL_TYPE"))

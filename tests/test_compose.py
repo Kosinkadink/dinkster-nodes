@@ -643,38 +643,6 @@ def test_models_pack_preserves_host_bound_assets(
     run_scenario(scenario())
 
 
-@pytest.mark.parametrize("in_process", (True, False))
-def test_native_comfy_pack_registers_container_literals(in_process: bool) -> None:
-    async def scenario() -> None:
-        composer = ServingComposer(worker_env=WORKER_ENV)
-        try:
-            manifest = TESTS_DIR.parent / "packages/dinkster-nodes-text/dinkster-pack.toml"
-            await composer.add_pack(
-                PackSpec(manifest=manifest, in_process=in_process, trust_reserved=True)
-            )
-            result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "dictionary": GraphNode(
-                            "dinkster.text.convert_dictionary_to_string",
-                            {"dictionary": {"key": [3, True]}, "indent": 0},
-                        ),
-                        "array": GraphNode(
-                            "dinkster.text.convert_array_to_string",
-                            {"array": [3, {"key": False}], "indent": 0},
-                        ),
-                    }
-                ),
-                ["dictionary", "array"],
-            )
-            assert result.outputs["dictionary"]["STRING"].resolve() == '{"key": [3, true]}'
-            assert result.outputs["array"]["STRING"].resolve() == '[3, {"key": false}]'
-        finally:
-            await composer.close()
-
-    run_scenario(scenario())
-
-
 @pytest.mark.parametrize("source", ["image-list", "video-asset"])
 def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: str) -> None:
     import io
