@@ -24,7 +24,6 @@ from dinkster_api.v1 import (
     TypeExpr,
     coerce_points,
 )
-from scipy.interpolate import CubicSpline
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 _INT = TypeExpr.concrete(CORE_INT)
@@ -134,6 +133,8 @@ class PointsAlongPath(Node):
             samples = np.linspace(0, len(controls) - 1, frames)
             coordinates = np.array([(point.x, point.y) for point in controls])
             if smooth:
+                from scipy.interpolate import CubicSpline
+
                 sampled = CubicSpline(knots, coordinates, bc_type="natural")(samples)
             else:
                 sampled = np.column_stack(
