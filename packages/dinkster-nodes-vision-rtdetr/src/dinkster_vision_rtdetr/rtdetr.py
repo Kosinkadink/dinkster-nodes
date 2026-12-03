@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
+    DETECTION_TYPE,
     IMAGE_TYPE,
     MODEL_TYPE,
     ComboOption,
     ComboWidget,
+    Detection,
     Input,
     Node,
     NodeSchema,
     Output,
+    Region,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -108,7 +111,7 @@ _COCO_CLASSES = (
     "toothbrush",
 )
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_BBOX = TypeExpr.concrete(BOUNDING_BOX_TYPE)
+_BBOX = TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE)))
 
 
 class RTDETR_detect(Node):
@@ -147,6 +150,10 @@ class RTDETR_detect(Node):
                     ),
                 ),
                 Output("bboxes", _BBOX),
+                Output(
+                    "detections",
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(DETECTION_TYPE))),
+                ),
             ),
         )
         return with_identity_replacement(schema, "RTDETR_detect")
@@ -168,27 +175,32 @@ class RTDETR_detect(Node):
                 batch.movedim(-1, 1), 640, 640, "bilinear", crop="disabled"
             )
             results.extend(model.model.diffusion_model(image_in, (width, height)))
-        frames: list[list[dict[str, Any]]] = []
+        frames: list[list[Detection]] = []
         for detection in results:
             keep = detection["scores"] > threshold
             boxes = detection["boxes"][keep].cpu()
             labels = detection["labels"][keep].cpu()
             scores = detection["scores"][keep].cpu()
-            frame: list[dict[str, Any]] = [
-                {
-                    "x": float(box[0]),
-                    "y": float(box[1]),
-                    "width": float(box[2] - box[0]),
-                    "height": float(box[3] - box[1]),
-                    "label": _COCO_CLASSES[int(label)],
-                    "score": float(score),
-                }
+            frame = [
+                Detection(
+                    label=_COCO_CLASSES[int(label)],
+                    score=float(score),
+                    region=Region(
+                        float(box[0]),
+                        float(box[1]),
+                        float(box[2] - box[0]),
+                        float(box[3] - box[1]),
+                    ),
+                )
                 for box, label, score in zip(boxes, labels, scores, strict=True)
                 if class_name == "all" or _COCO_CLASSES[int(label)] == class_name
             ]
-            frame.sort(key=lambda value: value["score"], reverse=True)
+            frame.sort(key=lambda value: value.score, reverse=True)
             frames.append(frame[:max_detections])
-        return cls.outputs(bboxes=frames)
+        return cls.outputs(
+            bboxes=[[detection.region for detection in frame] for frame in frames],
+            detections=frames,
+        )
 
 
 class DrawBBoxes(Node):
@@ -210,9 +222,9 @@ class DrawBBoxes(Node):
                 Input("image", _IMAGE, required=False),
                 Input(
                     "bboxes",
-                    _BBOX,
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.union(BOX_TYPE, DETECTION_TYPE))),
                     pin_first=True,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
+                    default=[[{"x": 0, "y": 0, "width": 512, "height": 512}]],
                 ),
                 Output("out_image", _IMAGE),
             ),
@@ -227,13 +239,17 @@ class DrawBBoxes(Node):
         management = importlib.import_module("dinkster_inference.model_management")
         image = None if image is None else materialize_image(image)
         batch_size = image.shape[0] if image is not None else 1
-        if isinstance(bboxes, dict):
-            bboxes = [[bboxes]]
-        elif not isinstance(bboxes, list) or not bboxes:
+        if not bboxes:
             bboxes = [[]]
-        elif isinstance(bboxes[0], dict):
-            bboxes = [bboxes]
-        bboxes = cast(list[list[dict[str, Any]]], bboxes)
+        bboxes = [
+            [
+                {**box.region.to_record(), "label": box.label, "score": box.score}
+                if isinstance(box, Detection)
+                else box.to_record()
+                for box in frame
+            ]
+            for frame in bboxes
+        ]
         if len(bboxes) == 1:
             bboxes = bboxes * batch_size
         bboxes = (bboxes + [[]] * batch_size)[:batch_size]

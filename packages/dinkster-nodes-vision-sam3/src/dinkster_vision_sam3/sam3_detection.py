@@ -8,20 +8,23 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
+    BOX_TYPE,
     CONDITIONING_TYPE,
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
+    DETECTION_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
     MODEL_TYPE,
+    Detection,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Region,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
@@ -123,11 +126,11 @@ class SAM3_Detect(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE))),
                     label="bboxes",
                     required=False,
                     pin_first=True,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
+                    default=[[{"x": 0, "y": 0, "width": 512, "height": 512}]],
                     tooltip="Bounding boxes to segment within",
                 ),
                 *(
@@ -168,7 +171,11 @@ class SAM3_Detect(Node):
                     tooltip="Output per-object masks instead of union",
                 ),
                 Output("masks", TypeExpr.concrete(MASK_TYPE)),
-                Output("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE)),
+                Output("bboxes", TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(BOX_TYPE)))),
+                Output(
+                    "detections",
+                    TypeExpr.list_of(TypeExpr.list_of(TypeExpr.concrete(DETECTION_TYPE))),
+                ),
             ),
         )
         return with_identity_replacement(schema, "SAM3_Detect")
@@ -203,10 +210,10 @@ class SAM3_Detect(Node):
                 [
                     [
                         [
-                            (box["x"] + box["width"] / 2) / width,
-                            (box["y"] + box["height"] / 2) / height,
-                            box["width"] / width,
-                            box["height"] / height,
+                            (box.x + box.width / 2) / width,
+                            (box.y + box.height / 2) / height,
+                            box.width / width,
+                            box.height / height,
                         ]
                         for box in boxes
                     ]
@@ -215,17 +222,12 @@ class SAM3_Detect(Node):
             )
 
         per_frame_boxes: list[Any] | None = None
-        if isinstance(bboxes, dict):
-            per_frame_boxes = [box_tensor([bboxes])] * batch
-        elif isinstance(bboxes, list) and bboxes:
-            if isinstance(bboxes[0], list):
-                per_frame_boxes = [
-                    box_tensor(boxes) if boxes else None for boxes in cast("list[Any]", bboxes)
-                ]
-                while len(per_frame_boxes) < batch:
-                    per_frame_boxes.append(per_frame_boxes[-1] if per_frame_boxes else None)
-            else:
-                per_frame_boxes = [box_tensor(bboxes)] * batch
+        if bboxes:
+            per_frame_boxes = [
+                box_tensor(boxes) if boxes else None for boxes in cast("list[Any]", bboxes)
+            ]
+            while len(per_frame_boxes) < batch:
+                per_frame_boxes.append(per_frame_boxes[-1])
         positive: Any = json.loads(positive_coords) if positive_coords else []
         negative: Any = json.loads(negative_coords) if negative_coords else []
         management.load_model_gpu(model)
@@ -248,7 +250,7 @@ class SAM3_Detect(Node):
             if conditioning is not None and len(conditioning) > 0
             else []
         )
-        all_boxes: list[Any] = []
+        all_detections: list[list[Detection]] = []
         all_masks: list[Any] = []
         progress = utils.ProgressBar(batch)
         for index in range(batch):
@@ -256,7 +258,7 @@ class SAM3_Detect(Node):
             boxes = None
             if per_frame_boxes is not None and per_frame_boxes[index] is not None:
                 boxes = per_frame_boxes[index].to(device=device, dtype=dtype)
-            frame_boxes: list[Any] = []
+            frame_detections: list[Detection] = []
             frame_masks: list[Any] = []
             if points is not None:
                 logits = sam.forward_segment(frame, point_inputs=points)
@@ -307,14 +309,17 @@ class SAM3_Detect(Node):
                     kept_masks[order],
                 )
                 for box, score in zip(kept_boxes, kept_scores, strict=False):
-                    frame_boxes.append(
-                        {
-                            "x": float(box[0]),
-                            "y": float(box[1]),
-                            "width": float(box[2] - box[0]),
-                            "height": float(box[3] - box[1]),
-                            "score": float(score),
-                        }
+                    frame_detections.append(
+                        Detection(
+                            label="object",
+                            score=float(score),
+                            region=Region(
+                                float(box[0]),
+                                float(box[1]),
+                                float(box[2] - box[0]),
+                                float(box[3] - box[1]),
+                            ),
+                        )
                     )
                 for mask, box in zip(kept_masks, kept_boxes, strict=False):
                     frame_masks.append(
@@ -330,7 +335,7 @@ class SAM3_Detect(Node):
                             refine_iterations,
                         )
                     )
-            all_boxes.append(frame_boxes)
+            all_detections.append(frame_detections)
             if frame_masks:
                 combined = torch.cat(frame_masks, dim=0)
                 all_masks.append(
@@ -342,4 +347,8 @@ class SAM3_Detect(Node):
             progress.update(1)
         all_masks = [mask.to(management.intermediate_device()) for mask in all_masks]
         output = torch.cat(all_masks, dim=0) if individual_masks else torch.stack(all_masks)
-        return cls.outputs(masks=output, bboxes=all_boxes)
+        return cls.outputs(
+            masks=output,
+            bboxes=[[detection.region for detection in frame] for frame in all_detections],
+            detections=all_detections,
+        )
