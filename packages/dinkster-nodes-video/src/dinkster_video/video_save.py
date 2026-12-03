@@ -73,7 +73,7 @@ _COMBO = TypeExpr.concrete(CORE_COMBO)
 # Animated image formats: no sound, and they loop.
 _ANIMATED = ("gif", "webp", "png", "avif")
 _CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", *_ANIMATED)
-_SOUND = Formula(" and ".join(f'codec != "{key}"' for key in _ANIMATED))
+_SOUND = Formula(" and ".join(f'format != "{key}"' for key in _ANIMATED))
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
@@ -115,15 +115,15 @@ def _animated_import(
                         warning="A set number of loops is not offered; this plays once."
                         if loops and count is None
                         else "",
-                        slot_variants={"video": "images", "codec": key},
+                        slot_variants={"video": "images", "format": key},
                         inputs={
                             "video": MappingSource.copy("images"),
                             **({"video.fps": MappingSource.copy("fps")} if wired else {}),
                             "filename_prefix": MappingSource.copy("filename_prefix"),
                             "mount": MappingSource.copy("mount"),
-                            "codec.loop": MappingSource.constant(loop),
+                            "format.loop": MappingSource.constant(loop),
                             **{
-                                f"codec.{new}": MappingSource.copy(old)
+                                f"format.{new}": MappingSource.copy(old)
                                 for old, new in fields.items()
                             },
                         },
@@ -162,12 +162,12 @@ class SaveVideo(Node):
                         when=ReplacementPredicate.value_equals("codec", codec)
                         if codec == "av1"
                         else None,
-                        slot_variants={"video": "images", "codec": codec},
+                        slot_variants={"video": "images", "format": codec},
                         inputs={
                             "video": MappingSource.copy("images"),
                             "video.fps": MappingSource.copy("fps"),
                             "filename_prefix": MappingSource.copy("filename_prefix"),
-                            "codec.crf": MappingSource.copy("crf"),
+                            "format.crf": MappingSource.copy("crf"),
                         },
                         outputs={"result": "images"},
                     )
@@ -186,12 +186,12 @@ class SaveVideo(Node):
                                     "format", "mov" if codec == "prores" else codec
                                 ),
                             ),
-                            slot_variants={"video": "video", "codec": codec},
+                            slot_variants={"video": "video", "format": codec},
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
                                 **(
-                                    {"codec.crf": MappingSource.copy(f"{source}.encoding.crf")}
+                                    {"format.crf": MappingSource.copy(f"{source}.encoding.crf")}
                                     if codec in ("h264", "av1")
                                     else {}
                                 ),
@@ -203,7 +203,7 @@ class SaveVideo(Node):
                     ),
                     ReplacementCase.build(
                         "dinkster.video.save_video",
-                        slot_variants={"video": "video", "codec": "auto"},
+                        slot_variants={"video": "video", "format": "auto"},
                         inputs={
                             "video": MappingSource.copy("video"),
                             "filename_prefix": MappingSource.copy("filename_prefix"),
@@ -358,7 +358,7 @@ class SaveVideo(Node):
                     "target", SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"})
                 ),
                 Choice(
-                    "codec",
+                    "format",
                     shared=(
                         Input(
                             "crf",
@@ -415,8 +415,8 @@ class SaveVideo(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
-                    visible=Formula('codec == "avif"'),
-                    rows=encoding_rows("codec", ("avif",)),
+                    visible=Formula('format == "avif"'),
+                    rows=encoding_rows("format", ("avif",)),
                 ),
                 Output("result", TypeExpr.variable("T"), preview=True),
             ),
@@ -430,15 +430,15 @@ class SaveVideo(Node):
         cls,
         *,
         video: SlotValue,
-        codec: Record,
+        format: Record,
         avif_color_space: str = "sRGB",
         avif_bit_depth: str = "auto",
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
-        name = codec.key
+        name = format.key
         if name not in _CODECS:
-            raise ValueError(f"Unsupported video codec: {name}")
+            raise ValueError(f"Unsupported video format: {name}")
         snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
         if not snapshot:
             raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
@@ -451,7 +451,7 @@ class SaveVideo(Node):
                 parts = disassemble_video(bind_video_value(video.value, resolver_from_env()))
                 images = materialize_image(parts["images"])
                 fps = float(cast(float, parts["fps"]))
-            loop = 0 if codec.get("loop", "forever") == "forever" else 1
+            loop = 0 if format.get("loop", "forever") == "forever" else 1
             if name == "avif":
                 color_space, bit_depth = chosen_encoding(
                     "avif", {"avif_color_space": avif_color_space, "avif_bit_depth": avif_bit_depth}
@@ -460,7 +460,7 @@ class SaveVideo(Node):
                     images,
                     f"{bit_depth} YUV420",
                     color_space,
-                    avif_crf(cast(int, codec.get("quality", 80))),
+                    avif_crf(cast(int, format.get("quality", 80))),
                     fps=fps,
                     loop_count=loop,
                 )
@@ -472,9 +472,9 @@ class SaveVideo(Node):
                     fps,
                     loop,
                     {
-                        row: codec[row]
+                        row: format[row]
                         for row in rows.get(name, ("compression",))
-                        if codec.get(row) is not None
+                        if format.get(row) is not None
                     },
                 )
             with BytesIO(data) as encoded:
@@ -521,8 +521,8 @@ class SaveVideo(Node):
                 cast(BinaryIO, encoded),
                 container=container,
                 codec=name,
-                crf=cast(float | None, codec.get("crf")),
-                profile=str(codec.get("profile", "auto")),
+                crf=cast(float | None, format.get("crf")),
+                profile=str(format.get("profile", "auto")),
                 metadata=metadata,
             )
             encoded.seek(0)

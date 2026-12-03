@@ -565,10 +565,10 @@ class SaveImage(Node):
                                         else {}
                                     ),
                                     "filename_prefix": MappingSource.copy("filename_prefix"),
-                                    "codec.loop": MappingSource.constant(loop),
-                                    **_avif_import("codec"),
+                                    "format.loop": MappingSource.constant(loop),
+                                    **_avif_import("format"),
                                 },
-                                slot_variants={"video": "images", "codec": "avif"},
+                                slot_variants={"video": "images", "format": "avif"},
                                 outputs={"result": "images"},
                             )
                             # Save Video's fps row exists only while images are wired.

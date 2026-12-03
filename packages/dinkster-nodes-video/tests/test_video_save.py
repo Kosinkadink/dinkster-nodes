@@ -45,7 +45,7 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
         for kind, value, options in (("images", images, {"fps": 6.0}), ("video", video, {})):
             result = SaveVideo.execute(
                 video=SlotValue(kind, value, options),
-                codec=Record(name, {}),
+                format=Record(name, {}),
                 filename_prefix=f"{name}-{kind}",
             )
             assert result["result"] is value
@@ -87,7 +87,7 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
                 prefix = f"{name}-{kind}-{loop}"
                 result = SaveVideo.execute(
                     video=SlotValue(kind, value, options),
-                    codec=Record(name, {"loop": loop, "quality": 100}),
+                    format=Record(name, {"loop": loop, "quality": 100}),
                     filename_prefix=prefix,
                 )
                 assert result["result"] is value
@@ -113,7 +113,7 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
                         assert saved.info["loop"] == (0 if loop == "forever" else 1)
     SaveVideo.execute(
         video=SlotValue("images", images, {"fps": 5.0}),
-        codec=Record("avif", {"loop": "forever"}),
+        format=Record("avif", {"loop": "forever"}),
         avif_color_space="HDR (PQ)",
         filename_prefix="hdr",
     )
@@ -154,15 +154,15 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
         **{"format.crf": 30, "format.save_mode.fps": 12.0, "format.save_mode.loop_count": 1},
     )
     assert animated.node_type == "dinkster.video.save_video"
-    assert dict(animated.slot_variants) == {"video": "images", "codec": "avif"}
+    assert dict(animated.slot_variants) == {"video": "images", "format": "avif"}
     assert animated.inputs["video"] == Link("up", "IMAGE")
-    assert (animated.inputs["video.fps"], animated.inputs["codec.loop"]) == (12.0, "once")
-    assert animated.inputs["codec.quality"] == 70
+    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (12.0, "once")
+    assert animated.inputs["format.quality"] == 70
     webp = imported("SaveAnimatedWEBP", {}, fps=8.0, quality=55, lossless=False, method="slowest")
     assert webp.node_type == "dinkster.video.save_video"
-    assert webp.slot_variants["codec"] == "webp"
-    assert (webp.inputs["codec.quality"], webp.inputs["codec.lossless"]) == (55, False)
-    assert webp.inputs["codec.loop"] == "forever"
+    assert webp.slot_variants["format"] == "webp"
+    assert (webp.inputs["format.quality"], webp.inputs["format.lossless"]) == (55, False)
+    assert webp.inputs["format.loop"] == "forever"
     gif = imported(
         "dinkster.image.save_animated_image",
         {"format": "gif"},
@@ -170,5 +170,5 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
         loop=0,
         **{"format.colors": 16, "format.dither": False},
     )
-    assert gif.slot_variants["codec"] == "gif"
-    assert (gif.inputs["codec.colors"], gif.inputs["codec.loop"]) == (16, "forever")
+    assert gif.slot_variants["format"] == "gif"
+    assert (gif.inputs["format.colors"], gif.inputs["format.loop"]) == (16, "forever")
