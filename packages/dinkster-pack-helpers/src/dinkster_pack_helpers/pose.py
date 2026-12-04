@@ -140,7 +140,7 @@ class PoseSkeleton:
             groups.append((name, cast("tuple[tuple[int, int], ...]", selected)))
         object.__setattr__(self, "keypoints", keypoints)
         object.__setattr__(self, "edges", tuple(edges))
-        object.__setattr__(self, "connection_sets", tuple(groups))
+        object.__setattr__(self, "connection_sets", tuple(sorted(groups)))
 
     def to_record(self) -> dict[str, object]:
         return {
