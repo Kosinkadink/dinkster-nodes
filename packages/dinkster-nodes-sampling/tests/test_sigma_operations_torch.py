@@ -9,7 +9,23 @@ from dinkster_sampling.sigma_operations import (
     FlipSigmas,
     ManualSigmas,
     SetFirstSigma,
+    SplitSigmas,
+    SplitSigmasDenoise,
 )
+
+
+def test_split_sigmas_shares_boundary_and_zero_denoise_keeps_only_terminal_sigma() -> None:
+    sigmas = torch.tensor([9.0, 4.0, 1.0, 0.0])
+    split = SplitSigmas.execute(sigmas=sigmas, step=1)
+    assert torch.equal(split["high_sigmas"], torch.tensor([9.0, 4.0]))
+    assert torch.equal(split["low_sigmas"], torch.tensor([4.0, 1.0, 0.0]))
+    half = SplitSigmasDenoise.execute(sigmas=sigmas, denoise=0.5)
+    assert torch.equal(half["high_sigmas"], torch.tensor([9.0, 4.0]))
+    assert torch.equal(half["low_sigmas"], torch.tensor([4.0, 1.0, 0.0]))
+    zero = SplitSigmasDenoise.execute(sigmas=sigmas, denoise=0.0)
+    assert torch.equal(zero["high_sigmas"], torch.tensor([]))
+    assert torch.equal(zero["low_sigmas"], torch.tensor([0.0]))
+    assert torch.equal(sigmas, torch.tensor([9.0, 4.0, 1.0, 0.0]))
 
 
 def test_flip_empty_and_set_first_clone_behavior() -> None:

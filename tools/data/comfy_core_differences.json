@@ -1702,7 +1702,7 @@
    "class_name": "CreateList",
    "node_type": "dinkster.utilities.create_list",
    "difference": "inputs[0].max: 10 vs None",
-   "reason": "Create List grows by plugging in, with no limit of 10, and every input takes one value or a list of one matched type, so an INT beside a STRING is refused where ComfyUI joins them; the user wants the types matched (comfy-vibe-station#1092 comments 7096077527 and 7096204259)."
+   "reason": "Create List grows by plugging in, with no limit of 10, and every input takes one value or a list of one matched type, so an INT beside a STRING is refused where ComfyUI joins them; the user wants the types matched (comfy-vibe-station#1092 comments 7096077527 and 7096204259). The unchanged official video_wan_animate2.json template also remains incompatible: CreateList n648 pairs an IMAGE with an INT frame offset as loop state, then reads them back by index. Matched types are retained by ruling: https://github.com/Kosinkadink/comfy-vibe-station/issues/1896#issuecomment-7417356118."
   },
   {
    "class_name": "CreateHookKeyframesFromFloats",
