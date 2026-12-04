@@ -17,7 +17,6 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         editor_state=[edited],
     )
     assert first["regions"] == Regions(((RegionItem(Region(17, 29, 120, 35)),),), (200, 400))
-    assert first["elements"] == [{"type": "obj", "bbox": [145, 42, 320, 342], "desc": ""}]
 
     replay = CreateBoundingBoxes.execute(
         size=Record("typed", {"width": 400, "height": 200}),
@@ -26,7 +25,6 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         editor_state=[edited],
     )
     assert replay["regions"] == Regions(((RegionItem(Region(26, 13, 45, 77)),),), (200, 400))
-    assert replay["elements"] == [{"type": "obj", "bbox": [65, 65, 450, 178], "desc": ""}]
     changed = {"x": 33, "y": 12, "width": 50, "height": 25}
     assert CreateBoundingBoxes.execute(
         size=Record("typed", {"width": 400, "height": 200}),
@@ -118,7 +116,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     )
 
 
-def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
+def test_canvas_regions_preserve_text_palette_and_reverse_coordinates():
     result = CreateBoundingBoxes.execute(
         size=Record("typed", {"width": 400, "height": 200}),
         bboxes=[
@@ -143,15 +141,6 @@ def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
         ),
         (200, 400),
     )
-    assert result["elements"] == [
-        {
-            "type": "text",
-            "bbox": [100, 250, 800, 750],
-            "text": "Hello",
-            "desc": "Sign",
-            "color_palette": ["#FF0000", "#AABBCC"],
-        }
-    ]
     preview = np.asarray(result["preview"])
     np.testing.assert_array_equal(preview[0, 20, 150], [1.0, 0.0, 0.0])
     np.testing.assert_array_equal(
@@ -166,7 +155,6 @@ def test_canvas_empty_input_keeps_saved_state_and_background_preview():
         size=Record("image", {"image": background}), editor_state=[], bboxes=" "
     )
     assert result["regions"] == Regions(((),), (30, 70))
-    assert result["elements"] == []
     np.testing.assert_array_equal(result["preview"], np.full((1, 30, 70, 3), np.float32(63 / 255)))
 
 

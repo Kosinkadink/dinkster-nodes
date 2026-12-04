@@ -1,4 +1,4 @@
-"""Structured Ideogram prompts using native array and color inputs."""
+"""Structured Ideogram prompts using regions and color inputs."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ARRAY_TYPE,
     COLOR_TYPE,
     CORE_STRING,
     JSON_TYPE,
+    REGION_TYPE,
     Choice,
     Input,
     Node,
@@ -17,10 +17,11 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Regions,
     StringWidget,
     TypeExpr,
-    with_identity_replacement,
 )
+from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
 
 _STRING = TypeExpr.concrete(CORE_STRING)
 
@@ -34,7 +35,7 @@ class BuildJsonPromptIdeogram(Node):
             category="text",
             description="Build a JSON prompt for the Ideogram 4 model.",
             body=(
-                Input("element", TypeExpr.concrete(ARRAY_TYPE)),
+                Input("regions", TypeExpr.concrete(REGION_TYPE)),
                 Input(
                     "high_level_description",
                     _STRING,
@@ -77,13 +78,13 @@ class BuildJsonPromptIdeogram(Node):
                 Output("prompt", TypeExpr.concrete(JSON_TYPE), label="prompt"),
             ),
         )
-        return with_identity_replacement(schema, "BuildJsonPromptIdeogram")
+        return with_layout_prompt_replacement(schema, "BuildJsonPromptIdeogram")
 
     @classmethod
     def execute(
         cls,
         *,
-        element: Any,
+        regions: Regions,
         style: Record,
         high_level_description: str = "",
         background: str = "",
@@ -116,6 +117,6 @@ class BuildJsonPromptIdeogram(Node):
             caption["style_description"] = description
         caption["compositional_deconstruction"] = {
             "background": background,
-            "elements": element if isinstance(element, list) else [],
+            "elements": layout_elements(regions),
         }
         return cls.outputs(prompt=caption)

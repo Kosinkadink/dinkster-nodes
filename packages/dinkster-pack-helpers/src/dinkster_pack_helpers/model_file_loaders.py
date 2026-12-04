@@ -82,9 +82,9 @@ def load_checkpoint_components(
     finally:
         logger.removeFilter(keep_record)
     if vae is None or vae.first_stage_model is None:
-        vae = BLOCKED("This checkpoint has no VAE. Wire one from Load VAE.")
+        vae = BLOCKED("This checkpoint has no VAE")
     if clip is None:
-        clip = BLOCKED("This checkpoint has no CLIP. Wire one from Load CLIP.")
+        clip = BLOCKED("This checkpoint has no CLIP")
     return model, clip, vae, vision
 
 
