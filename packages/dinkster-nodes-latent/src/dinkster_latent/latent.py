@@ -29,6 +29,9 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -293,7 +296,7 @@ class PickFromLatentBatch(Node):
                 ),
             ),
         )
-        return replacement(
+        schema = replacement(
             schema,
             "LatentFromBatch",
             {
@@ -302,6 +305,34 @@ class PickFromLatentBatch(Node):
                 "start": MappingSource.copy("batch_index"),
                 "count": MappingSource.copy("length"),
             },
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="VHS_SelectEveryNthLatent",
+                    migration=ReplacementMigration(
+                        ("latents", "select_every_nth", "skip_first_latents")
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"pick": "every_nth"},
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "pick.nth": MappingSource.copy("select_every_nth"),
+                                "pick.offset": MappingSource.copy("skip_first_latents"),
+                            },
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size")
+                            },
+                            links=(ReplacementLink("LATENT", "info:latent"),),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
