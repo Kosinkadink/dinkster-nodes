@@ -240,12 +240,47 @@ def window_rows(source: str) -> tuple[Section | Input | Editor, ...]:
     )
 
 
+def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
+    remaining = (
+        f"max(0, ceil(frames({source}) * "
+        f"({prefix}fps if {prefix}fps > 0 else fps({source})) / fps({source})) "
+        f"- {prefix}start_frame)"
+    )
+    selected = (
+        f"min(ceil(available_frames / {prefix}pick.nth), {prefix}frame_count) "
+        f"if {prefix}pick == 'every-nth' and {prefix}frame_count > 0 else "
+        f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
+        f"min(available_frames, {prefix}pick.count, {prefix}frame_count) "
+        f"if {prefix}frame_count > 0 else "
+        f"min(available_frames, {prefix}pick.count)"
+    )
+    step, extra = f"{prefix}frame_step", f"{prefix}frame_extra"
+    for name, (_, rule_step, rule_extra) in reversed(FIT_RULES.items()):
+        step = f"({rule_step} if {prefix}fit_to == '{name}' else {step})"
+        extra = f"({rule_extra} if {prefix}fit_to == '{name}' else {extra})"
+    return {
+        "available_frames": Formula(remaining),
+        "selected_frames": Formula(selected),
+        "fit_step": Formula(step),
+        "fit_extra": Formula(extra),
+        "fitted_frame_count": Formula("selected_frames - (selected_frames - fit_extra) % fit_step"),
+    }
+
+
 def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
     return (
         Output("images", TypeExpr.concrete(IMAGE_TYPE), visible=visible),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True, visible=visible),
         Output("fps", _FLOAT, visible=visible),
-        Output("frame_count", _INT, label="frame count", visible=visible),
+        Output(
+            "frame_count",
+            _INT,
+            label=Formula(
+                "'frame count: ' + str(fitted_frame_count) "
+                "if known(fitted_frame_count) and fitted_frame_count > 0 else 'frame count'"
+            ),
+            visible=visible,
+        ),
     )
 
 
@@ -376,6 +411,7 @@ class GetVideoFrames(Node):
             node_type="dinkster.video.get_video_frames",
             display_name="Get Video Frames",
             category="video",
+            derived=frame_estimates("video"),
             search_terms=("video to images", "GetVideoComponents", "SampleVideoFrame"),
             body=(
                 Input("video", _VIDEO),
