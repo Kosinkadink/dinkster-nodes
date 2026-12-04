@@ -51,6 +51,7 @@ from dinkster_api.v1 import (
     Section,
     SlotValue,
     SourceFilenameSpec,
+    StringWidget,
     TypeChoice,
     TypeExpr,
     Use,
@@ -390,6 +391,106 @@ class LoadImage(Node):
         return cls.outputs(images=images, mask=mask)
 
 
+def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
+    rules: list[ReplacementRule] = []
+    for source in ("VHS_LoadImages", "VHS_LoadImagesPath"):
+        path = source.endswith("Path")
+        cases: list[ReplacementCase] = []
+        for mode in ("all", "every nth", "capped"):
+            picked = mode != "all"
+            capped = mode == "capped"
+            image = "cap:batch" if capped else "pick:batch" if picked else "load_as.images"
+            warning = "The transparency mask was not kept."
+            if path:
+                warning = "The folder must be chosen again. " + warning
+            if picked:
+                warning += (
+                    " All pictures after the skipped ones are loaded before choosing every nth."
+                    " This uses more memory."
+                )
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.image.load_images",
+                    when=ReplacementPredicate.value_equals("select_every_nth", 1)
+                    if mode == "all"
+                    else ReplacementPredicate.value_equals("image_load_cap", 0)
+                    if mode == "every nth"
+                    else None,
+                    nodes={
+                        "info": ReplacementNode.build("dinkster.image.info"),
+                        **(
+                            {"pick": ReplacementNode.build("dinkster.image.pick_from_batch")}
+                            if picked
+                            else {}
+                        ),
+                        **(
+                            {"cap": ReplacementNode.build("dinkster.image.pick_from_batch")}
+                            if capped
+                            else {}
+                        ),
+                    },
+                    slot_variants={
+                        "load_as": "batch",
+                        **({"pick:pick": "every nth"} if picked else {}),
+                        **({"cap:pick": "range"} if capped else {}),
+                    },
+                    inputs={
+                        "start": MappingSource.copy("skip_first_images"),
+                        "limit": MappingSource.constant(0)
+                        if picked
+                        else MappingSource.copy("image_load_cap"),
+                        **(
+                            {}
+                            if path
+                            else {
+                                "place": MappingSource.from_value(
+                                    "directory", ValueTransform.prefix("mounts/input/")
+                                )
+                            }
+                        ),
+                        **(
+                            {"pick:pick.nth": MappingSource.copy("select_every_nth")}
+                            if picked
+                            else {}
+                        ),
+                        **(
+                            {"cap:pick.count": MappingSource.copy("image_load_cap")}
+                            if capped
+                            else {}
+                        ),
+                    },
+                    links=(
+                        ReplacementLink(image, "info:image"),
+                        *((ReplacementLink("load_as.images", "pick:batch"),) if picked else ()),
+                        *((ReplacementLink("pick:batch", "cap:batch"),) if capped else ()),
+                    ),
+                    outputs={image: "IMAGE", "info:count": "frame_count"},
+                    warning=warning,
+                    discard_inputs=("meta_batch", "directory") if path else ("meta_batch",),
+                )
+            )
+        rules.append(
+            ReplacementRule(
+                source,
+                tuple(cases),
+                migration=ReplacementMigration(
+                    ("directory", "image_load_cap", "skip_first_images", "select_every_nth")
+                ),
+                source_body=(
+                    Input("directory", _STRING, widget=StringWidget()),
+                    _integer("image_load_cap", 0, 0, 2**53 - 1),
+                    _integer("skip_first_images", 0, 0, 2**53 - 1),
+                    _integer("select_every_nth", 1, 1, 2**53 - 1),
+                    Input("meta_batch", TypeExpr.concrete("VHS_BatchManager"), required=False),
+                    Output("IMAGE", _IMAGE),
+                    Output("MASK", _MASK),
+                    Output("frame_count", _INT),
+                ),
+            )
+        )
+    return tuple(rules)
+
+
 class LoadImages(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -469,6 +570,7 @@ class LoadImages(Node):
                         ),
                     ),
                 ),
+                *_vhs_folder_rules(),
             ),
         )
 
