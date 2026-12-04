@@ -10,24 +10,35 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ARRAY_TYPE,
+    CORE_BOOLEAN,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
+    JSON_TYPE,
     REGION_TYPE,
+    Choice,
+    CustomWidgetDescriptor,
+    Editor,
+    Formula,
     Input,
     MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
+    Option,
     Output,
+    Record,
     Region,
     RegionItem,
     Regions,
     ReplacementCase,
+    ReplacementPredicate,
     ReplacementRule,
     SlotValue,
     State,
     TypeExpr,
+    coerce_regions,
+    materialize_image,
 )
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
@@ -186,7 +197,12 @@ def fractions_to_bbox_frame(
             else RegionItem(region)
         )
         pixels.append(
-            original.with_changes(box=region, label=box.get("desc") or None, properties=properties)
+            original.with_changes(
+                box=region,
+                label=box.get("desc") or None,
+                properties=properties,
+                **({"mask": None} if original.box != region else {}),
+            )
         )
     return Regions((tuple(pixels),), (height, width))
 
@@ -382,7 +398,7 @@ def build_elements(regions: list[Any]) -> list[dict[str, Any]]:
 class CreateBoundingBoxes(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
+        source_schema = NodeSchema(
             node_type="dinkster.image.create_bounding_boxes",
             display_name="Create Bounding Boxes",
             category="utilities",
@@ -452,6 +468,50 @@ class CreateBoundingBoxes(Node):
                 Output("elements", TypeExpr.concrete(ARRAY_TYPE), label="elements"),
             ),
         )
+        schema = replace(
+            source_schema,
+            body=(
+                source_schema.body[1],
+                Input(
+                    "keep_current_boxes",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    visible=Formula("linked(bboxes)"),
+                    pin=False,
+                ),
+                Choice(
+                    "size",
+                    default="typed",
+                    options=(
+                        Option("typed", rows=source_schema.body[2:4]),
+                        Option("image", rows=(Input("image", TypeExpr.concrete(IMAGE_TYPE)),)),
+                    ),
+                ),
+                State("editor_state", TypeExpr.concrete(JSON_TYPE), default=None),
+                State("last_incoming", TypeExpr.concrete(JSON_TYPE), default=None),
+                State("follow_run", TypeExpr.concrete(CORE_STRING), default="", part_of_run=False),
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "REGIONS",
+                        {"unfolded": True},
+                        reads={
+                            "incoming": "bboxes",
+                            "keep": "keep_current_boxes",
+                            "image": "size.image",
+                            "frame_width": "size.width",
+                            "frame_height": "size.height",
+                        },
+                        writes={
+                            "regions": "editor_state",
+                            "last_incoming": "last_incoming",
+                            "follow_run": "follow_run",
+                        },
+                    ),
+                ),
+                *source_schema.body[6:],
+            ),
+        )
         return replace(
             schema,
             replacements=(
@@ -461,18 +521,34 @@ class CreateBoundingBoxes(Node):
                         replace(row, id="bboxes")
                         if isinstance(row, Output) and row.id == "regions"
                         else row
-                        for row in schema.body
+                        for row in source_schema.body
                     ),
-                    cases=(
+                    cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
+                            when=ReplacementPredicate.input_connected("background")
+                            if image
+                            else None,
+                            slot_variants={"size": "image" if image else "typed"},
+                            inputs={
+                                "bboxes": MappingSource.copy("bboxes"),
+                                "editor_state": MappingSource.copy("editor_state"),
+                                **(
+                                    {"size.image": MappingSource.copy("background")}
+                                    if image
+                                    else {
+                                        f"size.{key}": MappingSource.copy(key)
+                                        for key in ("width", "height")
+                                    }
+                                ),
+                            },
                             outputs={
                                 "preview": "preview",
                                 "regions": "bboxes",
                                 "elements": "elements",
                             },
-                        ),
+                        )
+                        for image in (True, False)
                     ),
                 ),
             ),
@@ -482,27 +558,49 @@ class CreateBoundingBoxes(Node):
     def execute(
         cls,
         *,
-        width: int,
-        height: int,
+        size: Record,
         editor_state: Any = None,
         last_incoming: Any = None,
-        background: Any = None,
+        keep_current_boxes: bool = False,
         bboxes: Any = None,
     ) -> Mapping[str, object]:
-        incoming = boxes_from_input(bboxes, width, height)
-        applied = cast("list[Any]", last_incoming) if isinstance(last_incoming, list) else []
-        upstream_changed = bool(incoming) and incoming != applied
-        source = incoming if upstream_changed else (editor_state or [])
-        regions = boxes_to_regions(source, width, height)
         bg = None
-        if background is not None:
-            if hasattr(background, "detach"):
-                array = background[0].detach().cpu().numpy()
-            else:
-                array = np.asarray(background)[0]
+        if size.key == "image":
+            background = materialize_image(size["image"])
+            array = (
+                background[0].detach().cpu().numpy()
+                if hasattr(background, "detach")
+                else np.asarray(background)[0]
+            )
+            height, width = array.shape[:2]
             bg = Image.fromarray((array * 255).clip(0, 255).astype(np.uint8))
+        else:
+            width, height = int(size["width"]), int(size["height"])
+
+        def read(value: Any, original: Any = None) -> Regions:
+            if isinstance(value, SlotValue):
+                value = value.value
+            if isinstance(value, Regions) or isinstance(value, dict) and "frames" in value:
+                result = coerce_regions(value)
+                return Regions((result.frames[0] if result.frames else (),), (height, width))
+            boxes = boxes_from_input(value, width, height)
+            return fractions_to_bbox_frame(
+                boxes_to_regions(boxes, width, height),
+                width,
+                height,
+                original if original is not None else value,
+            )
+
+        incoming = read(bboxes)
+        edited = read(editor_state, bboxes)
+        applied = read(last_incoming, bboxes) if last_incoming is not None else None
+        upstream_changed = bboxes is not None and (
+            applied is None or incoming.to_record() != applied.to_record()
+        )
+        result = incoming if upstream_changed and not keep_current_boxes else edited
+        regions = boxes_to_regions(boxes_from_input(result, width, height), width, height)
         return {
             "preview": render_preview(regions, width, height, bg),
-            "regions": fractions_to_bbox_frame(regions, width, height, bboxes),
+            "regions": result,
             "elements": build_elements(regions),
         }
