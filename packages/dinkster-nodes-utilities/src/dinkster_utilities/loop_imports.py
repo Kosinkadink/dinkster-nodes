@@ -731,4 +731,14 @@ def tensor_loop_import() -> RepeatReplacementRule:
             ),
         },
     )
+    cases[0:0] = [
+        {
+            "when": _equals("close", "overlap", mode),
+            "unsupported": (
+                f"The {mode} overlap mode cannot be reproduced exactly with the available "
+                "batch operations. Its nodes and wires were kept."
+            ),
+        }
+        for mode in ("start", "end", "fade_linear", "fade_smooth")
+    ]
     return RepeatReplacementRule(wire)
