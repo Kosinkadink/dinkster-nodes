@@ -370,6 +370,90 @@ class PickFromBatch(Node):
                         ("VHS_SelectMasks", "mask", "MASK"),
                     )
                 ),
+                *(
+                    ReplacementRule(
+                        source,
+                        (
+                            ReplacementCase.build(
+                                target,
+                                slot_variants={"pick": "range", "second:pick": "range"},
+                                nodes={
+                                    "second": ReplacementNode.build(target),
+                                    "index": ReplacementNode.build(
+                                        "dinkster.utilities.primitive_int"
+                                    ),
+                                    **{
+                                        helper: ReplacementNode.build("dinkster.image.info")
+                                        for helper in ("size", "first_info", "second_info")
+                                    },
+                                    **{
+                                        helper: ReplacementNode.build(
+                                            "dinkster.utilities.math_expression"
+                                        )
+                                        for helper in ("first_count", "second_start")
+                                    },
+                                },
+                                inputs={
+                                    "size:image": MappingSource.copy(name),
+                                    "index:value": MappingSource.copy("split_index"),
+                                    "pick.start": MappingSource.constant(0),
+                                    "second:pick.count": MappingSource.constant(16384),
+                                    "first_count:expression": MappingSource.constant(
+                                        "max(1, min(b, a if a >= 0 else max(0, b + a)))"
+                                    ),
+                                    "second_start:expression": MappingSource.constant(
+                                        "min(b - 1, a if a >= 0 else max(0, b + a))"
+                                    ),
+                                },
+                                input_families={
+                                    f"{helper}:values": InputFamilyMapping.from_members(
+                                        *(
+                                            InputFamilyMember.build(member, inputs={})
+                                            for member in ("a", "b")
+                                        )
+                                    )
+                                    for helper in ("first_count", "second_start")
+                                },
+                                links=(
+                                    ReplacementLink("size:image", "batch"),
+                                    ReplacementLink("size:image", "second:batch"),
+                                    ReplacementLink("first_count:INT", "pick.count"),
+                                    ReplacementLink("second_start:INT", "second:pick.start"),
+                                    ReplacementLink("batch", "first_info:image"),
+                                    ReplacementLink("second:batch", "second_info:image"),
+                                    *(
+                                        link
+                                        for helper in ("first_count", "second_start")
+                                        for link in (
+                                            ReplacementLink("size:count", f"{helper}:values.b"),
+                                            ReplacementLink("index:INT", f"{helper}:values.a"),
+                                        )
+                                    ),
+                                ),
+                                outputs={
+                                    "batch": f"{output}_A",
+                                    "second:batch": f"{output}_B",
+                                    "first_info:count": "A_count",
+                                    "second_info:count": "B_count",
+                                },
+                                warning="Empty halves become one frame.",
+                            ),
+                        ),
+                        migration=ReplacementMigration((name, "split_index")),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
+                            Output(f"{output}_A", TypeExpr.concrete(output)),
+                            Output("A_count", TypeExpr.concrete(CORE_INT)),
+                            Output(f"{output}_B", TypeExpr.concrete(output)),
+                            Output("B_count", TypeExpr.concrete(CORE_INT)),
+                        ),
+                    )
+                    for source, name, output in (
+                        ("VHS_SplitImages", "images", "IMAGE"),
+                        ("VHS_SplitMasks", "mask", "MASK"),
+                    )
+                ),
             ),
         )
 
