@@ -69,7 +69,7 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
                     effective_schema=elaborate(
                         worker.schemas["dinkster.video.get_video_frames"],
                         (),
-                        slot_variants={"pick": "every-nth"},
+                        slot_variants={"pick": "every-nth", "fit_to": "nothing"},
                     ),
                 )
             )

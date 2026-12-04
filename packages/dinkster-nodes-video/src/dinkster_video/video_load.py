@@ -29,7 +29,7 @@ from dinkster_api.v1 import (
     coerce_video,
 )
 
-from .video_frames import frame_outputs, window_outputs, window_rows
+from .video_frames import frame_estimates, frame_outputs, window_outputs, window_rows
 
 
 class LoadVideo(Node):
@@ -39,6 +39,7 @@ class LoadVideo(Node):
             node_type="dinkster.video.load_video",
             display_name="Load Video",
             category="video",
+            derived=frame_estimates("file", "frames."),
             search_terms=("video file", "VHS_LoadVideo", "VHS_LoadVideoPath", "LoadVideo"),
             body=(
                 Input(
@@ -103,6 +104,7 @@ class LoadVideo(Node):
             fps=cast(float, frames.get("fps", 0.0)),
             width=cast(int, frames.get("width", 0)),
             height=cast(int, frames.get("height", 0)),
+            fit_to=cast(Record | None, frames.get("fit_to")),
             output_prefix="frames.",
         )
         video = outputs.pop("video", None)

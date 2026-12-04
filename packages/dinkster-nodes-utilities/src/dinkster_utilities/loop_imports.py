@@ -12,18 +12,21 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     Choice,
+    Group,
     Input,
     NodeSchema,
+    Numbered,
+    NumberWidget,
     Option,
     Output,
     RepeatReplacementRule,
+    Section,
     TypeExpr,
     Use,
     schema_to_wire,
 )
-
-from .loops import EndLoop, StartLoop
 
 
 def _copy(node: str, input: str) -> dict[str, object]:
@@ -224,6 +227,81 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
 
 def comfy_loop_import() -> RepeatReplacementRule:
     """Keep the historical interface independent of an installed loop implementation."""
+    integer = TypeExpr.concrete(CORE_INT)
+    boolean = TypeExpr.concrete(CORE_BOOLEAN)
+    item = TypeExpr.variable("list_item")
+    carried = TypeExpr.variable("carried_value")
+    output = TypeExpr.variable("output_value")
+    opening = NodeSchema(
+        "StartLoop",
+        body=(
+            Choice(
+                "mode",
+                options=(
+                    Option(
+                        "simple",
+                        rows=(
+                            Input("num_iterations", integer, default=4, widget=NumberWidget(min=0)),
+                        ),
+                    ),
+                    Option(
+                        "For",
+                        rows=(
+                            Input("start_iteration_index", integer, default=0),
+                            Input(
+                                "max_iteration",
+                                integer,
+                                default=4,
+                                widget=NumberWidget(max=0xFFFFFFFFFFFFFFFF),
+                            ),
+                            Input("step", integer, default=1, widget=NumberWidget(min=1)),
+                        ),
+                    ),
+                    Option("List", rows=(Input("list", TypeExpr.list_of(item)),)),
+                ),
+            ),
+            Input("parent_iteration", integer, required=False, pin_first=True),
+            Input("initial_iteration_value", carried, required=False),
+            Section(
+                "advanced",
+                label="Advanced",
+                collapsed=True,
+                rows=(
+                    Input(
+                        "cache_iterations",
+                        boolean,
+                        default=False,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
+                ),
+            ),
+            Output("iteration_index", integer, optional=True),
+            Output("is_first", boolean),
+            Output("is_last", boolean),
+            Output("list_item", item, optional=True),
+            Output("current_iteration_value", carried, optional=True),
+        ),
+    )
+    closing = NodeSchema(
+        "EndLoop",
+        body=(
+            Input("output_value", output, required=False),
+            Input("next_iteration_value", carried, required=False),
+            Input(
+                "accumulate",
+                boolean,
+                default=False,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
+            Group(
+                "terminations",
+                value=Input("termination", TypeExpr.wildcard(), required=False),
+                max_members=50,
+                keys=Numbered("termination", start=0),
+            ),
+            Output("outputs", TypeExpr.list_of(output), optional=True),
+        ),
+    )
     cases: list[dict[str, Any]] = [
         {
             "when": _connected("close", "accumulate"),
@@ -254,8 +332,8 @@ def comfy_loop_import() -> RepeatReplacementRule:
             "from": "EndLoop",
             "open": "StartLoop",
             "pairing": {"kind": "dataflow"},
-            "sourceBody": cast("list[object]", schema_to_wire(EndLoop.define_schema())["body"]),
-            "openBody": cast("list[object]", schema_to_wire(StartLoop.define_schema())["body"]),
+            "sourceBody": cast("list[object]", schema_to_wire(closing)["body"]),
+            "openBody": cast("list[object]", schema_to_wire(opening)["body"]),
             "cases": cases,
         }
     )
