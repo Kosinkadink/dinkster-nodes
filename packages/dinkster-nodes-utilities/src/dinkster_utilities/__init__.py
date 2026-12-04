@@ -20,6 +20,7 @@ from .flow import HasValue, OnlyIf, OrElse, Unpack
 from .list_utilities import (
     CreateList,
     GetItemFromList,
+    ListLength,
 )
 from .logic import (
     ComfyAndNode,
@@ -63,6 +64,7 @@ NODES = (
     SampleCurve,
     CreateList,
     GetItemFromList,
+    ListLength,
     ComfyNotNode,
     ComfyAndNode,
     ComfyOrNode,

@@ -24,6 +24,9 @@
     "dinkster.utilities.get_item_from_list": {
       "displayName": "Get Item From List"
     },
+    "dinkster.utilities.list_length": {
+      "displayName": "List Length"
+    },
     "dinkster.utilities.not": {
       "displayName": "Not"
     },
