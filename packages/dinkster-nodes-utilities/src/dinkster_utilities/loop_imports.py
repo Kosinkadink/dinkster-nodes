@@ -391,19 +391,12 @@ def tensor_loop_import() -> RepeatReplacementRule:
             },
         },
     )
-    for wired_count in (False, True):
+    for wired_count, wired_stop in ((False, False), (False, True), (True, False), (True, True)):
         conditions = [
             *iterations,
             known_types[2],
             _equals("close", "overlap", "disabled"),
-            _not(_connected("close", "stop")),
-            {
-                "kind": "any",
-                "of": [
-                    _equals("close", "stop", False),
-                    _not({"kind": "valuePresent", "node": "close", "input": "stop"}),
-                ],
-            },
+            _connected("close", "stop") if wired_stop else _not(_connected("close", "stop")),
         ]
         conditions.append(
             _connected("open", "mode.iterations")
@@ -412,14 +405,29 @@ def tensor_loop_import() -> RepeatReplacementRule:
         )
         if not wired_count:
             conditions.append(_not(_equals("open", "mode.iterations", 0)))
-        recipe = {
+        recipe: dict[str, Any] = {
             **base["repeat"],
+            "state": [
+                *base["repeat"]["state"],
+                {
+                    "id": "collected",
+                    "initial": {"kind": "constant", "value": 0},
+                    "current": {"node": "open", "output": "accumulated_count"},
+                    "next": {"node": "next_count", "output": "INT"},
+                },
+            ],
             "openOutputs": [base["repeat"]["openOutputs"][0]],
             "outputs": [
                 {
                     "id": "chunks",
                     "source": {"node": "close", "input": "processed"},
                     "mode": "gather",
+                },
+                {
+                    "id": "collected_result",
+                    "source": {"node": "next_count", "output": "INT"},
+                    "mode": "state",
+                    "statePort": "collected",
                 },
             ],
             "closeOutputs": [
@@ -434,6 +442,21 @@ def tensor_loop_import() -> RepeatReplacementRule:
         }
         nodes = {
             "iteration": base["nodes"]["iteration"],
+            "info": {
+                "type": "dinkster.latent.get_latent_size",
+                "scope": "body",
+                "inputs": {"latent": _copy("close", "processed")},
+            },
+            "frames": {
+                "type": "dinkster.utilities.switch",
+                "scope": "body",
+                "inputs": {
+                    "pick": _output("info", "is_video"),
+                    "branch.branch1": _output("info", "batch_size"),
+                    "branch.branch2": _output("info", "frames"),
+                },
+            },
+            "next_count": _math("body", "a + b", b=_output("frames", "value")),
             "join": {
                 "type": "dinkster.latent.batch_latents",
                 "scope": "outside",
@@ -442,9 +465,13 @@ def tensor_loop_import() -> RepeatReplacementRule:
         }
         links = [
             {
+                "from": {"node": "open", "output": "accumulated_count"},
+                "to": {"node": "next_count", "input": "values.a"},
+            },
+            {
                 "from": {"node": "$repeat", "output": "chunks"},
                 "to": {"node": "join", "input": "latents.latent0"},
-            }
+            },
         ]
         if wired_count:
             nodes["count"] = _math("outside", "max(0, a)", a=_copy("open", "mode.iterations"))
@@ -459,6 +486,23 @@ def tensor_loop_import() -> RepeatReplacementRule:
                     "branch.branch2": _output("join", "LATENT"),
                 },
             }
+        if wired_stop:
+            nodes["stop"] = {
+                "type": "dinkster.utilities.primitive_boolean",
+                "scope": "body",
+                "inputs": {"value": _copy("close", "stop")},
+            }
+            recipe["until"] = "stopped"
+            recipe["outputs"].append(
+                {
+                    "id": "stopped",
+                    "source": {"node": "stop", "output": "BOOLEAN"},
+                    "mode": "last",
+                }
+            )
+            if wired_count:
+                nodes["limit"] = _math("outside", "max(1, a)", a=_output("count", "INT"))
+                recipe["count"] = _output("limit", "INT")
         cases.insert(
             -1,
             {
