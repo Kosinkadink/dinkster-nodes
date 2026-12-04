@@ -96,7 +96,14 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                     image = "encode:LATENT"
                 conditions: list[ReplacementPredicate] = []
                 if ffmpeg and not trim:
-                    conditions.append(ReplacementPredicate.value_equals("start_time", 0))
+                    conditions.extend(
+                        (
+                            ReplacementPredicate.value_equals("start_time", 0),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.input_connected("start_time")
+                            ),
+                        )
+                    )
                 if encode:
                     conditions.append(ReplacementPredicate.input_connected("vae"))
                 warning = "The size and frame count are no longer rounded to suit a model."
