@@ -31,9 +31,11 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     StringWidget,
     TypeExpr,
+    ValueTransform,
     materialize_latent,
     with_identity_replacement,
 )
@@ -241,13 +243,36 @@ class BatchLatentsNode(Node):
                 ),
                 ReplacementRule(
                     "VHS_MergeLatents",
-                    (
+                    tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            slot_variants={"if_sizes_differ": "resize to the first"},
+                            when=ReplacementPredicate.value_equals("merge_strategy", "match larger")
+                            if largest
+                            else None,
+                            slot_variants={
+                                "if_sizes_differ": "resize to the largest"
+                                if largest
+                                else "resize to the first"
+                            },
                             inputs={
-                                "if_sizes_differ.method": MappingSource.constant("bilinear"),
-                                "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                                "if_sizes_differ.method": MappingSource.from_value(
+                                    "scale_method",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "nearest-exact": "nearest-exact",
+                                            "bilinear": "bilinear",
+                                            "area": "area",
+                                            "bicubic": "bicubic",
+                                            "bislerp": "bilinear",
+                                        }
+                                    ),
+                                ),
+                                "if_sizes_differ.fit": MappingSource.from_value(
+                                    "crop",
+                                    ValueTransform.enum_rename(
+                                        {"center": "fill and crop", "disabled": "stretch"}
+                                    ),
+                                ),
                             },
                             input_families={
                                 "latents": InputFamilyMapping.from_members(
@@ -266,8 +291,10 @@ class BatchLatentsNode(Node):
                             links=(ReplacementLink("LATENT", "info:latent"),),
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
                             discard_inputs=("merge_strategy", "scale_method", "crop"),
-                            warning="If the sizes differ, images are fitted to the first one.",
-                        ),
+                            warning="If the pack matched B, images are fitted to the first one; "
+                            "bislerp scaling becomes bilinear.",
+                        )
+                        for largest in (True, False)
                     ),
                     migration=ReplacementMigration(
                         ("latents_A", "latents_B", "merge_strategy", "scale_method", "crop")

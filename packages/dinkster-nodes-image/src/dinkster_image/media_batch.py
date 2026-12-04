@@ -35,11 +35,13 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     StringWidget,
     TypeExpr,
     Use,
+    ValueTransform,
     materialize_image,
 )
 from dinkster_pack_helpers.batch_resize import (
@@ -182,13 +184,36 @@ class Batch(Node):
         rules.extend(
             ReplacementRule(
                 source,
-                (
+                tuple(
                     ReplacementCase.build(
                         target,
-                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        when=ReplacementPredicate.value_equals("merge_strategy", "match larger")
+                        if largest
+                        else None,
+                        slot_variants={
+                            "if_sizes_differ": "resize to the largest"
+                            if largest
+                            else "resize to the first"
+                        },
                         inputs={
-                            "if_sizes_differ.method": MappingSource.constant("bilinear"),
-                            "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                            "if_sizes_differ.method": MappingSource.from_value(
+                                "scale_method",
+                                ValueTransform.enum_rename(
+                                    {
+                                        "nearest-exact": "nearest-exact",
+                                        "bilinear": "bilinear",
+                                        "area": "area",
+                                        "bicubic": "bicubic",
+                                        "bislerp": "bilinear",
+                                    }
+                                ),
+                            ),
+                            "if_sizes_differ.fit": MappingSource.from_value(
+                                "crop",
+                                ValueTransform.enum_rename(
+                                    {"center": "fill and crop", "disabled": "stretch"}
+                                ),
+                            ),
                         },
                         input_families={
                             "items": InputFamilyMapping.from_members(
@@ -204,8 +229,10 @@ class Batch(Node):
                         links=(ReplacementLink("batch", "info:image"),),
                         outputs={"batch": output, "info:count": "count"},
                         discard_inputs=("merge_strategy", "scale_method", "crop"),
-                        warning="If the sizes differ, images are fitted to the first one.",
-                    ),
+                        warning="If the pack matched B, images are fitted to the first one; "
+                        "bislerp scaling becomes bilinear.",
+                    )
+                    for largest in (True, False)
                 ),
                 migration=ReplacementMigration((*names, "merge_strategy", "scale_method", "crop")),
                 source_body=(
