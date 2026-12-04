@@ -34,6 +34,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_options,
     batch_resize_section,
+    batch_size_rule,
     batch_target_size,
 )
 
@@ -198,6 +199,7 @@ class BatchLatentsNode(Node):
                     batch_resize_section(latent=True),
                     Output("LATENT", _LATENT),
                 ),
+                validate=(batch_size_rule("latents", latent=True),),
             ),
             "BatchLatentsNode",
         )

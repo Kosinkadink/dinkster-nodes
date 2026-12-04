@@ -6,15 +6,33 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     Choice,
     ComboWidget,
+    Formula,
     Input,
     Option,
     Record,
+    Rule,
     Section,
     TypeExpr,
     Use,
 )
 
 RESIZE_METHODS = ("nearest-exact", "bilinear", "bicubic", "area", "lanczos")
+
+
+def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
+    sizes = f"sizes({source})"
+    subject = "'latents'" if latent else f"('masks' if kind({source}) == 'mask' else 'pictures')"
+    return Rule(
+        Formula(
+            f"if_sizes_differ != 'stop' or len({sizes}) < 2 or "
+            f"all([size == {sizes}[0] for size in {sizes}])"
+        ),
+        Formula(
+            f"'The ' + {subject} + ' differ in size: ' + {sizes}[0] + ' and ' + "
+            f"[size for size in {sizes} if size != {sizes}[0]][0] + '.'",
+            fallback="The items differ in size.",
+        ),
+    )
 
 
 def batch_resize_section(*, latent: bool = False) -> Section:

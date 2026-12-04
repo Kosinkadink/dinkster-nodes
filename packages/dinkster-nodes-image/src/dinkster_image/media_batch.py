@@ -43,6 +43,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_options,
     batch_resize_section,
+    batch_size_rule,
     batch_target_size,
 )
 
@@ -193,6 +194,7 @@ class Batch(Node):
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Batch Images", "Batch Masks", "ImageBatch"),
+            validate=(batch_size_rule("items"),),
             replacements=tuple(rules),
         )
 

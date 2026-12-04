@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_options,
     batch_resize_section,
+    batch_size_rule,
     batch_target_size,
 )
 
@@ -45,18 +46,7 @@ class ListToBatch(Node):
             ),
             validate=(
                 Rule(Formula("list_count(list) > 0"), "The list is empty."),
-                Rule(
-                    Formula(
-                        "if_sizes_differ != 'stop' or len(sizes(list)) < 2 or "
-                        "all([size == sizes(list)[0] for size in sizes(list)])"
-                    ),
-                    Formula(
-                        "'The ' + ('masks' if kind(list) == 'mask' else 'pictures') + "
-                        "' differ in size: ' + sizes(list)[0] + ' and ' + "
-                        "[size for size in sizes(list) if size != sizes(list)[0]][0] + '.'",
-                        fallback="The items differ in size.",
-                    ),
-                ),
+                batch_size_rule("list"),
             ),
             search_terms=(*_SEARCH, "Image List to Batch", "ImageListToBatch"),
         )
