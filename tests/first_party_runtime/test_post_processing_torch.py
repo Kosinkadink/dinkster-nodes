@@ -32,6 +32,8 @@ from dinkster_api.v1 import (  # noqa: E402
     materialize_latent,
 )
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
+from dinkster_image.media_batch import Batch  # noqa: E402
+from dinkster_image.media_lists import ListToBatch  # noqa: E402
 from dinkster_image.ported.post_processing import (  # noqa: E402
     ColorTransfer,
 )
@@ -49,9 +51,76 @@ def _members(values: Mapping[str, object]) -> Members[Item]:
     return Members(Item(key, value) for key, value in values.items())
 
 
+def test_batch_size_choices_keep_order_and_choose_area_with_earliest_ties() -> None:
+    for kind in ("pictures", "masks", "latents"):
+        planes = [
+            torch.full((count, 1, height, width), value)
+            for count, height, width, value in (
+                (2, 2, 6, 0.25),
+                (1, 4, 4, 0.5),
+                (1, 1, 16, 0.75),
+                (1, 3, 2, 1.0),
+            )
+        ]
+        values = (
+            [{"samples": plane} for plane in planes]
+            if kind == "latents"
+            else [plane.squeeze(1) if kind == "masks" else plane.movedim(1, -1) for plane in planes]
+        )
+        nodes = (BatchLatentsNode,) if kind == "latents" else (Batch, ListToBatch)
+        for node in nodes:
+            for choice, height, width in (
+                ("resize to the first", 2, 6),
+                ("resize to the largest", 4, 4),
+                ("resize to the smallest", 3, 2),
+            ):
+                policy = Record(choice, {"method": "nearest-exact", "fit": "stretch"})
+                inputs = (
+                    {"list": values}
+                    if node is ListToBatch
+                    else {
+                        "latents" if kind == "latents" else "items": _members(
+                            {f"item{i}": value for i, value in enumerate(values)}
+                        )
+                    }
+                )
+                result = node.execute(**inputs, if_sizes_differ=policy)
+                joined = result["LATENT"]["samples"] if kind == "latents" else result["batch"]
+                expected = torch.tensor([0.25, 0.25, 0.5, 0.75, 1.0]).reshape(5, 1, 1, 1)
+                expected = expected.expand(5, 1, height, width)
+                if kind != "latents":
+                    expected = expected.squeeze(1) if kind == "masks" else expected.movedim(1, -1)
+                torch.testing.assert_close(joined, expected)
+
+
+def test_batch_stop_names_first_differing_sizes_for_each_media_kind() -> None:
+    for kind in ("pictures", "masks", "latents"):
+        planes = [torch.zeros(1, 1, h, w) for h, w in ((2, 3), (2, 3), (4, 5))]
+        values = (
+            [{"samples": plane} for plane in planes]
+            if kind == "latents"
+            else [plane.squeeze(1) if kind == "masks" else plane.movedim(1, -1) for plane in planes]
+        )
+        nodes = (BatchLatentsNode,) if kind == "latents" else (Batch, ListToBatch)
+        for node in nodes:
+            inputs = (
+                {"list": values}
+                if node is ListToBatch
+                else {
+                    "latents" if kind == "latents" else "items": _members(
+                        {f"item{i}": value for i, value in enumerate(values)}
+                    )
+                }
+            )
+            units = " latent cells" if kind == "latents" else ""
+            with pytest.raises(
+                ValueError, match=f"^The {kind} differ in size: 3 x 2 and 5 x 4{units}\\.$"
+            ):
+                node.execute(**inputs, if_sizes_differ=Record("stop", {}))
+
+
 def test_post_processing_uses_real_cpu_inference_utilities_at_asymmetric_boundaries() -> None:
     latents = BatchLatentsNode.execute(
-        when_sizes_differ="resize_to_first",
         latents=_members(
             {
                 "latent0": {"samples": torch.ones((1, 4, 2, 3)), "batch_index": [7]},

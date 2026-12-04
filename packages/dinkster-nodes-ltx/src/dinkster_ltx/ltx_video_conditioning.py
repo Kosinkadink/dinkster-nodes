@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -134,7 +135,13 @@ class LTXVImgToVideoInplace(Node):
                 Input("image", _IMAGE),
                 Input("latent", _LATENT),
                 Input("strength", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0)),
-                Input("bypass", _BOOLEAN, default=False, tooltip="Bypass the conditioning."),
+                Input(
+                    "bypass",
+                    _BOOLEAN,
+                    default=False,
+                    tooltip="Bypass the conditioning.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Output("latent", _LATENT, label="latent"),
             ),
         )

@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_INT,
     IMAGE_TYPE,
+    BooleanWidget,
     CustomWidgetDescriptor,
     Input,
     MappingSource,
@@ -59,7 +60,12 @@ class WebcamCapture(Node):
                     )
                     for name in ("width", "height")
                 ),
-                Input("capture_on_queue", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                Input(
+                    "capture_on_queue",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
             ),
         )

@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_INT,
     CORE_STRING,
+    BooleanWidget,
     Choice,
     Expansion,
     ExpansionBuilder,
@@ -107,6 +108,7 @@ class StartLoop(Node):
                             "cache_iterations",
                             BOOL,
                             default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),
@@ -312,7 +314,7 @@ class LoopIteration(Node):
                 Input("is_last", BOOL),
                 Input("list_item", ITEM, required=False),
                 Input("current_iteration_value", CARRY, required=False),
-                Input("reuse_cache", BOOL),
+                Input("reuse_cache", BOOL, widget=BooleanWidget(label_on="on", label_off="off")),
                 DEPENDENCIES,
                 *_outputs(),
             ),
@@ -393,7 +395,12 @@ class EndLoop(Node):
             body=(
                 Input("output_value", OUTPUT, required=False),
                 Input("next_iteration_value", CARRY, required=False),
-                Input("accumulate", BOOL, default=False),
+                Input(
+                    "accumulate",
+                    BOOL,
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Group(
                     "terminations",
                     value=Input("termination", ANY, required=False),

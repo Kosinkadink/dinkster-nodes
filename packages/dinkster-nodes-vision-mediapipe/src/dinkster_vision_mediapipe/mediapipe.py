@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     FACE_LANDMARKS_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     Choice,
     ColorWidget,
     Input,
@@ -108,6 +109,7 @@ class MediaPipeFaceMeshVisualize(Node):
                                     feature,
                                     TypeExpr.concrete(CORE_BOOLEAN),
                                     default=default,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
                                     tooltip=f"Draw the '{feature}' connection set.",
                                 )
                                 for feature, default in _CUSTOM_FEATURES
@@ -266,6 +268,7 @@ class MediaPipeFaceMask(Node):
                                     region,
                                     TypeExpr.concrete(CORE_BOOLEAN),
                                     default=region == "face_oval",
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
                                     tooltip=f"Include the '{region}' region in the mask.",
                                 )
                                 for region in _MASK_REGIONS

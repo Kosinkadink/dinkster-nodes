@@ -22,6 +22,8 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -30,6 +32,10 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     StringWidget,
@@ -372,7 +378,7 @@ class PickFromLatentBatch(Node):
                 ),
             ),
         )
-        return replacement(
+        schema = replacement(
             schema,
             "LatentFromBatch",
             {
@@ -381,6 +387,34 @@ class PickFromLatentBatch(Node):
                 "start": MappingSource.copy("batch_index"),
                 "count": MappingSource.copy("length"),
             },
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="VHS_SelectEveryNthLatent",
+                    migration=ReplacementMigration(
+                        ("latents", "select_every_nth", "skip_first_latents")
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"pick": "every_nth"},
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "pick.nth": MappingSource.copy("select_every_nth"),
+                                "pick.offset": MappingSource.copy("skip_first_latents"),
+                            },
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size")
+                            },
+                            links=(ReplacementLink("LATENT", "info:latent"),),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -426,7 +460,7 @@ class PickFromLatentBatch(Node):
 class RepeatLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.latent.repeat_latent_batch",
                 "Repeat Latent Batch",
@@ -434,6 +468,92 @@ class RepeatLatentBatch(Node):
                 "model/latent/batch",
             ),
             "RepeatLatentBatch",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "VHS_DuplicateLatents",
+                    tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected("multiply_by")
+                            if wired
+                            else (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.value_present("multiply_by"),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.any_of(
+                                            *(
+                                                ReplacementPredicate.value_equals(
+                                                    "multiply_by", amount
+                                                )
+                                                for amount in range(1, 65)
+                                            )
+                                        )
+                                    ),
+                                )
+                                if capped
+                                else None
+                            ),
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "amount:expression": MappingSource.constant("min(a, 64)"),
+                                **(
+                                    {}
+                                    if wired
+                                    else {"number:value": MappingSource.from_value("multiply_by")}
+                                ),
+                            },
+                            nodes={
+                                "amount": ReplacementNode.build(
+                                    "dinkster.utilities.math_expression"
+                                ),
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size"),
+                                **(
+                                    {}
+                                    if wired
+                                    else {
+                                        "number": ReplacementNode.build(
+                                            "dinkster.utilities.primitive_int"
+                                        )
+                                    }
+                                ),
+                            },
+                            input_families={
+                                "amount:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "a",
+                                        inputs={"value": MappingSource.link("multiply_by")}
+                                        if wired
+                                        else {},
+                                    ),
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("amount:INT", "amount"),
+                                ReplacementLink("LATENT", "info:latent"),
+                                *(
+                                    ()
+                                    if wired
+                                    else (ReplacementLink("number:INT", "amount:values.a"),)
+                                ),
+                            ),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                            warning="Repeats above 64 were cut to 64." if capped else "",
+                        )
+                        for wired, capped in ((True, False), (False, True), (False, False))
+                    ),
+                    migration=ReplacementMigration(("latents", "multiply_by")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("multiply_by", 1, 1, 2**53 - 1),
+                        Output("LATENT", _LATENT),
+                        Output("count", TypeExpr.concrete(CORE_INT)),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -582,7 +702,12 @@ class LatentComposite(Node):
                         collapsed=True,
                         rows=(
                             _integer("feather", 0, 0, 16384),
-                            Input("resize_source", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                            Input(
+                                "resize_source",
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            ),
                         ),
                     ),
                 ),

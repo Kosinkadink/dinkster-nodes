@@ -32,13 +32,22 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     StringWidget,
     TypeExpr,
     Use,
     materialize_image,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_options,
+    batch_resize_section,
+    batch_size_rule,
+    batch_target_size,
 )
 
 _MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
@@ -131,6 +140,7 @@ class Batch(Node):
                 (
                     ReplacementCase.build(
                         target,
+                        slot_variants={"if_sizes_differ": "resize to the first"},
                         input_families={
                             "items": InputFamilyMapping.copy(
                                 family,
@@ -154,6 +164,7 @@ class Batch(Node):
                 (
                     ReplacementCase.build(
                         target,
+                        slot_variants={"if_sizes_differ": "resize to the first"},
                         input_families={
                             "items": InputFamilyMapping.from_members(
                                 InputFamilyMember.build(
@@ -182,14 +193,18 @@ class Batch(Node):
                     optional_after_minimum=True,
                     keys=Numbered("item", start=0),
                 ),
+                batch_resize_section(),
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Batch Images", "Batch Masks", "ImageBatch"),
+            validate=(batch_size_rule("items"),),
             replacements=tuple(rules),
         )
 
     @classmethod
-    def execute(cls, *, items: Members[Item]) -> Mapping[str, object]:
+    def execute(
+        cls, *, items: Members[Item], if_sizes_differ: Record | None = None
+    ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         arrays = [materialize_image(member.value) for member in items if member.value is not None]
         if not arrays:
@@ -200,16 +215,23 @@ class Batch(Node):
         if first.ndim not in (3, 4):
             raise ValueError("a batch needs images or masks")
         channels = max(array.shape[-1] for array in arrays) if first.ndim == 4 else 0
+        height, width = batch_target_size(
+            [(array.shape[1], array.shape[2]) for array in arrays],
+            if_sizes_differ,
+            "pictures" if channels else "masks",
+        )
         normalized: list[Any] = []
         for array in arrays:
             if channels and array.shape[-1] < channels:
                 array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            if array.shape[1:3] != first.shape[1:3]:
+            if array.shape[1:3] != (height, width):
                 utils = importlib.import_module("dinkster_inference.utils")
                 planes = array.movedim(-1, 1) if channels else array.unsqueeze(1)
                 planes = utils.common_upscale(
-                    planes, first.shape[2], first.shape[1], "bilinear", "center"
+                    planes, width, height, *batch_resize_options(if_sizes_differ)
                 )
+                if planes.ndim == 3:
+                    planes = planes.unsqueeze(1)
                 array = planes.movedim(1, -1) if channels else planes.squeeze(1)
             normalized.append(array)
         return cls.outputs(batch=torch.cat(normalized, dim=0))
@@ -275,6 +297,78 @@ class PickFromBatch(Node):
                         ),
                     ),
                     migration=ReplacementMigration(("batch_index", "length")),
+                ),
+                *(
+                    ReplacementRule(
+                        source,
+                        (
+                            ReplacementCase.build(
+                                target,
+                                slot_variants={"pick": "every nth"},
+                                inputs={
+                                    "batch": MappingSource.copy(name),
+                                    "pick.nth": MappingSource.copy("select_every_nth"),
+                                    "pick.offset": MappingSource.copy(skip),
+                                },
+                                nodes={"info": ReplacementNode.build("dinkster.image.info")},
+                                links=(ReplacementLink("batch", "info:image"),),
+                                outputs={"batch": output, "info:count": "count"},
+                            ),
+                        ),
+                        migration=ReplacementMigration((name, "select_every_nth", skip)),
+                    )
+                    for source, name, skip, output in (
+                        ("VHS_SelectEveryNthImage", "images", "skip_first_images", "IMAGE"),
+                        ("VHS_SelectEveryNthMask", "mask", "skip_first_masks", "MASK"),
+                    )
+                ),
+                *(
+                    ReplacementRule(
+                        source,
+                        tuple(
+                            ReplacementCase.build(
+                                target,
+                                when=ReplacementPredicate.value_equals("err_if_missing", False)
+                                if skip_missing
+                                else None,
+                                slot_variants={"pick": "indexes"},
+                                inputs={
+                                    "batch": MappingSource.copy(name),
+                                    "pick.indexes": MappingSource.copy("indexes"),
+                                    "skip_missing": MappingSource.constant(skip_missing),
+                                },
+                                outputs={"batch": output},
+                                discard_inputs=("err_if_missing", "err_if_empty"),
+                            )
+                            for skip_missing in (True, False)
+                        ),
+                        migration=ReplacementMigration(
+                            (name, "indexes", "err_if_missing", "err_if_empty")
+                        ),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            Input(
+                                "indexes",
+                                TypeExpr.concrete(CORE_STRING),
+                                default="0",
+                                widget=StringWidget(),
+                            ),
+                            *(
+                                Input(
+                                    flag,
+                                    TypeExpr.concrete(CORE_BOOLEAN),
+                                    default=True,
+                                    widget=BooleanWidget(label_on="true", label_off="false"),
+                                )
+                                for flag in ("err_if_missing", "err_if_empty")
+                            ),
+                            Output(output, TypeExpr.concrete(output)),
+                        ),
+                    )
+                    for source, name, output in (
+                        ("VHS_SelectImages", "image", "IMAGE"),
+                        ("VHS_SelectMasks", "mask", "MASK"),
+                    )
                 ),
             ),
         )
@@ -380,6 +474,30 @@ class EditBatch(Node):
                         ),
                     ),
                     migration=ReplacementMigration(("amount",)),
+                ),
+                *(
+                    ReplacementRule(
+                        source,
+                        (
+                            ReplacementCase.build(
+                                "dinkster.image.edit_batch",
+                                slot_variants={"do": "repeat"},
+                                inputs={
+                                    "batch": MappingSource.copy(name),
+                                    "do.times": MappingSource.copy("multiply_by"),
+                                    "do.order": MappingSource.constant("whole batch"),
+                                },
+                                nodes={"info": ReplacementNode.build("dinkster.image.info")},
+                                links=(ReplacementLink("batch", "info:image"),),
+                                outputs={"batch": output, "info:count": "count"},
+                            ),
+                        ),
+                        migration=ReplacementMigration((name, "multiply_by")),
+                    )
+                    for source, name, output in (
+                        ("VHS_DuplicateImages", "images", "IMAGE"),
+                        ("VHS_DuplicateMasks", "mask", "MASK"),
+                    )
                 ),
             ),
         )

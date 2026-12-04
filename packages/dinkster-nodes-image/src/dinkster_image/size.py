@@ -40,6 +40,7 @@ from dinkster_api.v1 import (
     from_comfy_layers,
     materialize_image,
 )
+from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 
 MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 MASK = TypeExpr.concrete(MASK_TYPE)
@@ -228,7 +229,7 @@ class Resize(Node):
                         ),
                         combo(
                             "method",
-                            ("nearest-exact", "bilinear", "bicubic", "area", "lanczos"),
+                            RESIZE_METHODS,
                             "bicubic",
                         ),
                     ),
@@ -884,6 +885,23 @@ class ImageInfo(Node):
                             outputs={"width": "width", "height": "height", "count": "batch_size"},
                         ),
                     ),
+                ),
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        migration=ReplacementMigration((name,)),
+                        cases=(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                inputs={"image": MappingSource.copy(name)},
+                                outputs={"count": "count"},
+                            ),
+                        ),
+                    )
+                    for source, name in (
+                        ("VHS_GetImageCount", "images"),
+                        ("VHS_GetMaskCount", "mask"),
+                    )
                 ),
             ),
         )
