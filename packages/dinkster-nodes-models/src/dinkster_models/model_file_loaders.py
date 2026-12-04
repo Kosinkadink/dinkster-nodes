@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     ReplacementRule,
     Section,
     TypeExpr,
+    ValueTransform,
     initialize_inference_process,
     with_identity_replacement,
 )
@@ -175,6 +176,7 @@ def with_gguf_replacement(
     inputs: tuple[str, ...],
     *,
     source_defaults: Mapping[str, object] | None = None,
+    input_transforms: Mapping[str, ValueTransform] | None = None,
 ) -> NodeSchema:
     return replace(
         schema,
@@ -185,7 +187,15 @@ def with_gguf_replacement(
                 migration=ReplacementMigration(inputs),
                 source_body=(
                     *(
-                        replace(spec, default=source_defaults[name])
+                        replace(
+                            spec,
+                            default=source_defaults[name],
+                            widget=ComboWidget(
+                                tuple(ComboOption(value) for value, _ in input_transforms[name].map)
+                            )
+                            if input_transforms is not None and name in input_transforms
+                            else spec.widget,
+                        )
                         if source_defaults is not None and name in source_defaults
                         else spec
                         for name in inputs
@@ -197,7 +207,12 @@ def with_gguf_replacement(
                 cases=(
                     ReplacementCase.build(
                         schema.node_type,
-                        inputs={name: MappingSource.copy(name) for name in inputs},
+                        inputs={
+                            name: MappingSource.from_value(name, input_transforms[name])
+                            if input_transforms is not None and name in input_transforms
+                            else MappingSource.copy(name)
+                            for name in inputs
+                        },
                         outputs={spec.id: spec.id for spec in schema.outputs},
                     ),
                 ),
@@ -340,39 +355,51 @@ class UNETLoader(Node):
                                 ("default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2"),
                                 "default",
                             ),
-                            replace(
-                                _combo(
-                                    "dequant_dtype",
-                                    (
-                                        "automatic",
-                                        "default",
-                                        "target",
-                                        "float32",
-                                        "float16",
-                                        "bfloat16",
-                                    ),
-                                    "automatic",
-                                ),
+                            Input(
+                                "dequant_dtype",
+                                _COMBO,
+                                default="automatic",
                                 label="GGUF decode precision",
+                                widget=ComboWidget(
+                                    tuple(
+                                        ComboOption(
+                                            value,
+                                            label="same as model" if value == "target" else None,
+                                        )
+                                        for value in (
+                                            "automatic",
+                                            "float16",
+                                            "float32",
+                                            "bfloat16",
+                                            "target",
+                                        )
+                                    )
+                                ),
                                 visible=Formula(
                                     "known(filename(unet_name)) and "
                                     'endswith(lower(filename(unet_name)), ".gguf")'
                                 ),
                             ),
-                            replace(
-                                _combo(
-                                    "patch_dtype",
-                                    (
-                                        "automatic",
-                                        "default",
-                                        "target",
-                                        "float32",
-                                        "float16",
-                                        "bfloat16",
-                                    ),
-                                    "automatic",
-                                ),
+                            Input(
+                                "patch_dtype",
+                                _COMBO,
+                                default="automatic",
                                 label="GGUF patch precision",
+                                widget=ComboWidget(
+                                    tuple(
+                                        ComboOption(
+                                            value,
+                                            label="same as model" if value == "target" else None,
+                                        )
+                                        for value in (
+                                            "automatic",
+                                            "float32",
+                                            "float16",
+                                            "bfloat16",
+                                            "target",
+                                        )
+                                    )
+                                ),
                                 visible=Formula(
                                     "known(filename(unet_name)) and "
                                     'endswith(lower(filename(unet_name)), ".gguf")'
@@ -401,6 +428,19 @@ class UNETLoader(Node):
             "UnetLoaderGGUFAdvanced",
             ("unet_name", "dequant_dtype", "patch_dtype", "patch_on_device"),
             source_defaults={"dequant_dtype": "default", "patch_dtype": "default"},
+            input_transforms={
+                name: ValueTransform.enum_rename(
+                    {
+                        "default": default,
+                        "target": "target",
+                        "automatic": "automatic",
+                        "float32": "float32",
+                        "float16": "float16",
+                        "bfloat16": "bfloat16",
+                    }
+                )
+                for name, default in (("dequant_dtype", "float16"), ("patch_dtype", "float32"))
+            },
         )
 
     @classmethod
