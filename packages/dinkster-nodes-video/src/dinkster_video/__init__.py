@@ -24,7 +24,7 @@ from dinkster_api.v1 import (
 from .interpolation import FrameInterpolate
 from .interpolation_loader import FrameInterpolationModelLoader
 from .optical_flow import OpticalFlowLoader
-from .video_components import ConcatenateVideo, CreateVideo
+from .video_components import ConcatenateVideo, CreateVideo, PreviewVideo
 from .video_edits import TrimVideo
 from .video_frames import GetVideoFrames
 from .video_info import VideoInfo
@@ -39,6 +39,7 @@ NODES = (
     GetVideoFrames,
     LoadVideo,
     OpticalFlowLoader,
+    PreviewVideo,
     SaveVideo,
     TrimVideo,
     VideoInfo,

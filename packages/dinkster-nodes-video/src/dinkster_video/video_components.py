@@ -26,11 +26,15 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
+    SlotValue,
+    TypeChoice,
     TypeExpr,
+    Variant,
     assemble_video,
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
+    materialize_image,
     resolver_from_env,
     save_video_stream,
     video_from_source,
@@ -141,6 +145,52 @@ class CreateVideo(Node):
                 )
                 video = video_from_source(encoded.getvalue())
         return cls.outputs(video=video)
+
+
+class PreviewVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.preview_video",
+            display_name="Preview Video",
+            category="video",
+            search_terms=("preview animation", "pictures as video"),
+            body=(
+                TypeChoice(
+                    "video",
+                    variants=(
+                        Variant("video", _VIDEO),
+                        Variant(
+                            "images",
+                            _IMAGE,
+                            rows=(
+                                Input(
+                                    "fps",
+                                    _FLOAT,
+                                    default=24.0,
+                                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
+                                ),
+                            ),
+                        ),
+                    ),
+                    default="video",
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+            output_node=True,
+        )
+
+    @classmethod
+    def execute(cls, *, video: SlotValue) -> Mapping[str, object]:
+        value = (
+            CreateVideo.execute(
+                images=materialize_image(video.value),
+                fps=float(cast(float, video.options.get("fps", 24.0))),
+            )["video"]
+            if video.variant == "images"
+            else video.value
+        )
+        return cls.outputs(video=value)
 
 
 class ConcatenateVideo(Node):
