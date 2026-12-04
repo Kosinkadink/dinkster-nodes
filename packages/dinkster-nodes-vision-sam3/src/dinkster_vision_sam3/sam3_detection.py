@@ -196,6 +196,7 @@ class SAM3_Detect(Node):
                             row,
                             id={"include": "positive_coords", "exclude": "negative_coords"}[row.id],
                             type=TypeExpr.concrete(CORE_STRING),
+                            pin_first=False,
                             widget=StringWidget(multiline=False),
                         )
                         if isinstance(row, Input) and row.id in ("include", "exclude")
