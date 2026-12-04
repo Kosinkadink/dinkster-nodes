@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
 
 from .camera_angle import CameraAngle
 from .camera_info import CreateCameraInfo
+from .camera_rig import BatchCameras, CreateCameraOrbit
 from .depth_geometry import GeometryToMesh, RenderGeometry
 from .gaussian_splat import GetSplatCount, MergeSplat, TransformSplat
 from .load3d import Load3DAdvanced
@@ -56,8 +57,10 @@ NODES = (
     BakeAmbientOcclusion,
     BakeNormalMapFromMesh,
     BakeTextureFromVoxel,
+    BatchCameras,
     CameraAngle,
     CreateCameraInfo,
+    CreateCameraOrbit,
     DecimateMesh,
     File3DToSplat,
     FillHoles,

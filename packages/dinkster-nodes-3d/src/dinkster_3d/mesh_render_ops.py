@@ -224,6 +224,55 @@ def camera_basis(eye: Any, center: Any, up_hint: Any) -> tuple[Any, Any, Any]:
     return forward, right, torch.cross(right, forward, dim=-1)
 
 
+def view_cameras(camera_info: Any, vertices: Any) -> list[dict[str, Any]]:
+    from .camera_rig import camera_list
+
+    center = (vertices.amax(0) + vertices.amin(0)) * 0.5
+
+    def xyz(vector: Any) -> dict[str, float]:
+        return {axis: float(vector[index]) for index, axis in enumerate("xyz")}
+
+    if camera_info is None:
+        radius = float((vertices - center).norm(dim=-1).amax().clamp_min(1e-6))
+        distance = radius / math.tan(math.radians(20.0)) * 1.04
+        return [
+            {
+                "position": xyz(center + center.new_tensor([0.0, 0.0, distance])),
+                "target": xyz(center),
+                "fov": 40.0,
+                "zoom": 1.0,
+                "cameraType": "perspective",
+            }
+        ]
+    return [
+        {**camera, "target": camera.get("target") or xyz(center)}
+        for camera in camera_list(camera_info)
+    ]
+
+
+def view_camera(
+    camera: dict[str, Any], device: Any
+) -> tuple[Any, Any, Any, Any, float, float | None]:
+    import torch
+
+    def vector(data: Any) -> Any:
+        return torch.tensor([float(data.get(axis, 0.0)) for axis in "xyz"], device=device)
+
+    eye, target = vector(camera.get("position", {})), vector(camera["target"])
+    forward, right, up = camera_basis(eye, target, vector(camera.get("up", {"y": 1.0})))
+    zoom = max(float(camera.get("zoom", 1.0) or 1.0), 1e-3)
+    half_tangent = math.tan(math.radians(float(camera.get("fov", 0) or 0) or 40.0) * 0.5) / zoom
+    ortho_half = None
+    if str(camera.get("cameraType", "")).lower().startswith("ortho"):
+        frustum = camera.get("frustum")
+        ortho_half = (
+            (float(frustum["top"]) - float(frustum["bottom"])) * 0.5 / zoom
+            if frustum
+            else float((target - eye).norm()) * half_tangent
+        )
+    return eye, forward, right, up, 2.0 * math.atan(half_tangent), ortho_half
+
+
 def model_transform(values: Any, transform: Any, is_normal: bool = False) -> Any:
     import torch
 
@@ -275,7 +324,8 @@ def render_view(
     width: int,
     vertex_colors: Any = None,
     vertex_normals: Any = None,
-    render_normal: bool = False,
+    render_normal: Any = None,
+    ortho_half: float | None = None,
 ) -> tuple[Any, Any, Any]:
     import torch
     from torch.nn.functional import normalize
@@ -283,17 +333,25 @@ def render_view(
     ys = 1.0 - (torch.arange(height, device=tri.device, dtype=torch.float32) + 0.5) / height * 2.0
     xs = (torch.arange(width, device=tri.device, dtype=torch.float32) + 0.5) / width * 2.0 - 1.0
     gy, gx = torch.meshgrid(ys, xs, indexing="ij")
-    tangent = math.tan(0.5 * fov)
-    directions = normalize(
-        (
-            right * (gx * tangent * (width / height))[..., None]
-            + up * (gy * tangent)[..., None]
-            + forward
-        ).reshape(-1, 3),
-        dim=-1,
-        eps=1e-6,
-    )
-    origins = eye[None, :].expand(height * width, 3)
+    if ortho_half is None:
+        tangent = math.tan(0.5 * fov)
+        directions = normalize(
+            (
+                right * (gx * tangent * (width / height))[..., None]
+                + up * (gy * tangent)[..., None]
+                + forward
+            ).reshape(-1, 3),
+            dim=-1,
+            eps=1e-6,
+        )
+        origins = eye[None, :].expand(height * width, 3)
+    else:
+        origins = (
+            eye
+            + right * (gx * ortho_half * (width / height))[..., None]
+            + up * (gy * ortho_half)[..., None]
+        ).reshape(-1, 3)
+        directions = forward[None, :].expand(height * width, 3)
     image = torch.zeros((height * width, 3), device=tri.device)
     depth = torch.full((height * width,), float("inf"), device=tri.device)
     hit_all = torch.zeros(height * width, dtype=torch.bool, device=tri.device)
@@ -306,7 +364,7 @@ def render_view(
         points = origins[start:end][hit] + t_hit[hit, None] * directions[start:end][hit]
         bary = barycentric(points, tri[fh])
         local = torch.zeros((end - start, 3), device=tri.device)
-        if render_normal:
+        if render_normal is not None:
             if vertex_normals is not None:
                 normal = normalize(
                     (bary[:, :, None] * vertex_normals[faces[fh]]).sum(1), dim=-1, eps=1e-6
@@ -324,10 +382,7 @@ def render_view(
                     -normal,
                     normal,
                 )
-            view_normal = torch.stack(
-                [(normal * right).sum(-1), (normal * up).sum(-1), (normal * -forward).sum(-1)],
-                dim=-1,
-            )
+            view_normal = normal @ render_normal.T
             local[hit] = (view_normal * 0.5 + 0.5).clamp(0.0, 1.0)
         elif texture is not None and uv is not None:
             sampled_uv = (bary[:, :, None] * uv[faces[fh]]).sum(1)
