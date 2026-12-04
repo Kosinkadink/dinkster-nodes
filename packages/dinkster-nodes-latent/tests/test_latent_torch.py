@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 import torch
-from dinkster_api.v1 import Item, Members, MultiStreamLatent, Record
+from dinkster_api.v1 import ABSENT, Item, Members, MultiStreamLatent, Record
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
 from dinkster_latent.image_dimensions import GetLatentSize
@@ -247,9 +247,9 @@ def test_info_reports_known_pixels_and_exact_picture_frames_only() -> None:
         "picture_frames": 25,
     }
     unknown = GetLatentSize.execute(latent={"samples": latent["samples"]})
-    assert unknown["pixel_width"] is None and unknown["picture_frames"] is None
+    assert unknown["pixel_width"] is ABSENT and unknown["picture_frames"] is ABSENT
     changed = GetLatentSize.execute(latent={**latent, "samples": latent["samples"][:, :, :2]})
-    assert changed["frames"] == 2 and changed["picture_frames"] is None
+    assert changed["frames"] == 2 and changed["picture_frames"] is ABSENT
     for shape, is_video, count in (
         ((2, 4, 1, 1), False, 2),
         ((2, 4, 1, 1, 1), True, 1),
