@@ -441,7 +441,10 @@ class RepeatLatentBatch(Node):
                             input_families={
                                 "amount:values": InputFamilyMapping.from_members(
                                     InputFamilyMember.build(
-                                        "a", inputs={"value": MappingSource.link("multiply_by")}
+                                        "a",
+                                        inputs={"value": MappingSource.link("multiply_by")}
+                                        if wired
+                                        else {},
                                     ),
                                 ),
                             },
