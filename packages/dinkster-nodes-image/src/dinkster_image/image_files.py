@@ -30,6 +30,8 @@ from dinkster_api.v1 import (
     Formula,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Members,
     Node,
@@ -398,11 +400,13 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
         cases: list[ReplacementCase] = []
         for mode, condition_input, condition_default in (
             ("all", "select_every_nth", 1),
+            ("wired cap", "image_load_cap", 0),
             ("every nth", "image_load_cap", 0),
             ("capped", "image_load_cap", 0),
         ):
             picked = mode != "all"
-            capped = mode == "capped"
+            wired_cap = mode == "wired cap"
+            capped = mode in {"capped", "wired cap"}
             image = "cap:batch" if capped else "pick:batch" if picked else "load_as.images"
             warning = "The transparency mask was not kept."
             if path:
@@ -425,7 +429,9 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                             ),
                         ),
                     )
-                    if not capped
+                    if mode in {"all", "every nth"}
+                    else ReplacementPredicate.input_connected("image_load_cap")
+                    if wired_cap
                     else None,
                     nodes={
                         "info": ReplacementNode.build("dinkster.image.info"),
@@ -437,6 +443,16 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                         **(
                             {"cap": ReplacementNode.build("dinkster.image.pick_from_batch")}
                             if capped
+                            else {}
+                        ),
+                        **(
+                            {
+                                "selected": ReplacementNode.build("dinkster.image.info"),
+                                "count": ReplacementNode.build(
+                                    "dinkster.utilities.math_expression"
+                                ),
+                            }
+                            if wired_cap
                             else {}
                         ),
                     },
@@ -466,14 +482,42 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                         ),
                         **(
                             {"cap:pick.count": MappingSource.copy("image_load_cap")}
-                            if capped
+                            if mode == "capped"
+                            else {}
+                        ),
+                        **(
+                            {
+                                "count:expression": MappingSource.constant(
+                                    "max(1, a if a > 0 else b)"
+                                )
+                            }
+                            if wired_cap
                             else {}
                         ),
                     },
+                    input_families={
+                        "count:values": InputFamilyMapping.from_members(
+                            InputFamilyMember.build(
+                                "a", inputs={"value": MappingSource.link("image_load_cap")}
+                            ),
+                            InputFamilyMember.build("b", inputs={}),
+                        ),
+                    }
+                    if wired_cap
+                    else {},
                     links=(
                         ReplacementLink(image, "info:image"),
                         *((ReplacementLink("load_as.images", "pick:batch"),) if picked else ()),
                         *((ReplacementLink("pick:batch", "cap:batch"),) if capped else ()),
+                        *(
+                            (
+                                ReplacementLink("pick:batch", "selected:image"),
+                                ReplacementLink("selected:count", "count:values.b"),
+                                ReplacementLink("count:INT", "cap:pick.count"),
+                            )
+                            if wired_cap
+                            else ()
+                        ),
                     ),
                     outputs={image: "IMAGE", "info:count": "frame_count"},
                     warning=warning,
