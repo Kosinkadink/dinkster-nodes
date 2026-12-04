@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
@@ -17,6 +16,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
     MODEL_TYPE,
+    POINTS_TYPE,
     REGION_TYPE,
     Input,
     MappingSource,
@@ -24,11 +24,15 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Points,
     Region,
     RegionItem,
     Regions,
+    ReplacementLink,
+    ReplacementNode,
     StringWidget,
     TypeExpr,
+    coerce_points,
     initialize_inference_process,
     materialize_image,
     materialize_latent,
@@ -143,18 +147,14 @@ class SAM3_Detect(Node):
                 *(
                     Input(
                         name,
-                        TypeExpr.concrete(CORE_STRING),
+                        TypeExpr.concrete(POINTS_TYPE),
                         required=False,
                         pin_first=True,
-                        widget=StringWidget(multiline=False),
-                        tooltip=(
-                            f'{label} point prompts as JSON [{{"x": int, "y": int}}, ...] '
-                            "(pixel coords)"
-                        ),
+                        tooltip=f"{label} points, scaled from their source frame size.",
                     )
                     for name, label in (
-                        ("positive_coords", "Positive"),
-                        ("negative_coords", "Negative"),
+                        ("include", "Include"),
+                        ("exclude", "Exclude"),
                     )
                 ),
                 Input(
@@ -192,18 +192,46 @@ class SAM3_Detect(Node):
                     source_body=tuple(
                         replace(row, id="bboxes")
                         if isinstance(row, (Input, Output)) and row.id == "regions"
+                        else replace(
+                            row,
+                            id={"include": "positive_coords", "exclude": "negative_coords"}[row.id],
+                            type=TypeExpr.concrete(CORE_STRING),
+                            pin_first=False,
+                            widget=StringWidget(multiline=False),
+                        )
+                        if isinstance(row, Input) and row.id in ("include", "exclude")
                         else row
                         for row in schema.body
                     ),
                     cases=(
                         replace(
                             case,
+                            nodes=(
+                                ("size", ReplacementNode("dinkster.image.info")),
+                                ("include", ReplacementNode("dinkster.image.text_to_points")),
+                                ("exclude", ReplacementNode("dinkster.image.text_to_points")),
+                            ),
                             inputs=tuple(
                                 (
                                     name,
                                     MappingSource.copy("bboxes") if name == "regions" else source,
                                 )
                                 for name, source in case.inputs
+                                if name not in ("image", "include", "exclude")
+                            )
+                            + (
+                                ("size:image", MappingSource.copy("image")),
+                                ("include:text", MappingSource.copy("positive_coords")),
+                                ("exclude:text", MappingSource.copy("negative_coords")),
+                            ),
+                            links=(
+                                ReplacementLink("size:image", "image"),
+                                ReplacementLink("size:width", "include:width"),
+                                ReplacementLink("size:height", "include:height"),
+                                ReplacementLink("size:width", "exclude:width"),
+                                ReplacementLink("size:height", "exclude:height"),
+                                ReplacementLink("include:points", "include"),
+                                ReplacementLink("exclude:points", "exclude"),
                             ),
                             outputs=(("masks", "masks"), ("regions", "bboxes")),
                         ),
@@ -220,8 +248,8 @@ class SAM3_Detect(Node):
         image: Any,
         conditioning: Any = None,
         regions: Regions | None = None,
-        positive_coords: str | None = None,
-        negative_coords: str | None = None,
+        include: Points | None = None,
+        exclude: Points | None = None,
         threshold: float = 0.5,
         refine_iterations: int = 2,
         individual_masks: bool = False,
@@ -263,23 +291,18 @@ class SAM3_Detect(Node):
             ]
             while len(per_frame_boxes) < batch:
                 per_frame_boxes.append(per_frame_boxes[-1])
-        positive: Any = json.loads(positive_coords) if positive_coords else []
-        negative: Any = json.loads(negative_coords) if negative_coords else []
+        prompts_by_side = [
+            coerce_points(value).scaled(width, height) if value is not None else None
+            for value in (include, exclude)
+        ]
+        if any(
+            value is not None and len(value.frames) not in (1, batch) for value in prompts_by_side
+        ):
+            raise ValueError("points must have one frame or match the image count")
         management.load_model_gpu(model)
         device = management.get_torch_device()
         dtype = model.model.get_dtype()
         sam = model.model.diffusion_model
-        points = None
-        if positive or negative:
-            coordinates = [
-                [p["x"] / width * 1008, p["y"] / height * 1008] for p in positive + negative
-            ]
-            points = {
-                "point_coords": torch.tensor([coordinates], dtype=dtype, device=device),
-                "point_labels": torch.tensor(
-                    [[1] * len(positive) + [0] * len(negative)], dtype=torch.int32, device=device
-                ),
-            }
         prompts = (
             extract_text_prompts(materialize_latent(conditioning), device, dtype)
             if conditioning is not None and len(conditioning) > 0
@@ -290,6 +313,26 @@ class SAM3_Detect(Node):
         progress = utils.ProgressBar(batch)
         for index in range(batch):
             frame = image_in[index : index + 1].to(device=device, dtype=dtype)
+            positive, negative = (
+                [point for point in value.frames[index % len(value.frames)] if point.visible]
+                if value is not None
+                else []
+                for value in prompts_by_side
+            )
+            points = None
+            if positive or negative:
+                coordinates = [
+                    [point.x / width * 1008, point.y / height * 1008]
+                    for point in positive + negative
+                ]
+                points = {
+                    "point_coords": torch.tensor([coordinates], dtype=dtype, device=device),
+                    "point_labels": torch.tensor(
+                        [[1] * len(positive) + [0] * len(negative)],
+                        dtype=torch.int32,
+                        device=device,
+                    ),
+                }
             boxes = None
             if per_frame_boxes is not None and per_frame_boxes[index] is not None:
                 boxes = per_frame_boxes[index].to(device=device, dtype=dtype)

@@ -865,9 +865,10 @@ class ImageInfo(Node):
             category="image/size",
             search_terms=("Get Image Size", "dimensions", "resolution"),
             body=(
-                Input("image", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),
+                Input("image", MEDIA),
                 *(Output(name, INT) for name in ("width", "height", "count")),
                 *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
+                Output("image", MEDIA),
             ),
         )
         return replace(
@@ -892,6 +893,7 @@ class ImageInfo(Node):
         value, _ = tensor(image)
         count, height, width = value.shape[:3]
         return cls.outputs(
+            image=image,
             width=width,
             height=height,
             count=count,

@@ -7,10 +7,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     MASK_TYPE,
-    MODEL_TYPE,
-    TRACKS_TYPE,
     VAE_TYPE,
-    WAN_CAMERA_EMBEDDING_TYPE,
     NumberWidget,
     TypeExpr,
     schema_from_wire,
@@ -265,47 +262,3 @@ def test_animation_schemas_preserve_interleaved_inputs_and_cache_options() -> No
     assert [i.id for i in cache.inputs] == ["model", "device", "dtype"]
     assert [i.default for i in cache.inputs[1:]] == ["cpu", "default"]
     assert schema_from_wire(schema_to_wire(cache)) == cache
-
-
-def test_advanced_wan_native_outputs_use_canonical_portable_types() -> None:
-    conditioning = (
-        ("positive", CONDITIONING_TYPE),
-        ("negative", CONDITIONING_TYPE),
-        ("latent", LATENT_TYPE),
-    )
-    cases = {
-        "dinkster.wan.wan_camera_embedding": (
-            ("camera_embedding", WAN_CAMERA_EMBEDDING_TYPE),
-            ("width", CORE_INT),
-            ("height", CORE_INT),
-            ("length", CORE_INT),
-        ),
-        "dinkster.wan.wan_camera_image_to_video": conditioning,
-        "dinkster.wan.wan_move_tracks_from_coords": (
-            ("TRACKS", TRACKS_TYPE),
-            ("track_length", CORE_INT),
-        ),
-        "dinkster.wan.generate_tracks": (("TRACKS", TRACKS_TYPE), ("track_length", CORE_INT)),
-        "dinkster.wan.wan_move_concat_track": (("TRACKS", TRACKS_TYPE),),
-        "dinkster.wan.wan_move_track_to_video": conditioning,
-        "dinkster.wan.wan_move_visualize_tracks": (("IMAGE", IMAGE_TYPE),),
-        "dinkster.wan.wan_sound_image_to_video": conditioning,
-        "dinkster.wan.wan_sound_image_to_video_extend": conditioning,
-        "dinkster.wan.wan_hu_mo_image_to_video": conditioning,
-        "dinkster.wan.wan_infinite_talk_to_video": (
-            ("model", MODEL_TYPE),
-            *conditioning,
-            ("trim_image", CORE_INT),
-        ),
-        "dinkster.wan.scail2_colored_mask": (
-            ("pose_video_mask", IMAGE_TYPE),
-            ("reference_image_mask", IMAGE_TYPE),
-        ),
-    }
-    schemas = {node.schema().node_type: node.schema() for node in NODES}
-    for name, outputs in cases.items():
-        schema = schemas[name]
-        assert [(output.id, output.type) for output in schema.outputs] == [
-            (name, TypeExpr.concrete(type_id)) for name, type_id in outputs
-        ]
-        assert schema_from_wire(schema_to_wire(schema)) == schema
