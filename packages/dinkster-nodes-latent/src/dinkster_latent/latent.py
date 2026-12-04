@@ -393,6 +393,48 @@ class PickFromLatentBatch(Node):
             replacements=(
                 *schema.replacements,
                 ReplacementRule(
+                    "VHS_SelectLatents",
+                    tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.value_equals("err_if_missing", False)
+                            if skip_missing
+                            else None,
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "samples": MappingSource.copy("latent"),
+                                "pick.indexes": MappingSource.copy("indexes"),
+                                "skip_missing": MappingSource.constant(skip_missing),
+                            },
+                            outputs={"LATENT": "LATENT"},
+                            discard_inputs=("err_if_missing", "err_if_empty"),
+                        )
+                        for skip_missing in (True, False)
+                    ),
+                    migration=ReplacementMigration(
+                        ("latent", "indexes", "err_if_missing", "err_if_empty")
+                    ),
+                    source_body=(
+                        Input("latent", _LATENT),
+                        Input(
+                            "indexes",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0",
+                            widget=StringWidget(),
+                        ),
+                        *(
+                            Input(
+                                flag,
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=True,
+                                widget=BooleanWidget(label_on="true", label_off="false"),
+                            )
+                            for flag in ("err_if_missing", "err_if_empty")
+                        ),
+                        Output("LATENT", _LATENT),
+                    ),
+                ),
+                ReplacementRule(
                     from_type="VHS_SelectEveryNthLatent",
                     migration=ReplacementMigration(
                         ("latents", "select_every_nth", "skip_first_latents")

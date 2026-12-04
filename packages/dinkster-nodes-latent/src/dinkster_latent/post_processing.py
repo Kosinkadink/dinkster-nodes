@@ -9,6 +9,8 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
+    CORE_INT,
+    CORE_STRING,
     LATENT_TYPE,
     ComboOption,
     ComboWidget,
@@ -26,8 +28,14 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
+    StringWidget,
     TypeExpr,
+    ValueTransform,
     materialize_latent,
     with_identity_replacement,
 )
@@ -231,6 +239,84 @@ class BatchLatentsNode(Node):
                             },
                             outputs={"LATENT": "LATENT"},
                         ),
+                    ),
+                ),
+                ReplacementRule(
+                    "VHS_MergeLatents",
+                    tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.value_equals("merge_strategy", "match larger")
+                            if largest
+                            else None,
+                            slot_variants={
+                                "if_sizes_differ": "resize to the largest"
+                                if largest
+                                else "resize to the first"
+                            },
+                            inputs={
+                                "if_sizes_differ.method": MappingSource.from_value(
+                                    "scale_method",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "nearest-exact": "nearest-exact",
+                                            "bilinear": "bilinear",
+                                            "area": "area",
+                                            "bicubic": "bicubic",
+                                            "bislerp": "bilinear",
+                                        }
+                                    ),
+                                ),
+                                "if_sizes_differ.fit": MappingSource.from_value(
+                                    "crop",
+                                    ValueTransform.enum_rename(
+                                        {"center": "fill and crop", "disabled": "stretch"}
+                                    ),
+                                ),
+                            },
+                            input_families={
+                                "latents": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            f"latent{index}",
+                                            inputs={"latent": MappingSource.copy(name)},
+                                        )
+                                        for index, name in enumerate(("latents_A", "latents_B"))
+                                    )
+                                )
+                            },
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size")
+                            },
+                            links=(ReplacementLink("LATENT", "info:latent"),),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                            discard_inputs=("merge_strategy", "scale_method", "crop"),
+                            warning='With VHS merge strategy "match B", Dinkster fits to the first '
+                            "input instead, and bislerp scaling becomes bilinear.",
+                        )
+                        for largest in (True, False)
+                    ),
+                    migration=ReplacementMigration(
+                        ("latents_A", "latents_B", "merge_strategy", "scale_method", "crop")
+                    ),
+                    source_body=(
+                        Input("latents_A", _LATENT),
+                        Input("latents_B", _LATENT),
+                        *(
+                            Input(
+                                name,
+                                TypeExpr.concrete(CORE_STRING),
+                                default=default,
+                                widget=StringWidget(),
+                            )
+                            for name, default in (
+                                ("merge_strategy", "match A"),
+                                ("scale_method", "nearest-exact"),
+                                ("crop", "disabled"),
+                            )
+                        ),
+                        Output("LATENT", _LATENT),
+                        Output("count", TypeExpr.concrete(CORE_INT)),
                     ),
                 ),
             ),
