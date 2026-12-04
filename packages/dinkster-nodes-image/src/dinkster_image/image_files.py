@@ -409,8 +409,7 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                 warning = "The folder must be chosen again. " + warning
             if picked:
                 warning += (
-                    " All pictures after the skipped ones are loaded before choosing every nth."
-                    " This uses more memory."
+                    " Every picture is loaded before every nth is picked, which uses more memory."
                 )
             cases.append(
                 ReplacementCase.build(
