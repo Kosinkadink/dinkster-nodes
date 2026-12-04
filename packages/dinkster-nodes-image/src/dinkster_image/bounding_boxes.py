@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     JSON_TYPE,
     REGION_TYPE,
+    BooleanWidget,
     Choice,
     CustomWidgetDescriptor,
     Editor,
@@ -448,6 +449,7 @@ class CreateBoundingBoxes(Node):
                     default=False,
                     visible=Formula("linked(bboxes)"),
                     pin=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Choice(
                     "size",

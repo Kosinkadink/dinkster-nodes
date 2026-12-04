@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     POSE_KEYPOINT_TYPE,
     REGION_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -81,6 +82,7 @@ class SDPoseFaceBBoxes(Node):
                     TypeExpr.concrete(CORE_BOOLEAN),
                     default=True,
                     tooltip="Expand the shorter bbox axis so the crop region is always square.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Output(
                     "bboxes",
@@ -137,10 +139,30 @@ class SDPoseDrawKeypoints(Node):
             search_terms=("openpose", "pose detection", "preprocessor", "keypoints", "pose"),
             body=(
                 Input("keypoints", TypeExpr.concrete(POSE_KEYPOINT_TYPE)),
-                Input("draw_body", boolean, default=True),
-                Input("draw_hands", boolean, default=True),
-                Input("draw_face", boolean, default=True),
-                Input("draw_feet", boolean, default=False),
+                Input(
+                    "draw_body",
+                    boolean,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Input(
+                    "draw_hands",
+                    boolean,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Input(
+                    "draw_face",
+                    boolean,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Input(
+                    "draw_feet",
+                    boolean,
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Input(
                     "stick_width", integer, default=4, widget=NumberWidget(min=1, max=10, step=1)
                 ),
@@ -156,7 +178,12 @@ class SDPoseDrawKeypoints(Node):
                     default=0.3,
                     widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                 ),
-                Input("draw_head", boolean, default=True),
+                Input(
+                    "draw_head",
+                    boolean,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
             ),
         )

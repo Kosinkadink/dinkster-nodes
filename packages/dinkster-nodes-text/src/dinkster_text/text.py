@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     DICT_TYPE,
     JSON_TYPE,
+    BooleanWidget,
     ComboWidget,
     Formula,
     Group,
@@ -62,6 +63,7 @@ def _regex_inputs(*, optional: bool = False) -> tuple[Input, ...]:
             BOOLEAN,
             required=not optional,
             default=default,
+            widget=BooleanWidget(label_on="on", label_off="off"),
         )
         for name, default in (("case_insensitive", True), ("multiline", False), ("dotall", False))
     )
@@ -330,6 +332,7 @@ class StringContains(Node):
                             "case_sensitive",
                             BOOLEAN,
                             default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),
@@ -383,6 +386,7 @@ class StringCompare(Node):
                             "case_sensitive",
                             BOOLEAN,
                             default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),

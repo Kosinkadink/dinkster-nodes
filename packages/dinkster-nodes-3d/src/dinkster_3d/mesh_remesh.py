@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MESH_TYPE,
+    BooleanWidget,
     Choice,
     Input,
     Node,
@@ -132,6 +133,7 @@ class RemeshMesh(Node):
                             "fix_poles",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "drop_small_components",
