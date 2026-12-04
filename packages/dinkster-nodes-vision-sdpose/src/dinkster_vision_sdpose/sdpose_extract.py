@@ -4,20 +4,21 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     CORE_INT,
     IMAGE_TYPE,
     MODEL_TYPE,
     POSE_KEYPOINT_TYPE,
+    REGION_TYPE,
     VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Regions,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -68,7 +69,19 @@ class SDPoseKeypointExtractor(Node):
             node_type="dinkster.vision.sdpose.sd_pose_keypoint_extractor",
             display_name="SDPose Keypoint Extractor",
             category="image/detection",
-            search_terms=("openpose", "pose detection", "preprocessor", "keypoints", "sdpose"),
+            search_terms=(
+                "openpose",
+                "pose detection",
+                "preprocessor",
+                "keypoints",
+                "sdpose",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
+            ),
             description=(
                 "Extract pose keypoints from images using the SDPose model: "
                 "https://huggingface.co/Comfy-Org/SDPose/tree/main/checkpoints"
@@ -85,11 +98,11 @@ class SDPoseKeypointExtractor(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
+                    TypeExpr.concrete(REGION_TYPE),
+                    label="regions",
                     required=False,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
                     pin_first=True,
-                    tooltip="Optional bounding boxes for more accurate detections. "
+                    tooltip="Optional regions for more accurate detections. "
                     "Required for multi-person detection.",
                 ),
                 Output(
@@ -104,7 +117,7 @@ class SDPoseKeypointExtractor(Node):
 
     @classmethod
     def execute(
-        cls, *, model: Any, vae: Any, image: Any, batch_size: int, bboxes: Any = None
+        cls, *, model: Any, vae: Any, image: Any, batch_size: int, bboxes: Regions | None = None
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
@@ -181,32 +194,26 @@ class SDPoseKeypointExtractor(Node):
                     scores.append([sc])
                 progress.update(len(kp_batch))
         else:
-            if not isinstance(bboxes, list):
-                bboxes = [[bboxes]]
-            elif not bboxes:
-                bboxes = [None] * total
-            box_lists = cast(list[Any], bboxes)
+            region_frames = bboxes.frames
+            if len(region_frames) not in (0, 1, total):
+                raise ValueError("regions must have one frame or match the image count")
             for index in range(total):
                 img = image[index : index + 1]
-                boxes = box_lists[min(index, len(box_lists) - 1)] if box_lists else None
+                areas = region_frames[index % len(region_frames)] if region_frames else ()
                 frame_kp: list[Any] = []
                 frame_sc: list[Any] = []
-                if boxes:
-                    for box in boxes:
-                        x1, y1 = max(0, int(box["x"])), max(0, int(box["y"]))
-                        x2 = min(width, int(box["x"] + box["width"]))
-                        y2 = min(height, int(box["y"] + box["height"]))
+                if areas:
+                    for area in areas:
+                        box = area.box
+                        x1, y1 = max(0, int(box.x)), max(0, int(box.y))
+                        x2 = min(width, int(box.right))
+                        y2 = min(height, int(box.bottom))
                         if x2 <= x1 or y2 <= y1:
                             continue
                         resized, sx, sy = resize(img[:, y1:y2, x1:x2, :])
                         kp, sc = run(vae.encode(resized))
                         frame_kp.append(remap(kp[0], sx, sy, x1, y1))
                         frame_sc.append(sc[0])
-                else:
-                    resized, sx, sy = resize(img)
-                    kp, sc = run(vae.encode(resized))
-                    frame_kp.append(remap(kp[0], sx, sy))
-                    frame_sc.append(sc[0])
                 keypoints.append(frame_kp)
                 scores.append(frame_sc)
                 progress.update(1)

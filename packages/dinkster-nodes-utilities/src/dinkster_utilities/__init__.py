@@ -5,7 +5,6 @@ from dinkster_api.v1 import (
     MOUNT_TYPE,
     TypeRegistry,
     inference_nodes,
-    register_box_types,
     register_mount_type,
 )
 
@@ -18,12 +17,10 @@ from .curve_editor import (
     SampleCurve,
 )
 from .flow import HasValue, OnlyIf, OrElse, Unpack
-from .image_crop import (
-    PrimitiveBoundingBox,
-)
 from .list_utilities import (
     CreateList,
     GetItemFromList,
+    ListLength,
 )
 from .logic import (
     ComfyAndNode,
@@ -65,9 +62,9 @@ NODES = (
     ResolutionSelector,
     CurveEditor,
     SampleCurve,
-    PrimitiveBoundingBox,
     CreateList,
     GetItemFromList,
+    ListLength,
     ComfyNotNode,
     ComfyAndNode,
     ComfyOrNode,
@@ -99,7 +96,6 @@ NODES = (
 
 
 def register_types(registry: TypeRegistry) -> None:
-    register_box_types(registry)
     if COLOR_TYPE not in registry:
         registry.register(COLOR_TYPE)
     if MOUNT_TYPE not in registry:

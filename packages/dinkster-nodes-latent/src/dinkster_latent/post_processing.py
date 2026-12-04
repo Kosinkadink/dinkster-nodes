@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     Item,
     MappingSource,
     Members,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Numbered,
@@ -33,65 +34,121 @@ from dinkster_api.v1 import (
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
 
+def _sample_parts(value: Any) -> list[Any]:
+    if isinstance(value, MultiStreamLatent):
+        return [stream.payload for stream in cast(MultiStreamLatent[Any], value).streams]
+    return [value]
+
+
 def _common_upscale(value: Any, width: int, height: int, method: str, crop: str) -> Any:
     return importlib.import_module("dinkster_inference.utils").common_upscale(
         value, width, height, method, crop
     )
 
 
-def _batch_latents(
-    latents: list[dict[str, Any]], when_sizes_differ: str = "stop"
-) -> dict[str, Any] | None:
-    if not latents:
-        return None
+def _join_samples(values: list[Any], when_sizes_differ: str, join_time: bool) -> Any:
     torch = importlib.import_module("torch")
-    latents = [materialize_latent(latent) for latent in latents]
-    result = latents[0].copy()
-    first = latents[0]["samples"]
+    first = values[0]
+    if isinstance(first, MultiStreamLatent):
+        if not all(first.same_topology(value) for value in values):
+            raise ValueError("Cannot batch latents with different parts.")
+        return MultiStreamLatent[Any].from_pairs(
+            (
+                role,
+                _join_samples(
+                    [value.by_role(role) for value in values], when_sizes_differ, join_time
+                ),
+            )
+            for role in first.roles
+        )
     if not hasattr(first, "detach"):
         first = torch.as_tensor(first)
     tensors: list[Any] = []
-    masks: list[Any] = []
-    has_mask = any("noise_mask" in latent for latent in latents)
-    result_batch_indices: list[int] = []
-    result["batch_index"] = result_batch_indices
-    for latent in latents:
-        samples = latent["samples"]
+    dim = 2 if join_time else 0
+    for samples in values:
         if not hasattr(samples, "detach"):
             samples = torch.as_tensor(samples)
         if samples.shape[1] != first.shape[1]:
             raise ValueError(
                 f"Cannot batch latents with {first.shape[1]} and {samples.shape[1]} channels."
             )
-        if samples.ndim != first.ndim or samples.shape[2:-2] != first.shape[2:-2]:
+        if samples.ndim != first.ndim or (
+            not join_time and samples.shape[2:-2] != first.shape[2:-2]
+        ):
             raise ValueError("Cannot batch latents with different frame counts or dimensions.")
-        if samples.shape[-2:] != first.shape[-2:]:
+        if join_time and samples.shape[0] != first.shape[0]:
+            raise ValueError("Cannot join video latents with different batch sizes end to end.")
+        spatial_axes = slice(3, None) if join_time else slice(-2, None)
+        if samples.shape[spatial_axes] != first.shape[spatial_axes]:
             if when_sizes_differ == "stop":
                 raise ValueError("Latent sizes differ. Choose resize to the first to batch them.")
             samples = _common_upscale(
-                samples, first.shape[-1], first.shape[-2], "bilinear", "center"
+                samples,
+                first.shape[-1],
+                samples.shape[-2] if join_time and first.ndim == 4 else first.shape[-2],
+                "bilinear",
+                "center",
             )
         tensors.append(samples.to(first))
-        if has_mask:
-            mask = latent.get("noise_mask")
-            if mask is None:
-                mask = torch.ones(
-                    (samples.shape[0], 1, *first.shape[2:]), device=first.device, dtype=first.dtype
-                )
-            else:
-                mask = torch.as_tensor(mask).to(first)
-                if mask.ndim == 3:
-                    mask = mask.unsqueeze(1)
-                if first.ndim == 5 and mask.ndim == 4:
-                    mask = mask.unsqueeze(2).expand(-1, -1, first.shape[2], -1, -1)
-                mask = _common_upscale(mask, first.shape[-1], first.shape[-2], "bilinear", "center")
-                mask = mask[[index % mask.shape[0] for index in range(samples.shape[0])]]
-            masks.append(mask)
-        batch_indices = cast("list[int]", latent.get("batch_index", list(range(samples.shape[0]))))
-        result_batch_indices.extend(batch_indices)
-    result["samples"] = torch.cat(tensors, dim=0)
-    if has_mask:
-        result["noise_mask"] = torch.cat(masks, dim=0)
+    return torch.cat(tensors, dim=dim)
+
+
+def _fitting_mask(mask: Any, samples: Any) -> Any:
+    if mask is None:
+        return None
+    if isinstance(samples, MultiStreamLatent):
+        if not samples.same_topology(mask):
+            return None
+        pairs = [
+            (role, _fitting_mask(mask.by_role(role), samples.by_role(role)))
+            for role in samples.roles
+        ]
+        if any(value is None for _, value in pairs):
+            return None
+        return MultiStreamLatent[Any].from_pairs(pairs)
+    torch = importlib.import_module("torch")
+    samples = torch.as_tensor(samples)
+    mask = torch.as_tensor(mask).to(samples)
+    if mask.ndim == 3 and samples.ndim >= 4:
+        mask = mask.unsqueeze(1)
+    if mask.ndim == samples.ndim - 1:
+        mask = mask.unsqueeze(1)
+    shape = (samples.shape[0], 1, *samples.shape[2:])
+    if mask.ndim != len(shape) or any(
+        actual not in (1, expected) for actual, expected in zip(mask.shape, shape, strict=True)
+    ):
+        return None
+    return mask.expand(shape)
+
+
+def _batch_latents(
+    latents: list[dict[str, Any]],
+    when_sizes_differ: str = "stop",
+    video_latents: str = "keep_separate",
+) -> dict[str, Any]:
+    if not latents:
+        raise ValueError("There are no latents to join.")
+    latents = [materialize_latent(latent) for latent in latents]
+    values = [latent["samples"] for latent in latents]
+    is_video = [any(len(part.shape) == 5 for part in _sample_parts(value)) for value in values]
+    join_time = video_latents == "join_end_to_end" and any(is_video)
+    if join_time and not all(is_video):
+        raise ValueError("Picture latents and video latents cannot be joined end to end.")
+    result = latents[0].copy()
+    result.pop("noise_mask", None)
+    result["samples"] = _join_samples(values, when_sizes_differ, join_time)
+    indices: list[int] = []
+    for latent, value in zip(latents, values, strict=True):
+        indices.extend(latent.get("batch_index", list(range(_sample_parts(value)[0].shape[0]))))
+        if join_time:
+            break
+    result["batch_index"] = indices
+    masks = [
+        _fitting_mask(latent.get("noise_mask"), value)
+        for latent, value in zip(latents, values, strict=True)
+    ]
+    if all(mask is not None for mask in masks):
+        result["noise_mask"] = _join_samples(masks, when_sizes_differ, join_time)
     return result
 
 
@@ -116,9 +173,21 @@ class BatchLatentsNode(Node):
                             )
                         ),
                     ),
+                    Input(
+                        "video_latents",
+                        TypeExpr.concrete(CORE_COMBO),
+                        default="keep_separate",
+                        label="video latents",
+                        widget=ComboWidget(
+                            (
+                                ComboOption("keep_separate", label="keep separate"),
+                                ComboOption("join_end_to_end", label="join end to end"),
+                            )
+                        ),
+                    ),
                     Group(
                         "latents",
-                        value=Input("latent", _LATENT),
+                        value=Input("latent", _LATENT, accepts_list=True),
                         min_members=1,
                         max_members=50,
                         optional_after_minimum=True,
@@ -163,10 +232,14 @@ class BatchLatentsNode(Node):
 
     @classmethod
     def execute(
-        cls, *, latents: Members[Item], when_sizes_differ: str = "stop"
+        cls,
+        *,
+        latents: Members[Item],
+        when_sizes_differ: str = "stop",
+        video_latents: str = "keep_separate",
     ) -> Mapping[str, object]:
-        return cls.outputs(
-            LATENT=_batch_latents(
-                [cast(dict[str, Any], member.value) for member in latents], when_sizes_differ
-            )
-        )
+        values: list[dict[str, Any]] = []
+        for member in latents:
+            value: Any = member.value
+            values.extend(cast(list[dict[str, Any]], value) if isinstance(value, list) else [value])
+        return cls.outputs(LATENT=_batch_latents(values, when_sizes_differ, video_latents))

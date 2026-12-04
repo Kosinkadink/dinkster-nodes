@@ -61,7 +61,7 @@ class ListElement(Node):
             body=(
                 Input("list", LIST_T),
                 Input("index", INT, default=0),
-                Output("item", T, mirror=Formula("held_list[held_index]")),
+                Output("item", T, optional=True, mirror=Formula("held_list[held_index]")),
             ),
             input_values=True,
         )

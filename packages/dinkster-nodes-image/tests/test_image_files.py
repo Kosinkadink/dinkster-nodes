@@ -4,12 +4,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import av
+import cv2
 import numpy as np
 import pytest
 import torch
-from dinkster_api.v1 import Members, Record
+from dinkster_api.v1 import ExportSnapshot, Members, Record
 from dinkster_assets import MountDef, MountTable
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
+from dinkster_protocol import use_export_snapshot
 from dinkster_schema.reporting import capture_saved_artifacts
 from PIL import Image
 
@@ -55,10 +57,52 @@ def test_load_images_reads_current_place_and_applies_folder_range(
     result = LoadImages.execute(place="mounts/images", start=1, limit=1)
     assert result["file_names"] == ["b.png"]
     np.testing.assert_array_equal(
-        result["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
+        result["load_as"]["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
     )
     recursive = LoadImages.execute(place="mounts/images", include_subfolders=True)
     assert recursive["file_names"] == ["a.png", "b.png", "c.png"]
+
+
+def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    # The wide picture's outer red columns are cropped, not stretched into the batch.
+    wide = np.full((2, 8, 3), (211, 11, 37), dtype=np.uint8)
+    wide[:, 2:6] = (31, 151, 67)
+    Image.fromarray(wide).save(tmp_path / "b.png")
+    frames = [Image.new("RGB", (4, 2), color) for color in [(19, 41, 101), (167, 59, 13)]]
+    frames[0].save(tmp_path / "c.webp", save_all=True, append_images=frames[1:], lossless=True)
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))
+    images = result["load_as"]["images"]
+    expected = torch.tensor([(17, 83, 209), (31, 151, 67), (19, 41, 101), (167, 59, 13)])
+    torch.testing.assert_close(images * 255, expected[:, None, None, :].expand(4, 2, 4, 3).float())
+    assert result["file_names"] == ["a.png", "b.png", "c.webp"]
+    assert LoadImages.execute(place="mounts/images", start=3)["load_as"]["images"] == []
+    with pytest.raises(ValueError, match="No pictures in this folder"):
+        LoadImages.execute(place="mounts/images", start=3, load_as=Record("batch", {}))
+
+
+def test_load_images_batch_keeps_multi_page_tiff_depth_and_rgb_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bgr = np.array(
+        [[(1000, 17000, 40000), (65535, 32768, 7)], [(512, 64000, 93), (251, 500, 640)]],
+        dtype=np.uint16,
+    )
+    cv2.imwritemulti(str(tmp_path / "a.tiff"), [bgr, bgr[::-1].copy()])
+    gray = [Image.fromarray(np.full((2, 2), value, dtype=np.float32)) for value in (0.125, 1.75)]
+    gray[0].save(tmp_path / "b.tiff", save_all=True, append_images=gray[1:])
+    _mount(tmp_path, monkeypatch)
+    images = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"][
+        "images"
+    ]
+    expected_rgb = torch.from_numpy(bgr[..., ::-1].copy()).float() / 65535
+    torch.testing.assert_close(images[0], expected_rgb)
+    torch.testing.assert_close(images[1], expected_rgb.flip(0))
+    torch.testing.assert_close(images[2], torch.full((2, 2, 3), 0.125))
+    torch.testing.assert_close(images[3], torch.full((2, 2, 3), 1.75))
 
 
 def test_save_image_writes_formats_names_metadata_and_captions(
@@ -95,6 +139,63 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         workflow=False,
     )
     assert (tmp_path / "original_00001.png").is_file()
+
+
+def test_save_image_writes_automatic1111_settings_text_beside_the_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    pixels = torch.full((1, 2, 3, 3), 0.5)
+    submitted = ExportSnapshot(prompt={"5": {}}, extra_pnginfo={"workflow": {"id": 7}})
+
+    def save(name: str, format: str, **settings: object) -> Path:
+        with use_export_snapshot(submitted):
+            SaveImage.execute(
+                images=pixels, format=Record(format, {}), filename_prefix=name, **settings
+            )
+        return tmp_path / f"{name}_00001.{format}"
+
+    # Prompts are never quoted; no scheduler was found, so its key is left out.
+    png = save(
+        "png",
+        "png",
+        settings_text=True,
+        prompt="a cat, on a mat",
+        negative_prompt="blurry",
+        seed=1234567,
+        steps=23,
+        cfg=6.5,
+        sampler="euler_ancestral",
+    )
+    with Image.open(png) as saved:
+        assert saved.info["workflow"] == '{"id": 7}'
+        assert saved.info["parameters"] == (
+            "a cat, on a mat\nNegative prompt: blurry\n"
+            "Steps: 23, Sampler: euler_ancestral, CFG scale: 6.5, Seed: 1234567, Size: 3x2"
+        )
+    with Image.open(save("off", "png", prompt="a cat", steps=23)) as saved:
+        assert "parameters" not in saved.info and saved.info["workflow"] == '{"id": 7}'
+
+    jpeg = save(
+        "jpeg",
+        "jpeg",
+        settings_text=True,
+        prompt="caf\u00e9",
+        steps=30,
+        cfg=7.0,
+        sampler="dpmpp_2m",
+        scheduler="karras",
+    )
+    with Image.open(jpeg) as saved:
+        exif = saved.getexif()
+        comment = exif.get_ifd(0x8769)[0x9286]
+        assert comment[:8] == b"UNICODE\x00"
+        assert comment[8:].decode("utf-16-be") == (
+            "caf\u00e9\nSteps: 30, Sampler: dpmpp_2m, Schedule type: karras, CFG scale: 7, "
+            "Size: 3x2"
+        )
+        assert exif[0x010F] == 'workflow:{"id": 7}'
+        assert exif[0x0110] == 'prompt:{"5": {}}'
 
 
 def test_save_image_writes_the_chosen_bit_depth_and_color_space(

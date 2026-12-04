@@ -173,6 +173,109 @@ def test_multiply_preserves_first_metadata() -> None:
     assert multiplied["note"] == "first"
 
 
+def test_cut_keeps_noise_masks_aligned_through_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()
+    import torch
+    from dinkster_api.v1 import (
+        CORE_INT,
+        LATENT_TYPE,
+        Input,
+        Node,
+        NodeSchema,
+        Output,
+        TypeExpr,
+        TypeRegistry,
+        register_inference_types,
+    )
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_graph import Graph, GraphNode, Link
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_workers import InProcessWorker
+
+    from tests.async_scenarios import run_scenario
+
+    samples = torch.arange(240, dtype=torch.float32).reshape(2, 4, 5, 2, 3)
+    mask = torch.arange(60, dtype=torch.float32).reshape(2, 1, 5, 2, 3) / 60
+    broadcast = mask[:, :, :1]
+    lower_rank = mask[:, 0]
+    mismatched = mask[:, :, :4]
+    cases = (
+        (mask, "t", 0, 3, samples[:, :, :3], mask[:, :, :3]),
+        (mask, "t", -3, 99, samples[:, :, 2:], mask[:, :, 2:]),
+        (mask, "t", -99, 2, samples[:, :, :2], mask[:, :, :2]),
+        (mask, "t", 99, 9, samples[:, :, -1:], mask[:, :, -1:]),
+        (mask, "y", 1, 99, samples[:, :, :, 1:], mask[:, :, :, 1:]),
+        (mask, "x", -2, 1, samples[:, :, :, :, 1:2], mask[:, :, :, :, 1:2]),
+        (broadcast, "t", 0, 3, samples[:, :, :3], broadcast),
+        (None, "t", 0, 3, samples[:, :, :3], None),
+        (lower_rank, "t", 0, 3, samples[:, :, :3], lower_rank[:, :3]),
+        (mask[0, 0], "t", 0, 3, samples[:, :, :3], mask[0, 0]),
+        (mask[0, 0, 0], "t", 0, 3, samples[:, :, :3], mask[0, 0, 0]),
+        (mismatched, "t", 0, 3, samples[:, :, :3], mismatched),
+    )
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                node_type="latent-fixture.cut_source",
+                body=(
+                    Input("case", TypeExpr.concrete(CORE_INT)),
+                    Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls, *, case: int) -> Any:
+            latent: dict[str, Any] = {"samples": samples, "note": "keep"}
+            if cases[case][0] is not None:
+                latent["noise_mask"] = cases[case][0]
+            return cls.outputs(latent=latent)
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_inference_types(registry)
+        nodes = (Source, LatentCut)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for case, (_, dim, index, amount, expected_samples, expected_mask) in enumerate(cases):
+            result = await engine.run(
+                Graph(
+                    {
+                        "source": GraphNode("latent-fixture.cut_source", {"case": case}),
+                        "cut": GraphNode(
+                            "dinkster.latent.latent_cut",
+                            {
+                                "samples": Link("source", "latent"),
+                                "dim": dim,
+                                "index": index,
+                                "amount": amount,
+                            },
+                        ),
+                    }
+                ),
+                ["cut"],
+            )
+            latent = cast(dict[str, Any], result.outputs["cut"]["LATENT"].resolve())
+            torch.testing.assert_close(latent["samples"], expected_samples)
+            assert latent["note"] == "keep"
+            if expected_mask is None:
+                assert "noise_mask" not in latent
+            else:
+                torch.testing.assert_close(latent["noise_mask"], expected_mask)
+        torch.testing.assert_close(samples, torch.arange(240).reshape(2, 4, 5, 2, 3).float())
+        torch.testing.assert_close(mask, torch.arange(60).reshape(2, 1, 5, 2, 3).float() / 60)
+
+    run_scenario(scenario())
+
+
 @pytest.mark.parametrize("dim,axis", (("x", -1), ("y", -2), ("t", -3)))
 def test_cut_handles_negative_and_overbound_indices_for_5d_latents(dim: str, axis: int) -> None:
     source = ArrayTensor(np.arange(2 * 3 * 4 * 5 * 6).reshape(2, 3, 4, 5, 6))

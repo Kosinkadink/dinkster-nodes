@@ -10,6 +10,7 @@ import tempfile
 import zlib
 from fractions import Fraction
 from io import BytesIO
+from itertools import chain
 from typing import Any
 
 from dinkster_api.v1 import MEBIBYTE
@@ -164,13 +165,20 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
 
 
 def inject_png_metadata(png_bytes: bytes, text: dict[str, str]) -> bytes:
-    """Add one tEXt chunk per entry right after the header, as Pillow writes them."""
+    """Add one text chunk per entry right after the header, as Pillow writes them:
+    tEXt, or uncompressed iTXt when the value is not Latin-1."""
     if not png_bytes.startswith(_PNG_SIGNATURE) or not text:
         return png_bytes
-    chunks = b"".join(
-        _png_chunk(b"tEXt", key.encode("latin-1") + b"\x00" + value.encode("latin-1", "replace"))
-        for key, value in text.items()
-    )
+
+    def chunk(key: str, value: str) -> bytes:
+        try:
+            return _png_chunk(b"tEXt", key.encode("latin-1") + b"\x00" + value.encode("latin-1"))
+        except UnicodeEncodeError:
+            return _png_chunk(
+                b"iTXt", key.encode("latin-1") + b"\x00\x00\x00\x00\x00" + value.encode("utf-8")
+            )
+
+    chunks = b"".join(chunk(key, value) for key, value in text.items())
     ihdr_end = 8 + 8 + struct.unpack(">I", png_bytes[8:12])[0] + 4
     return png_bytes[:ihdr_end] + chunks + png_bytes[ihdr_end:]
 
@@ -518,6 +526,7 @@ def encode_avif(
     fps: float = 1.0,
     loop_count: int | None = None,
     metadata: JsonMapping | None = None,
+    ping_pong: bool = False,
 ) -> bytes:
     """AVIF bytes of one image or, with ``loop_count``, an animation (0 loops forever)."""
     av = importlib.import_module("av")
@@ -541,9 +550,12 @@ def encode_avif(
                 {"crf": str(crf), "preset": "8"},
             )
             _set_avif_color_properties(stream.codec_context, colorspace)
-            for image in images:
+            positions = chain(
+                range(len(images)), range(len(images) - 2, 0, -1) if ping_pong else ()
+            )
+            for position in positions:
                 for packet in stream.encode(
-                    _avif_frame(image, bit_depth, colorspace, pixel_format)
+                    _avif_frame(images[position], bit_depth, colorspace, pixel_format)
                 ):
                     container.mux(packet)
             for packet in stream.encode(None):
@@ -555,7 +567,13 @@ def encode_avif(
 
 
 def encode_animation(
-    images: Any, file_format: str, fps: float, loop: int, options: JsonMapping
+    images: Any,
+    file_format: str,
+    fps: float,
+    loop: int,
+    options: JsonMapping,
+    *,
+    ping_pong: bool = False,
 ) -> bytes:
     """Animated gif, webp or png bytes. ``loop`` 0 plays forever, 1 plays once."""
     pil, torch = importlib.import_module("PIL.Image"), _torch()
@@ -575,6 +593,9 @@ def encode_animation(
         settings["loop"] = loop
     else:
         raise ValueError("animated format must be gif, webp or png")
+    if ping_pong:
+        # Reuse the forward PIL pictures; do not allocate a reversed pixel batch.
+        frames.extend(frames[-2:0:-1])
     with BytesIO() as stream:
         frames[0].save(
             stream,

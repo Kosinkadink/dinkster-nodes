@@ -30,6 +30,85 @@ from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tests.async_scenarios import run_scenario
 
 
+def test_latent_info_unknown_dimensions_do_not_fail_worker_execution() -> None:
+    import torch
+    from dinkster_api.v1 import (
+        CORE_INT,
+        LATENT_TYPE,
+        Input,
+        TypeRegistry,
+        register_inference_types,
+    )
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_workers import InProcessWorker
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                node_type="latent-fixture.info_source",
+                body=(
+                    Input("case", TypeExpr.concrete(CORE_INT)),
+                    Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls, *, case: int) -> Any:
+            samples = torch.ones((2, 4, 2, 3) if case == 0 else (5, 4, 7, 2, 3))
+            latent: dict[str, Any] = {"samples": samples}
+            if case == 2:
+                latent.update(downscale_ratio_spacial=8, frame_count_latent=7, picture_frames=25)
+            return cls.outputs(latent=latent)
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_inference_types(registry)
+        nodes = (Source, GetLatentSize)
+        schemas = build_schemas(nodes)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for case in range(3):
+            result = await engine.run(
+                Graph(
+                    nodes={
+                        "source": GraphNode("latent-fixture.info_source", {"case": case}),
+                        "info": GraphNode(
+                            "dinkster.latent.get_latent_size", {"latent": Link("source", "latent")}
+                        ),
+                    }
+                ),
+                ["info"],
+            )
+            outputs = result.outputs["info"]
+            assert outputs["batch_size"].resolve() == (2 if case == 0 else 5)
+            assert outputs["frames"].resolve() == (1 if case == 0 else 7)
+            assert outputs["is_video"].resolve() is (case != 0)
+            assert outputs["width"].resolve() == 3 and outputs["height"].resolve() == 2
+            if case == 2:
+                assert outputs["pixel_width"].resolve() == 24
+                assert outputs["pixel_height"].resolve() == 16
+                assert outputs["picture_frames"].resolve() == 25
+            else:
+                assert outputs["pixel_width"].type_id == "core.absent"
+                assert outputs["pixel_height"].type_id == "core.absent"
+                if case == 0:
+                    assert outputs["picture_frames"].resolve() == 1
+                else:
+                    assert outputs["picture_frames"].type_id == "core.absent"
+
+    run_scenario(scenario())
+
+
 def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
     schema = EmptyMochiLatentVideo.schema()
     assert EmptyMochiLatentVideo in dinkster_misc_models.NODES

@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     register_asset_type,
     register_box_types,
     register_media_types,
+    register_region_type,
     register_resident_type,
     register_vision_packet_types,
     resolver_from_env,
@@ -32,6 +33,7 @@ def register_types(registry: TypeRegistry) -> None:
     if ASSET_TYPE not in registry:
         register_asset_type(registry, resolver_from_env())
     register_media_types(registry)
+    register_region_type(registry)
     register_box_types(registry)
     if COLOR_TYPE not in registry:
         registry.register(COLOR_TYPE)

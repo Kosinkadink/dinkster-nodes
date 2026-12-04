@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
     BLEND_MODES,
-    BOUNDING_BOX_TYPE,
     COMFY_ARRAY_TYPE,
     CORE_STRING,
-    DETECTION_TYPE,
     REGION_TYPE,
     CompositorWidget,
     Editor,
@@ -22,10 +20,15 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    RegionItem,
+    Regions,
     Section,
+    SlotValue,
     State,
     StringWidget,
+    TypeChoice,
     TypeExpr,
+    Variant,
     append_raster,
     copy_media_semantics,
     empty_document,
@@ -40,7 +43,7 @@ from .compositor_types import COMPOSITOR_TYPE, LAYERS_TYPE
 from .geometry import BOOLEAN, FLOAT, IMAGE, INT, MASK
 from .layer_document import migrate_layers
 from .support import combo_input, image_array, mask_array
-from .types import Detection, Region
+from .types import Region
 
 LAYERS = TypeExpr.concrete(LAYERS_TYPE)
 COMPOSITOR = TypeExpr.concrete(COMPOSITOR_TYPE)
@@ -154,12 +157,6 @@ class LayersFromBoundingBoxes(Node):
                 Input("layers", LAYERS, required=False, default=None),
                 Input("image", IMAGE),
                 Input(
-                    "bounding_boxes",
-                    TypeExpr.list_of(TypeExpr.union(REGION_TYPE, DETECTION_TYPE)),
-                    required=False,
-                    default=None,
-                ),
-                Input(
                     "mask",
                     MASK,
                     required=False,
@@ -169,12 +166,14 @@ class LayersFromBoundingBoxes(Node):
                 ),
                 Input("canvas_width", INT, required=False, default=0),
                 Input("canvas_height", INT, required=False, default=0),
-                Input(
+                TypeChoice(
                     "bboxes",
-                    TypeExpr.union(CORE_STRING, BOUNDING_BOX_TYPE, COMFY_ARRAY_TYPE),
+                    variants=(
+                        Variant("regions", TypeExpr.concrete(REGION_TYPE)),
+                        Variant("elements", TypeExpr.concrete(COMFY_ARRAY_TYPE)),
+                        Variant("json", TypeExpr.concrete(CORE_STRING)),
+                    ),
                     required=False,
-                    default=None,
-                    pin_first=True,
                 ),
                 Input("crop_to_content", BOOLEAN, required=False, default=True),
                 Output("layers", LAYERS),
@@ -186,7 +185,6 @@ class LayersFromBoundingBoxes(Node):
         cls,
         *,
         image: object,
-        bounding_boxes: Sequence[object] | None = None,
         layers: object | None = None,
         mask: object | None = None,
         canvas_width: int = 0,
@@ -195,12 +193,32 @@ class LayersFromBoundingBoxes(Node):
         crop_to_content: bool = True,
     ) -> Mapping[str, object]:
         source = image_array(image)
+        source_count = len(source)
+        frame_indices = list(range(source_count))
         metadata: list[dict[str, Any]] = [{} for _ in source]
-        if bounding_boxes is None:
+        bounding_boxes: list[RegionItem]
+        if isinstance(bboxes, SlotValue):
+            bboxes = bboxes.value
+        if isinstance(bboxes, Regions):
+            if len(bboxes.frames) not in (0, 1, source_count):
+                raise ValueError("regions must have one frame or match the image count")
+            placements = [
+                (index, item)
+                for index in range(source_count)
+                for item in (bboxes.frames[index % len(bboxes.frames)] if bboxes.frames else ())
+            ]
+            frame_indices = [index for index, _ in placements]
+            bounding_boxes = [item for _, item in placements]
+            metadata = [{} for _ in placements]
+            source = source[frame_indices]
+        else:
             raw: Any = json.loads(bboxes) if isinstance(bboxes, str) else bboxes
-            items: list[Any] = [] if raw is None else [raw] if isinstance(raw, Mapping) else raw
+            items: list[Any] = (
+                [] if raw is None else [raw] if isinstance(raw, (Mapping, Region)) else raw
+            )
             if items and isinstance(items[0], list):
                 items = cast(list[Any], items[0])
+            items = [item.to_record() if isinstance(item, Region) else item for item in items]
             boxes = cast(list[dict[str, Any]], items)
             parsed_regions: list[Region] = []
             for index, frame in enumerate(source):
@@ -226,22 +244,20 @@ class LayersFromBoundingBoxes(Node):
                         box.get("height", 0) or frame.shape[0],
                     )
                 parsed_regions.append(Region(x, y, width, height))
-            bounding_boxes = parsed_regions
-        if len(bounding_boxes) != source.shape[0]:
-            raise ValueError("bounding box count must equal the image batch")
+            bounding_boxes = [RegionItem(region) for region in parsed_regions]
         masks = None if mask is None else mask_array(mask)
-        if masks is not None and masks.shape[0] not in (1, source.shape[0]):
-            raise ValueError("mask batch must be one or equal the image batch")
-        raw_regions = [box.region if isinstance(box, Detection) else box for box in bounding_boxes]
-        if any(not isinstance(region, Region) for region in raw_regions):
-            raise TypeError("bounding boxes must contain Region or Detection values")
-        regions = cast(list[Region], raw_regions)
+        if masks is not None:
+            if masks.shape[0] not in (1, source_count):
+                raise ValueError("mask batch must be one or equal the image batch")
+            if len(masks) != 1:
+                masks = masks[frame_indices]
+        regions = [item.box for item in bounding_boxes]
         document = (
             migrate_layers(layers)
             if layers is not None
             else empty_document(
-                canvas_width or max(1, math.ceil(max(r.x + r.width for r in regions))),
-                canvas_height or max(1, math.ceil(max(r.y + r.height for r in regions))),
+                canvas_width or max(1, math.ceil(max((r.right for r in regions), default=1))),
+                canvas_height or max(1, math.ceil(max((r.bottom for r in regions), default=1))),
                 color=cast("Mapping[str, object] | None", media_semantics(image).get("color")),
             )
         )
@@ -255,12 +271,11 @@ class LayersFromBoundingBoxes(Node):
         for index, (box, region) in enumerate(zip(bounding_boxes, regions, strict=True)):
             frame = source[index : index + 1]
             selected = (
-                masks[0 if masks.shape[0] == 1 else index][None]
-                if masks is not None
-                else (
-                    box.mask[None] if isinstance(box, Detection) and box.mask is not None else None
-                )
+                masks[0 if masks.shape[0] == 1 else index][None] if masks is not None else None
             )
+            if box.mask is not None:
+                coverage = box.to_mask(frame.shape[2], frame.shape[1])[None]
+                selected = 1 - coverage * (1 if selected is None else 1 - selected)
             rect = metadata[index].get("content_rect")
             if crop_to_content and rect is not None:
                 left, top, width, height = (int(value) for value in rect)
@@ -284,8 +299,7 @@ class LayersFromBoundingBoxes(Node):
                     layers=document,
                     mask=selected,
                     name=box.label
-                    if isinstance(box, Detection)
-                    else metadata[index].get("name")
+                    or metadata[index].get("name")
                     or metadata[index].get("desc")
                     or f"Layer {index + 1}",
                     z_index=metadata[index].get("z_index", base_z + index),

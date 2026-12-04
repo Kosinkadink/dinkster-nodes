@@ -27,6 +27,12 @@
     "dinkster.image.batch": {
       "displayName": "Batch"
     },
+    "dinkster.image.list_to_batch": {
+      "displayName": "List to Batch"
+    },
+    "dinkster.image.batch_to_list": {
+      "displayName": "Batch to List"
+    },
     "dinkster.image.empty_image": {
       "displayName": "Empty Image"
     },
