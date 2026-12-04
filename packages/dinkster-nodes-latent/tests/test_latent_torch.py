@@ -239,6 +239,7 @@ def test_info_reports_known_pixels_and_exact_picture_frames_only() -> None:
         "width": 5,
         "height": 3,
         "frames": 4,
+        "is_video": True,
         "batch_size": 2,
         "channels": 16,
         "pixel_width": 160,
@@ -249,3 +250,17 @@ def test_info_reports_known_pixels_and_exact_picture_frames_only() -> None:
     assert unknown["pixel_width"] is None and unknown["picture_frames"] is None
     changed = GetLatentSize.execute(latent={**latent, "samples": latent["samples"][:, :, :2]})
     assert changed["frames"] == 2 and changed["picture_frames"] is None
+    for shape, is_video, count in (
+        ((2, 4, 1, 1), False, 2),
+        ((2, 4, 1, 1, 1), True, 1),
+        ((2, 4, 3, 1, 1), True, 3),
+    ):
+        info = GetLatentSize.execute(
+            latent={
+                "samples": torch.zeros(shape),
+                "frame_count_latent": 1,
+                "picture_frames": 1,
+            }
+        )
+        assert info["is_video"] is is_video
+        assert (info["frames"] if info["is_video"] else info["batch_size"]) == count
