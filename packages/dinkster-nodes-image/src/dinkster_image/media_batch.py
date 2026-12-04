@@ -7,11 +7,13 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     Choice,
     ComboOption,
     ComboWidget,
@@ -32,6 +34,7 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementMigration,
     ReplacementRule,
+    Section,
     StringWidget,
     TypeExpr,
     Use,
@@ -52,21 +55,70 @@ def _integer(name: str, default: int, minimum: int = 0, maximum: int = 16384) ->
     )
 
 
-def _indexes() -> Input:
+def _indexes(*, ranges: bool = False) -> Input:
     return Input(
         "indexes",
         TypeExpr.concrete(CORE_STRING),
         default="0",
         widget=StringWidget(multiline=False),
-        tooltip="Comma-separated indexes, starting at 0. Negative indexes count from the end.",
+        tooltip=(
+            "Positions start at 0; negative positions count from the end. "
+            "Ranges use start:end:step, excluding end; open bounds mean start/end of batch. "
+            "For example: 0, 2, 5:10:2."
+            if ranges
+            else "Comma-separated indexes, starting at 0. Negative indexes count from the end."
+        ),
     )
 
 
-def _parse_indexes(text: str) -> list[int]:
+def _parse_indexes(text: str, *, size: int | None = None, skip_missing: bool = False) -> list[int]:
+    indexes: list[int] = []
     try:
-        return [int(value.strip()) for value in text.split(",") if value.strip()]
+        for token in text.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if size is None or ":" not in token:
+                index = int(token)
+                if size is not None:
+                    index = index + size if index < 0 else index
+                    if not 0 <= index < size:
+                        if skip_missing:
+                            continue
+                        raise IndexError("an index is outside the batch")
+                indexes.append(index)
+                continue
+            parts = token.split(":")
+            if len(parts) not in (2, 3):
+                raise ValueError("a range needs start:end:step")
+            bounds = [int(part) if part.strip() else None for part in parts]
+            start, end = bounds[:2]
+            step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
+            if step == 0:
+                raise ValueError("a range step cannot be zero")
+            if start is None or end is None:
+                indexes.extend(range(*slice(start, end, step).indices(size)))
+                continue
+            start = start + size if start < 0 else start
+            end = end + size if end < 0 else end
+            positions = range(start, end, step)
+            if not positions:
+                continue
+            if not skip_missing and not (0 <= positions[0] < size and 0 <= positions[-1] < size):
+                raise IndexError("an index is outside the batch")
+            # Intersect with the valid positions without changing the range's phase.
+            if step > 0:
+                start += max(0, (-start + step - 1) // step) * step
+                end = min(end, size)
+            else:
+                start -= max(0, (start - size - step) // -step) * -step
+                end = max(end, -1)
+            indexes.extend(range(start, end, step))
     except ValueError as exc:
-        raise ValueError("indexes must be comma-separated whole numbers") from exc
+        raise ValueError(
+            "indexes must be whole numbers or start:end:step ranges with a nonzero step"
+        ) from exc
+    return indexes
 
 
 class Batch(Node):
@@ -182,10 +234,27 @@ class PickFromBatch(Node):
                         ),
                         Option("every nth", rows=(_integer("nth", 2, 1), _integer("offset", 0))),
                         Option("evenly spaced", rows=(Use("count"),)),
-                        Option("indexes", rows=(_indexes(),)),
+                        Option("indexes", rows=(_indexes(ranges=True),)),
+                        Option(
+                            "random", rows=(Use("count"), _integer("seed", 0, 0, (1 << 53) - 1))
+                        ),
                     ),
                     shared=(_integer("count", 1, 1),),
                     default="range",
+                ),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "skip_missing",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            label="skip missing",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
                 ),
                 Output("batch", _MEDIA),
             ),
@@ -211,7 +280,9 @@ class PickFromBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, pick: Record) -> Mapping[str, object]:
+    def execute(
+        cls, *, batch: Any, pick: Record, skip_missing: bool = False
+    ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         value = materialize_image(batch)
         size = len(value)
@@ -233,10 +304,22 @@ class PickFromBatch(Node):
             indexes = torch.linspace(0, max(0, size - 1), count, device=value.device).round().long()
             result = value[indexes] if size else value[:0]
         elif pick.key == "indexes":
-            indexes = _parse_indexes(str(pick["indexes"]))
-            if any(index < -size or index >= size for index in indexes):
-                raise ValueError("an index is outside the batch")
+            try:
+                indexes = _parse_indexes(str(pick["indexes"]), size=size, skip_missing=skip_missing)
+            except (ValueError, IndexError) as exc:
+                raise ValueError(f"input 'pick.indexes': {exc}") from exc
             result = value[indexes]
+        elif pick.key == "random":
+            count = cast(int, pick["count"])
+            if count < 1:
+                raise ValueError("input 'pick.count': count must be positive")
+            if count > size and not skip_missing:
+                raise ValueError(
+                    f"input 'pick.count': Asked for {count}, but the batch has {size}."
+                )
+            generator = torch.Generator(device="cpu").manual_seed(cast(int, pick["seed"]))
+            indexes = torch.randperm(size, generator=generator)[:count].sort().values
+            result = value[indexes.to(value.device)]
         else:
             raise ValueError(f"unknown pick: {pick.key}")
         return cls.outputs(batch=result.clone())
@@ -254,7 +337,8 @@ class EditBatch(Node):
                 Choice(
                     "do",
                     options=(
-                        Option("insert at indexes", rows=(Input("insert", _MEDIA), _indexes())),
+                        Option("insert at indexes", rows=(Input("insert", _MEDIA), Use("indexes"))),
+                        Option("replace", rows=(Input("replacement", _MEDIA), Use("indexes"))),
                         Option("reverse"),
                         Option("shuffle", rows=(_integer("seed", 0, 0, (1 << 53) - 1),)),
                         Option(
@@ -274,6 +358,7 @@ class EditBatch(Node):
                         Option("spread", rows=(_integer("gap", 1, 0, 4096),)),
                         Option("drop empty masks", rows=(Input("mask", _MASK),)),
                     ),
+                    shared=(_indexes(),),
                     default="reverse",
                 ),
                 Output("batch", _MEDIA),
@@ -324,6 +409,28 @@ class EditBatch(Node):
             if indexes:
                 result[indexes] = insert[
                     torch.arange(len(indexes), device=insert.device) % len(insert)
+                ]
+        elif do.key == "replace":
+            replacement = materialize_image(do["replacement"])
+            if replacement.shape[1:] != value.shape[1:]:
+                raise ValueError(
+                    "input 'do.replacement': frames must have the same kind and dimensions"
+                )
+            try:
+                indexes = _parse_indexes(str(do["indexes"]))
+                indexes = [index + size if index < 0 else index for index in indexes]
+                if any(not 0 <= index < size for index in indexes):
+                    raise IndexError("an index is outside the batch")
+            except (ValueError, IndexError) as exc:
+                raise ValueError(f"input 'do.indexes': {exc}") from exc
+            if len(set(indexes)) != len(indexes):
+                raise ValueError("input 'do.indexes': a position is given twice")
+            if indexes and not len(replacement):
+                raise ValueError("input 'do.replacement': replacement needs at least one frame")
+            result = value.clone()
+            if indexes:
+                result[indexes] = replacement[
+                    torch.arange(len(indexes), device=replacement.device) % len(replacement)
                 ]
         elif do.key == "reverse":
             result = value.flip(0)

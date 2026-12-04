@@ -4,7 +4,8 @@ import json
 
 import numpy as np
 import pytest
-from dinkster_image.bounding_boxes import CreateBoundingBoxes
+from dinkster_api.v1 import Region, RegionItem, Regions
+from dinkster_image.bounding_boxes import CreateBoundingBoxes, boxes_from_input
 
 
 def test_canvas_initialization_retains_edits_until_upstream_changes():
@@ -13,8 +14,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     first = CreateBoundingBoxes.execute(
         width=400, height=200, bboxes=json.dumps(incoming), editor_state=[edited]
     )
-    assert first["bboxes"] == [[incoming]]
-    assert first["elements"] == [{"type": "obj", "bbox": [145, 42, 320, 342], "desc": ""}]
+    assert first["regions"] == Regions(((RegionItem(Region(17, 29, 120, 35)),),), (200, 400))
 
     replay = CreateBoundingBoxes.execute(
         width=400,
@@ -23,8 +23,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         last_incoming=[incoming],
         editor_state=[edited],
     )
-    assert replay["bboxes"] == [[{"x": 26, "y": 13, "width": 45, "height": 77}]]
-    assert replay["elements"] == [{"type": "obj", "bbox": [65, 65, 450, 178], "desc": ""}]
+    assert replay["regions"] == Regions(((RegionItem(Region(26, 13, 45, 77)),),), (200, 400))
     changed = {"x": 33, "y": 12, "width": 50, "height": 25}
     assert CreateBoundingBoxes.execute(
         width=400,
@@ -32,16 +31,55 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         bboxes=[[changed]],
         last_incoming=[incoming],
         editor_state=[edited],
-    )["bboxes"] == [[changed]]
+    )["regions"] == Regions(((RegionItem(Region(33, 12, 50, 25)),),), (200, 400))
+
+    mask = np.zeros((200, 400), dtype=np.float32)
+    mask[29:64, 17:137] = 0.7
+    source = Regions(
+        (
+            (
+                RegionItem(
+                    Region(17, 29, 120, 35),
+                    "sign",
+                    score=0.7,
+                    mask=mask,
+                    track_id="sign-1",
+                    properties={"text": "Hello", "colors": ["#ff0000"], "unknown": [3, True]},
+                ),
+                RegionItem(
+                    Region(33, 12, 50, 25),
+                    "face",
+                    score=0.9,
+                    track_id="face-2",
+                    properties={"reviewed": False, "text": 3, "colors": False},
+                ),
+            ),
+        ),
+        (200, 400),
+    )
+    incoming = boxes_from_input(source, 400, 200)
+    edited_boxes = json.loads(json.dumps(list(reversed(incoming))))
+    edited_boxes[1]["metadata"]["text"] = "Changed"
+    replay = CreateBoundingBoxes.execute(
+        width=400,
+        height=200,
+        bboxes=source,
+        last_incoming=json.loads(json.dumps(incoming)),
+        editor_state=edited_boxes,
+    )
+    assert replay["regions"] == Regions(
+        ((source.frames[0][1], source.frames[0][0].with_changes(properties={"text": "Changed"})),),
+        (200, 400),
+    )
 
 
-def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
+def test_canvas_regions_preserve_text_palette_and_reverse_coordinates():
     result = CreateBoundingBoxes.execute(
         width=400,
         height=200,
         bboxes=[
             {
-                "type": "text",
+                "type": "obj",
                 "bbox": [800, 750, 100, 250],
                 "text": "Hello",
                 "desc": "Sign",
@@ -49,16 +87,18 @@ def test_canvas_elements_preserve_text_palette_and_reverse_coordinates():
             }
         ],
     )
-    assert result["bboxes"] == [[{"x": 100, "y": 20, "width": 200, "height": 140}]]
-    assert result["elements"] == [
-        {
-            "type": "text",
-            "bbox": [100, 250, 800, 750],
-            "text": "Hello",
-            "desc": "Sign",
-            "color_palette": ["#FF0000", "#AABBCC"],
-        }
-    ]
+    assert result["regions"] == Regions(
+        (
+            (
+                RegionItem(
+                    Region(100, 20, 200, 140),
+                    "Sign",
+                    properties={"text": "Hello", "colors": ["#ff0000", "#aabbcc"]},
+                ),
+            ),
+        ),
+        (200, 400),
+    )
     preview = np.asarray(result["preview"])
     np.testing.assert_array_equal(preview[0, 20, 150], [1.0, 0.0, 0.0])
     np.testing.assert_array_equal(
@@ -72,8 +112,7 @@ def test_canvas_empty_input_keeps_saved_state_and_background_preview():
     result = CreateBoundingBoxes.execute(
         width=140, height=60, background=background, editor_state=[], bboxes=" "
     )
-    assert result["bboxes"] == []
-    assert result["elements"] == []
+    assert result["regions"] == Regions(((),), (60, 140))
     np.testing.assert_array_equal(result["preview"], np.full((1, 30, 70, 3), np.float32(63 / 255)))
 
 

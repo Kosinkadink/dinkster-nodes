@@ -9,7 +9,6 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
@@ -19,6 +18,8 @@ from dinkster_api.v1 import (
     CURVE_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
+    POINTS_TYPE,
+    REGION_TYPE,
     BooleanWidget,
     Choice,
     ColorWidget,
@@ -27,6 +28,7 @@ from dinkster_api.v1 import (
     CurveWidget,
     CustomWidgetDescriptor,
     Editor,
+    Formula,
     Group,
     Input,
     InputFamilyMapping,
@@ -41,6 +43,9 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Region,
+    RegionItem,
+    Regions,
     ReplacementCase,
     ReplacementLink,
     ReplacementNode,
@@ -50,6 +55,7 @@ from dinkster_api.v1 import (
     Section,
     TypeExpr,
     Use,
+    coerce_points,
     materialize_image,
 )
 from PIL import Image, ImageDraw, ImageFont
@@ -60,7 +66,7 @@ INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
 BOOL = TypeExpr.concrete(CORE_BOOLEAN)
 STRING = TypeExpr.concrete(CORE_STRING)
-BOX = TypeExpr.concrete(BOUNDING_BOX_TYPE)
+POINTS = TypeExpr.concrete(POINTS_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 
@@ -283,9 +289,20 @@ class AdjustMask(Node):
 class CreateMask(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        # x and y say where the shape sits until points are wired to "position".
+        placed = Formula("not linked(position)")
         bounds = (
+            Input(
+                "position",
+                POINTS,
+                required=False,
+                tooltip="Points to follow, one for each frame: the shape's origin sits on each.",
+            ),
             *(
-                number(key, default, -16384 if key in ("x", "y") else 1)
+                replace(
+                    number(key, default, -16384 if key in ("x", "y") else 1),
+                    **({"visible": placed} if key in ("x", "y") else {}),
+                )
                 for key, default in (
                     ("x", 256),
                     ("y", 256),
@@ -302,6 +319,11 @@ class CreateMask(Node):
             Row(rows=(number(f"{end}_x", x, -16384), number(f"{end}_y", 256, -16384)))
             for end, x in (("start", 512), ("end", 0))
         )
+        # Only a known outer list supplies the frame count through levels.
+        from_wires = (
+            "linked(shape.points) or linked(shape.position) or "
+            "(known(linked_list(level.values)) and linked_list(level.values))"
+        )
         picture = Editor(
             "picture",
             CustomWidgetDescriptor(
@@ -313,9 +335,11 @@ class CreateMask(Node):
                     "frame_height": "size.height",
                     "value": "shape.value",
                     "origin": "shape.origin",
+                    "position": "shape.position",
                     "frames": "frames",
                     "grow": "grow_per_frame",
-                    "level": "level",
+                    "level": "level.curve",
+                    "values": "level.values",
                 },
                 writes={
                     **{key: f"shape.{key}" for key in ("x", "y", "shape_width", "shape_height")},
@@ -347,7 +371,15 @@ class CreateMask(Node):
                         Option("rectangle", rows=tuple(Use(row.id) for row in bounds)),
                         Option("ellipse", rows=tuple(Use(row.id) for row in bounds)),
                         Option(
-                            "polygon", rows=(Input("points", STRING, default="0,0;256,0;128,256"),)
+                            "polygon",
+                            rows=(
+                                Input(
+                                    "points",
+                                    POINTS,
+                                    default=DEFAULT_POLYGON,
+                                    tooltip="The corners, in order; points for each frame move it.",
+                                ),
+                            ),
                         ),
                         Option("gradient", rows=ends),
                         Option(
@@ -366,19 +398,53 @@ class CreateMask(Node):
                     label="Over time",
                     collapsed=True,
                     rows=(
-                        number("frames", 1, 1, 4096),
-                        number("grow_per_frame", 0, -16384),
+                        replace(
+                            number("frames", 1, 1, 4096), visible=Formula(f"not ({from_wires})")
+                        ),
                         Input(
+                            "frames_from_wires",
+                            BOOL,
+                            default=False,
+                            hidden=True,
+                            pin=False,
+                            automatic=Formula(from_wires),
+                        ),
+                        number("grow_per_frame", 0, -16384),
+                        Choice(
                             "level",
-                            TypeExpr.concrete(CURVE_TYPE),
-                            default={
-                                "points": [
-                                    {"position": 0.0, "value": 1.0},
-                                    {"position": 1.0, "value": 1.0},
-                                ],
-                                "interpolation": "linear",
-                            },
-                            widget=CurveWidget(),
+                            default="curve",
+                            options=(
+                                Option(
+                                    "curve",
+                                    rows=(
+                                        Input(
+                                            "curve",
+                                            TypeExpr.concrete(CURVE_TYPE),
+                                            default={
+                                                "points": [
+                                                    {"position": 0.0, "value": 1.0},
+                                                    {"position": 1.0, "value": 1.0},
+                                                ],
+                                                "interpolation": "linear",
+                                            },
+                                            widget=CurveWidget(),
+                                        ),
+                                    ),
+                                ),
+                                Option(
+                                    "values",
+                                    rows=(
+                                        Input(
+                                            "values",
+                                            FLOAT,
+                                            accepts_list=True,
+                                            required=False,
+                                            pin_first=True,
+                                            tooltip="Each frame's level, or one level for all.",
+                                        ),
+                                    ),
+                                ),
+                            ),
                         ),
                     ),
                 ),
@@ -395,6 +461,7 @@ class CreateMask(Node):
             },
             size="typed",
             shape="solid",
+            level="curve",
         )
 
     @classmethod
@@ -404,8 +471,9 @@ class CreateMask(Node):
         size: Record,
         shape: Record,
         frames: int = 1,
+        frames_from_wires: bool = False,
         grow_per_frame: int = 0,
-        level: Curve | None = None,
+        level: Record | None = None,
     ) -> Mapping[str, object]:
         dimensions = dict[str, Any](size)
         fields = dict[str, Any](shape)
@@ -413,51 +481,129 @@ class CreateMask(Node):
             h, w = array(dimensions["image"]).shape[1:3]
         else:
             w, h = int(dimensions["width"]), int(dimensions["height"])
-        canvas = Image.new("F", (w, h), 0)
-        draw = ImageDraw.Draw(canvas)
-        if shape.key == "solid":
-            draw.rectangle((0, 0, w, h), fill=float(fields["value"]))
-        elif shape.key in ("rectangle", "ellipse"):
-            width, height = int(fields["shape_width"]), int(fields["shape_height"])
-            x, y = int(fields["x"]), int(fields["y"])
-            if fields.get("origin", "center") == "center":
-                x, y = x - width // 2, y - height // 2
-            box = (x, y, x + width - 1, y + height - 1)
-            (draw.rectangle if shape.key == "rectangle" else draw.ellipse)(box, fill=1)
-        elif shape.key == "polygon":
-            points = [
-                tuple(float(v) for v in point.split(","))
-                for point in str(shape["points"]).split(";")
-            ]
-            if len(points) < 3 or any(len(point) != 2 for point in points):
-                raise ValueError("points must contain at least three x,y pairs separated by ;")
-            draw.polygon([(p[0], p[1]) for p in points], fill=1)
-        elif shape.key == "text":
-            draw.text(
-                (int(fields["x"]), int(fields["y"])),
-                str(shape["text"]),
-                fill=1,
-                font=ImageFont.load_default(int(fields["font_size"])),
+        values = _levels(level)
+        counts: dict[str, int] = {}
+        polygons: list[list[tuple[float, float]]] = []
+        path: list[tuple[float, float] | None] = []
+        if shape.key == "polygon":
+            points = coerce_points(fields["points"]).scaled(w, h)
+            polygons = [[(p.x, p.y) for p in frame if p.visible] for frame in points.frames]
+            # Typed points are one steady polygon; wired ones give the frame count.
+            if len(polygons) > 1 or frames_from_wires:
+                counts["points"] = len(polygons)
+        elif shape.key in ("rectangle", "ellipse") and fields.get("position") is not None:
+            path = _path(coerce_points(fields["position"]).scaled(w, h))
+            counts["position"] = len(path)
+        if isinstance(values, list):
+            counts["values"] = len(values)
+        if len(set(counts.values())) > 1:
+            raise ValueError(
+                "the wired inputs give different numbers of frames: "
+                + ", ".join(f"{name} {count}" for name, count in counts.items())
             )
-        elif shape.key == "gradient":
-            # Full at the start, empty at the end, held beyond either end.
-            start = np.array([float(fields["start_x"]), float(fields["start_y"])])
-            step = np.array([float(fields["end_x"]), float(fields["end_y"])]) - start
-            y, x = np.mgrid[:h, :w]
-            along = (x - start[0]) * step[0] + (y - start[1]) * step[1]
-            span = float(step @ step)
-            canvas = Image.fromarray(
-                (1 - np.clip(along / span, 0, 1) if span else np.ones((h, w))).astype("f")
-            )
-        mask = np.asarray(canvas, dtype=np.float32)[None]
+        if frames_from_wires or "values" in counts:
+            frames = next(iter(counts.values()), 1)
         result: list[Any] = []
         for index in range(frames):
+            if shape.key == "polygon":
+                at: tuple[float, float] | None = None
+                frame = polygons[min(index, len(polygons) - 1)]
+            else:
+                at = path[index % len(path)] if path else None
+                frame = []
+            mask = _shape_mask(shape.key, fields, w, h, polygon=frame, at=at)
             value = grow_mask(mask, grow_per_frame * index)[0]
-            position = index / max(1, frames - 1)
-            if level is not None:
-                value = value * level.evaluate(level.start * (1 - position) + level.end * position)
+            if isinstance(values, list):
+                value = value * values[index % len(values)]
+            elif isinstance(values, Curve):
+                position = index / max(1, frames - 1)
+                value = value * values.evaluate(
+                    values.start * (1 - position) + values.end * position
+                )
+            elif values is not None:
+                value = value * values
             result.append(value)
         return cls.outputs(mask=np.clip(np.stack(result), 0, 1))
+
+
+DEFAULT_POLYGON = {
+    "width": 512,
+    "height": 512,
+    "frames": [
+        [
+            {"x": 0.0, "y": 0.0, "visible": True},
+            {"x": 256.0, "y": 0.0, "visible": True},
+            {"x": 128.0, "y": 256.0, "visible": True},
+        ]
+    ],
+}
+
+
+def _levels(level: Record | None) -> Curve | float | list[float] | None:
+    """The curve, the one level, or the level of each frame."""
+    if level is None:
+        return None
+    chosen = dict[str, Any](level)
+    if level.key == "curve":
+        return cast(Curve | None, chosen.get("curve"))
+    supplied = chosen.get("values")
+    if isinstance(supplied, (list, tuple)):
+        return [float(item) for item in cast("list[Any]", supplied)]
+    return None if supplied is None else float(supplied)
+
+
+def _path(points: Any) -> list[tuple[float, float] | None]:
+    """One position for each frame: each frame's first visible point, or, for
+    a single frame, each of its points in turn. A frame with none is empty."""
+    if len(points.frames) == 1:
+        return [(p.x, p.y) if p.visible else None for p in points.frames[0]] or [None]
+    return [next(((p.x, p.y) for p in frame if p.visible), None) for frame in points.frames]
+
+
+def _shape_mask(
+    key: str,
+    fields: Mapping[str, Any],
+    w: int,
+    h: int,
+    *,
+    polygon: list[tuple[float, float]],
+    at: tuple[float, float] | None,
+) -> np.ndarray:
+    canvas = Image.new("F", (w, h), 0)
+    draw = ImageDraw.Draw(canvas)
+    if key == "solid":
+        draw.rectangle((0, 0, w, h), fill=float(fields["value"]))
+    elif key in ("rectangle", "ellipse"):
+        width, height = int(fields["shape_width"]), int(fields["shape_height"])
+        if at is None and fields.get("position") is not None:
+            return np.zeros((1, h, w), dtype=np.float32)
+        x, y = (round(at[0]), round(at[1])) if at else (int(fields["x"]), int(fields["y"]))
+        if fields.get("origin", "center") == "center":
+            x, y = x - width // 2, y - height // 2
+        box = (x, y, x + width - 1, y + height - 1)
+        (draw.rectangle if key == "rectangle" else draw.ellipse)(box, fill=1)
+    elif key == "polygon":
+        # A frame with fewer than three visible points has no area.
+        if len(polygon) >= 3:
+            draw.polygon(polygon, fill=1)
+    elif key == "text":
+        draw.text(
+            (int(fields["x"]), int(fields["y"])),
+            str(fields["text"]),
+            fill=1,
+            font=ImageFont.load_default(int(fields["font_size"])),
+        )
+    elif key == "gradient":
+        # Full at the start, empty at the end, held beyond either end.
+        start = np.array([float(fields["start_x"]), float(fields["start_y"])])
+        step = np.array([float(fields["end_x"]), float(fields["end_y"])]) - start
+        y, x = np.mgrid[:h, :w]
+        along = (x - start[0]) * step[0] + (y - start[1]) * step[1]
+        span = float(step @ step)
+        canvas = Image.fromarray(
+            (1 - np.clip(along / span, 0, 1) if span else np.ones((h, w))).astype("f")
+        )
+    return np.asarray(canvas, dtype=np.float32)[None]
 
 
 class MaskFromImage(Node):
@@ -617,8 +763,10 @@ class CombineMasks(Node):
                             "second:snap": "off",
                             "ones:size": "typed",
                             "ones:shape": "solid",
+                            "ones:level": "curve",
                             "zeros:size": "typed",
                             "zeros:shape": "solid",
+                            "zeros:level": "curve",
                         },
                         inputs={
                             "operation": MappingSource.constant("add"),
@@ -748,7 +896,7 @@ class MaskInfo(Node):
             body=(
                 Input("mask", MASK),
                 Output("area", TypeExpr.list_of(INT)),
-                Output("region", BOX),
+                Output("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 Output("empty", TypeExpr.list_of(BOOL)),
                 Output("width", INT),
                 Output("height", INT),
@@ -760,7 +908,7 @@ class MaskInfo(Node):
     @classmethod
     def execute(cls, *, mask: Any) -> Mapping[str, object]:
         masks = array(mask)
-        boxes: list[list[dict[str, int]]] = []
+        boxes: list[tuple[RegionItem, ...]] = []
         areas: list[int] = []
         averages: list[float] = []
         for frame in masks:
@@ -768,19 +916,19 @@ class MaskInfo(Node):
             areas.append(int(len(x)))
             averages.append(float(frame.mean()))
             box = (
-                {
-                    "x": int(x.min()),
-                    "y": int(y.min()),
-                    "width": int(x.max() - x.min() + 1),
-                    "height": int(y.max() - y.min() + 1),
-                }
+                Region(
+                    x=int(x.min()),
+                    y=int(y.min()),
+                    width=int(x.max() - x.min() + 1),
+                    height=int(y.max() - y.min() + 1),
+                )
                 if len(x)
-                else {"x": 0, "y": 0, "width": 0, "height": 0}
+                else Region(x=0, y=0, width=0, height=0)
             )
-            boxes.append([box])
+            boxes.append((RegionItem(box, mask=frame),))
         return cls.outputs(
             area=areas,
-            region=boxes,
+            region=Regions(tuple(boxes), (masks.shape[1], masks.shape[2])),
             empty=[area == 0 for area in areas],
             width=masks.shape[2],
             height=masks.shape[1],

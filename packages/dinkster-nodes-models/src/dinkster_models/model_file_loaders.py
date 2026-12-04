@@ -4,23 +4,31 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 
 from dinkster_api.v1 import (
     CLIP_TYPE,
     CLIP_VISION_TYPE,
     CONTROL_NET_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     MODEL_TYPE,
     STYLE_MODEL_TYPE,
     VAE_TYPE,
     ComboOption,
     ComboWidget,
+    Formula,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     TypeExpr,
+    ValueTransform,
     initialize_inference_process,
     with_identity_replacement,
 )
@@ -38,6 +46,9 @@ from dinkster_pack_helpers.model_file_loaders import (
 )
 from dinkster_pack_helpers.model_file_loaders import (
     embedding_roots as _embedding_roots,
+)
+from dinkster_pack_helpers.model_file_loaders import (
+    load_checkpoint_components,
 )
 
 __all__ = [
@@ -162,6 +173,57 @@ def _clip_type(name: str) -> object:
     return getattr(sd.CLIPType, name.upper(), sd.CLIPType.STABLE_DIFFUSION)
 
 
+def with_gguf_replacement(
+    schema: NodeSchema,
+    source_type: str,
+    inputs: tuple[str, ...],
+    *,
+    source_defaults: Mapping[str, object] | None = None,
+    input_transforms: Mapping[str, ValueTransform] | None = None,
+) -> NodeSchema:
+    return replace(
+        schema,
+        replacements=(
+            *schema.replacements,
+            ReplacementRule(
+                from_type=source_type,
+                migration=ReplacementMigration(inputs),
+                source_body=(
+                    *(
+                        replace(
+                            spec,
+                            default=source_defaults[name],
+                            widget=ComboWidget(
+                                tuple(ComboOption(value) for value, _ in input_transforms[name].map)
+                            )
+                            if input_transforms is not None and name in input_transforms
+                            else spec.widget,
+                        )
+                        if source_defaults is not None and name in source_defaults
+                        else spec
+                        for name in inputs
+                        for spec in schema.inputs
+                        if spec.id == name
+                    ),
+                    *schema.outputs,
+                ),
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={
+                            name: MappingSource.from_value(name, input_transforms[name])
+                            if input_transforms is not None and name in input_transforms
+                            else MappingSource.copy(name)
+                            for name in inputs
+                        },
+                        outputs={spec.id: spec.id for spec in schema.outputs},
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
 class CheckpointLoaderSimple(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -207,9 +269,8 @@ class CheckpointLoaderSimple(Node):
     def execute(cls, *, ckpt_name: object) -> Mapping[str, object]:
         path = _path(ckpt_name, "ckpt_name")
         initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, clip, vae, *_ = sd.load_checkpoint_guess_config(
-            path, output_vae=True, output_clip=True, embedding_directory=_embedding_roots()
+        model, clip, vae, *_ = load_checkpoint_components(
+            path, embedding_directory=_embedding_roots()
         )
         return cls.outputs(MODEL=model, CLIP=clip, VAE=vae)
 
@@ -279,7 +340,7 @@ class DiffControlNetLoader(Node):
 class UNETLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.unet_loader",
                 display_name="Load Diffusion Model",
@@ -296,6 +357,66 @@ class UNETLoader(Node):
                                 ("default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2"),
                                 "default",
                             ),
+                            Input(
+                                "dequant_dtype",
+                                _COMBO,
+                                default="automatic",
+                                label="GGUF decode precision",
+                                widget=ComboWidget(
+                                    tuple(
+                                        ComboOption(
+                                            value,
+                                            label="same as model" if value == "target" else None,
+                                        )
+                                        for value in (
+                                            "automatic",
+                                            "float16",
+                                            "float32",
+                                            "bfloat16",
+                                            "target",
+                                        )
+                                    )
+                                ),
+                                visible=Formula(
+                                    "known(filename(unet_name)) and "
+                                    'endswith(lower(filename(unet_name)), ".gguf")'
+                                ),
+                            ),
+                            Input(
+                                "patch_dtype",
+                                _COMBO,
+                                default="automatic",
+                                label="GGUF patch precision",
+                                widget=ComboWidget(
+                                    tuple(
+                                        ComboOption(
+                                            value,
+                                            label="same as model" if value == "target" else None,
+                                        )
+                                        for value in (
+                                            "automatic",
+                                            "float32",
+                                            "float16",
+                                            "bfloat16",
+                                            "target",
+                                        )
+                                    )
+                                ),
+                                visible=Formula(
+                                    "known(filename(unet_name)) and "
+                                    'endswith(lower(filename(unet_name)), ".gguf")'
+                                ),
+                            ),
+                            Input(
+                                "patch_on_device",
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=False,
+                                label="Keep GGUF patches on device",
+                                visible=Formula(
+                                    "known(filename(unet_name)) and "
+                                    'endswith(lower(filename(unet_name)), ".gguf")'
+                                ),
+                            ),
                         ),
                     ),
                     Output("MODEL", _MODEL),
@@ -303,9 +424,37 @@ class UNETLoader(Node):
             ),
             "UNETLoader",
         )
+        schema = with_gguf_replacement(schema, "UnetLoaderGGUF", ("unet_name",))
+        return with_gguf_replacement(
+            schema,
+            "UnetLoaderGGUFAdvanced",
+            ("unet_name", "dequant_dtype", "patch_dtype", "patch_on_device"),
+            source_defaults={"dequant_dtype": "default", "patch_dtype": "default"},
+            input_transforms={
+                name: ValueTransform.enum_rename(
+                    {
+                        "default": default,
+                        "target": "target",
+                        "automatic": "automatic",
+                        "float32": "float32",
+                        "float16": "float16",
+                        "bfloat16": "bfloat16",
+                    }
+                )
+                for name, default in (("dequant_dtype", "float16"), ("patch_dtype", "float32"))
+            },
+        )
 
     @classmethod
-    def execute(cls, *, unet_name: object, weight_dtype: str) -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        unet_name: object,
+        weight_dtype: str,
+        dequant_dtype: str = "automatic",
+        patch_dtype: str = "automatic",
+        patch_on_device: bool = False,
+    ) -> Mapping[str, object]:
         path = _path(unet_name, "unet_name")
         initialize_inference_process()
         torch = importlib.import_module("torch")
@@ -317,13 +466,23 @@ class UNETLoader(Node):
             options.update(dtype=torch.float8_e4m3fn, fp8_optimizations=True)
         elif weight_dtype == "fp8_e5m2":
             options["dtype"] = torch.float8_e5m2
+        for name, value in (("dequant_dtype", dequant_dtype), ("patch_dtype", patch_dtype)):
+            if value == "automatic":
+                continue
+            if value not in ("default", "target", "float32", "float16", "bfloat16"):
+                raise ValueError(f"Unknown GGUF {name}: {value}")
+            options[f"gguf_{name}"] = (
+                value if value in ("default", "target") else getattr(torch, value)
+            )
+        if patch_on_device:
+            options["gguf_patch_on_device"] = True
         return cls.outputs(MODEL=sd.load_diffusion_model(path, model_options=options))
 
 
 class CLIPLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.clip_loader",
                 display_name="Load CLIP",
@@ -351,6 +510,7 @@ class CLIPLoader(Node):
             ),
             "CLIPLoader",
         )
+        return with_gguf_replacement(schema, "CLIPLoaderGGUF", ("clip_name", "type"))
 
     @classmethod
     def execute(
@@ -371,7 +531,7 @@ class CLIPLoader(Node):
 class DualCLIPLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.dual_clip_loader",
                 display_name="Load CLIP (Dual)",
@@ -399,6 +559,9 @@ class DualCLIPLoader(Node):
                 ),
             ),
             "DualCLIPLoader",
+        )
+        return with_gguf_replacement(
+            schema, "DualCLIPLoaderGGUF", ("clip_name1", "clip_name2", "type")
         )
 
     @classmethod

@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
+    REGION_TYPE,
     Choice,
     Input,
     MappingSource,
@@ -17,17 +18,19 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Regions,
     ReplacementCase,
     ReplacementLink,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    TypeExpr,
     ValueTransform,
     blend,
 )
 
-from .mask_tools import BOX, IMAGE, MASK, array, combo, feather_mask, number, replacement
+from .mask_tools import IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
 
 cv2: Any = importlib.import_module("cv2")
@@ -79,10 +82,11 @@ class PasteBack(Node):
             "dinkster.image.paste_back",
             display_name="Paste Back",
             category="image/compositing",
+            search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
             body=(
                 Input("original", IMAGE),
                 Input("crop", IMAGE),
-                Input("region", BOX),
+                Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 number("feather", 0),
                 Output("image", IMAGE),
             ),
@@ -90,26 +94,32 @@ class PasteBack(Node):
 
     @classmethod
     def execute(
-        cls, *, original: Any, crop: Any, region: Any, feather: int = 0
+        cls, *, original: Any, crop: Any, region: Regions, feather: int = 0
     ) -> Mapping[str, object]:
         images, crops = array(original), array(crop)
-        if isinstance(region, dict):
-            region = [[region]]
-        if len(crops) not in (1, len(images)) or len(region) not in (1, len(images)):
+        if len(crops) not in (1, len(images)) or len(region.frames) not in (1, len(images)):
             raise ValueError("crop and region must have one frame or match the original count")
         result: list[Any] = []
         for index, image in enumerate(images):
-            boxes = region[index % len(region)]
-            if len(boxes) != 1:
-                raise ValueError("Paste Back needs one region per frame")
-            box = boxes[0]
-            w, h = int(box["width"]), int(box["height"])
-            if w <= 0 or h <= 0:
-                result.append(image.copy())
-                continue
-            source = cv2.resize(crops[index % len(crops)], (w, h), interpolation=cv2.INTER_LINEAR)
-            mask = feather_mask(np.ones((1, h, w), dtype="f"), *([feather] * 4))[0]
-            result.append(place(image, source, int(box["x"]), int(box["y"]), mask))
+            placed = image.copy()
+            for item in region.frames[index % len(region.frames)]:
+                box = item.box
+                x, y, w, h = int(box.x), int(box.y), int(box.width), int(box.height)
+                if w <= 0 or h <= 0:
+                    continue
+                source = cv2.resize(
+                    crops[index % len(crops)], (w, h), interpolation=cv2.INTER_LINEAR
+                )
+                mask = np.ones((h, w), dtype="f")
+                if item.mask is not None:
+                    mask = cv2.warpAffine(
+                        item.to_mask(image.shape[1], image.shape[0]),
+                        np.array([[1, 0, -x], [0, 1, -y]], dtype="f"),
+                        (w, h),
+                    )
+                mask = feather_mask(mask[None], *([feather] * 4))[0]
+                placed = place(placed, source, x, y, mask)
+            result.append(placed)
         return cls.outputs(image=np.stack(result))
 
 
@@ -192,6 +202,7 @@ class CompositeImages(Node):
                                 "at": "position",
                                 "factor:size": "typed",
                                 "factor:shape": "solid",
+                                "factor:level": "curve",
                                 "scaled:at": "position",
                             },
                             inputs={

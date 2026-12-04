@@ -18,6 +18,8 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    RegionItem,
+    Regions,
     StringWidget,
     TypeExpr,
     apply_commands,
@@ -167,7 +169,7 @@ class SplitLayers(Node):
                     mask_polarity="transparency",
                     mask_semantic="alpha",
                 ),
-                Output("regions", TypeExpr.list_of(TypeExpr.concrete(REGION_TYPE))),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
         )
 
@@ -176,7 +178,7 @@ class SplitLayers(Node):
         document = migrate_layers(layers)
         images: list[np.ndarray] = []
         masks: list[np.ndarray] = []
-        regions: list[Region] = []
+        regions: list[RegionItem] = []
         record = document.to_record()
 
         def raster_ids(ids: list[str]) -> Iterator[str]:
@@ -191,8 +193,16 @@ class SplitLayers(Node):
             image, mask = flatten(document, f"layer:{identifier}")
             images.append(image)
             masks.append(mask)
-            regions.append(Region(0, 0, record["canvas"]["width"], record["canvas"]["height"]))
-        return cls.outputs(images=images, masks=masks, regions=regions)
+            regions.append(
+                RegionItem(Region(0, 0, record["canvas"]["width"], record["canvas"]["height"]))
+            )
+        return cls.outputs(
+            images=images,
+            masks=masks,
+            regions=Regions(
+                (tuple(regions),), (record["canvas"]["height"], record["canvas"]["width"])
+            ),
+        )
 
 
 LAYER_DOCUMENT_NODES: tuple[type[Node], ...] = (FlattenLayers, EditLayers, SplitLayers)

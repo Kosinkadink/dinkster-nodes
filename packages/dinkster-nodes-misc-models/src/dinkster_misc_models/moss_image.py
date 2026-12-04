@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ARRAY_TYPE,
     CLIP_TYPE,
     CONDITIONING_TYPE,
     CORE_COMBO,
@@ -18,6 +17,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
+    REGION_TYPE,
     VAE_TYPE,
     ComboWidget,
     Group,
@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     Numbered,
     NumberWidget,
     Output,
+    Regions,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
@@ -39,6 +40,7 @@ from dinkster_pack_helpers.conditioning import (
     conditioning_set_values,
     conditioning_set_values_with_timestep_range,
 )
+from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
 
 _STRING = TypeExpr.concrete(CORE_STRING)
 
@@ -64,7 +66,7 @@ class MOSSImageLayoutPrompt(Node):
             ),
             body=(
                 Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
-                Input("element", TypeExpr.concrete(ARRAY_TYPE)),
+                Input("regions", TypeExpr.concrete(REGION_TYPE)),
                 Input(
                     "width",
                     TypeExpr.concrete(CORE_INT),
@@ -81,15 +83,15 @@ class MOSSImageLayoutPrompt(Node):
                 Output("prompt", _STRING, label="prompt"),
             ),
         )
-        return with_identity_replacement(schema, "MOSSImageLayoutPrompt")
+        return with_layout_prompt_replacement(schema, "MOSSImageLayoutPrompt")
 
     @classmethod
     def execute(
-        cls, *, prompt: str, element: Any, width: int, height: int, character_boxes: str = ""
+        cls, *, prompt: str, regions: Regions, width: int, height: int, character_boxes: str = ""
     ) -> Mapping[str, object]:
         characters = {int(index) for index in re.findall(r"\d+", character_boxes)}
         items: list[dict[str, Any]] = []
-        elements = cast("list[dict[str, Any]]", element) if isinstance(element, list) else []
+        elements = layout_elements(regions)
         for index, el in enumerate(elements):
             label = (
                 "text"
@@ -101,7 +103,7 @@ class MOSSImageLayoutPrompt(Node):
                 item["text"] = el.get("text", "")
             if el.get("color_palette"):
                 item["palette"] = el["color_palette"]
-            y0, x0, y1, x1 = el["bbox"]
+            y0, x0, y1, x1 = cast("list[int]", el["bbox"])
             item["bbox"] = [
                 math.floor(round(y0 * height / 1000, 9)) - height // 2,
                 math.floor(round(x0 * width / 1000, 9)) - width // 2,

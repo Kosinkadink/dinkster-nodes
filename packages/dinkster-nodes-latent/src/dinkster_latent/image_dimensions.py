@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
+    ABSENT,
+    CORE_BOOLEAN,
     CORE_INT,
     LATENT_TYPE,
     VAE_TYPE,
@@ -36,7 +38,7 @@ class GetLatentSize(Node):
                     *(
                         Output(
                             name,
-                            TypeExpr.concrete(CORE_INT),
+                            TypeExpr.concrete(CORE_BOOLEAN if name == "is_video" else CORE_INT),
                             label=label,
                             optional=name in ("pixel_width", "pixel_height", "picture_frames"),
                         )
@@ -44,6 +46,7 @@ class GetLatentSize(Node):
                             ("width", "latent width"),
                             ("height", "latent height"),
                             ("frames", "latent frames"),
+                            ("is_video", "is video"),
                             ("batch_size", "batch size"),
                             ("channels", "channels"),
                             ("pixel_width", "pixel width"),
@@ -83,9 +86,10 @@ class GetLatentSize(Node):
             width=width,
             height=height,
             frames=frames,
+            is_video=samples.ndim == 5,
             batch_size=samples.shape[0],
             channels=samples.shape[1],
-            pixel_width=width * spatial if spatial is not None else None,
-            pixel_height=height * spatial if spatial is not None else None,
-            picture_frames=picture_frames,
+            pixel_width=width * spatial if spatial is not None else ABSENT,
+            pixel_height=height * spatial if spatial is not None else ABSENT,
+            picture_frames=picture_frames if picture_frames is not None else ABSENT,
         )
