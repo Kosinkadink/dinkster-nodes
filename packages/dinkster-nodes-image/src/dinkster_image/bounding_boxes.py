@@ -350,35 +350,6 @@ def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]
     )
 
 
-def build_elements(regions: list[Any]) -> list[dict[str, Any]]:
-    elements: list[dict[str, Any]] = []
-    for region in regions:
-        if not isinstance(region, dict):
-            continue
-        region = cast("dict[str, Any]", region)
-        kind = "text" if region.get("type") == "text" else "obj"
-        x, y = region.get("x", 0.0), region.get("y", 0.0)
-        w, h = region.get("w", 0.0), region.get("h", 0.0)
-        ymin, xmin, ymax, xmax = (
-            max(0, min(1000, round(value * 1000))) for value in (y, x, y + h, x + w)
-        )
-        element: dict[str, Any] = {
-            "type": kind,
-            "bbox": [min(ymin, ymax), min(xmin, xmax), max(ymin, ymax), max(xmin, xmax)],
-        }
-        if kind == "text":
-            element["text"] = region.get("text", "")
-        element["desc"] = region.get("desc", "")
-        colors = region.get("palette", [])
-        if isinstance(colors, dict):
-            colors = cast("dict[str, Any]", colors).values()
-        palette = [color.upper() for color in colors if isinstance(color, str) and color]
-        if palette:
-            element["color_palette"] = palette[:5]
-        elements.append(element)
-    return elements
-
-
 class CreateBoundingBoxes(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -387,8 +358,7 @@ class CreateBoundingBoxes(Node):
             display_name="Create Bounding Boxes",
             category="utilities",
             description=(
-                "Draw bounding boxes in a canvas. Outputs Ideogram prompt elements, "
-                "pixel-space bounding boxes, and a preview image."
+                "Draw bounding boxes in a canvas. Outputs pixel-space regions and a preview image."
             ),
             search_terms=(
                 "CreateBoundingBoxes",
@@ -449,7 +419,6 @@ class CreateBoundingBoxes(Node):
                     "regions",
                     TypeExpr.concrete(REGION_TYPE),
                 ),
-                Output("elements", TypeExpr.concrete(ARRAY_TYPE), label="elements"),
             ),
         )
         return replace(
@@ -470,7 +439,6 @@ class CreateBoundingBoxes(Node):
                             outputs={
                                 "preview": "preview",
                                 "regions": "bboxes",
-                                "elements": "elements",
                             },
                         ),
                     ),
@@ -504,5 +472,4 @@ class CreateBoundingBoxes(Node):
         return {
             "preview": render_preview(regions, width, height, bg),
             "regions": fractions_to_bbox_frame(regions, width, height, bboxes),
-            "elements": build_elements(regions),
         }
