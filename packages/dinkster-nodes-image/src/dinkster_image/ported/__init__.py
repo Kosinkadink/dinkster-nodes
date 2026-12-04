@@ -4,6 +4,7 @@ from .compare import NativeImageCompare
 from .compositing import (
     JoinImageWithAlpha,
     PorterDuffImageComposite,
+    SplitImageChannels,
     SplitImageWithAlpha,
 )
 from .glsl import NativeGlslShader
@@ -63,6 +64,7 @@ from .text_overlay import (
 
 NODES = (
     PorterDuffImageComposite,
+    SplitImageChannels,
     SplitImageWithAlpha,
     JoinImageWithAlpha,
     ImageSDRToHDR,
