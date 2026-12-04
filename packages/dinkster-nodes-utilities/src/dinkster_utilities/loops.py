@@ -118,7 +118,7 @@ class StartLoop(Node):
             may_expand_graph=True,
             idempotent=False,
         )
-        return with_identity_replacement(schema, "StartLoop")
+        return schema
 
     @classmethod
     async def execute(
@@ -411,7 +411,7 @@ class EndLoop(Node):
             ),
             execution_context=True,
         )
-        return with_identity_replacement(schema, "EndLoop")
+        return schema
 
     @classmethod
     async def execute(
