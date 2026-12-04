@@ -34,6 +34,7 @@ from .layers_from_bounding_boxes import LayersFromBoundingBoxes
 from .mask_tools import NODES as MASK_NODES
 from .media_batch import Batch, EditBatch, PickFromBatch
 from .paste import CompositeImages, PasteBack
+from .points_picture import PointsPicture
 from .ported import NODES as PORTED_NODES
 from .size import NODES as SIZE_NODES
 from .webcam import WebcamCapture
@@ -57,6 +58,7 @@ NODES = (
     LayersFromBoundingBoxes,
     ImageCompositor,
     WebcamCapture,
+    PointsPicture,
 )
 
 
