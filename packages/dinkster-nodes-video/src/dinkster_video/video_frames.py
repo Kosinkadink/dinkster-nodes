@@ -300,36 +300,66 @@ class GetVideoFrames(Node):
                             },
                             outputs={"video": "video"},
                         ),
-                        ReplacementCase.build(
-                            "dinkster.video.get_video_frames",
-                            when=ReplacementPredicate.value_equals("strategy", "tail"),
-                            slot_variants={"pick": "every-nth", "window:pick": "every-nth"},
-                            nodes={
-                                "window": ReplacementNode.build("dinkster.video.get_video_frames"),
-                                "start": ReplacementNode.build(
-                                    "dinkster.utilities.math_expression"
-                                ),
-                            },
-                            inputs={
-                                "video": MappingSource.copy("video"),
-                                "start:expression": MappingSource.constant("max(0, a - b)"),
-                            },
-                            input_families={
-                                "start:values": InputFamilyMapping.from_members(
-                                    InputFamilyMember.build(
-                                        "a", inputs={"value": MappingSource.constant(0)}
-                                    ),
-                                    InputFamilyMember.build(
-                                        "b", inputs={"value": MappingSource.copy("num_frames")}
-                                    ),
+                        *(
+                            ReplacementCase.build(
+                                "dinkster.video.get_video_frames",
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.value_equals("strategy", "tail"),
+                                    ReplacementPredicate.input_connected("num_frames"),
                                 )
-                            },
-                            links=(
-                                ReplacementLink("video", "window:video"),
-                                ReplacementLink("frame_count", "start:values.a"),
-                                ReplacementLink("start:INT", "window:start_frame"),
-                            ),
-                            outputs={"window:video": "video"},
+                                if wired
+                                else ReplacementPredicate.value_equals("strategy", "tail"),
+                                slot_variants={"pick": "every-nth", "window:pick": "every-nth"},
+                                nodes={
+                                    "window": ReplacementNode.build(
+                                        "dinkster.video.get_video_frames"
+                                    ),
+                                    "start": ReplacementNode.build(
+                                        "dinkster.utilities.math_expression"
+                                    ),
+                                    **(
+                                        {}
+                                        if wired
+                                        else {
+                                            "count": ReplacementNode.build(
+                                                "dinkster.utilities.primitive_int"
+                                            )
+                                        }
+                                    ),
+                                },
+                                inputs={
+                                    "video": MappingSource.copy("video"),
+                                    "start:expression": MappingSource.constant("max(0, a - b)"),
+                                    **(
+                                        {}
+                                        if wired
+                                        else {"count:value": MappingSource.from_value("num_frames")}
+                                    ),
+                                },
+                                input_families={
+                                    "start:values": InputFamilyMapping.from_members(
+                                        InputFamilyMember.build("a", inputs={}),
+                                        InputFamilyMember.build(
+                                            "b",
+                                            inputs={"value": MappingSource.link("num_frames")}
+                                            if wired
+                                            else {},
+                                        ),
+                                    )
+                                },
+                                links=(
+                                    ReplacementLink("video", "window:video"),
+                                    ReplacementLink("frame_count", "start:values.a"),
+                                    ReplacementLink("start:INT", "window:start_frame"),
+                                    *(
+                                        ()
+                                        if wired
+                                        else (ReplacementLink("count:INT", "start:values.b"),)
+                                    ),
+                                ),
+                                outputs={"window:video": "video"},
+                            )
+                            for wired in (True, False)
                         ),
                         *(
                             ReplacementCase.build(
