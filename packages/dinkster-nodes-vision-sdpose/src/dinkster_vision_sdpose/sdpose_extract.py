@@ -41,8 +41,9 @@ def _openpose_frames(
     np = importlib.import_module("numpy")
 
     def points(kp: Any, sc: Any) -> tuple[PoseKeypoint | None, ...]:
+        # SDPose returns heatmap peaks, which can exceed the confidence range.
         return tuple(
-            PoseKeypoint(float(x), float(y), float(score)) if score > 0 else None
+            PoseKeypoint(float(x), float(y), min(float(score), 1.0)) if score > 0 else None
             for (x, y), score in zip(kp, sc, strict=True)
         )
 
