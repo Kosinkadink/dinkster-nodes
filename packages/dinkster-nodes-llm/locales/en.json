@@ -2,6 +2,9 @@
   "nodes": {
     "dinkster.llm.text_generate": {
       "displayName": "Generate Text"
+    },
+    "dinkster.llm.wevisone_detect": {
+      "displayName": "WeVisOne-VL detect"
     }
   },
   "searchTerms": {
@@ -9,6 +12,15 @@
       "LLM",
       "gemma",
       "TextGenerate"
+    ],
+    "dinkster.llm.wevisone_detect": [
+      "wevisone",
+      "segment",
+      "matting",
+      "grounding",
+      "pointing",
+      "ocr",
+      "WeVisOneDetect"
     ]
   }
 }
