@@ -18,9 +18,6 @@
     "dinkster.utilities.sample_curve": {
       "displayName": "Sample curve"
     },
-    "dinkster.utilities.primitive_bounding_box": {
-      "displayName": "Bounding Box"
-    },
     "dinkster.utilities.create_list": {
       "displayName": "Create List"
     },
@@ -106,9 +103,6 @@
     ],
     "dinkster.utilities.curve_editor": [
       "CurveEditor"
-    ],
-    "dinkster.utilities.primitive_bounding_box": [
-      "PrimitiveBoundingBox"
     ],
     "dinkster.utilities.create_list": [
       "Image Iterator",

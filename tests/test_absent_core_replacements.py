@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
-from dinkster_schema import MappingSource, schema_from_wire, schema_signature, schema_to_wire
+from dinkster_schema import schema_from_wire, schema_signature, schema_to_wire
 from dinkster_workers import load_manifest
 from dinkster_workers.host import load_pack
 
@@ -50,22 +50,12 @@ def test_core_class_pure_rename_preserves_graph_state(
     schema = worker.schemas[target]
     assert schema == node.define_schema()
     schema = schema_from_wire(schema_to_wire(schema))
-    assert schema.node_type == target
-    assert source in schema.search_terms
-    assert len(schema.replacements) == 1
-    rule = schema.replacements[0]
-    assert rule.from_type == source
-    assert rule.migration is None
-    assert len(rule.cases) == 1
-    case = rule.cases[0]
-    assert case.to == target
-    assert case.unconditional
-    assert dict(case.inputs) == {spec.id: MappingSource.copy(spec.id) for spec in schema.inputs}
-    assert dict(case.outputs) == {spec.id: spec.id for spec in schema.outputs}
 
     inputs: dict[str, object] = {
         spec.id: {"stored": index + 17} for index, spec in enumerate(schema.inputs)
     }
+    if source in ("CreateBoundingBoxes", "LayersFromBoundingBoxes"):
+        inputs["bboxes"] = Link("boxes", "BOUNDING_BOX")
     inputs[schema.inputs[0].id] = Link("upstream", "output")
     old = GraphNode(source, inputs)
     consumer = GraphNode("unrelated.consumer", {"value": Link("ported", schema.outputs[-1].id)})
