@@ -2,17 +2,24 @@ from __future__ import annotations
 
 import io
 
+import av
 import numpy as np
 import torch
 from dinkster_api.v1 import (
     Record,
+    Region,
+    RegionItem,
+    Regions,
     SlotValue,
+    TypeRegistry,
     assemble_video,
     disassemble_video,
     save_video_stream,
     video_from_source,
 )
+from dinkster_image import register_types
 from dinkster_image.crop import Crop
+from dinkster_schema import elaborate
 
 
 def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
@@ -26,8 +33,8 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         {"unit": "percent", "left": 10.0, "top": 25.0, "right": 20.0, "bottom": 0.0, "box": None},
     )
     result = Crop.execute(input=SlotValue("image", image), set_by=edges, multiple_of=4)
-    assert torch.equal(result["result"], image[:, 3:7, 2:6])
-    assert result["region"] == {"x": 2, "y": 3, "width": 4, "height": 4}
+    assert torch.equal(result["result_kind"]["result"], image[:, 3:7, 2:6])
+    assert result["regions"] == Regions(((RegionItem(Region(2, 3, 4, 4)),),) * 2, (8, 10))
 
     # A box that follows each frame of a mask keeps one size and moves.
     mask = torch.zeros(2, 8, 10)
@@ -45,13 +52,78 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         },
     )
     result = Crop.execute(input=SlotValue("image", image), set_by=by_mask, multiple_of=1)
-    assert torch.equal(result["result"][0], image[0, 0:2, 0:2])
-    assert torch.equal(result["result"][1], image[1, 4:6, 6:8])
+    assert torch.equal(result["result_kind"]["result"][0], image[0, 0:2, 0:2])
+    assert torch.equal(result["result_kind"]["result"][1], image[1, 4:6, 6:8])
     assert torch.equal(result["set_by"]["mask"], torch.ones(2, 2, 2))
-    assert result["region"] == [
-        [{"x": 0, "y": 0, "width": 2, "height": 2}],
-        [{"x": 6, "y": 4, "width": 2, "height": 2}],
-    ]
+    assert result["regions"] == Regions(
+        ((RegionItem(Region(0, 0, 2, 2)),), (RegionItem(Region(6, 4, 2, 2)),)), (8, 10)
+    )
+
+    first = RegionItem(Region(0, 1, 2, 3), "first", 0.25, track_id=0, properties={"reviewed": True})
+    second = RegionItem(
+        Region(6, 4, 3, 2), "second", 0.75, track_id=4, properties={"reviewed": False}
+    )
+    regions = Regions(((first, second),), (8, 10))
+    for area in ("each_one", "around_all"):
+        settings = Record(
+            "region",
+            {
+                "regions": regions,
+                "padding": 1,
+                "areas": Record(area, {"size": Record("as_cropped", {})}),
+                "box": Record("steady", {}),
+            },
+        )
+        result = Crop.execute(input=SlotValue("image", image), set_by=settings)
+        if area == "each_one":
+            crops = result["result_kind"]["result"]
+            assert len(crops) == 2
+            assert torch.equal(crops[0], image[:, 0:5, 0:3])
+            assert torch.equal(crops[1], image[:, 3:7, 5:10])
+            assert result["regions"] == Regions(
+                (
+                    (
+                        RegionItem(
+                            Region(0, 0, 3, 5),
+                            "first",
+                            0.25,
+                            track_id=0,
+                            properties={"reviewed": True},
+                        ),
+                        RegionItem(
+                            Region(5, 3, 5, 4),
+                            "second",
+                            0.75,
+                            track_id=4,
+                            properties={"reviewed": False},
+                        ),
+                    ),
+                )
+                * 2,
+                (8, 10),
+            )
+        else:
+            assert torch.equal(result["result_kind"]["result"], image[:, 0:7, 0:10])
+            assert result["regions"] == Regions(((RegionItem(Region(0, 0, 10, 7)),),) * 2, (8, 10))
+
+        settings = Record(
+            "region",
+            {
+                **dict(settings),
+                "areas": Record(
+                    area, {"size": Record("set", {"width": 8, "height": 8, "fit": "pad"})}
+                ),
+            },
+        )
+        sized = Crop.execute(input=SlotValue("mask", torch.ones(2, 8, 10)), set_by=settings)
+        expected = torch.zeros(4 if area == "each_one" else 2, 8, 8)
+        if area == "each_one":
+            expected[:2, :, 1:6] = 1
+            expected[2:, 1:7, :] = 1
+        else:
+            expected[:, 1:7, :] = 1
+        assert torch.allclose(sized["result_kind"]["result"], expected)
+        assert sized["regions"] == result["regions"]
 
     # A video cut moves its corner down to even pixels and evens its size, as
     # the engine records it: a mask kept at x 1..5, y 1..3 (5 x 3 at 1,1)
@@ -74,6 +146,102 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     )
     video = video_from_source(encoded.getvalue())
     result = Crop.execute(input=SlotValue("video", video), set_by=steady, multiple_of=1)
-    assert result["region"] == {"x": 0, "y": 0, "width": 4, "height": 2}
-    assert np.asarray(disassemble_video(result["result"])["images"]).shape == (2, 2, 4, 3)
+    assert result["regions"] == Regions(((RegionItem(Region(0, 0, 4, 2)),),) * 2, (8, 10))
+    assert np.asarray(disassemble_video(result["result_kind"]["result"])["images"]).shape == (
+        2,
+        2,
+        4,
+        3,
+    )
     assert torch.equal(result["set_by"]["mask"], video_mask[:, 0:2, 0:4])
+
+    # A live Matroska header has no count. Each decoded frame still needs its
+    # own crop footprint, rather than silently describing only the first.
+    live = io.BytesIO()
+    with av.open(live, mode="w", format="matroska", options={"live": "1"}) as container:
+        stream = container.add_stream("ffv1", rate=4)
+        stream.width, stream.height, stream.pix_fmt = 10, 8, "bgr0"
+        for index in range(3):
+            frame = av.VideoFrame.from_ndarray(
+                np.full((8, 10, 3), index, dtype=np.uint8), format="rgb24"
+            )
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    result = Crop.execute(
+        input=SlotValue("video", video_from_source(live.getvalue())),
+        set_by=Record(
+            "region",
+            {
+                "regions": Regions(((RegionItem(Region(0, 0, 4, 4)),),), (8, 10)),
+                "areas": Record("around_all", {"size": Record("as_cropped", {})}),
+                "box": Record("steady", {}),
+            },
+        ),
+    )
+    assert result["regions"] == Regions(((RegionItem(Region(0, 0, 4, 4)),),) * 3, (8, 10))
+    assert np.asarray(disassemble_video(result["result_kind"]["result"])["images"]).shape == (
+        3,
+        4,
+        4,
+        3,
+    )
+
+    frames = np.zeros((3, 8, 10, 3), dtype=np.uint8)
+    for index in range(3):
+        frames[index, :4, :4, 0] = 30 + index
+        frames[index, :6, 6:8, 1] = 90 + index
+    encoded = io.BytesIO()
+    save_video_stream(assemble_video(frames, fps=4), encoded, container="mkv", codec="ffv1")
+    clip_regions = Regions(
+        ((RegionItem(Region(0, 0, 4, 4), "left"), RegionItem(Region(6, 0, 2, 6), "right")),),
+        (8, 10),
+    )
+    declared = elaborate(
+        Crop.define_schema(),
+        {"input": None},
+        slot_variants={
+            "input": "video",
+            "set_by": "region",
+            "set_by.box": "steady",
+            "set_by.areas": "each_one",
+            "set_by.areas.size": "set",
+        },
+    )
+    assert dict(declared.slot_choices)["result_kind"] == "list"
+    registry = TypeRegistry()
+    register_types(registry)
+    for fit in ("stretch", "pad"):
+        result = Crop.execute(
+            input=SlotValue(
+                "video", registry.wrap("VIDEO", video_from_source(encoded.getvalue())).resolve()
+            ),
+            result_kind=Record("list", {}),
+            set_by=Record(
+                "region",
+                {
+                    "regions": clip_regions,
+                    "areas": Record(
+                        "each_one",
+                        {"size": Record("set", {"width": 8, "height": 8, "fit": fit})},
+                    ),
+                    "box": Record("steady", {}),
+                },
+            ),
+        )
+        clips = result["result_kind"]["result"]
+        assert isinstance(clips, list) and len(clips) == 2
+        assert result["regions"] == Regions(clip_regions.frames * 3, (8, 10))
+        for ordinal, clip in enumerate(clips):
+            decoded = disassemble_video(clip)
+            pixels = np.asarray(decoded["images"])
+            assert pixels.shape == (3, 8, 8, 3)
+            assert decoded["fps"] == 4
+            expected = np.zeros((3, 8, 8, 3), dtype=pixels.dtype)
+            for index in range(3):
+                if ordinal == 1 and fit == "pad":
+                    expected[index, :, 2:5, 1] = 90 + index
+                else:
+                    expected[index, :, :, ordinal] = (30 if ordinal == 0 else 90) + index
+            np.testing.assert_array_equal(pixels, expected)

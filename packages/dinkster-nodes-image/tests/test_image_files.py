@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import av
+import cv2
 import numpy as np
 import pytest
 import torch
@@ -55,10 +56,52 @@ def test_load_images_reads_current_place_and_applies_folder_range(
     result = LoadImages.execute(place="mounts/images", start=1, limit=1)
     assert result["file_names"] == ["b.png"]
     np.testing.assert_array_equal(
-        result["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
+        result["load_as"]["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
     )
     recursive = LoadImages.execute(place="mounts/images", include_subfolders=True)
     assert recursive["file_names"] == ["a.png", "b.png", "c.png"]
+
+
+def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    # The wide picture's outer red columns are cropped, not stretched into the batch.
+    wide = np.full((2, 8, 3), (211, 11, 37), dtype=np.uint8)
+    wide[:, 2:6] = (31, 151, 67)
+    Image.fromarray(wide).save(tmp_path / "b.png")
+    frames = [Image.new("RGB", (4, 2), color) for color in [(19, 41, 101), (167, 59, 13)]]
+    frames[0].save(tmp_path / "c.webp", save_all=True, append_images=frames[1:], lossless=True)
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))
+    images = result["load_as"]["images"]
+    expected = torch.tensor([(17, 83, 209), (31, 151, 67), (19, 41, 101), (167, 59, 13)])
+    torch.testing.assert_close(images * 255, expected[:, None, None, :].expand(4, 2, 4, 3).float())
+    assert result["file_names"] == ["a.png", "b.png", "c.webp"]
+    assert LoadImages.execute(place="mounts/images", start=3)["load_as"]["images"] == []
+    with pytest.raises(ValueError, match="No pictures in this folder"):
+        LoadImages.execute(place="mounts/images", start=3, load_as=Record("batch", {}))
+
+
+def test_load_images_batch_keeps_multi_page_tiff_depth_and_rgb_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bgr = np.array(
+        [[(1000, 17000, 40000), (65535, 32768, 7)], [(512, 64000, 93), (251, 500, 640)]],
+        dtype=np.uint16,
+    )
+    cv2.imwritemulti(str(tmp_path / "a.tiff"), [bgr, bgr[::-1].copy()])
+    gray = [Image.fromarray(np.full((2, 2), value, dtype=np.float32)) for value in (0.125, 1.75)]
+    gray[0].save(tmp_path / "b.tiff", save_all=True, append_images=gray[1:])
+    _mount(tmp_path, monkeypatch)
+    images = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"][
+        "images"
+    ]
+    expected_rgb = torch.from_numpy(bgr[..., ::-1].copy()).float() / 65535
+    torch.testing.assert_close(images[0], expected_rgb)
+    torch.testing.assert_close(images[1], expected_rgb.flip(0))
+    torch.testing.assert_close(images[2], torch.full((2, 2, 3), 0.125))
+    torch.testing.assert_close(images[3], torch.full((2, 2, 3), 1.75))
 
 
 def test_save_image_writes_formats_names_metadata_and_captions(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, cast
@@ -58,7 +59,7 @@ from dinkster_api.v1 import (
 )
 
 from .ported import advanced_image_encoding as encoders
-from .ported.image_file_tools import image_batch, image_writer, load_image
+from .ported.image_file_tools import image_batch, image_writer, load_image, load_image_batch
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
@@ -287,8 +288,9 @@ class LoadImage(Node):
 class LoadImages(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
+        schema = NodeSchema(
             "dinkster.image.load_images",
+            version=2,
             display_name="Load Images",
             category="image",
             body=(
@@ -318,11 +320,51 @@ class LoadImages(Node):
                         ),
                     ),
                 ),
-                Output("images", TypeExpr.list_of(_IMAGE)),
+                Choice(
+                    "load_as",
+                    label="as",
+                    default="list",
+                    options=(
+                        Option("list", rows=(Output("images", TypeExpr.list_of(_IMAGE)),)),
+                        Option("batch", rows=(Output("images", _IMAGE),)),
+                    ),
+                ),
                 Output("file_names", TypeExpr.list_of(_STRING)),
             ),
             idempotent=False,
             search_terms=("image folder", "load directory", "image files"),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type=schema.node_type,
+                    from_signature="49862e1b1f0ba3483a9c6d9b31a07a91af56a413",
+                    note="Keep the image list and its wires under the as choice.",
+                    source_body=(
+                        *schema.body[:2],
+                        Output("images", TypeExpr.list_of(_IMAGE)),
+                        Output("file_names", TypeExpr.list_of(_STRING)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"load_as": "list"},
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in (
+                                    "place",
+                                    "sort",
+                                    "start",
+                                    "limit",
+                                    "include_subfolders",
+                                )
+                            },
+                            outputs={"load_as.images": "images", "file_names": "file_names"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -330,6 +372,7 @@ class LoadImages(Node):
         cls,
         *,
         place: str,
+        load_as: Record | None = None,
         sort: str = "name",
         start: int = 0,
         limit: int = 0,
@@ -338,9 +381,14 @@ class LoadImages(Node):
         files = image_place_files(
             place, recursive=include_subfolders, sort=sort, start=start, limit=limit
         )
-        return cls.outputs(
-            images=[load_image(ref)[0] for _, ref in files], file_names=[name for name, _ in files]
+        if load_as is not None and load_as.key == "batch" and not files:
+            raise ValueError("input 'place': No pictures in this folder.")
+        images = (
+            load_image_batch([ref for _, ref in files])
+            if load_as is not None and load_as.key == "batch"
+            else [load_image(ref)[0] for _, ref in files]
         )
+        return cls.outputs(load_as={"images": images}, file_names=[name for name, _ in files])
 
 
 class SaveImage(Node):

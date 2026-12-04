@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    Section,
     TypeExpr,
     coerce_video,
     effective_video_facts,
@@ -44,6 +45,26 @@ class VideoInfo(Node):
                     "bit_depth", TypeExpr.concrete(CORE_COMBO), label="bit depth", optional=True
                 ),
                 Output("color_space", TypeExpr.concrete(CORE_COMBO), label="color space"),
+                Section(
+                    "source",
+                    label="Source",
+                    collapsed=True,
+                    rows=tuple(
+                        Output(
+                            f"source_{name}",
+                            TypeExpr.concrete(kind),
+                            label=name.replace("_", " "),
+                            optional=True,
+                        )
+                        for name, kind in (
+                            ("fps", CORE_FLOAT),
+                            ("frame_count", CORE_INT),
+                            ("duration", CORE_FLOAT),
+                            ("width", CORE_INT),
+                            ("height", CORE_INT),
+                        )
+                    ),
+                ),
             ),
         )
 
@@ -51,6 +72,7 @@ class VideoInfo(Node):
     def execute(cls, *, video: object) -> Mapping[str, object]:
         value = coerce_video(video)
         facts = effective_video_facts(value)
+        source = effective_video_facts({**value, "edits": []}) if "source" in value else {}
         if facts["fps"] is None or facts["duration"] is None or facts["frame_count"] is None:
             raise ValueError("This video has no recorded frame rate, length or frame count.")
         warn_estimated_timing(facts)
@@ -81,4 +103,15 @@ class VideoInfo(Node):
             has_audio=has_audio,
             bit_depth=bit_depth if bit_depth is not None else ABSENT,
             color_space=color_space,
+            source_fps=float(cast(float, source["fps"]))
+            if source.get("fps") is not None
+            else ABSENT,
+            source_frame_count=source.get("frame_count", ABSENT)
+            if source.get("frame_count") is not None
+            else ABSENT,
+            source_duration=float(cast(float, source["duration"]))
+            if source.get("duration") is not None
+            else ABSENT,
+            source_width=source.get("width", ABSENT),
+            source_height=source.get("height", ABSENT),
         )

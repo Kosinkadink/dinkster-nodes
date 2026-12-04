@@ -9,7 +9,7 @@ from dinkster_api.v1 import (
     ARRAY_TYPE,
     COLOR_TYPE,
     CORE_STRING,
-    DICT_TYPE,
+    JSON_TYPE,
     Choice,
     Input,
     Node,
@@ -74,7 +74,7 @@ class BuildJsonPromptIdeogram(Node):
                 Input("lighting", _STRING, default="", widget=StringWidget(multiline=False)),
                 Input("medium", _STRING, default="", widget=StringWidget(multiline=False)),
                 Input("color_palette", TypeExpr.list_of(TypeExpr.concrete(COLOR_TYPE)), default=[]),
-                Output("prompt", TypeExpr.concrete(DICT_TYPE), label="prompt"),
+                Output("prompt", TypeExpr.concrete(JSON_TYPE), label="prompt"),
             ),
         )
         return with_identity_replacement(schema, "BuildJsonPromptIdeogram")

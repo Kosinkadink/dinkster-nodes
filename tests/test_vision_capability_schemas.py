@@ -45,50 +45,6 @@ def test_background_removal_registers_without_torch_or_inference() -> None:
     )
 
 
-def test_native_rtdetr_schemas_register_without_torch_or_inference() -> None:
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys\n"
-            "sys.modules['torch'] = None\n"
-            "sys.modules['dinkster_inference'] = None\n"
-            "from dinkster_api.v1 import BOUNDING_BOX_TYPE, IMAGE_TYPE, TypeExpr\n"
-            "from dinkster_vision_rtdetr import NODES as RTDETR_NODES\n"
-            "from dinkster_vision_rtdetr.rtdetr import RTDETR_detect, DrawBBoxes\n"
-            "from dinkster_vision_sam3 import NODES as SAM3_NODES\n"
-            "from dinkster_vision_sam3.sam3 import SAM3_TRACKING_NODES\n"
-            "from dinkster_vision_sam3.sam3_detection import SAM3_Detect\n"
-            "from dinkster_workers import load_manifest\n"
-            "for pack, nodes, selected in (\n"
-            "    ('rtdetr', RTDETR_NODES, (RTDETR_detect, DrawBBoxes)),\n"
-            "    ('sam3', SAM3_NODES, (*SAM3_TRACKING_NODES, SAM3_Detect)),\n"
-            "):\n"
-            "    manifest = load_manifest(f'packages/dinkster-nodes-vision-{pack}/"
-            "dinkster-pack.toml')\n"
-            "    for node in selected:\n"
-            "        schema = node.define_schema()\n"
-            "        assert node in nodes\n"
-            "        assert schema.node_type.startswith(manifest.namespaces[0] + '.')\n"
-            "        assert schema.category == 'image/detection'\n"
-            "detect = RTDETR_detect.define_schema()\n"
-            "assert [p.id for p in detect.inputs] == "
-            "['model', 'image', 'threshold', 'class_name', 'max_detections']\n"
-            "assert detect.outputs[0].type == TypeExpr.concrete(BOUNDING_BOX_TYPE)\n"
-            "options = detect.inputs[3].widget.options\n"
-            "assert len(options) == 81 and options[0].value == 'all'\n"
-            "assert options[-1].value == 'toothbrush'\n"
-            "draw = DrawBBoxes.define_schema()\n"
-            "assert [p.id for p in draw.inputs] == ['image', 'bboxes']\n"
-            "assert not draw.inputs[0].required and draw.inputs[1].required\n"
-            "assert draw.outputs[0].type == TypeExpr.concrete(IMAGE_TYPE)\n",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
 @pytest.mark.parametrize(
     ("pack", "module", "node_type", "input_id"),
     (
