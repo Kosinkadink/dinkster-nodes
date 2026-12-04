@@ -436,7 +436,10 @@ class PickFromBatch(Node):
                                     "first_info:count": "A_count",
                                     "second_info:count": "B_count",
                                 },
-                                warning="Empty halves become one frame.",
+                                warning=(
+                                    "With VHS Split Images or Split Masks, "
+                                    "an empty side gets one frame here instead."
+                                ),
                             ),
                         ),
                         migration=ReplacementMigration((name, "split_index")),
