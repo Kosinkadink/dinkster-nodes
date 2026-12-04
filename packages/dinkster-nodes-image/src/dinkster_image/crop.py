@@ -652,7 +652,8 @@ class Crop(Node):
                     "result_kind",
                     leader=Formula(
                         '"list" if set_by == "region" and set_by.areas == "each_one" '
-                        'and set_by.areas.size == "as_cropped" else "batch"'
+                        'and (selected_variant(input) == "video" '
+                        'or set_by.areas.size == "as_cropped") else "batch"'
                     ),
                     options=(
                         Option(
