@@ -516,7 +516,7 @@ class PickFromBatch(Node):
                                     "second_info:count": "B_count",
                                 },
                                 warning=(
-                                    "With VHS Split Images or Split Masks, "
+                                    "With VHS Split Images, Split Masks or Split Latents, "
                                     "an empty side gets one frame here instead."
                                 ),
                             ),

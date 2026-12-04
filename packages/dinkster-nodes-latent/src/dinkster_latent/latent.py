@@ -456,6 +456,91 @@ class PickFromLatentBatch(Node):
                         ),
                     ),
                 ),
+                ReplacementRule(
+                    "VHS_SplitLatents",
+                    (
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={
+                                "pick": "range",
+                                "fanout:pick": "range",
+                                "second:pick": "range",
+                            },
+                            nodes={
+                                "fanout": ReplacementNode.build(schema.node_type),
+                                "second": ReplacementNode.build(schema.node_type),
+                                "index": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                **{
+                                    helper: ReplacementNode.build("dinkster.latent.get_latent_size")
+                                    for helper in ("size", "first_info", "second_info")
+                                },
+                                **{
+                                    helper: ReplacementNode.build("dinkster.utilities.math_expression")
+                                    for helper in ("first_count", "second_start")
+                                },
+                            },
+                            inputs={
+                                "fanout:samples": MappingSource.copy("latents"),
+                                "fanout:pick.start": MappingSource.constant(0),
+                                "fanout:pick.count": MappingSource.constant(16384),
+                                "index:value": MappingSource.copy("split_index"),
+                                "pick.start": MappingSource.constant(0),
+                                "second:pick.count": MappingSource.constant(16384),
+                                "first_count:expression": MappingSource.constant(
+                                    "max(1, min(b, a if a >= 0 else max(0, b + a)))"
+                                ),
+                                "second_start:expression": MappingSource.constant(
+                                    "min(b - 1, a if a >= 0 else max(0, b + a))"
+                                ),
+                            },
+                            input_families={
+                                f"{helper}:values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(member, inputs={})
+                                        for member in ("a", "b")
+                                    )
+                                )
+                                for helper in ("first_count", "second_start")
+                            },
+                            links=(
+                                ReplacementLink("fanout:LATENT", "size:latent"),
+                                ReplacementLink("fanout:LATENT", "samples"),
+                                ReplacementLink("fanout:LATENT", "second:samples"),
+                                ReplacementLink("first_count:INT", "pick.count"),
+                                ReplacementLink("second_start:INT", "second:pick.start"),
+                                ReplacementLink("LATENT", "first_info:latent"),
+                                ReplacementLink("second:LATENT", "second_info:latent"),
+                                *(
+                                    link
+                                    for helper in ("first_count", "second_start")
+                                    for link in (
+                                        ReplacementLink("size:batch_size", f"{helper}:values.b"),
+                                        ReplacementLink("index:INT", f"{helper}:values.a"),
+                                    )
+                                ),
+                            ),
+                            outputs={
+                                "LATENT": "LATENT_A",
+                                "second:LATENT": "LATENT_B",
+                                "first_info:batch_size": "A_count",
+                                "second_info:batch_size": "B_count",
+                            },
+                            warning=(
+                                "With VHS Split Images, Split Masks or Split Latents, "
+                                "an empty side gets one frame here instead."
+                            ),
+                        ),
+                    ),
+                    migration=ReplacementMigration(("latents", "split_index")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
+                        Output("LATENT_A", _LATENT),
+                        Output("A_count", TypeExpr.concrete(CORE_INT)),
+                        Output("LATENT_B", _LATENT),
+                        Output("B_count", TypeExpr.concrete(CORE_INT)),
+                    ),
+                ),
             ),
         )
 
