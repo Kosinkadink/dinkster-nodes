@@ -107,17 +107,13 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
     }
     if count is not None:
         nodes["count"] = count
-        nodes["last"] = _math(
-            "body", "a == b - 1", a=_output("$index", "index"), b=_output("count", "INT")
-        )
-        opening.append(
-            {
-                "target": {"node": "open", "output": "is_last"},
-                "source": {"node": "last", "output": "BOOL"},
-            }
-        )
         recipe["count"] = _output("count", "INT")
     else:
+        nodes["count"] = {
+            "type": "dinkster.utilities.list_length",
+            "scope": "outside",
+            "inputs": {"list": _copy("open", "mode.list")},
+        }
         recipe["elements"] = [
             {
                 "id": "item",
@@ -125,6 +121,18 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
                 "current": {"node": "open", "output": "list_item"},
             }
         ]
+    nodes["last"] = _math(
+        "body",
+        "a == b - 1",
+        a=_output("$index", "index"),
+        b=_output("count", "length" if mode == "List" else "INT"),
+    )
+    opening.append(
+        {
+            "target": {"node": "open", "output": "is_last"},
+            "source": {"node": "last", "output": "BOOL"},
+        }
+    )
     if mode == "List":
         nodes["position"] = _math("body", "a", a=_output("$index", "index"))
     elif raw_index:
