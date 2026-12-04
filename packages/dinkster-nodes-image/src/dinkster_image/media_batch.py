@@ -32,7 +32,9 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
     ReplacementRule,
     Section,
     StringWidget,
@@ -175,6 +177,59 @@ class Batch(Node):
                         outputs={"batch": "IMAGE"},
                     ),
                 ),
+            )
+        )
+        rules.extend(
+            ReplacementRule(
+                source,
+                (
+                    ReplacementCase.build(
+                        target,
+                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                            "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                        },
+                        input_families={
+                            "items": InputFamilyMapping.from_members(
+                                *(
+                                    InputFamilyMember.build(
+                                        f"item{index}", inputs={"item": MappingSource.copy(name)}
+                                    )
+                                    for index, name in enumerate(names)
+                                )
+                            )
+                        },
+                        nodes={"info": ReplacementNode.build("dinkster.image.info")},
+                        links=(ReplacementLink("batch", "info:image"),),
+                        outputs={"batch": output, "info:count": "count"},
+                        discard_inputs=("merge_strategy", "scale_method", "crop"),
+                        warning="If the sizes differ, images are fitted to the first one.",
+                    ),
+                ),
+                migration=ReplacementMigration((*names, "merge_strategy", "scale_method", "crop")),
+                source_body=(
+                    *(Input(name, TypeExpr.concrete(output)) for name in names),
+                    *(
+                        Input(
+                            name,
+                            TypeExpr.concrete(CORE_STRING),
+                            default=default,
+                            widget=StringWidget(),
+                        )
+                        for name, default in (
+                            ("merge_strategy", "match A"),
+                            ("scale_method", "nearest-exact"),
+                            ("crop", "disabled"),
+                        )
+                    ),
+                    Output(output, TypeExpr.concrete(output)),
+                    Output("count", TypeExpr.concrete(CORE_INT)),
+                ),
+            )
+            for source, names, output in (
+                ("VHS_MergeImages", ("images_A", "images_B"), "IMAGE"),
+                ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
             )
         )
         return NodeSchema(

@@ -9,6 +9,8 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
+    CORE_INT,
+    CORE_STRING,
     LATENT_TYPE,
     ComboOption,
     ComboWidget,
@@ -26,7 +28,11 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
     ReplacementRule,
+    StringWidget,
     TypeExpr,
     materialize_latent,
     with_identity_replacement,
@@ -231,6 +237,59 @@ class BatchLatentsNode(Node):
                             },
                             outputs={"LATENT": "LATENT"},
                         ),
+                    ),
+                ),
+                ReplacementRule(
+                    "VHS_MergeLatents",
+                    (
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"if_sizes_differ": "resize to the first"},
+                            inputs={
+                                "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                                "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                            },
+                            input_families={
+                                "latents": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            f"latent{index}",
+                                            inputs={"latent": MappingSource.copy(name)},
+                                        )
+                                        for index, name in enumerate(("latents_A", "latents_B"))
+                                    )
+                                )
+                            },
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size")
+                            },
+                            links=(ReplacementLink("LATENT", "info:latent"),),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                            discard_inputs=("merge_strategy", "scale_method", "crop"),
+                            warning="If the sizes differ, images are fitted to the first one.",
+                        ),
+                    ),
+                    migration=ReplacementMigration(
+                        ("latents_A", "latents_B", "merge_strategy", "scale_method", "crop")
+                    ),
+                    source_body=(
+                        Input("latents_A", _LATENT),
+                        Input("latents_B", _LATENT),
+                        *(
+                            Input(
+                                name,
+                                TypeExpr.concrete(CORE_STRING),
+                                default=default,
+                                widget=StringWidget(),
+                            )
+                            for name, default in (
+                                ("merge_strategy", "match A"),
+                                ("scale_method", "nearest-exact"),
+                                ("crop", "disabled"),
+                            )
+                        ),
+                        Output("LATENT", _LATENT),
+                        Output("count", TypeExpr.concrete(CORE_INT)),
                     ),
                 ),
             ),
