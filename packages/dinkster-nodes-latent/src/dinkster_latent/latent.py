@@ -397,7 +397,23 @@ class RepeatLatentBatch(Node):
                             schema.node_type,
                             when=ReplacementPredicate.input_connected("multiply_by")
                             if wired
-                            else None,
+                            else (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.value_present("multiply_by"),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.any_of(
+                                            *(
+                                                ReplacementPredicate.value_equals(
+                                                    "multiply_by", amount
+                                                )
+                                                for amount in range(1, 65)
+                                            )
+                                        )
+                                    ),
+                                )
+                                if capped
+                                else None
+                            ),
                             inputs={
                                 "samples": MappingSource.copy("latents"),
                                 "amount:expression": MappingSource.constant("min(a, 64)"),
@@ -439,9 +455,9 @@ class RepeatLatentBatch(Node):
                                 ),
                             ),
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
-                            warning="At most 64 repeats are kept.",
+                            warning="Repeats above 64 were cut to 64." if capped else "",
                         )
-                        for wired in (True, False)
+                        for wired, capped in ((True, False), (False, True), (False, False))
                     ),
                     migration=ReplacementMigration(("latents", "multiply_by")),
                     source_body=(
