@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     VIDEO_TYPE,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
@@ -106,7 +107,17 @@ class CreateVideo(Node):
                         ),
                     ),
                 ),
-                Output("video", _VIDEO),
+                Output(
+                    "video",
+                    _VIDEO,
+                    media_facts={
+                        "width": Formula("width(images)"),
+                        "height": Formula("height(images)"),
+                        "frames": Formula("frames(images)"),
+                        "fps": Formula("fps"),
+                        "duration": Formula("frames(images) / fps"),
+                    },
+                ),
             ),
         )
         return with_identity_replacement(schema, "CreateVideo")
