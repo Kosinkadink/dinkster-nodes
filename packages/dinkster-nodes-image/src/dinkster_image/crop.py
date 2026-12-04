@@ -514,7 +514,6 @@ class Crop(Node):
                         Variant("video", _VIDEO),
                     ),
                     type_variable="T",
-                    default="image",
                 ),
                 Editor(
                     "picture",
