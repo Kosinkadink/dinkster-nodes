@@ -309,6 +309,44 @@ def barycentric(p: Any, tri: Any) -> Any:
     return torch.stack((1.0 - v - w, v, w), dim=-1)
 
 
+def view_rays(
+    eye: Any,
+    forward: Any,
+    right: Any,
+    up: Any,
+    fov: float,
+    height: int,
+    width: int,
+    ortho_half: float | None = None,
+) -> tuple[Any, Any]:
+    import torch
+    from torch.nn.functional import normalize
+
+    ys = 1.0 - (torch.arange(height, device=eye.device, dtype=torch.float32) + 0.5) / height * 2.0
+    xs = (torch.arange(width, device=eye.device, dtype=torch.float32) + 0.5) / width * 2.0 - 1.0
+    gy, gx = torch.meshgrid(ys, xs, indexing="ij")
+    if ortho_half is None:
+        tangent = math.tan(0.5 * fov)
+        directions = normalize(
+            (
+                right * (gx * tangent * (width / height))[..., None]
+                + up * (gy * tangent)[..., None]
+                + forward
+            ).reshape(-1, 3),
+            dim=-1,
+            eps=1e-6,
+        )
+        origins = eye[None, :].expand(height * width, 3)
+    else:
+        origins = (
+            eye
+            + right * (gx * ortho_half * (width / height))[..., None]
+            + up * (gy * ortho_half)[..., None]
+        ).reshape(-1, 3)
+        directions = forward[None, :].expand(height * width, 3)
+    return origins, directions
+
+
 def render_view(
     tri: Any,
     bvh: dict[str, Any],
@@ -330,28 +368,7 @@ def render_view(
     import torch
     from torch.nn.functional import normalize
 
-    ys = 1.0 - (torch.arange(height, device=tri.device, dtype=torch.float32) + 0.5) / height * 2.0
-    xs = (torch.arange(width, device=tri.device, dtype=torch.float32) + 0.5) / width * 2.0 - 1.0
-    gy, gx = torch.meshgrid(ys, xs, indexing="ij")
-    if ortho_half is None:
-        tangent = math.tan(0.5 * fov)
-        directions = normalize(
-            (
-                right * (gx * tangent * (width / height))[..., None]
-                + up * (gy * tangent)[..., None]
-                + forward
-            ).reshape(-1, 3),
-            dim=-1,
-            eps=1e-6,
-        )
-        origins = eye[None, :].expand(height * width, 3)
-    else:
-        origins = (
-            eye
-            + right * (gx * ortho_half * (width / height))[..., None]
-            + up * (gy * ortho_half)[..., None]
-        ).reshape(-1, 3)
-        directions = forward[None, :].expand(height * width, 3)
+    origins, directions = view_rays(eye, forward, right, up, fov, height, width, ortho_half)
     image = torch.zeros((height * width, 3), device=tri.device)
     depth = torch.full((height * width,), float("inf"), device=tri.device)
     hit_all = torch.zeros(height * width, dtype=torch.bool, device=tri.device)

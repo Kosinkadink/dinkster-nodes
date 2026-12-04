@@ -42,6 +42,7 @@ from .mesh_remesh import RemeshMesh
 from .mesh_render import RenderMesh
 from .mesh_texture import ApplyTextureToMesh, MeshTextureToImage
 from .mesh_unwrap import UnwrapMesh
+from .mesh_view_bake import BakeTextureFromViews
 from .mesh_weld import WeldVertices
 from .preview3d import Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud
 from .save3d import Save3DAdvanced, SaveGaussianSplat, SavePointCloud
@@ -56,6 +57,7 @@ NODES = (
     ApplyTextureToMesh,
     BakeAmbientOcclusion,
     BakeNormalMapFromMesh,
+    BakeTextureFromViews,
     BakeTextureFromVoxel,
     BatchCameras,
     CameraAngle,
