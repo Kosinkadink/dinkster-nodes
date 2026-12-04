@@ -112,14 +112,13 @@ def _float(
     minimum: float = 0.0,
     step: float = 0.01,
     doc: str = "",
-    round_: bool | float | None = False,
 ) -> Input:
     return Input(
         name,
         _FLOAT,
         default=default,
         tooltip=doc,
-        widget=NumberWidget(min=minimum, max=maximum, step=step, round=round_),
+        widget=NumberWidget(min=minimum, max=maximum, step=step),
     )
 
 
@@ -592,8 +591,8 @@ class SamplerSASolver(Node):
                                 1.0,
                                 10.0,
                             ),
-                            _float("sde_start_percent", 0.2, 1.0, step=0.001, round_=None),
-                            _float("sde_end_percent", 0.8, 1.0, step=0.001, round_=None),
+                            _float("sde_start_percent", 0.2, 1.0, step=0.001),
+                            _float("sde_end_percent", 0.8, 1.0, step=0.001),
                             _float(
                                 "s_noise",
                                 1.0,

@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    SlotValue,
     TypeExpr,
     concatenate_video,
     disassemble_video,
@@ -31,7 +32,7 @@ from dinkster_api.v1 import (
     video_from_source,
 )
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_video.video_components import CreateVideo
+from dinkster_video.video_components import CreateVideo, PreviewVideo
 from video_pack_fixtures import compose_video_packs
 
 from dinkster.compose import ServingComposer
@@ -159,6 +160,21 @@ def test_create_allows_no_audio_without_mutating_images() -> None:
     assert result["fps"] == 24.0
     assert result["bit_depth"] == 8
     assert result["color_space"] == "sRGB"
+    np.testing.assert_array_equal(images, before)
+
+
+def test_preview_video_plays_images_at_the_chosen_rate_without_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DINKSTER_MOUNTS_SNAPSHOT", raising=False)
+    images = _images()
+    before = images.copy()
+    preview = PreviewVideo.execute(video=SlotValue("images", images, {"fps": 7.5}))["video"]
+    parts = disassemble_video(preview)
+    np.testing.assert_array_equal(parts["images"], before)
+    assert parts["fps"] == 7.5
+    assert effective_video_facts(preview)["duration"] == Fraction(4, 15)
+    assert PreviewVideo.execute(video=SlotValue("video", preview, {}))["video"] is preview
     np.testing.assert_array_equal(images, before)
 
 

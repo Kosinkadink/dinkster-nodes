@@ -1,22 +1,18 @@
-"""Depth Anything 3 loading, geometry prediction, visualization and meshing."""
+"""Depth Anything 3 loading and geometry prediction."""
 
 from __future__ import annotations
 
 import importlib
-import logging
 from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
     CORE_INT,
-    DA3_GEOMETRY_TYPE,
     DA3_MODEL_TYPE,
+    GEOMETRY_TYPE,
     IMAGE_TYPE,
-    MESH_TYPE,
     AssetRef,
     AssetWidget,
     Choice,
@@ -29,12 +25,9 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
-    TriangleMeshBatch,
     TypeExpr,
-    Use,
     initialize_inference_process,
     materialize_image,
-    materialize_vision_packet,
     with_identity_replacement,
 )
 
@@ -119,16 +112,16 @@ class DA3Inference(Node):
                     TypeExpr.concrete(CORE_COMBO),
                     default="upper_bound_resize",
                     widget=ComboWidget(("upper_bound_resize", "lower_bound_resize")),
-                    tooltip="Scale the longest side (upper) or shortest side (lower) to "
-                    "resolution.",
+                    tooltip="Scale the longest side (upper) or shortest side (lower) "
+                    "to resolution.",
                 ),
                 Choice(
                     "mode",
-                    options=(
+                    (
                         Option("mono"),
                         Option(
                             "multiview",
-                            rows=(
+                            (
                                 Input(
                                     "ref_view_strategy",
                                     TypeExpr.concrete(CORE_COMBO),
@@ -147,7 +140,7 @@ class DA3Inference(Node):
                         ),
                     ),
                 ),
-                Output("da3_geometry", TypeExpr.concrete(DA3_GEOMETRY_TYPE)),
+                Output("da3_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
             ),
         )
         return with_identity_replacement(schema, "DA3Inference")
@@ -197,7 +190,9 @@ class DA3Inference(Node):
         device = mm.get_torch_device()
         dtype = diffusion.dtype if diffusion.dtype is not None else torch.float32
         batch, height, width, _ = image.shape
-        geometry: dict[str, Any] = {"image": image.cpu(), "mode": mode.key}
+        geometry: dict[str, Any] = {"image": image.cpu()}
+        cameras: list[Any] = []
+        poses: list[Any] = []
         collected: dict[str, list[Any]] = {key: [] for key in ("depth", "confidence", "sky")}
         for start in range(batch if mode.key == "mono" else 1):
             pixels = image[start : start + 1] if mode.key == "mono" else image
@@ -231,254 +226,33 @@ class DA3Inference(Node):
                         .cpu()
                     )
                     collected[target].append(values)
-            if mode.key != "mono":
-                if "extrinsics" in output and "intrinsics" in output:
-                    geometry["extrinsics"] = output["extrinsics"].float().cpu().contiguous()
-                    geometry["intrinsics"] = output["intrinsics"].float().cpu().contiguous()
-                else:
-                    geometry["extrinsics"] = torch.eye(4)[None, None].expand(1, batch, 4, 4).clone()
-                    geometry["intrinsics"] = torch.eye(3)[None, None].expand(1, batch, 3, 3).clone()
+            if "intrinsics" in output:
+                camera = output["intrinsics"].float().cpu().reshape(-1, 3, 3).clone()
+                camera[:, 0] *= width / x.shape[-1]
+                camera[:, 1] *= height / x.shape[-2]
+            else:
+                # Monocular DA3 does not estimate a camera; retain its 60-degree approximation.
+                focal = float(width) * 0.7
+                camera = (
+                    torch.tensor(
+                        [
+                            [focal, 0.0, (width - 1) / 2],
+                            [0.0, focal, (height - 1) / 2],
+                            [0.0, 0.0, 1.0],
+                        ]
+                    )
+                    .unsqueeze(0)
+                    .expand(len(pixels), 3, 3)
+                    .clone()
+                )
+            cameras.append(camera)
+            if "extrinsics" in output:
+                poses.append(output["extrinsics"].float().cpu().reshape(-1, 3, 4))
         geometry["depth"] = torch.cat(collected.pop("depth"), dim=0).contiguous()
+        geometry["intrinsics"] = torch.cat(cameras).contiguous()
+        if poses:
+            geometry["extrinsics"] = torch.cat(poses).contiguous()
         for key, values in collected.items():
             if values:
                 geometry[key] = torch.cat(values, dim=0).contiguous()
         return cls.outputs(da3_geometry=geometry)
-
-
-def _normalize_confidence(confidence: Any, torch: Any) -> Any:
-    values: list[Any] = []
-    for frame in confidence:
-        lo, hi = frame.min(), frame.max()
-        values.append((frame - lo) / (hi - lo) if hi > lo else torch.ones_like(frame))
-    return torch.stack(values)
-
-
-class DA3Render(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        depth_inputs = (
-            Input(
-                "normalization",
-                TypeExpr.concrete(CORE_COMBO),
-                default="v2_style",
-                widget=ComboWidget(("v2_style", "min_max", "raw")),
-            ),
-            Input("apply_sky_clip", TypeExpr.concrete(CORE_BOOLEAN), default=False),
-        )
-        colored = (Input("colored", TypeExpr.concrete(CORE_BOOLEAN), default=False),)
-        schema = NodeSchema(
-            node_type="dinkster.vision.depth.anything.3.da3_render",
-            display_name="Render Depth Anything 3",
-            category="image/geometry estimation",
-            description="Render a depth map, confidence map, or sky mask from "
-            "Depth Anything 3 geometry data.",
-            body=(
-                Input("da3_geometry", TypeExpr.concrete(DA3_GEOMETRY_TYPE)),
-                Choice(
-                    "output",
-                    options=(
-                        Option("depth", rows=(Use("normalization"), Use("apply_sky_clip"))),
-                        Option("depth_colored", rows=(Use("normalization"), Use("apply_sky_clip"))),
-                        Option("sky_mask", rows=(Use("colored"),)),
-                        Option("confidence", rows=(Use("colored"),)),
-                    ),
-                    shared=(*depth_inputs, *colored),
-                ),
-                Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
-            ),
-        )
-        return with_identity_replacement(schema, "DA3Render")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        da3_geometry: Any,
-        output: Record,
-    ) -> Mapping[str, object]:
-        geometry = materialize_vision_packet(da3_geometry)
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        preprocess = importlib.import_module("dinkster_inference.ldm.depth_anything_3.preprocess")
-        if output.key in ("depth", "depth_colored"):
-            depth, sky = geometry["depth"], geometry.get("sky")
-            if output["apply_sky_clip"]:
-                if sky is None:
-                    raise ValueError(
-                        "apply_sky_clip=True requires a sky tensor in the da3_geometry input, "
-                        "but none is present. Run with Mono/Metric models "
-                        "or set apply_sky_clip=False."
-                    )
-                depth = torch.stack(
-                    [preprocess.apply_sky_aware_clip(depth[i], sky[i]) for i in range(len(depth))]
-                )
-            normalization = output["normalization"]
-            if normalization == "v2_style":
-                result = torch.stack(
-                    [
-                        preprocess.normalize_depth_v2_style(
-                            depth[i], sky[i] if sky is not None else None
-                        )
-                        for i in range(len(depth))
-                    ]
-                )
-            elif normalization == "min_max":
-                result = preprocess.normalize_depth_min_max(depth)
-            else:
-                result = depth
-            if normalization != "raw":
-                result = result.clamp(0.0, 1.0)
-            colored = output.key == "depth_colored"
-        elif output.key == "sky_mask":
-            if "sky" not in geometry:
-                raise ValueError("geometry has no sky output; run with Mono/Metric models.")
-            result, colored = geometry["sky"], output["colored"]
-        elif output.key == "confidence":
-            if "confidence" not in geometry:
-                raise ValueError(
-                    "da3_geometry has no confidence output; run with Small/Base models."
-                )
-            result = _normalize_confidence(geometry["confidence"], torch)
-            colored = output["colored"]
-        else:
-            raise ValueError(f"Unknown output mode: {output.key}")
-        if colored:
-            result = importlib.import_module("dinkster_inference.ldm.colormap").turbo(result)
-        else:
-            result = result.unsqueeze(-1).expand(*result.shape, 3).contiguous()
-        return cls.outputs(IMAGE=result.float())
-
-
-class DA3GeometryToMesh(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.vision.depth.anything.3.da3_geometry_to_mesh",
-            display_name="Convert DA3 Geometry to Mesh",
-            description="Convert a depth map into a triangulated 3D mesh.",
-            category="image/geometry estimation",
-            search_terms=("da3", "depth anything", "mesh", "geometry", "3d", "triangulate"),
-            body=(
-                Input("da3_geometry", TypeExpr.concrete(DA3_GEOMETRY_TYPE)),
-                Input(
-                    "batch_index",
-                    TypeExpr.concrete(CORE_INT),
-                    default=0,
-                    widget=NumberWidget(min=0, max=4096),
-                ),
-                Input(
-                    "decimation",
-                    TypeExpr.concrete(CORE_INT),
-                    default=1,
-                    widget=NumberWidget(min=1, max=8),
-                ),
-                Input(
-                    "discontinuity_threshold",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.04,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                ),
-                Input(
-                    "confidence_threshold",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.1,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                ),
-                Input("use_sky_mask", TypeExpr.concrete(CORE_BOOLEAN), default=True),
-                Input("texture", TypeExpr.concrete(CORE_BOOLEAN), default=True),
-                Output("MESH", TypeExpr.concrete(MESH_TYPE)),
-            ),
-        )
-        return with_identity_replacement(schema, "DA3GeometryToMesh")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        da3_geometry: Any,
-        batch_index: int = 0,
-        decimation: int = 1,
-        discontinuity_threshold: float = 0.04,
-        confidence_threshold: float = 0.1,
-        use_sky_mask: bool = True,
-        texture: bool = True,
-    ) -> Mapping[str, object]:
-        geometry = materialize_vision_packet(da3_geometry)
-        depth_all = geometry["depth"]
-        batch = depth_all.shape[0]
-        if batch_index >= batch:
-            raise ValueError(
-                f"batch_index {batch_index} is out of range; DA3_GEOMETRY has batch size {batch}."
-            )
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        depth = depth_all[batch_index].clone()
-        depth[~torch.isfinite(depth)] = 0.0
-        height, width = depth.shape
-        if "intrinsics" in geometry:
-            intrinsics = geometry["intrinsics"][0, batch_index].float()
-        else:
-            logging.getLogger(__name__).warning(
-                "DA3_GEOMETRY has no intrinsics; using a ~60 degree FOV estimate."
-            )
-            focal = float(width) * 0.7
-            intrinsics = torch.tensor(
-                [
-                    [focal, 0.0, (width - 1) / 2.0],
-                    [0.0, focal, (height - 1) / 2.0],
-                    [0.0, 0.0, 1.0],
-                ],
-                dtype=torch.float32,
-            )
-        u, v = torch.meshgrid(
-            torch.arange(width, dtype=torch.float32, device=depth.device),
-            torch.arange(height, dtype=torch.float32, device=depth.device),
-            indexing="xy",
-        )
-        pixels = torch.stack([u, v, torch.ones_like(u)], dim=-1)
-        points = torch.einsum(
-            "ij,hwj->hwi", torch.linalg.inv(intrinsics.to(depth.device)), pixels
-        ) * depth.unsqueeze(-1)
-        if "extrinsics" in geometry:
-            extrinsic = geometry["extrinsics"][0, batch_index].to(points.device).float()
-            if torch.isfinite(extrinsic).all():
-                rotation = extrinsic[:3, :3].T
-                points = (points.reshape(-1, 3) @ rotation.T - rotation @ extrinsic[:3, 3]).reshape(
-                    height, width, 3
-                )
-            else:
-                logging.getLogger(__name__).warning(
-                    "DA3 extrinsics are non-finite; using camera-space coordinates."
-                )
-        mask = torch.ones(height, width, dtype=torch.bool)
-        if use_sky_mask and "sky" in geometry:
-            mask = mask & (geometry["sky"][batch_index] < 0.5)
-        if "confidence" in geometry and confidence_threshold > 0.0:
-            conf = _normalize_confidence(
-                geometry["confidence"][batch_index : batch_index + 1], torch
-            )[0]
-            mask = mask & (conf >= confidence_threshold)
-        mask = mask & (depth_all[batch_index] > 0) & torch.isfinite(depth_all[batch_index])
-        points = points.clone()
-        points[~mask] = float("inf")
-        helper = importlib.import_module("dinkster_inference.ldm.moge.geometry")
-        vertices, faces, uvs = helper.triangulate_grid_mesh(
-            points,
-            decimation=decimation,
-            discontinuity_threshold=discontinuity_threshold,
-            depth=depth,
-        )
-        if vertices.shape[0] == 0 or faces.shape[0] == 0:
-            raise ValueError(
-                "DA3GeometryToMesh produced an empty mesh. Try raising discontinuity_threshold, "
-                "lowering confidence_threshold, or disabling use_sky_mask."
-            )
-        vertices = vertices * torch.tensor([1.0, -1.0, -1.0], dtype=vertices.dtype)
-        faces = faces[:, [0, 2, 1]].contiguous()
-        mesh = TriangleMeshBatch(
-            vertices=vertices.unsqueeze(0),
-            faces=faces.unsqueeze(0),
-            uvs=uvs.unsqueeze(0),
-            texture=geometry["image"][batch_index : batch_index + 1] if texture else None,
-        )
-        return cls.outputs(MESH=mesh)

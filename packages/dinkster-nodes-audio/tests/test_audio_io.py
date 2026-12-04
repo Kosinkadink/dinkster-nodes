@@ -10,7 +10,7 @@ from dinkster_api.v1 import (
     AssetRef,
     digest_file,
 )
-from dinkster_audio.audio_io import PreviewAudio, RecordAudio
+from dinkster_audio.audio_io import LoadAudio, PreviewAudio
 
 
 class _Resolver:
@@ -21,10 +21,10 @@ class _Resolver:
         return self.path
 
 
-@pytest.mark.parametrize("node", (RecordAudio,))
+@pytest.mark.parametrize("node", (LoadAudio,))
 @pytest.mark.parametrize("bits", (16, 32))
 def test_load_stereo_pcm_and_preview_without_writes(
-    tmp_path: Path, node: type[RecordAudio], bits: int
+    tmp_path: Path, node: type[LoadAudio], bits: int
 ) -> None:
     samples = (
         np.array([[-32768, 1234], [-1, 32767], [0, -16384], [8192, 11]], dtype=np.int16)
@@ -53,9 +53,9 @@ def test_load_stereo_pcm_and_preview_without_writes(
         node.execute(audio=ref)
 
 
-@pytest.mark.parametrize("node", (RecordAudio,))
+@pytest.mark.parametrize("node", (LoadAudio,))
 def test_file_input_rejects_host_path_and_preview_rejects_missing_audio(
-    node: type[RecordAudio],
+    node: type[LoadAudio],
 ) -> None:
     with pytest.raises(TypeError, match="AssetRef or LocalAssetRef"):
         node.execute(audio="unbound.wav")

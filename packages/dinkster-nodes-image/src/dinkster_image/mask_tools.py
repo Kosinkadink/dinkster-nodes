@@ -9,7 +9,6 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
@@ -19,12 +18,15 @@ from dinkster_api.v1 import (
     CURVE_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
+    REGION_TYPE,
     BooleanWidget,
     Choice,
     ColorWidget,
     ComboWidget,
     Curve,
     CurveWidget,
+    CustomWidgetDescriptor,
+    Editor,
     Group,
     Input,
     InputFamilyMapping,
@@ -39,11 +41,15 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Region,
+    RegionItem,
+    Regions,
     ReplacementCase,
     ReplacementLink,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
+    Row,
     Section,
     TypeExpr,
     Use,
@@ -57,7 +63,6 @@ INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
 BOOL = TypeExpr.concrete(CORE_BOOLEAN)
 STRING = TypeExpr.concrete(CORE_STRING)
-BOX = TypeExpr.concrete(BOUNDING_BOX_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 
@@ -280,9 +285,46 @@ class AdjustMask(Node):
 class CreateMask(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        bounds = tuple(
-            number(key, default, -16384 if key in ("x", "y") else 1)
-            for key, default in (("x", 0), ("y", 0), ("shape_width", 256), ("shape_height", 256))
+        bounds = (
+            *(
+                number(key, default, -16384 if key in ("x", "y") else 1)
+                for key, default in (
+                    ("x", 256),
+                    ("y", 256),
+                    ("shape_width", 256),
+                    ("shape_height", 256),
+                )
+            ),
+            replace(
+                combo("origin", ("center", "top left")),
+                tooltip="Which point of the shape sits at x and y.",
+            ),
+        )
+        ends = tuple(
+            Row(rows=(number(f"{end}_x", x, -16384), number(f"{end}_y", 256, -16384)))
+            for end, x in (("start", 512), ("end", 0))
+        )
+        picture = Editor(
+            "picture",
+            CustomWidgetDescriptor(
+                "SHAPE",
+                {"unfolded": True},
+                reads={
+                    "image": "size.image",
+                    "frame_width": "size.width",
+                    "frame_height": "size.height",
+                    "value": "shape.value",
+                    "origin": "shape.origin",
+                    "frames": "frames",
+                    "grow": "grow_per_frame",
+                    "level": "level",
+                },
+                writes={
+                    **{key: f"shape.{key}" for key in ("x", "y", "shape_width", "shape_height")},
+                    "points": "shape.points",
+                    **{key: f"shape.{key}" for key in ("start_x", "start_y", "end_x", "end_y")},
+                },
+            ),
         )
         schema = NodeSchema(
             "dinkster.image.create_mask",
@@ -297,6 +339,7 @@ class CreateMask(Node):
                         Option("image", rows=(Input("image", IMAGE),)),
                     ),
                 ),
+                picture,
                 Choice(
                     "shape",
                     default="solid",
@@ -308,7 +351,7 @@ class CreateMask(Node):
                         Option(
                             "polygon", rows=(Input("points", STRING, default="0,0;256,0;128,256"),)
                         ),
-                        Option("gradient", rows=(number("angle", 0.0, -360, 360),)),
+                        Option("gradient", rows=ends),
                         Option(
                             "text",
                             rows=(
@@ -330,7 +373,13 @@ class CreateMask(Node):
                         Input(
                             "level",
                             TypeExpr.concrete(CURVE_TYPE),
-                            default={"points": [[0.0, 1.0], [1.0, 1.0]], "interpolation": "linear"},
+                            default={
+                                "points": [
+                                    {"position": 0.0, "value": 1.0},
+                                    {"position": 1.0, "value": 1.0},
+                                ],
+                                "interpolation": "linear",
+                            },
                             widget=CurveWidget(),
                         ),
                     ),
@@ -371,8 +420,11 @@ class CreateMask(Node):
         if shape.key == "solid":
             draw.rectangle((0, 0, w, h), fill=float(fields["value"]))
         elif shape.key in ("rectangle", "ellipse"):
+            width, height = int(fields["shape_width"]), int(fields["shape_height"])
             x, y = int(fields["x"]), int(fields["y"])
-            box = (x, y, x + int(fields["shape_width"]) - 1, y + int(fields["shape_height"]) - 1)
+            if fields.get("origin", "center") == "center":
+                x, y = x - width // 2, y - height // 2
+            box = (x, y, x + width - 1, y + height - 1)
             (draw.rectangle if shape.key == "rectangle" else draw.ellipse)(box, fill=1)
         elif shape.key == "polygon":
             points = [
@@ -390,11 +442,15 @@ class CreateMask(Node):
                 font=ImageFont.load_default(int(fields["font_size"])),
             )
         elif shape.key == "gradient":
-            angle = np.deg2rad(float(fields["angle"]))
+            # Full at the start, empty at the end, held beyond either end.
+            start = np.array([float(fields["start_x"]), float(fields["start_y"])])
+            step = np.array([float(fields["end_x"]), float(fields["end_y"])]) - start
             y, x = np.mgrid[:h, :w]
-            projection: np.ndarray = x * np.cos(angle) + y * np.sin(angle)
-            span = float(np.ptp(projection))
-            canvas = Image.fromarray(((projection - projection.min()) / (span or 1)).astype("f"))
+            along = (x - start[0]) * step[0] + (y - start[1]) * step[1]
+            span = float(step @ step)
+            canvas = Image.fromarray(
+                (1 - np.clip(along / span, 0, 1) if span else np.ones((h, w))).astype("f")
+            )
         mask = np.asarray(canvas, dtype=np.float32)[None]
         result: list[Any] = []
         for index in range(frames):
@@ -694,7 +750,7 @@ class MaskInfo(Node):
             body=(
                 Input("mask", MASK),
                 Output("area", TypeExpr.list_of(INT)),
-                Output("region", BOX),
+                Output("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 Output("empty", TypeExpr.list_of(BOOL)),
                 Output("width", INT),
                 Output("height", INT),
@@ -706,7 +762,7 @@ class MaskInfo(Node):
     @classmethod
     def execute(cls, *, mask: Any) -> Mapping[str, object]:
         masks = array(mask)
-        boxes: list[list[dict[str, int]]] = []
+        boxes: list[tuple[RegionItem, ...]] = []
         areas: list[int] = []
         averages: list[float] = []
         for frame in masks:
@@ -714,19 +770,19 @@ class MaskInfo(Node):
             areas.append(int(len(x)))
             averages.append(float(frame.mean()))
             box = (
-                {
-                    "x": int(x.min()),
-                    "y": int(y.min()),
-                    "width": int(x.max() - x.min() + 1),
-                    "height": int(y.max() - y.min() + 1),
-                }
+                Region(
+                    x=int(x.min()),
+                    y=int(y.min()),
+                    width=int(x.max() - x.min() + 1),
+                    height=int(y.max() - y.min() + 1),
+                )
                 if len(x)
-                else {"x": 0, "y": 0, "width": 0, "height": 0}
+                else Region(x=0, y=0, width=0, height=0)
             )
-            boxes.append([box])
+            boxes.append((RegionItem(box, mask=frame),))
         return cls.outputs(
             area=areas,
-            region=boxes,
+            region=Regions(tuple(boxes), (masks.shape[1], masks.shape[2])),
             empty=[area == 0 for area in areas],
             width=masks.shape[2],
             height=masks.shape[1],

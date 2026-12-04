@@ -10,27 +10,13 @@ from typing import cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    DETECTION_TYPE,
     IMAGE_TYPE,
     MASK_TYPE,
     POSE_TYPE,
-    REGION_TYPE,
-    SEGMENTATION_TYPE,
-    VECTOR_TYPE,
-    Detection,
     Region,
     TypeRegistry,
-    coerce_detection,
-    coerce_region,
-    decode_detection,
-    decode_region,
-    detection_meta,
-    encode_detection,
-    encode_region,
-    region_meta,
     register_box_types,
-    validate_detection_encoded,
-    validate_region_encoded,
+    register_region_type,
 )
 
 from .compositor_types import (
@@ -45,11 +31,6 @@ MAX_SKELETON_EDGES = 8_192
 MAX_KEYPOINT_COORDINATE = 32_767.0
 MAX_POSE_JSON_DEPTH = 1_000
 POSE_KINDS = frozenset(("person", "face", "left_hand", "right_hand", "animal"))
-
-# Reserved for Dinkster#682; this pack intentionally provides no vector runtime.
-# Reserved for Dinkster#677; a segmentation result is list<dinkster.detection>
-# whose members carry masks, so no separate runtime type exists.
-RESERVED_TYPE_IDS = frozenset((VECTOR_TYPE, SEGMENTATION_TYPE))
 
 
 def _finite_number(value: object, subject: str) -> float:
@@ -375,26 +356,6 @@ def register_image_types(registry: TypeRegistry) -> None:
         document = migrate_layers(obj)
         return ImageDocument(document.data, document.bind or bind)
 
-    if REGION_TYPE not in registry:
-        registry.register(
-            REGION_TYPE,
-            encode=encode_region,
-            decode=decode_region,
-            coerce=coerce_region,
-            meta=region_meta,
-            validate_encoded=validate_region_encoded,
-            asset_references_complete=True,
-        )
-    if DETECTION_TYPE not in registry:
-        registry.register(
-            DETECTION_TYPE,
-            encode=encode_detection,
-            decode=decode_detection,
-            coerce=coerce_detection,
-            meta=detection_meta,
-            validate_encoded=validate_detection_encoded,
-            asset_references_complete=True,
-        )
     if POSE_TYPE not in registry:
         registry.register(
             POSE_TYPE,
@@ -430,19 +391,14 @@ def register_image_types(registry: TypeRegistry) -> None:
     register_comfy_layers(registry)
     register_comfy_compositor(registry)
     register_box_types(registry)
+    register_region_type(registry)
 
 
 __all__ = [
-    "DETECTION_TYPE",
     "COMPOSITOR_TYPE",
     "LAYERS_TYPE",
     "POSE_KINDS",
     "POSE_TYPE",
-    "REGION_TYPE",
-    "RESERVED_TYPE_IDS",
-    "SEGMENTATION_TYPE",
-    "VECTOR_TYPE",
-    "Detection",
     "Pose",
     "PoseKeypoint",
     "PoseSkeleton",

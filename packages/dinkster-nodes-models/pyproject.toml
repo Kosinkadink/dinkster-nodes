@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-models"
-version = "0.0.15"
+version = "0.0.17"
 description = "First-party Dinkster models nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -8,7 +8,7 @@ dependencies = [
     "torch",
     "comfy-kitchen",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.11,<1",
 ]
 
 [build-system]

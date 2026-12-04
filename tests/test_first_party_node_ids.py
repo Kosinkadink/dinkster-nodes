@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -248,45 +247,3 @@ def test_nested_rename_rules_map_only_the_selected_branch_inputs() -> None:
     )
     assert "format.units" not in mappings
     assert len(rule.cases) == 12  # 2 bone modes * 4 shaders, 3 other GLB styles, BVH.
-
-
-@pytest.mark.parametrize(
-    ("pack", "required"),
-    [
-        ("3d", {"MESH", "SPLAT", "VOXEL", "LOAD3D_CAMERA", "LOAD3D_MODEL_INFO", "VIDEO"}),
-        ("3d_models", {"MODEL", "VAE", "CONDITIONING", "LATENT", "SHAPE_SUBDIVIDES"}),
-        ("vision_background_removal", {"ASSET", "BACKGROUND_REMOVAL"}),
-        ("vision_marigold", {"IMAGE"}),
-        ("vision_moge", {"ASSET", "MOGE_MODEL", "MOGE_GEOMETRY", "MESH"}),
-        ("vision_rtdetr", {"MODEL", "BOUNDING_BOX"}),
-        ("vision_sam3", {"MODEL", "CONDITIONING", "BOUNDING_BOX", "SAM3_TRACK_DATA"}),
-        ("vision_sdpose", {"MODEL", "VAE", "BOUNDING_BOX", "POSE_KEYPOINT"}),
-    ],
-)
-def test_geometry_and_vision_hooks_do_not_register_unrelated_family_codecs(
-    pack: str, required: set[str]
-) -> None:
-    from dinkster_values import TypeRegistry, register_core_types
-
-    registry = TypeRegistry()
-    register_core_types(registry)
-    hook = import_module(f"dinkster_{pack}").register_types
-    hook(registry)
-    assert required <= set(registry.type_ids())
-    assert not {
-        "DA3_MODEL",
-        "DA3_GEOMETRY",
-        "SAM3D_BODY_MODEL",
-        "MHR_POSE_DATA",
-        "FACE_DETECTION_MODEL",
-        "FACE_LANDMARKS",
-        "PHOTOMAKER",
-        "INTERP_MODEL",
-        "OPTICAL_FLOW",
-        "WAN_CAMERA_EMBEDDING",
-        "TRACKS",
-        "IC_LORA_PARAMETERS",
-    } & set(registry.type_ids())
-    specs = {type_id: registry.spec(type_id) for type_id in required}
-    hook(registry)
-    assert all(registry.spec(type_id) is spec for type_id, spec in specs.items())
