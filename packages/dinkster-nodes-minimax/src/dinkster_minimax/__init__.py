@@ -23,6 +23,7 @@ from dinkster_inference_wire.hook_values import normalize_clip_hook_owners
 from .audio_generators import EmptyMiniMaxMusic3LatentAudio
 from .audio_music_conditioning import MiniMaxMusic3TextEncode, ReferenceTimbreAudio
 from .context_windows import MiniMaxH3ContextWindows
+from .image_conditioning import MiniMaxH3ImageConditioning, PH3ImageConditioning
 from .latent_upscale import MiniMaxH3LatentUpscaleWithModel
 from .minimax_h3_control import MiniMaxH3FunControlNetApply
 from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, MiniMaxH3AddGuide, MiniMaxH3ImageToVideo
@@ -35,11 +36,13 @@ NODES = (
     MiniMaxH3AddGuide,
     MiniMaxH3ContextWindows,
     MiniMaxH3FunControlNetApply,
+    MiniMaxH3ImageConditioning,
     MiniMaxH3ImageToVideo,
     MiniMaxH3LatentUpscaleWithModel,
     MiniMaxH3ReferenceToVideo,
     MiniMaxH3SigmaShift,
     MiniMaxMusic3TextEncode,
+    PH3ImageConditioning,
     ReferenceTimbreAudio,
 )
 
