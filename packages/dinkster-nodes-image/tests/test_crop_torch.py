@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     video_from_source,
 )
 from dinkster_image.crop import Crop
+from dinkster_schema import elaborate
 
 
 def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
@@ -195,6 +196,18 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         ((RegionItem(Region(0, 0, 4, 4), "left"), RegionItem(Region(6, 0, 2, 6), "right")),),
         (8, 10),
     )
+    declared = elaborate(
+        Crop.define_schema(),
+        {"input": None},
+        slot_variants={
+            "input": "video",
+            "set_by": "region",
+            "set_by.box": "steady",
+            "set_by.areas": "each_one",
+            "set_by.areas.size": "set",
+        },
+    )
+    assert dict(declared.slot_choices)["result_kind"] == "list"
     for fit in ("stretch", "pad"):
         result = Crop.execute(
             input=SlotValue("video", video_from_source(encoded.getvalue())),

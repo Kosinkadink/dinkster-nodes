@@ -857,7 +857,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                 **{f"set_by.{name}": inputs[name] for name in RECTANGLE},
             },
             outputs={"result_kind.result": output},
-            slot_variants={"input": variant, "set_by": "rectangle"},
+            slot_variants={"input": variant, "set_by": "rectangle", "result_kind": "batch"},
         )
 
     def copied(*names: str) -> dict[str, MappingSource]:
@@ -899,7 +899,14 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.regions": MappingSource.link("crop_region"),
                     },
                     outputs={"result_kind.result": "IMAGE"},
-                    slot_variants={"input": "image", "set_by": "region", "set_by.box": "steady"},
+                    slot_variants={
+                        "input": "image",
+                        "set_by": "region",
+                        "set_by.box": "steady",
+                        "set_by.areas": "around_all",
+                        "set_by.areas.size": "as_cropped",
+                        "result_kind": "batch",
+                    },
                 ),
                 rectangle(
                     {
@@ -925,7 +932,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                     ),
                     inputs={"input": MappingSource.copy("video"), **whole_edges},
                     outputs={"result_kind.result": "video"},
-                    slot_variants={"input": "video", "set_by": "edges"},
+                    slot_variants={"input": "video", "set_by": "edges", "result_kind": "batch"},
                 ),
                 rectangle(
                     {
@@ -950,7 +957,12 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.ratio": MappingSource.constant("1:1"),
                     },
                     outputs={"result_kind.result": "IMAGE"},
-                    slot_variants={"input": "image", "set_by": "mask", "set_by.box": "steady"},
+                    slot_variants={
+                        "input": "image",
+                        "set_by": "mask",
+                        "set_by.box": "steady",
+                        "result_kind": "batch",
+                    },
                 ),
             ),
             migration=ReplacementMigration(
@@ -981,6 +993,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.box": "follow",
                         "set_by.areas": "around_all",
                         "set_by.areas.size": "set",
+                        "result_kind": "batch",
                     },
                 )
                 for fit in ("pad", "stretch")
