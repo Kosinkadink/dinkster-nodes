@@ -43,7 +43,9 @@ def test_json_prompt_accepts_colors_from_create_list() -> None:
                     },
                 ),
                 "boxes": GraphNode(
-                    "dinkster.image.create_bounding_boxes", {"width": 400, "height": 200}
+                    "dinkster.image.create_bounding_boxes",
+                    {"size.width": 400, "size.height": 200},
+                    slot_variants={"size": "typed"},
                 ),
                 "prompt": GraphNode(
                     "dinkster.misc.models.build_json_prompt_ideogram",

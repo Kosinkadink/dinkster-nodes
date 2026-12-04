@@ -43,6 +43,12 @@ from dinkster_api.v1 import (
     Use,
     materialize_image,
 )
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_options,
+    batch_resize_section,
+    batch_size_rule,
+    batch_target_size,
+)
 
 _MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 _MASK = TypeExpr.concrete(MASK_TYPE)
@@ -134,6 +140,7 @@ class Batch(Node):
                 (
                     ReplacementCase.build(
                         target,
+                        slot_variants={"if_sizes_differ": "resize to the first"},
                         input_families={
                             "items": InputFamilyMapping.copy(
                                 family,
@@ -157,6 +164,7 @@ class Batch(Node):
                 (
                     ReplacementCase.build(
                         target,
+                        slot_variants={"if_sizes_differ": "resize to the first"},
                         input_families={
                             "items": InputFamilyMapping.from_members(
                                 InputFamilyMember.build(
@@ -185,14 +193,18 @@ class Batch(Node):
                     optional_after_minimum=True,
                     keys=Numbered("item", start=0),
                 ),
+                batch_resize_section(),
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Batch Images", "Batch Masks", "ImageBatch"),
+            validate=(batch_size_rule("items"),),
             replacements=tuple(rules),
         )
 
     @classmethod
-    def execute(cls, *, items: Members[Item]) -> Mapping[str, object]:
+    def execute(
+        cls, *, items: Members[Item], if_sizes_differ: Record | None = None
+    ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         arrays = [materialize_image(member.value) for member in items if member.value is not None]
         if not arrays:
@@ -203,16 +215,23 @@ class Batch(Node):
         if first.ndim not in (3, 4):
             raise ValueError("a batch needs images or masks")
         channels = max(array.shape[-1] for array in arrays) if first.ndim == 4 else 0
+        height, width = batch_target_size(
+            [(array.shape[1], array.shape[2]) for array in arrays],
+            if_sizes_differ,
+            "pictures" if channels else "masks",
+        )
         normalized: list[Any] = []
         for array in arrays:
             if channels and array.shape[-1] < channels:
                 array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            if array.shape[1:3] != first.shape[1:3]:
+            if array.shape[1:3] != (height, width):
                 utils = importlib.import_module("dinkster_inference.utils")
                 planes = array.movedim(-1, 1) if channels else array.unsqueeze(1)
                 planes = utils.common_upscale(
-                    planes, first.shape[2], first.shape[1], "bilinear", "center"
+                    planes, width, height, *batch_resize_options(if_sizes_differ)
                 )
+                if planes.ndim == 3:
+                    planes = planes.unsqueeze(1)
                 array = planes.movedim(1, -1) if channels else planes.squeeze(1)
             normalized.append(array)
         return cls.outputs(batch=torch.cat(normalized, dim=0))

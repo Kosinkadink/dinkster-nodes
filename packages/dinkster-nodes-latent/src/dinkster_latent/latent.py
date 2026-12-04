@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     Choice,
     ComboOption,
     ComboWidget,
@@ -37,6 +38,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    StringWidget,
     TypeExpr,
     ValueTransform,
     initialize_inference_process,
@@ -265,6 +267,55 @@ class ResizeLatent(Node):
         return cls.outputs(LATENT=result)
 
 
+def _parse_indexes(text: str, *, size: int, skip_missing: bool) -> list[int]:
+    indexes: list[int] = []
+    try:
+        for token in text.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if ":" not in token:
+                index = int(token)
+                index = index + size if index < 0 else index
+                if not 0 <= index < size:
+                    if skip_missing:
+                        continue
+                    raise IndexError("an index is outside the batch")
+                indexes.append(index)
+                continue
+            parts = token.split(":")
+            if len(parts) not in (2, 3):
+                raise ValueError("a range needs start:end:step")
+            bounds = [int(part) if part.strip() else None for part in parts]
+            start, end = bounds[:2]
+            step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
+            if step == 0:
+                raise ValueError("a range step cannot be zero")
+            if start is None or end is None:
+                indexes.extend(range(*slice(start, end, step).indices(size)))
+                continue
+            start = start + size if start < 0 else start
+            end = end + size if end < 0 else end
+            positions = range(start, end, step)
+            if not positions:
+                continue
+            if not skip_missing and not (0 <= positions[0] < size and 0 <= positions[-1] < size):
+                raise IndexError("an index is outside the batch")
+            # Clip to valid positions without changing the range's phase.
+            if step > 0:
+                start += max(0, (-start + step - 1) // step) * step
+                end = min(end, size)
+            else:
+                start -= max(0, (start - size - step) // -step) * -step
+                end = max(end, -1)
+            indexes.extend(range(start, end, step))
+    except ValueError as exc:
+        raise ValueError(
+            "indexes must be whole numbers or start:end:step ranges with a nonzero step"
+        ) from exc
+    return indexes
+
+
 class PickFromLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -293,7 +344,35 @@ class PickFromLatentBatch(Node):
                         Option(
                             "indexes",
                             label="indexes",
-                            rows=(Input("indexes", TypeExpr.concrete(CORE_STRING), default="0"),),
+                            rows=(
+                                Input(
+                                    "indexes",
+                                    TypeExpr.concrete(CORE_STRING),
+                                    default="0",
+                                    widget=StringWidget(multiline=False),
+                                    tooltip=(
+                                        "Positions start at 0; "
+                                        "negative positions count from the end. "
+                                        "Ranges use start:end:step, excluding end; "
+                                        "open bounds mean start/end of batch. "
+                                        "For example: 0, 2, 5:10:2."
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "skip_missing",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            label="skip missing",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),
@@ -344,6 +423,7 @@ class PickFromLatentBatch(Node):
         *,
         samples: Any,
         pick: Record,
+        skip_missing: bool = False,
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
@@ -357,11 +437,14 @@ class PickFromLatentBatch(Node):
             indices = list(range(int(values["offset"]), size, int(values["nth"])))
         else:
             try:
-                indices = [int(value.strip()) for value in str(values["indexes"]).split(",")]
-            except ValueError:
-                raise ValueError("Use comma-separated whole numbers for indexes.") from None
-            indices = [index + size if index < 0 else index for index in indices]
-        if not indices or any(index < 0 or index >= size for index in indices):
+                indices = _parse_indexes(
+                    str(values["indexes"]), size=size, skip_missing=skip_missing
+                )
+            except (ValueError, IndexError) as exc:
+                raise ValueError(f"input 'pick.indexes': {exc}") from exc
+        if pick.key != "indexes" and (
+            not indices or any(index < 0 or index >= size for index in indices)
+        ):
             raise ValueError(f"Pick at least one index between {-size} and {size - 1}.")
         result = latent.copy()
         result["samples"] = source[indices].clone()
