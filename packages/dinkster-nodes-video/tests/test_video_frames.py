@@ -5,6 +5,7 @@ from io import BytesIO
 
 import av
 import numpy as np
+import pytest
 from dinkster_api.v1 import (
     Record,
     assemble_video,
@@ -15,6 +16,31 @@ from dinkster_api.v1 import (
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.reporting import use_reporter
 from dinkster_video.video_frames import GetVideoFrames
+
+
+def test_fit_rule_follows_selection_and_trims_the_end() -> None:
+    images = np.broadcast_to(
+        np.arange(50, dtype=np.uint8)[:, None, None, None] * 4, (50, 20, 28, 3)
+    ).copy()
+    source = assemble_video(images, fps=10)
+    result = GetVideoFrames.execute(video=source, fit_to="Wan")
+    assert result["images"].shape == (49, 24, 32, 3)
+    np.testing.assert_array_equal(result["images"][:, 0, 0, 0], np.arange(49) * 4)
+    selected = GetVideoFrames.execute(
+        video=source,
+        start_frame=2,
+        frame_count=12,
+        pick=Record("every-nth", {"nth": 2}),
+        fit_to="custom",
+        size_multiple=7,
+        frame_step=5,
+        frame_extra=3,
+    )
+    assert selected["images"].shape == (8, 21, 28, 3)
+    np.testing.assert_array_equal(selected["images"][:, 0, 0, 0], np.arange(2, 18, 2) * 4)
+    assert selected["frame_count"] == 8
+    with pytest.raises(ValueError, match=r"^The video has too few frames for this rule\.$"):
+        GetVideoFrames.execute(video=source, frame_count=4, fit_to="MiniMax H3")
 
 
 def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
