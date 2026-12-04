@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     MASK_TYPE,
     POSE_TYPE,
+    BooleanWidget,
     Choice,
     Input,
     Node,
@@ -56,6 +57,7 @@ class MediaPipeFaceMask(Node):
                                     region,
                                     TypeExpr.concrete(CORE_BOOLEAN),
                                     default=region == "face_oval",
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
                                     tooltip=f"Include the '{region}' region in the mask.",
                                 )
                                 for region in _MASK_REGIONS

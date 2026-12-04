@@ -886,6 +886,23 @@ class ImageInfo(Node):
                         ),
                     ),
                 ),
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        migration=ReplacementMigration((name,)),
+                        cases=(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                inputs={"image": MappingSource.copy(name)},
+                                outputs={"count": "count"},
+                            ),
+                        ),
+                    )
+                    for source, name in (
+                        ("VHS_GetImageCount", "images"),
+                        ("VHS_GetMaskCount", "mask"),
+                    )
+                ),
             ),
         )
 

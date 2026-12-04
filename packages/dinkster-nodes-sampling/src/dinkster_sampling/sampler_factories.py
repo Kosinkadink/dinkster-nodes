@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     MODEL_TYPE,
     SAMPLER_TYPE,
+    BooleanWidget,
     ComboWidget,
     Input,
     Node,
@@ -613,10 +614,12 @@ class SamplerSASolver(Node):
                             Input(
                                 "use_pece",
                                 _BOOLEAN,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
                             ),
                             Input(
                                 "simple_order_2",
                                 _BOOLEAN,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
                             ),
                         ),
                     ),
