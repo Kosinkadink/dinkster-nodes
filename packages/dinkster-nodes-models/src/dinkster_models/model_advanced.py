@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MODEL_TYPE,
+    VAE_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -581,6 +582,58 @@ class ModelComputeDtype(Node):
             ]
         )
         return cls.outputs(MODEL=result)
+
+
+class VAEComputeDtype(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        vae_type = TypeExpr.concrete(VAE_TYPE)
+        return with_identity_replacement(
+            NodeSchema(
+                node_type="dinkster.models.vae_compute_dtype",
+                display_name="VAE compute dtype",
+                category="advanced/debug",
+                description=(
+                    "Sets the compute dtype for VAE encoding and decoding "
+                    "without affecting other branches."
+                ),
+                search_terms=("vae precision", "vae fp32", "vae fp16", "vae bf16"),
+                body=(
+                    Input("vae", vae_type),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "dtype",
+                                _COMBO,
+                                default="default",
+                                widget=ComboWidget(("default", "fp32", "fp16", "bf16")),
+                                tooltip="Default keeps the input VAE's compute dtype.",
+                            ),
+                        ),
+                    ),
+                    Output("VAE", vae_type),
+                ),
+            ),
+            "VAEComputeDtype",
+        )
+
+    @classmethod
+    def execute(cls, *, vae: Any, dtype: str) -> Mapping[str, object]:
+        torch = importlib.import_module("torch")
+        result = vae.clone()
+        compute_dtype = {
+            "default": None,
+            "fp32": torch.float32,
+            "fp16": torch.float16,
+            "bf16": torch.bfloat16,
+        }[dtype]
+        if compute_dtype is not None:
+            result.vae_dtype = compute_dtype
+            result.patcher.set_model_compute_dtype(compute_dtype)
+        return cls.outputs(VAE=result)
 
 
 class ModelAttentionBackend(Node):
