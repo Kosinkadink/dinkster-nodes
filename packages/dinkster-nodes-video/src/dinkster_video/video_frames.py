@@ -425,7 +425,7 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
-                            slot_variants={"pick": "every-nth"},
+                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
                             inputs={"video": MappingSource.copy("video")},
                             links=(ReplacementLink("video", "info:video"),),
                             outputs={
@@ -442,7 +442,7 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             when=ReplacementPredicate.value_equals("strategy", "head"),
-                            slot_variants={"pick": "every-nth"},
+                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "frame_count": MappingSource.copy("num_frames"),
@@ -458,7 +458,12 @@ class GetVideoFrames(Node):
                                 )
                                 if wired
                                 else ReplacementPredicate.value_equals("strategy", "tail"),
-                                slot_variants={"pick": "every-nth", "window:pick": "every-nth"},
+                                slot_variants={
+                                    "pick": "every-nth",
+                                    "fit_to": "nothing",
+                                    "window:pick": "every-nth",
+                                    "window:fit_to": "nothing",
+                                },
                                 nodes={
                                     "window": ReplacementNode.build(
                                         "dinkster.video.get_video_frames"
@@ -516,7 +521,12 @@ class GetVideoFrames(Node):
                                 when=ReplacementPredicate.value_equals("strategy", "random")
                                 if strategy == "random"
                                 else None,
-                                slot_variants={"pick": "every-nth", "window:pick": strategy},
+                                slot_variants={
+                                    "pick": "every-nth",
+                                    "fit_to": "nothing",
+                                    "window:pick": strategy,
+                                    "window:fit_to": "nothing",
+                                },
                                 nodes={
                                     "window": ReplacementNode.build(
                                         "dinkster.video.get_video_frames"
