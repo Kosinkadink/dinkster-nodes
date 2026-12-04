@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MESH_TYPE,
+    BooleanWidget,
     Choice,
     Input,
     Node,
@@ -68,11 +69,13 @@ class RemeshMesh(Node):
                                             "drop_inverted_components",
                                             TypeExpr.concrete(CORE_BOOLEAN),
                                             default=False,
+                                            widget=BooleanWidget(label_on="on", label_off="off"),
                                         ),
                                         Input(
                                             "drop_enclosed_components",
                                             TypeExpr.concrete(CORE_BOOLEAN),
                                             default=False,
+                                            widget=BooleanWidget(label_on="on", label_off="off"),
                                         ),
                                     ),
                                 ),
@@ -82,7 +85,12 @@ class RemeshMesh(Node):
                             "sdf",
                             rows=(
                                 Use("qef", default=True),
-                                Input("manifold", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                                Input(
+                                    "manifold",
+                                    TypeExpr.concrete(CORE_BOOLEAN),
+                                    default=False,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
+                                ),
                             ),
                         ),
                         Option(
@@ -103,7 +111,14 @@ class RemeshMesh(Node):
                             ),
                         ),
                     ),
-                    shared=(Input("qef", TypeExpr.concrete(CORE_BOOLEAN), default=False),),
+                    shared=(
+                        Input(
+                            "qef",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
                 ),
                 Input(
                     "smooth_iters",
@@ -132,6 +147,7 @@ class RemeshMesh(Node):
                             "fix_poles",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "drop_small_components",

@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     GEOMETRY_TYPE,
     IMAGE_TYPE,
     MOGE_MODEL_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -74,6 +75,7 @@ class MoGeInference(Node):
                             "force_projection",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "apply_mask",
@@ -85,6 +87,7 @@ class MoGeInference(Node):
                                 "meshing culls them. Disable to keep the raw predicted geometry "
                                 "everywhere; the mask is still returned separately."
                             ),
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "refine_steps",

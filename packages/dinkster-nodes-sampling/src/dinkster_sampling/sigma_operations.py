@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     MODEL_TYPE,
     SIGMAS_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
     Input,
@@ -255,6 +256,7 @@ class SamplingPercentToSigma(Node):
                             "checks.\n"
                             "This only affects results at 0.0 and 1.0."
                         ),
+                        widget=BooleanWidget(label_on="on", label_off="off"),
                     ),
                     Output("sigma_value", _FLOAT),
                 ),

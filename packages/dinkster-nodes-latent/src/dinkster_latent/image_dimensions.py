@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -12,9 +13,13 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     TypeExpr,
     materialize_latent,
     report_progress,
@@ -27,7 +32,7 @@ from .scale import latent_scale
 class GetLatentSize(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.latent.get_latent_size",
                 display_name="Latent Info",
@@ -62,6 +67,23 @@ class GetLatentSize(Node):
                 search_terms=("Get Image/Video Latent Size", "dimensions", "channels", "video"),
             ),
             "GetLatentSize",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="VHS_GetLatentCount",
+                    migration=ReplacementMigration(("latents",)),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"latent": MappingSource.copy("latents")},
+                            outputs={"batch_size": "count"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod

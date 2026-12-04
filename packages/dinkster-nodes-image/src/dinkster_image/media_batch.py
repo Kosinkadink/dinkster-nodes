@@ -32,12 +32,16 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     StringWidget,
     TypeExpr,
     Use,
+    ValueTransform,
     materialize_image,
 )
 from dinkster_pack_helpers.batch_resize import (
@@ -177,6 +181,84 @@ class Batch(Node):
                 ),
             )
         )
+        rules.extend(
+            ReplacementRule(
+                source,
+                tuple(
+                    ReplacementCase.build(
+                        target,
+                        when=ReplacementPredicate.value_equals("merge_strategy", "match larger")
+                        if largest
+                        else None,
+                        slot_variants={
+                            "if_sizes_differ": "resize to the largest"
+                            if largest
+                            else "resize to the first"
+                        },
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.from_value(
+                                "scale_method",
+                                ValueTransform.enum_rename(
+                                    {
+                                        "nearest-exact": "nearest-exact",
+                                        "bilinear": "bilinear",
+                                        "area": "area",
+                                        "bicubic": "bicubic",
+                                        "bislerp": "bilinear",
+                                    }
+                                ),
+                            ),
+                            "if_sizes_differ.fit": MappingSource.from_value(
+                                "crop",
+                                ValueTransform.enum_rename(
+                                    {"center": "fill and crop", "disabled": "stretch"}
+                                ),
+                            ),
+                        },
+                        input_families={
+                            "items": InputFamilyMapping.from_members(
+                                *(
+                                    InputFamilyMember.build(
+                                        f"item{index}", inputs={"item": MappingSource.copy(name)}
+                                    )
+                                    for index, name in enumerate(names)
+                                )
+                            )
+                        },
+                        nodes={"info": ReplacementNode.build("dinkster.image.info")},
+                        links=(ReplacementLink("batch", "info:image"),),
+                        outputs={"batch": output, "info:count": "count"},
+                        discard_inputs=("merge_strategy", "scale_method", "crop"),
+                        warning='With VHS merge strategy "match B", Dinkster fits to the first '
+                        "input instead, and bislerp scaling becomes bilinear.",
+                    )
+                    for largest in (True, False)
+                ),
+                migration=ReplacementMigration((*names, "merge_strategy", "scale_method", "crop")),
+                source_body=(
+                    *(Input(name, TypeExpr.concrete(output)) for name in names),
+                    *(
+                        Input(
+                            name,
+                            TypeExpr.concrete(CORE_STRING),
+                            default=default,
+                            widget=StringWidget(),
+                        )
+                        for name, default in (
+                            ("merge_strategy", "match A"),
+                            ("scale_method", "nearest-exact"),
+                            ("crop", "disabled"),
+                        )
+                    ),
+                    Output(output, TypeExpr.concrete(output)),
+                    Output("count", TypeExpr.concrete(CORE_INT)),
+                ),
+            )
+            for source, names, output in (
+                ("VHS_MergeImages", ("images_A", "images_B"), "IMAGE"),
+                ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
+            )
+        )
         return NodeSchema(
             node_type=target,
             display_name="Batch",
@@ -295,6 +377,78 @@ class PickFromBatch(Node):
                     ),
                     migration=ReplacementMigration(("batch_index", "length")),
                 ),
+                *(
+                    ReplacementRule(
+                        source,
+                        (
+                            ReplacementCase.build(
+                                target,
+                                slot_variants={"pick": "every nth"},
+                                inputs={
+                                    "batch": MappingSource.copy(name),
+                                    "pick.nth": MappingSource.copy("select_every_nth"),
+                                    "pick.offset": MappingSource.copy(skip),
+                                },
+                                nodes={"info": ReplacementNode.build("dinkster.image.info")},
+                                links=(ReplacementLink("batch", "info:image"),),
+                                outputs={"batch": output, "info:count": "count"},
+                            ),
+                        ),
+                        migration=ReplacementMigration((name, "select_every_nth", skip)),
+                    )
+                    for source, name, skip, output in (
+                        ("VHS_SelectEveryNthImage", "images", "skip_first_images", "IMAGE"),
+                        ("VHS_SelectEveryNthMask", "mask", "skip_first_masks", "MASK"),
+                    )
+                ),
+                *(
+                    ReplacementRule(
+                        source,
+                        tuple(
+                            ReplacementCase.build(
+                                target,
+                                when=ReplacementPredicate.value_equals("err_if_missing", False)
+                                if skip_missing
+                                else None,
+                                slot_variants={"pick": "indexes"},
+                                inputs={
+                                    "batch": MappingSource.copy(name),
+                                    "pick.indexes": MappingSource.copy("indexes"),
+                                    "skip_missing": MappingSource.constant(skip_missing),
+                                },
+                                outputs={"batch": output},
+                                discard_inputs=("err_if_missing", "err_if_empty"),
+                            )
+                            for skip_missing in (True, False)
+                        ),
+                        migration=ReplacementMigration(
+                            (name, "indexes", "err_if_missing", "err_if_empty")
+                        ),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            Input(
+                                "indexes",
+                                TypeExpr.concrete(CORE_STRING),
+                                default="0",
+                                widget=StringWidget(),
+                            ),
+                            *(
+                                Input(
+                                    flag,
+                                    TypeExpr.concrete(CORE_BOOLEAN),
+                                    default=True,
+                                    widget=BooleanWidget(label_on="true", label_off="false"),
+                                )
+                                for flag in ("err_if_missing", "err_if_empty")
+                            ),
+                            Output(output, TypeExpr.concrete(output)),
+                        ),
+                    )
+                    for source, name, output in (
+                        ("VHS_SelectImages", "image", "IMAGE"),
+                        ("VHS_SelectMasks", "mask", "MASK"),
+                    )
+                ),
             ),
         )
 
@@ -399,6 +553,30 @@ class EditBatch(Node):
                         ),
                     ),
                     migration=ReplacementMigration(("amount",)),
+                ),
+                *(
+                    ReplacementRule(
+                        source,
+                        (
+                            ReplacementCase.build(
+                                "dinkster.image.edit_batch",
+                                slot_variants={"do": "repeat"},
+                                inputs={
+                                    "batch": MappingSource.copy(name),
+                                    "do.times": MappingSource.copy("multiply_by"),
+                                    "do.order": MappingSource.constant("whole batch"),
+                                },
+                                nodes={"info": ReplacementNode.build("dinkster.image.info")},
+                                links=(ReplacementLink("batch", "info:image"),),
+                                outputs={"batch": output, "info:count": "count"},
+                            ),
+                        ),
+                        migration=ReplacementMigration((name, "multiply_by")),
+                    )
+                    for source, name, output in (
+                        ("VHS_DuplicateImages", "images", "IMAGE"),
+                        ("VHS_DuplicateMasks", "mask", "MASK"),
+                    )
                 ),
             ),
         )

@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     KIMODO_POSE_DATA_TYPE,
     LOAD3D_CAMERA_TYPE,
     MHR_POSE_DATA_TYPE,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Input,
@@ -149,7 +150,10 @@ class SAM3DBody_Render(Node):
                             rows=(
                                 Use("radius_m"),
                                 Input(
-                                    "include_hands", TypeExpr.concrete(CORE_BOOLEAN), default=True
+                                    "include_hands",
+                                    TypeExpr.concrete(CORE_BOOLEAN),
+                                    default=True,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
                                 ),
                                 Use("person_palette_falloff"),
                             ),
