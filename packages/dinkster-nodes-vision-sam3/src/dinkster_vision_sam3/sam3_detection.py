@@ -216,7 +216,7 @@ class SAM3_Detect(Node):
                                     MappingSource.copy("bboxes") if name == "regions" else source,
                                 )
                                 for name, source in case.inputs
-                                if name not in ("include", "exclude")
+                                if name not in ("image", "include", "exclude")
                             )
                             + (
                                 ("size:image", MappingSource.copy("image")),
@@ -224,6 +224,7 @@ class SAM3_Detect(Node):
                                 ("exclude:text", MappingSource.copy("negative_coords")),
                             ),
                             links=(
+                                ReplacementLink("size:image", "image"),
                                 ReplacementLink("size:width", "include:width"),
                                 ReplacementLink("size:height", "include:height"),
                                 ReplacementLink("size:width", "exclude:width"),
