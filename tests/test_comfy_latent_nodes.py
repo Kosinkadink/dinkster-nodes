@@ -92,6 +92,7 @@ def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
                         "dinkster.latent.batch_latents",
                         {f"latents.latent{i}": Link("source", "latent") for i in range(3)},
                         output_members={"latents": ("latent0", "latent1", "latent2")},
+                        slot_variants={"if_sizes_differ": "stop"},
                     ),
                     "prefix": GraphNode(
                         "dinkster.latent.pick_from_latent_batch",
