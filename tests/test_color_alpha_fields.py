@@ -17,9 +17,10 @@ from dinkster_api.v1 import ColorWidget, Input, Node, Record, TriangleMeshBatch
 from dinkster_image.drawing import DrawMask, DrawText, MakeImage
 from dinkster_image.ported.image_file_tools import Painter
 from dinkster_image.ported.text_overlay import TextOverlay
+from dinkster_image.pose import RenderPose
+from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton
 from dinkster_utilities.color_resolution import ColorToRGBInt
 from dinkster_values.colors import fit_color
-from dinkster_vision_mediapipe.mediapipe import MediaPipeFaceMeshVisualize
 
 VALUES = ("#3366cc80", "#3366cc")
 # A color unlike both values, to show the field's color reaches the output.
@@ -108,15 +109,26 @@ _CAMERA = {
 }
 
 
-def _face_packet() -> dict[str, Any]:
+def _face_packet() -> list[Pose]:
     oval = [0, 1, 2, 3]
-    return {
-        "frames": [
-            [{"landmarks_xy": np.array([[1, 1], [6, 1], [6, 4], [1, 4]], dtype=np.float32)}]
-        ],
-        "image_size": (7, 11),
-        "connection_sets": {"face_oval": frozenset(zip(oval, oval[1:] + oval[:1], strict=True))},
-    }
+    edges = tuple(zip(oval, oval[1:] + oval[:1], strict=True))
+    return [
+        Pose(
+            11,
+            7,
+            (
+                PoseSkeleton(
+                    "face",
+                    "mediapipe_face",
+                    0,
+                    False,
+                    tuple(PoseKeypoint(x, y) for x, y in ((1, 1), (6, 1), (6, 4), (1, 4))),
+                    edges,
+                    (("face_oval", edges),),
+                ),
+            ),
+        )
+    ]
 
 
 @dataclass(frozen=True)
@@ -219,12 +231,12 @@ CASES = {
         lambda color: Painter.execute(width=64, height=64, bg_color=color),
         eight_digits_gave_black=True,
     ),
-    "MediaPipeFaceMeshVisualize.color": Case(
-        MediaPipeFaceMeshVisualize,
+    "RenderPose.color": Case(
+        RenderPose,
         "color",
         False,
-        lambda color: MediaPipeFaceMeshVisualize.execute(
-            face_landmarks=_face_packet(),
+        lambda color: RenderPose.execute(
+            poses=_face_packet(),
             connections=Record("fill", {}),
             color=color,
             thickness=1,

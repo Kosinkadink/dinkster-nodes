@@ -13,8 +13,8 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     FACE_DETECTION_MODEL_TYPE,
-    FACE_LANDMARKS_TYPE,
     IMAGE_TYPE,
+    POSE_TYPE,
     REGION_TYPE,
     AssetRef,
     AssetWidget,
@@ -35,6 +35,7 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton
 
 _SEARCH = (
     "face",
@@ -273,7 +274,8 @@ class MediaPipeFaceLandmarker(Node):
                 ),
                 Output(
                     "face_landmarks",
-                    TypeExpr.concrete(FACE_LANDMARKS_TYPE),
+                    TypeExpr.list_of(TypeExpr.concrete(POSE_TYPE)),
+                    label="pose",
                 ),
                 Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
@@ -345,6 +347,30 @@ class MediaPipeFaceLandmarker(Node):
         else:
             frames = run(detector_variant)
         _fill_missing_frames(frames, missing_frame_fallback)
+        sets = tuple(
+            (name, tuple(sorted((int(a), int(b)) for a, b in edges)))
+            for name, edges in face_detection_model.connection_sets.items()
+        )
+        edges = tuple(sorted({edge for _, members in sets for edge in members}))
+        poses = [
+            Pose(
+                width,
+                height,
+                tuple(
+                    PoseSkeleton(
+                        "face",
+                        "mediapipe_face",
+                        subject,
+                        False,
+                        tuple(PoseKeypoint(float(x), float(y)) for x, y in face["landmarks_xy"]),
+                        edges,
+                        sets,
+                    )
+                    for subject, face in enumerate(frame)
+                ),
+            )
+            for frame in frames
+        ]
         region_frames: list[tuple[RegionItem, ...]] = []
         for frame in frames:
             areas: list[RegionItem] = []
@@ -362,10 +388,6 @@ class MediaPipeFaceLandmarker(Node):
                 )
             region_frames.append(tuple(areas))
         return cls.outputs(
-            face_landmarks={
-                "frames": frames,
-                "image_size": (height, width),
-                "connection_sets": face_detection_model.connection_sets,
-            },
+            face_landmarks=poses,
             regions=Regions(tuple(region_frames), (height, width)),
         )
