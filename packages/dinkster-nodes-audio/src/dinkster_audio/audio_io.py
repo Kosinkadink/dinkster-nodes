@@ -5,24 +5,31 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
     AUDIO_TYPE,
     CORE_FLOAT,
+    CORE_STRING,
     AssetRef,
     AssetWidget,
     CustomWidgetDescriptor,
     FileReader,
     Input,
     LocalAssetRef,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     SourceFilenameSpec,
+    StringWidget,
     TypeExpr,
     with_identity_replacement,
 )
@@ -71,8 +78,58 @@ class LoadAudio(Node):
                 Output("AUDIO", _AUDIO, label="audio", preview=True),
                 Output("duration", TypeExpr.concrete(CORE_FLOAT)),
             ),
+            replacements=tuple(
+                ReplacementRule(
+                    from_type=source,
+                    source_body=(
+                        Input(
+                            "audio" if upload else "audio_file",
+                            TypeExpr.concrete(CORE_STRING),
+                            widget=StringWidget(),
+                        ),
+                        Input(
+                            "start_time" if upload else "seek_seconds",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0),
+                        ),
+                        Input(
+                            "duration",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0),
+                        ),
+                        Output("audio", _AUDIO),
+                        Output("duration", TypeExpr.concrete(CORE_FLOAT)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.audio.load_audio",
+                            inputs={
+                                **({"audio": MappingSource.copy("audio")} if upload else {}),
+                                "start": MappingSource.copy(
+                                    "start_time" if upload else "seek_seconds"
+                                ),
+                                "duration": MappingSource.copy("duration"),
+                            },
+                            outputs={"AUDIO": "audio", "duration": "duration"},
+                            warning="" if upload else "The file must be chosen again.",
+                            discard_inputs=() if upload else ("audio_file",),
+                        ),
+                    ),
+                    migration=ReplacementMigration(
+                        (
+                            "audio" if upload else "audio_file",
+                            "start_time" if upload else "seek_seconds",
+                            "duration",
+                        )
+                    ),
+                )
+                for source, upload in (("VHS_LoadAudioUpload", True), ("VHS_LoadAudio", False))
+            ),
         )
-        return with_identity_replacement(schema, "LoadAudio")
+        identity = with_identity_replacement(schema, "LoadAudio")
+        return replace(identity, replacements=(*identity.replacements, *schema.replacements))
 
     @classmethod
     def execute(
