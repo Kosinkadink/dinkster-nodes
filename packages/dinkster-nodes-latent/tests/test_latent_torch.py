@@ -168,11 +168,9 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
     first = {"samples": torch.ones(1, 2, 3, 2, 4), "noise_mask": torch.full((1, 1, 2, 4), 0.25)}
     second = {"samples": torch.full((1, 2, 3, 1, 2), 7.0)}
     members = Members((Item("latent0", first), Item("latent1", second)))
-    with pytest.raises(ValueError, match="sizes differ"):
-        BatchLatentsNode.execute(latents=members)
-    result = BatchLatentsNode.execute(latents=members, when_sizes_differ="resize_to_first")[
-        "LATENT"
-    ]
+    with pytest.raises(ValueError, match="The latents differ in size: 4 x 2 and 2 x 1"):
+        BatchLatentsNode.execute(latents=members, if_sizes_differ=Record("stop", {}))
+    result = BatchLatentsNode.execute(latents=members)["LATENT"]
     torch.testing.assert_close(result["samples"][0], torch.ones(2, 3, 2, 4))
     torch.testing.assert_close(result["samples"][1], torch.full((2, 3, 2, 4), 7.0))
     assert "noise_mask" not in result

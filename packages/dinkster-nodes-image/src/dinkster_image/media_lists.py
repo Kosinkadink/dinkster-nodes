@@ -9,21 +9,23 @@ from typing import Any
 from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
-    Choice,
     Formula,
     Input,
     Node,
     NodeSchema,
-    Option,
     Output,
     Record,
     Rule,
-    Section,
     TypeExpr,
 )
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_options,
+    batch_resize_section,
+    batch_size_rule,
+    batch_target_size,
+)
 
-from .size import combo, tensor
-from .support import INTERPOLATION_OPTIONS
+from .size import tensor
 
 _MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 _LIST = TypeExpr.list_of(_MEDIA)
@@ -39,53 +41,22 @@ class ListToBatch(Node):
             category="image/batch",
             body=(
                 Input("list", _LIST),
-                Choice(
-                    "if_sizes_differ",
-                    label="if sizes differ",
-                    default="stop",
-                    options=(
-                        Option("stop"),
-                        Option(
-                            "resize to the first",
-                            rows=(
-                                Section(
-                                    "advanced",
-                                    label="Advanced",
-                                    collapsed=True,
-                                    rows=(
-                                        combo("interpolation", INTERPOLATION_OPTIONS, "bicubic"),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
+                batch_resize_section(),
                 Output("batch", _MEDIA),
             ),
             validate=(
                 Rule(Formula("list_count(list) > 0"), "The list is empty."),
-                Rule(
-                    Formula(
-                        "if_sizes_differ != 'stop' or len(sizes(list)) < 2 or "
-                        "all([size == sizes(list)[0] for size in sizes(list)])"
-                    ),
-                    Formula(
-                        "'The ' + ('masks' if kind(list) == 'mask' else 'pictures') + "
-                        "' differ in size: ' + sizes(list)[0] + ' and ' + "
-                        "[size for size in sizes(list) if size != sizes(list)[0]][0] + '.'",
-                        fallback="The items differ in size.",
-                    ),
-                ),
+                batch_size_rule("list"),
             ),
             search_terms=(*_SEARCH, "Image List to Batch", "ImageListToBatch"),
         )
 
     @classmethod
-    def execute(cls, *, list: Sequence[Any], if_sizes_differ: Record) -> Mapping[str, object]:
+    def execute(
+        cls, *, list: Sequence[Any], if_sizes_differ: Record | None = None
+    ) -> Mapping[str, object]:
         if not list:
             raise ValueError("The list is empty.")
-        if if_sizes_differ.key not in ("stop", "resize to the first"):
-            raise ValueError("Unknown size policy.")
         arrays = [tensor(item) for item in list]
         first, mask = arrays[0]
         if any(is_mask != mask for _, is_mask in arrays):
@@ -94,23 +65,24 @@ class ListToBatch(Node):
             raise ValueError("The list needs pictures or masks.")
         if any(array.shape[-1] != first.shape[-1] for array, _ in arrays):
             raise ValueError("The pictures have different numbers of channels.")
+        height, width = batch_target_size(
+            [(array.shape[1], array.shape[2]) for array, _ in arrays],
+            if_sizes_differ,
+            "masks" if mask else "pictures",
+        )
         normalized: list[Any] = []
         for array, _ in arrays:
-            if array.shape[1:3] != first.shape[1:3]:
-                if if_sizes_differ.key == "stop":
-                    subject = "masks" if mask else "pictures"
-                    raise ValueError(
-                        f"The {subject} differ in size: {first.shape[2]} x {first.shape[1]} "
-                        f"and {array.shape[2]} x {array.shape[1]}."
-                    )
+            if array.shape[1:3] != (height, width):
                 utils = importlib.import_module("dinkster_inference.utils")
                 array = utils.common_upscale(
                     array.movedim(-1, 1),
-                    first.shape[2],
-                    first.shape[1],
-                    str(if_sizes_differ["interpolation"]),
-                    "center",
-                ).movedim(1, -1)
+                    width,
+                    height,
+                    *batch_resize_options(if_sizes_differ),
+                )
+                if array.ndim == 3:
+                    array = array.unsqueeze(1)
+                array = array.movedim(1, -1)
             normalized.append(array)
         torch = importlib.import_module("torch")
         batch = torch.cat(normalized)

@@ -1174,6 +1174,7 @@ dependencies = [
     { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'" },
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
+    { name = "dinkster-pack-helpers" },
     { name = "kornia" },
     { name = "numpy" },
     { name = "opencv-contrib-python-headless" },
@@ -1192,6 +1193,7 @@ requires-dist = [
     { name = "comfy-angle", marker = "platform_machine == 'arm64' or sys_platform != 'darwin'", specifier = "==0.1.1" },
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" },
     { name = "dinkster-inference" },
+    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "kornia" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "opencv-contrib-python-headless", specifier = ">=5.0,<5.1" },
@@ -1253,6 +1255,7 @@ source = { editable = "packages/dinkster-nodes-latent" }
 dependencies = [
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
+    { name = "dinkster-pack-helpers" },
     { name = "safetensors" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -1262,6 +1265,7 @@ dependencies = [
 requires-dist = [
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" },
     { name = "dinkster-inference" },
+    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "safetensors" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'darwin'" },

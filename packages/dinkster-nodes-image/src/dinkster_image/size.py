@@ -40,6 +40,7 @@ from dinkster_api.v1 import (
     from_comfy_layers,
     materialize_image,
 )
+from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 
 MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 MASK = TypeExpr.concrete(MASK_TYPE)
@@ -228,7 +229,7 @@ class Resize(Node):
                         ),
                         combo(
                             "method",
-                            ("nearest-exact", "bilinear", "bicubic", "area", "lanczos"),
+                            RESIZE_METHODS,
                             "bicubic",
                         ),
                     ),

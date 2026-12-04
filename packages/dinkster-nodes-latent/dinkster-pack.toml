@@ -4,7 +4,7 @@ version = "0.0.10"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.latent"]
-requires = ["torch", "safetensors", "dinkster-inference"]
+requires = ["torch", "safetensors", "dinkster-inference", "dinkster-pack-helpers>=0.0.2,<1"]
 
 [pack.sandbox]
 gpu = true
