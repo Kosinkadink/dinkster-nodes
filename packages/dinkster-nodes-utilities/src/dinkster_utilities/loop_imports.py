@@ -60,7 +60,9 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
         if carried
         else _not(_connected("close", "next_iteration_value"))
     )
-    if mode == "simple":
+    if mode == "List":
+        count = None
+    elif mode == "simple":
         count = _math("outside", "max(0, a)", a=_output("rounds", "INT"))
     elif raw_index:
         conditions.extend(
@@ -81,11 +83,7 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
             c=_output("step", "INT"),
         )
     nodes = {
-        "count": count,
         "first": _math("body", "a == 0", a=_output("$index", "index")),
-        "last": _math(
-            "body", "a == b - 1", a=_output("$index", "index"), b=_output("count", "INT")
-        ),
         "result": {
             "type": "dinkster.utilities.create_list",
             "scope": "body",
@@ -94,10 +92,9 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
     }
     opening = [
         {"target": {"node": "open", "output": name}, "source": {"node": helper, "output": "BOOL"}}
-        for name, helper in (("is_first", "first"), ("is_last", "last"))
+        for name, helper in (("is_first", "first"),)
     ]
     recipe: dict[str, Any] = {
-        "count": _output("count", "INT"),
         "openOutputs": opening,
         "outputs": [
             {
@@ -108,7 +105,29 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
             }
         ],
     }
-    if raw_index:
+    if count is not None:
+        nodes["count"] = count
+        nodes["last"] = _math(
+            "body", "a == b - 1", a=_output("$index", "index"), b=_output("count", "INT")
+        )
+        opening.append(
+            {
+                "target": {"node": "open", "output": "is_last"},
+                "source": {"node": "last", "output": "BOOL"},
+            }
+        )
+        recipe["count"] = _output("count", "INT")
+    else:
+        recipe["elements"] = [
+            {
+                "id": "item",
+                "source": _copy("open", "mode.list"),
+                "current": {"node": "open", "output": "list_item"},
+            }
+        ]
+    if mode == "List":
+        nodes["position"] = _math("body", "a", a=_output("$index", "index"))
+    elif raw_index:
         nodes["rounds"] = {
             "type": "dinkster.utilities.primitive_int",
             "scope": "outside",
@@ -209,15 +228,8 @@ def comfy_loop_import() -> RepeatReplacementRule:
                 "This loop asks for extra values every round. Repeat cannot keep that request yet."
             ),
         },
-        {
-            "when": _equals("open", "mode", "List"),
-            "unsupported": (
-                "This loop needs the number of items in its list. "
-                "That operation is not available yet."
-            ),
-        },
     ]
-    for mode, raw_index in (("simple", True), ("For", True), ("For", False)):
+    for mode, raw_index in (("simple", True), ("For", True), ("For", False), ("List", True)):
         for accumulate in (True, False):
             for carried in (True, False):
                 cases.append(
