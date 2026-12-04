@@ -32,6 +32,7 @@ from dinkster_api.v1 import (
     RegionItem,
     Regions,
     ReplacementCase,
+    ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
     SlotValue,
@@ -514,12 +515,18 @@ class CreateBoundingBoxes(Node):
         )
         return replace(
             schema,
-            replacements=(
+            version=source_schema.version + 1,
+            replacements=tuple(
                 ReplacementRule(
-                    from_type="CreateBoundingBoxes",
+                    from_type=source_type,
+                    migration=ReplacementMigration(("background", "width", "height"))
+                    if source_type == schema.node_type
+                    else None,
                     source_body=tuple(
                         replace(row, id="bboxes")
-                        if isinstance(row, Output) and row.id == "regions"
+                        if source_type == "CreateBoundingBoxes"
+                        and isinstance(row, Output)
+                        and row.id == "regions"
                         else row
                         for row in source_schema.body
                     ),
@@ -533,6 +540,7 @@ class CreateBoundingBoxes(Node):
                             inputs={
                                 "bboxes": MappingSource.copy("bboxes"),
                                 "editor_state": MappingSource.copy("editor_state"),
+                                "last_incoming": MappingSource.copy("last_incoming"),
                                 **(
                                     {"size.image": MappingSource.copy("background")}
                                     if image
@@ -544,13 +552,16 @@ class CreateBoundingBoxes(Node):
                             },
                             outputs={
                                 "preview": "preview",
-                                "regions": "bboxes",
+                                "regions": "bboxes"
+                                if source_type == "CreateBoundingBoxes"
+                                else "regions",
                                 "elements": "elements",
                             },
                         )
                         for image in (True, False)
                     ),
-                ),
+                )
+                for source_type in ("CreateBoundingBoxes", schema.node_type)
             ),
         )
 
