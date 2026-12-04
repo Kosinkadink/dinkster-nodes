@@ -544,6 +544,14 @@ def tensor_loop_import() -> RepeatReplacementRule:
                     "branch.branch2": _output("join", "LATENT"),
                 },
             }
+        else:
+            nodes["rounds"] = {
+                "type": "dinkster.utilities.primitive_int",
+                "scope": "outside",
+                "inputs": {"value": _copy("open", "mode.iterations")},
+            }
+            nodes["count"] = _math("outside", "max(1, a)", a=_output("rounds", "INT"))
+            recipe["count"] = _output("count", "INT")
         if wired_stop:
             nodes["stop"] = {
                 "type": "dinkster.utilities.primitive_boolean",
