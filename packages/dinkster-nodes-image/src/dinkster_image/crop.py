@@ -695,7 +695,12 @@ class Crop(Node):
 
     @classmethod
     def execute(
-        cls, *, input: SlotValue, set_by: Record, multiple_of: int = 1
+        cls,
+        *,
+        input: SlotValue,
+        set_by: Record,
+        multiple_of: int = 1,
+        result_kind: Record | None = None,
     ) -> Mapping[str, object]:
         kind = input.variant
         value: Any = input.value

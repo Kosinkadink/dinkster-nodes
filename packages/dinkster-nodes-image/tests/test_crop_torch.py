@@ -217,6 +217,7 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
             input=SlotValue(
                 "video", registry.wrap("VIDEO", video_from_source(encoded.getvalue())).resolve()
             ),
+            result_kind=Record("list", {}),
             set_by=Record(
                 "region",
                 {
