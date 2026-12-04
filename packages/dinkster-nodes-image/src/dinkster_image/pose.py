@@ -16,18 +16,19 @@ from dinkster_api.v1 import (
     CORE_STRING,
     IMAGE_TYPE,
     MEBIBYTE,
+    POINTS_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Point,
+    Points,
     Section,
     StringWidget,
     TypeExpr,
 )
-
-from .support import check_output_size as _check_output_size
-from .types import (
+from dinkster_pack_helpers.pose import (
     MAX_POSE_SKELETONS,
     MAX_SKELETON_KEYPOINTS,
     POSE_TYPE,
@@ -36,6 +37,8 @@ from .types import (
     PoseSkeleton,
     validate_pose_json_nesting,
 )
+
+from .support import check_output_size as _check_output_size
 
 IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
@@ -670,13 +673,54 @@ class RenderPose(Node):
         )
 
 
-POSE_NODES: tuple[type[Node], ...] = (ImportPoseJson, ExportPoseJson, RenderPose)
+class PoseToPoints(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.pose.to_points",
+            display_name="Pose to points",
+            category="image/pose",
+            body=(
+                Input("poses", POSE_LIST, label="pose"),
+                Output("points", TypeExpr.concrete(POINTS_TYPE), preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, poses: object) -> Mapping[str, object]:
+        frames = _poses(poses)
+        first = frames[0]
+        if any(
+            pose.canvas_width != first.canvas_width or pose.canvas_height != first.canvas_height
+            for pose in frames
+        ):
+            raise ValueError("all pose frames must use the same canvas dimensions")
+        return cls.outputs(
+            points=Points(
+                first.canvas_width,
+                first.canvas_height,
+                tuple(
+                    tuple(
+                        Point(*_pixel(point, skeleton, pose))
+                        if point is not None
+                        else Point(0, 0, False)
+                        for skeleton in pose.skeletons
+                        for point in skeleton.keypoints
+                    )
+                    for pose in frames
+                ),
+            )
+        )
+
+
+POSE_NODES: tuple[type[Node], ...] = (ImportPoseJson, ExportPoseJson, RenderPose, PoseToPoints)
 
 
 __all__ = [
     "POSE_NODES",
     "ExportPoseJson",
     "ImportPoseJson",
+    "PoseToPoints",
     "RenderPose",
     "poses_from_json",
     "poses_to_json",

@@ -1,8 +1,10 @@
 """Text coordinates remain usable alongside per-frame point values."""
 
 import pytest
-from dinkster_api.v1 import Point, Points
+from dinkster_api.v1 import POSE_TYPE, Point, Points, TypeRegistry
 from dinkster_image.points import PointsAlongPath, PointsToText, TextToPoints
+from dinkster_image.pose import PoseToPoints
+from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton, register_pose_type
 
 
 @pytest.mark.parametrize(
@@ -49,3 +51,35 @@ def test_path_produces_one_position_per_frame_with_optional_smoothing() -> None:
         (Point(9, 7),),
         (Point(9, 7),),
     )
+
+
+def test_pose_points_preserve_pixels_subject_order_missing_slots_and_empty_frames() -> None:
+    pose = Pose(
+        320,
+        80,
+        (
+            PoseSkeleton(
+                "face",
+                "mediapipe_face",
+                7,
+                True,
+                (PoseKeypoint(0.25, 0.75), None, PoseKeypoint(-0.125, 0.5)),
+                ((0, 2),),
+                (("lips", ((0, 2),)),),
+            ),
+            PoseSkeleton("person", "openpose_body", 2, False, (PoseKeypoint(9.5, 61.25),)),
+        ),
+    )
+    registry = TypeRegistry()
+    register_pose_type(registry)
+    spec = registry.spec(POSE_TYPE)
+    recovered = spec.decode(spec.encode(pose))
+    assert recovered == pose
+    result = PoseToPoints.execute(poses=[recovered, Pose(320, 80, ())])["points"]
+    assert result == Points(
+        320,
+        80,
+        ((Point(80, 60), Point(0, 0, False), Point(-40, 40), Point(9.5, 61.25)), ()),
+    )
+    with pytest.raises(ValueError, match="same canvas dimensions"):
+        PoseToPoints.execute(poses=[pose, Pose(80, 320, ())])
