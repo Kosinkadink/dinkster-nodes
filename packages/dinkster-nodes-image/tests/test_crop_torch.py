@@ -11,11 +11,13 @@ from dinkster_api.v1 import (
     RegionItem,
     Regions,
     SlotValue,
+    TypeRegistry,
     assemble_video,
     disassemble_video,
     save_video_stream,
     video_from_source,
 )
+from dinkster_image import register_types
 from dinkster_image.crop import Crop
 from dinkster_schema import elaborate
 
@@ -208,9 +210,13 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         },
     )
     assert dict(declared.slot_choices)["result_kind"] == "list"
+    registry = TypeRegistry()
+    register_types(registry)
     for fit in ("stretch", "pad"):
         result = Crop.execute(
-            input=SlotValue("video", video_from_source(encoded.getvalue())),
+            input=SlotValue(
+                "video", registry.wrap("VIDEO", video_from_source(encoded.getvalue())).resolve()
+            ),
             set_by=Record(
                 "region",
                 {

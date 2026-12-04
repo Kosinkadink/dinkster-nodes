@@ -7,6 +7,7 @@ from dinkster_api.v1 import (
     COLOR_TYPE,
     LAYERS_TYPE,
     MOUNT_TYPE,
+    VIDEO_TYPE,
     TypeRegistry,
     decode_latent,
     encode_latent,
@@ -18,6 +19,7 @@ from dinkster_api.v1 import (
     register_media_types,
     register_mount_type,
     register_region_type,
+    register_video_value_type,
     resolver_from_env,
     validate_latent_encoded,
 )
@@ -63,6 +65,8 @@ def register_types(registry: TypeRegistry) -> None:
         register_mount_type(registry)
     if ASSET_TYPE not in registry:
         register_asset_type(registry, resolver_from_env())
+    if VIDEO_TYPE not in registry:
+        register_video_value_type(registry, VIDEO_TYPE, resolver_from_env())
     register_media_types(registry)
     register_box_types(registry)
     register_region_type(registry)
