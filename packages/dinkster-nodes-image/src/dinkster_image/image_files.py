@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
+import os
+import threading
 from collections.abc import Mapping
 from dataclasses import replace
 from io import BytesIO
-from pathlib import PurePosixPath
-from typing import Any, cast
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -21,6 +24,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
     MOUNT_TYPE,
+    AssetRef,
     AssetWidget,
     BooleanWidget,
     Choice,
@@ -56,12 +60,14 @@ from dinkster_api.v1 import (
     StringWidget,
     TypeChoice,
     TypeExpr,
+    Upstream,
     Use,
     ValueTransform,
     Variant,
     attach_saved_artifact,
     current_export_snapshot,
     image_place_files,
+    pack_logger,
 )
 
 from .ported import advanced_image_encoding as encoders
@@ -191,6 +197,192 @@ def _target() -> tuple[Row, Editor]:
             SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
         ),
     )
+
+
+_log = pack_logger("dinkster-image")
+
+# Automatic1111 writes its settings text only into these formats, and
+# Civitai's reader reads only these.
+_SETTINGS_TEXT_FORMATS = " or ".join(f'format == "{key}"' for key in ("png", "jpeg", "webp"))
+_SETTINGS_TEXT_TOOLTIP = (
+    "Writes the prompt and settings into the file as plain text that Civitai and image "
+    "browsers read. The workflow is saved separately and is not affected."
+)
+
+
+def _settings_rows() -> tuple[Input | Section, ...]:
+    """The "settings text" switch and, while it is on, a closed "Settings" group
+    whose rows the editor fills from the workflow behind the images."""
+    shown = Formula(f"settings_text and ({_SETTINGS_TEXT_FORMATS})")
+
+    def found(
+        name: Literal[
+            "prompt", "negative_prompt", "seed", "steps", "cfg", "sampler", "scheduler", "model"
+        ],
+        type: TypeExpr,
+        label: str = "",
+        widget: StringWidget | AssetWidget | None = None,
+    ) -> Input:
+        return Input(
+            name,
+            type,
+            required=False,
+            label=label,
+            widget=widget,
+            automatic=Upstream(input="images", setting=name),
+        )
+
+    return (
+        Input(
+            "settings_text",
+            _BOOL,
+            default=False,
+            label="settings text",
+            tooltip=_SETTINGS_TEXT_TOOLTIP,
+            widget=BooleanWidget(label_on="on", label_off="off"),
+            visible=Formula(_SETTINGS_TEXT_FORMATS),
+        ),
+        Section(
+            "settings",
+            label="Settings",
+            collapsed=True,
+            visible=shown,
+            rows=(
+                found("prompt", _STRING, widget=StringWidget(multiline=True)),
+                found("negative_prompt", _STRING, "negative prompt", StringWidget(multiline=True)),
+                found("seed", _INT),
+                found("steps", _INT),
+                found("cfg", _FLOAT),
+                found("sampler", _STRING),
+                found("scheduler", _STRING),
+                # No model kind, so the editor does not count Save Image as using a model.
+                found("model", TypeExpr.concrete(ASSET_TYPE), widget=AssetWidget()),
+            ),
+        ),
+    )
+
+
+def _quote(value: object) -> str:
+    """Automatic1111's infotext_utils.quote: a value holding a comma, colon or
+    line break is written as a JSON string."""
+    text = str(value)
+    if "," not in text and "\n" not in text and ":" not in text:
+        return text
+    return json.dumps(text, ensure_ascii=False)
+
+
+def automatic1111_text(
+    width: int,
+    height: int,
+    *,
+    prompt: str | None,
+    negative_prompt: str | None,
+    seed: int | None,
+    steps: int | None,
+    cfg: float | None,
+    sampler: str | None,
+    scheduler: str | None,
+    model: object,
+) -> str | None:
+    """The settings text as Automatic1111's processing.create_infotext writes it,
+    or None when fewer than three settings are known, counting Size: readers
+    take the last line as settings only from three "key: value" pairs on."""
+    model_name = model_hash = None
+    if isinstance(model, AssetRef):
+        model_hash = _model_hash(model)
+    if model is not None:
+        name = str(getattr(model, "name", "")).replace("\\", "/").rsplit("/", 1)[-1]
+        model_name = PurePosixPath(name).stem or None
+    # Automatic1111 prints the number as it holds it; a whole cfg arrives as 7, not 7.0.
+    if cfg is not None and float(cfg).is_integer():
+        cfg = int(cfg)
+    params = {
+        "Steps": steps,
+        "Sampler": sampler or None,
+        "Schedule type": scheduler or None,
+        "CFG scale": cfg,
+        "Seed": seed,
+        "Size": f"{width}x{height}",
+        "Model hash": model_hash,
+        "Model": model_name,
+    }
+    known = {key: value for key, value in params.items() if value is not None and value != ""}
+    if len(known) < 3:
+        return None
+    line = ", ".join(f"{key}: {_quote(value)}" for key, value in known.items())
+    negative = f"\nNegative prompt: {negative_prompt}" if negative_prompt else ""
+    return f"{prompt or ''}{negative}\n{line}".strip()
+
+
+# A model's SHA-256 by its digest. Hashing a model takes long, so it is done
+# once per file in the background, and kept in a file under the Dinkster home
+# so it survives restarts.
+_model_sha256: dict[str, str] = {}
+_hashing: set[str] = set()
+_hashes_lock = threading.Lock()
+
+
+def _hashes_file() -> Path:
+    home = Path(os.environ.get("DINKSTER_HOME", Path.home() / ".dinkster")).expanduser()
+    return home / "model-sha256.json"
+
+
+def _stored_hashes() -> dict[str, str]:
+    try:
+        stored = json.loads(_hashes_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {
+        str(digest): sha
+        for digest, sha in cast(dict[object, object], stored).items()
+        if isinstance(sha, str)
+    }
+
+
+def _model_hash(model: AssetRef) -> str | None:
+    """Automatic1111's model hash (AutoV2: the first 10 hex characters of the file's
+    SHA-256), or None while it is not known yet. An unknown hash starts hashing
+    the file in the background; saving never waits for it."""
+    with _hashes_lock:
+        if model.digest not in _model_sha256:
+            _model_sha256.update(_stored_hashes())
+        if model.digest in _model_sha256:
+            return _model_sha256[model.digest][:10]
+        if model.digest in _hashing:
+            return None
+        _hashing.add(model.digest)
+    threading.Thread(target=_hash_model, args=(model,), name="model sha256", daemon=True).start()
+    return None
+
+
+def _hash_model(model: AssetRef) -> None:
+    try:
+        digest = hashlib.sha256()
+        with model.open() as stream:
+            while chunk := stream.read(1 << 20):
+                digest.update(chunk)
+        sha256 = digest.hexdigest()
+    except Exception as error:  # noqa: BLE001 - the text is written without the hash
+        # The digest stays marked as hashing, so an unreadable file is not retried
+        # on every save in this process.
+        _log.warning("could not hash model %s: %s", model.name, error)
+        return
+    with _hashes_lock:
+        _model_sha256[model.digest] = sha256
+        _hashing.discard(model.digest)
+        path = _hashes_file()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            temporary.write_text(
+                json.dumps({**_stored_hashes(), **_model_sha256}, sort_keys=True), encoding="utf-8"
+            )
+            os.replace(temporary, path)
+        except OSError as error:
+            # Kept for this process only, as when the home is not writable here.
+            _log.debug("could not keep model hashes in %s: %s", path, error)
 
 
 class LoadImage(Node):
@@ -717,6 +909,7 @@ class SaveImage(Node):
                                     default=True,
                                     widget=BooleanWidget(label_on="on", label_off="off"),
                                 ),
+                                *_settings_rows(),
                                 Group(
                                     "extra",
                                     member=(Input("name", _STRING), Input("value", _STRING)),
@@ -948,6 +1141,15 @@ class SaveImage(Node):
         counter: str = "after the name",
         digits: int = 5,
         workflow: bool = True,
+        settings_text: bool = False,
+        prompt: str | None = None,
+        negative_prompt: str | None = None,
+        seed: int | None = None,
+        steps: int | None = None,
+        cfg: float | None = None,
+        sampler: str | None = None,
+        scheduler: str | None = None,
+        model: object = None,
         extra: Members[Record] = Members(),
         captions: list[str] | None = None,
         file_type: str = "txt",
@@ -1001,6 +1203,22 @@ class SaveImage(Node):
                 image_width=int(batch.shape[2]),
                 image_height=int(batch.shape[1]),
             )
+            text = (
+                automatic1111_text(
+                    int(batch.shape[2]),
+                    int(batch.shape[1]),
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    seed=seed,
+                    steps=steps,
+                    cfg=cfg,
+                    sampler=sampler,
+                    scheduler=scheduler,
+                    model=model,
+                )
+                if settings_text and format.key in {"png", "jpeg", "webp"}
+                else None
+            )
             for frame in batch:
                 with BytesIO() as stream:
                     if format.key == "exr":
@@ -1016,7 +1234,12 @@ class SaveImage(Node):
                             "sRGB",
                             compression=cast(int, format.get("compression", 4)),
                         )
-                        stream.write(encoders.inject_png_metadata(encoded, metadata))
+                        stream.write(
+                            encoders.inject_png_metadata(
+                                encoded,
+                                metadata if text is None else {**metadata, "parameters": text},
+                            )
+                        )
                     elif format.key == "avif" and bit_depth == "10-bit":
                         stream.write(
                             encoders.encode_avif(
@@ -1035,6 +1258,9 @@ class SaveImage(Node):
                             info = importlib.import_module("PIL.PngImagePlugin").PngInfo()
                             for key, value in metadata.items():
                                 info.add_text(key, value)
+                            if text is not None:
+                                # Pillow writes iTXt when the text is not Latin-1.
+                                info.add_text("parameters", text)
                             options.update(
                                 compress_level=format.get("compression", 4), pnginfo=info
                             )
@@ -1042,7 +1268,24 @@ class SaveImage(Node):
                             options["quality"] = format.get("quality", 80)
                             if format.key == "webp":
                                 options["lossless"] = format.get("lossless", False)
-                            if metadata:
+                            if text is not None:
+                                # UserComment in the Exif IFD as Automatic1111 writes it
+                                # through piexif, so the metadata moves to where ComfyUI
+                                # writes it for webp: prompt in 0x0110, workflow first
+                                # from 0x010F down.
+                                exif = image.getexif()
+                                exif.get_ifd(0x8769)[0x9286] = b"UNICODE\x00" + text.encode(
+                                    "utf-16-be"
+                                )
+                                tag = 0x010F
+                                for key in sorted(metadata, key=lambda key: key != "workflow"):
+                                    if key == "prompt":
+                                        exif[0x0110] = f"prompt:{metadata[key]}"
+                                    else:
+                                        exif[tag] = f"{key}:{metadata[key]}"
+                                        tag -= 1
+                                options["exif"] = exif
+                            elif metadata:
                                 exif = image.getexif()
                                 exif[0x9286] = json.dumps(metadata).encode("utf-8")
                                 options["exif"] = exif

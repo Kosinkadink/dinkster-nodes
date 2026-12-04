@@ -15,9 +15,7 @@ from dinkster.compose import (
 
 
 def register_wan_types(registry: TypeRegistry) -> None:
-    with registry.registering_pack(
-        "dinkster-wan", ("WAN_CAMERA_EMBEDDING", "TRACKS"), allow_bare=True
-    ):
+    with registry.registering_pack("dinkster-wan", ("WAN_CAMERA_EMBEDDING",), allow_bare=True):
         register_types(registry)
 
 

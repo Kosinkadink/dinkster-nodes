@@ -788,7 +788,7 @@ class CombineMasks(Node):
                                 *(
                                     InputFamilyMember.build(
                                         f"mask{i}",
-                                        inputs={"mask": MappingSource.constant(None)},
+                                        inputs={},
                                     )
                                     for i in range(2)
                                 )

@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import Region, RegionItem, Regions
+from dinkster_api.v1 import Record, Region, RegionItem, Regions
 from dinkster_image.bounding_boxes import CreateBoundingBoxes, boxes_from_input
 
 
@@ -12,13 +12,14 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     incoming = {"x": 17, "y": 29, "width": 120, "height": 35}
     edited = {"x": 71, "y": 13, "width": -45, "height": 77}
     first = CreateBoundingBoxes.execute(
-        width=400, height=200, bboxes=json.dumps(incoming), editor_state=[edited]
+        size=Record("typed", {"width": 400, "height": 200}),
+        bboxes=json.dumps(incoming),
+        editor_state=[edited],
     )
     assert first["regions"] == Regions(((RegionItem(Region(17, 29, 120, 35)),),), (200, 400))
 
     replay = CreateBoundingBoxes.execute(
-        width=400,
-        height=200,
+        size=Record("typed", {"width": 400, "height": 200}),
         bboxes=[incoming],
         last_incoming=[incoming],
         editor_state=[edited],
@@ -26,8 +27,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     assert replay["regions"] == Regions(((RegionItem(Region(26, 13, 45, 77)),),), (200, 400))
     changed = {"x": 33, "y": 12, "width": 50, "height": 25}
     assert CreateBoundingBoxes.execute(
-        width=400,
-        height=200,
+        size=Record("typed", {"width": 400, "height": 200}),
         bboxes=[[changed]],
         last_incoming=[incoming],
         editor_state=[edited],
@@ -61,8 +61,7 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
     edited_boxes = json.loads(json.dumps(list(reversed(incoming))))
     edited_boxes[1]["metadata"]["text"] = "Changed"
     replay = CreateBoundingBoxes.execute(
-        width=400,
-        height=200,
+        size=Record("typed", {"width": 400, "height": 200}),
         bboxes=source,
         last_incoming=json.loads(json.dumps(incoming)),
         editor_state=edited_boxes,
@@ -72,11 +71,54 @@ def test_canvas_initialization_retains_edits_until_upstream_changes():
         (200, 400),
     )
 
+    saved = source.to_record()
+    edited = json.loads(json.dumps(saved))
+    edited["frames"][0][0]["label"] = "Changed label"
+    same_input = CreateBoundingBoxes.execute(
+        size=Record("typed", {"width": 400, "height": 200}),
+        bboxes=source,
+        editor_state=edited,
+        last_incoming=saved,
+    )["regions"]
+    assert same_input == Regions(
+        ((source.frames[0][0].with_changes(label="Changed label"), source.frames[0][1]),),
+        (200, 400),
+    )
+    empty = Regions(((),), (200, 400))
+    assert (
+        CreateBoundingBoxes.execute(
+            size=Record("typed", {"width": 400, "height": 200}),
+            bboxes=empty,
+            editor_state=edited,
+            last_incoming=saved,
+        )["regions"]
+        == empty
+    )
+    assert (
+        CreateBoundingBoxes.execute(
+            size=Record("typed", {"width": 400, "height": 200}),
+            bboxes=empty,
+            editor_state=edited,
+            last_incoming=saved,
+            keep_current_boxes=True,
+        )["regions"]
+        == same_input
+    )
+    # Clearing the baseline when the switch is turned off accepts even an unchanged wire.
+    assert (
+        CreateBoundingBoxes.execute(
+            size=Record("typed", {"width": 400, "height": 200}),
+            bboxes=source,
+            editor_state=edited,
+            last_incoming=None,
+        )["regions"]
+        == source
+    )
+
 
 def test_canvas_regions_preserve_text_palette_and_reverse_coordinates():
     result = CreateBoundingBoxes.execute(
-        width=400,
-        height=200,
+        size=Record("typed", {"width": 400, "height": 200}),
         bboxes=[
             {
                 "type": "obj",
@@ -110,9 +152,9 @@ def test_canvas_regions_preserve_text_palette_and_reverse_coordinates():
 def test_canvas_empty_input_keeps_saved_state_and_background_preview():
     background = np.ones((1, 30, 70, 3), dtype=np.float32)
     result = CreateBoundingBoxes.execute(
-        width=140, height=60, background=background, editor_state=[], bboxes=" "
+        size=Record("image", {"image": background}), editor_state=[], bboxes=" "
     )
-    assert result["regions"] == Regions(((),), (60, 140))
+    assert result["regions"] == Regions(((),), (30, 70))
     np.testing.assert_array_equal(result["preview"], np.full((1, 30, 70, 3), np.float32(63 / 255)))
 
 
@@ -128,4 +170,6 @@ def test_canvas_empty_input_keeps_saved_state_and_background_preview():
 )
 def test_canvas_reports_reference_input_errors(value: object, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        CreateBoundingBoxes.execute(width=400, height=200, bboxes=value)
+        CreateBoundingBoxes.execute(
+            size=Record("typed", {"width": 400, "height": 200}), bboxes=value
+        )
