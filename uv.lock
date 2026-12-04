@@ -1708,7 +1708,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-video"
-version = "0.0.9"
+version = "0.0.10"
 source = { editable = "packages/dinkster-nodes-video" }
 dependencies = [
     { name = "av" },
