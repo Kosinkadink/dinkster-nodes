@@ -319,9 +319,11 @@ class CreateMask(Node):
             Row(rows=(number(f"{end}_x", x, -16384), number(f"{end}_y", 256, -16384)))
             for end, x in (("start", 512), ("end", 0))
         )
-        # Wired points or positions set how many frames there are. A wired list of
-        # levels does too, at run time: a formula cannot tell it from one number.
-        from_wires = "linked(shape.points) or linked(shape.position)"
+        # Only a known outer list supplies the frame count through levels.
+        from_wires = (
+            "linked(shape.points) or linked(shape.position) or "
+            "(known(linked_list(level.values)) and linked_list(level.values))"
+        )
         picture = Editor(
             "picture",
             CustomWidgetDescriptor(

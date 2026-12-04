@@ -293,6 +293,16 @@ class LatentCut(Node):
             index = max(index, -source.shape[axis])
             amount = min(-index, amount)
         result["samples"] = torch.narrow(source, axis, index, amount)
+        mask = samples.get("noise_mask")
+        mask_axis = axis - source.ndim
+        if (
+            mask is not None
+            and mask.ndim >= (4 if dim == "t" else -mask_axis)
+            and mask.shape[mask_axis] != 1
+            and mask.shape[mask_axis] == source.shape[axis]
+        ):
+            # ComfyUI core cuts only samples, stretching discarded mask frames on sampling.
+            result["noise_mask"] = torch.narrow(mask, mask_axis, index, amount)
         return cls.outputs(LATENT=result)
 
 
