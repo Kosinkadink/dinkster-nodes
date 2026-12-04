@@ -99,6 +99,15 @@ def test_create_mask_follows_wired_points_and_levels() -> None:
     expected[0, 0, 0:2] = 1
     expected[1, 1, 5:7] = 0.5
     np.testing.assert_array_equal(followed, expected)
+    # Nothing else wired: a list of levels sets the frame count, one number keeps "frames".
+    solid = {
+        "size": Record("typed", {"width": 2, "height": 1}),
+        "shape": Record("solid", {"value": 1.0}),
+    }
+    listed = CreateMask.execute(**solid, frames=5, level=Record("values", {"values": [1.0, 0.5]}))
+    np.testing.assert_array_equal(listed["mask"][:, 0, 0], [1.0, 0.5])
+    single = CreateMask.execute(**solid, frames=3, level=Record("values", {"values": 0.25}))
+    np.testing.assert_array_equal(single["mask"][:, 0, 0], [0.25, 0.25, 0.25])
     with pytest.raises(ValueError, match="position 3, values 2"):
         CreateMask.execute(
             size=Record("typed", {"width": 10, "height": 6}),

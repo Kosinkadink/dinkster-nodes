@@ -319,11 +319,9 @@ class CreateMask(Node):
             Row(rows=(number(f"{end}_x", x, -16384), number(f"{end}_y", 256, -16384)))
             for end, x in (("start", 512), ("end", 0))
         )
-        # Wired points, positions or a list of levels set how many frames there are.
-        from_wires = (
-            "linked(shape.points) or linked(shape.position)"
-            ' or (linked(level.values) and linked_type(level.values) != "FLOAT")'
-        )
+        # Wired points or positions set how many frames there are. A wired list of
+        # levels does too, at run time: a formula cannot tell it from one number.
+        from_wires = "linked(shape.points) or linked(shape.position)"
         picture = Editor(
             "picture",
             CustomWidgetDescriptor(
@@ -500,7 +498,7 @@ class CreateMask(Node):
                 "the wired inputs give different numbers of frames: "
                 + ", ".join(f"{name} {count}" for name, count in counts.items())
             )
-        if frames_from_wires:
+        if frames_from_wires or "values" in counts:
             frames = next(iter(counts.values()), 1)
         result: list[Any] = []
         for index in range(frames):
