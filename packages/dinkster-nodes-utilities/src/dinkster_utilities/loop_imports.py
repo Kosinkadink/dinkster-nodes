@@ -450,15 +450,15 @@ def tensor_loop_import() -> RepeatReplacementRule:
             },
         },
     )
-    for mode, wired_count, wired_stop in product(
-        ("iterations", "total_frames"), (False, True), (False, True)
+    for mode, wired_count, wired_stop, kind in product(
+        ("iterations", "total_frames"), (False, True), (False, True), range(3)
     ):
         count_input = f"mode.{mode}"
         total_frames = mode == "total_frames"
         conditions = [
             _equals("open", "mode", mode),
             *collecting,
-            known_types[2],
+            known_types[kind],
             _equals("close", "overlap", "disabled"),
             _connected("close", "stop") if wired_stop else _not(_connected("close", "stop")),
         ]
@@ -539,7 +539,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 },
             },
         }
-        links = [
+        links: list[dict[str, Any]] = [
             {
                 "from": {"node": "open", "output": "accumulated_count"},
                 "to": {"node": "next_count", "input": "values.a"},
@@ -656,6 +656,51 @@ def tensor_loop_import() -> RepeatReplacementRule:
                     "branch.branch2": _output("prefix", "value"),
                 },
             }
+        if kind != 2:
+            nodes["info"] = {
+                "type": "dinkster.image.info",
+                "scope": "body",
+                "inputs": {"image": _copy("close", "processed")},
+            }
+            del nodes["frames"]
+            nodes["next_count"]["inputs"]["values.b"] = _output("info", "count")
+            nodes["join"] = {
+                "type": "dinkster.image.list_to_batch",
+                "scope": "outside",
+                "values": {"if_sizes_differ": "stop"},
+            }
+            links[1]["to"]["input"] = "list"
+            del nodes["seed_behavior"]
+            result = _output("limited", "value") if total_frames else _output("join", "batch")
+            if wired_count or total_frames:
+                cast(dict[str, Any], nodes["final"])["inputs"]["branch.branch2"] = result
+            else:
+                recipe["closeOutputs"][0]["source"] = {"node": "join", "output": "batch"}
+            if total_frames:
+                nodes["joined_info"] = {
+                    "type": "dinkster.image.info",
+                    "scope": "outside",
+                    "inputs": {"image": _output("join", "batch")},
+                }
+                del nodes["video_prefix"], nodes["picture_prefix"], nodes["joined_frames"]
+                nodes["prefix"] = {
+                    "type": "dinkster.image.pick_from_batch",
+                    "scope": "outside",
+                    "values": {"pick": "range", "pick.start": 0},
+                    "inputs": {"batch": _output("join", "batch"), "pick.count": count},
+                }
+                nodes["needs_prefix"] = _math(
+                    "outside", "a > 0 and a < b", a=count, b=_output("joined_info", "count")
+                )
+                nodes["limited"] = {
+                    "type": "dinkster.utilities.switch",
+                    "scope": "outside",
+                    "inputs": {
+                        "pick": _output("needs_prefix", "BOOL"),
+                        "branch.branch1": _output("join", "batch"),
+                        "branch.branch2": _output("prefix", "batch"),
+                    },
+                }
         cases.insert(
             -1,
             {
@@ -671,7 +716,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
             {
                 "when": {"kind": "all", "of": [*collecting, predicate]},
                 "unsupported": (
-                    f"This loop collects {kind}, whose results cannot yet be joined. "
+                    f"This loop collects {kind} with overlap, which cannot yet be joined. "
                     "Its nodes were kept."
                 ),
             },
