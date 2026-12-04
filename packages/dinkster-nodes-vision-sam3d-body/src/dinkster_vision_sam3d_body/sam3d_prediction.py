@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     MHR_POSE_DATA_TYPE,
     REGION_TYPE,
     SAM3D_BODY_MODEL_TYPE,
+    BooleanWidget,
     Input,
     MappingSource,
     Node,
@@ -57,6 +58,7 @@ class SAM3DBody_Predict(Node):
                     TypeExpr.concrete(CORE_BOOLEAN),
                     default=True,
                     tooltip="Improves hand pose at the cost of extra inference time and memory use",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Section(
                     "advanced",

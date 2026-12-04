@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from dinkster_api.v1 import (
+    AUDIO_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
@@ -24,12 +25,14 @@ from dinkster_api.v1 import (
     CORE_STRING,
     MOUNT_TYPE,
     Input,
+    JoinReplacementRule,
     MountWidget,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
     OutputKnownValue,
+    ReplacementJoin,
     Section,
     StringWidget,
     TypeExpr,
@@ -218,11 +221,26 @@ class Primitive(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         value_type = TypeExpr.variable("value")
-        return _primitive_schema(
-            "dinkster.utilities.primitive",
-            "Primitive",
-            Output("value", value_type, label="value"),
-            Input("value", value_type, label="value"),
-            (_limit("default", "default", value_type, None),),
-            ("value", "constant"),
+        return replace(
+            _primitive_schema(
+                "dinkster.utilities.primitive",
+                "Primitive",
+                Output("value", value_type, label="value"),
+                Input("value", value_type, label="value"),
+                (_limit("default", "default", value_type, None),),
+                ("value", "constant"),
+            ),
+            import_rules=tuple(
+                JoinReplacementRule(
+                    source,
+                    apply="automatic",
+                    joins=(ReplacementJoin(input_id, output_id),),
+                    source_body=(Input(input_id, kind), Output(output_id, kind)),
+                )
+                for source, input_id, output_id, kind in (
+                    ("VHS_Unbatch", "batched", "unbatched", value_type),
+                    ("VHS_AudioToVHSAudio", "audio", "vhs_audio", TypeExpr.concrete(AUDIO_TYPE)),
+                    ("VHS_VHSAudioToAudio", "vhs_audio", "audio", TypeExpr.concrete(AUDIO_TYPE)),
+                )
+            ),
         )

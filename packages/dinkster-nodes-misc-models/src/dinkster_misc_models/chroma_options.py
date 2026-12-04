@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MODEL_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -47,6 +48,7 @@ class ChromaRadianceOptions(Node):
                         "if it exists. "
                         "Generally should be left enabled."
                     ),
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Section(
                     "advanced",
@@ -90,6 +92,7 @@ class ChromaRadianceOptions(Node):
                                 "in this way but do "
                                 "not contain the __sequential__ key in the state dict."
                             ),
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),

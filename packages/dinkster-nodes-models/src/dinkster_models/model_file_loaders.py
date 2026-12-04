@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     MODEL_TYPE,
     STYLE_MODEL_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
     Formula,
@@ -416,6 +417,7 @@ class UNETLoader(Node):
                                     "known(filename(unet_name)) and "
                                     'endswith(lower(filename(unet_name)), ".gguf")'
                                 ),
+                                widget=BooleanWidget(label_on="on", label_off="off"),
                             ),
                         ),
                     ),
