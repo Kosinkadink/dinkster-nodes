@@ -107,4 +107,7 @@ class Preview(Node):
         drawn: object = ABSENT
         if background is not None and value.type_id == MASK_TYPE:
             drawn = _tint(value.resolve(), background.resolve())
+        elif background is not None and value.type_id in _DRAWN_ON_A_PICTURE:
+            # The editor draws regions and points over the picture itself.
+            drawn = background.resolve()
         return cls.outputs(drawn=drawn, output=value)

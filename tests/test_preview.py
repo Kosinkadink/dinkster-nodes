@@ -83,3 +83,12 @@ def test_nothing_is_drawn_for_a_picture_or_a_mask_without_background() -> None:
     assert with_background["drawn"] is ABSENT
     alone = Preview.execute(input_values={"input": _held(MASK_TYPE, torch.zeros((1, 2, 2)))})
     assert alone["drawn"] is ABSENT
+
+
+def test_regions_pass_their_background_on_unchanged_for_the_editor_to_draw_on() -> None:
+    pictures = torch.full((1, 2, 2, 3), 0.3)
+    result = Preview.execute(
+        input_values={"input": _held("REGION", object()), "background": _held(IMAGE_TYPE, pictures)}
+    )
+    assert result["drawn"] is pictures
+    assert Preview.execute(input_values={"input": _held("REGION", object())})["drawn"] is ABSENT
