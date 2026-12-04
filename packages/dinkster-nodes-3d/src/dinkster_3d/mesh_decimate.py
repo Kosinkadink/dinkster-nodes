@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MESH_TYPE,
+    BooleanWidget,
     Choice,
     Input,
     Node,
@@ -85,6 +86,7 @@ class DecimateMesh(Node):
                                     "clamp_v_to_edge",
                                     TypeExpr.concrete(CORE_BOOLEAN),
                                     default=True,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
                                     tooltip="Project the QEM-optimal position onto the "
                                     "collapsed edge segment.",
                                 ),

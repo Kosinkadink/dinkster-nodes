@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     MASK_TYPE,
     POINTS_TYPE,
+    BooleanWidget,
     ComboWidget,
     Input,
     MappingSource,
@@ -243,6 +244,7 @@ class GenerateTracks(Node):
                     _BOOLEAN,
                     default=False,
                     tooltip="Enable Bezier curve path using the mid point as control point.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Input(
                     "mid_x",
