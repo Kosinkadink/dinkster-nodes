@@ -12,6 +12,7 @@ from dinkster_api.v1 import ExportSnapshot, Members, Record
 from dinkster_assets import MountDef, MountTable
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
 from dinkster_protocol import use_export_snapshot
+from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.reporting import capture_saved_artifacts
 from PIL import Image
 
@@ -43,6 +44,27 @@ def test_load_image_returns_rgb_and_selected_mask() -> None:
         result = LoadImage.execute(image=rgba, mask_from=channel)
         torch.testing.assert_close(result["images"], rgba[..., :3])
         torch.testing.assert_close(result["mask"], expected)
+
+
+def test_load_images_masks_follow_files_and_batch_fitting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    rgba = np.full((2, 8, 4), (31, 151, 67, 255), dtype=np.uint8)
+    rgba[:, 2:6, 3] = 51
+    Image.fromarray(rgba).save(tmp_path / "b.png")
+    _mount(tmp_path, monkeypatch)
+    listed = LoadImages.execute(place="mounts/images")["load_as"]
+    assert listed["masks"][0].shape == (1, 64, 64)
+    torch.testing.assert_close(listed["masks"][0], torch.zeros((1, 64, 64)))
+    torch.testing.assert_close(listed["masks"][1][0, :, 2:6], torch.full((2, 4), 0.8))
+    batched = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    torch.testing.assert_close(
+        batched["masks"], torch.stack((torch.zeros((2, 4)), torch.full((2, 4), 0.8)))
+    )
+    with use_needed_outputs(("load_as.images",)):
+        unwired = LoadImages.execute(place="mounts/images")["load_as"]
+    assert "masks" not in unwired
 
 
 def test_load_images_reads_current_place_and_applies_folder_range(

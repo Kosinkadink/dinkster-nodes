@@ -62,6 +62,7 @@ from dinkster_api.v1 import (
     attach_saved_artifact,
     current_export_snapshot,
     image_place_files,
+    needed_outputs,
     pack_logger,
 )
 
@@ -518,8 +519,14 @@ class LoadImages(Node):
                     label="as",
                     default="list",
                     options=(
-                        Option("list", rows=(Output("images", TypeExpr.list_of(_IMAGE)),)),
-                        Option("batch", rows=(Output("images", _IMAGE),)),
+                        Option(
+                            "list",
+                            rows=(
+                                Output("images", TypeExpr.list_of(_IMAGE)),
+                                Output("masks", TypeExpr.list_of(_MASK)),
+                            ),
+                        ),
+                        Option("batch", rows=(Output("images", _IMAGE), Output("masks", _MASK))),
                     ),
                 ),
                 Output("file_names", TypeExpr.list_of(_STRING)),
@@ -576,12 +583,20 @@ class LoadImages(Node):
         )
         if load_as is not None and load_as.key == "batch" and not files:
             raise ValueError("input 'place': No pictures in this folder.")
-        images = (
-            load_image_batch([ref for _, ref in files])
-            if load_as is not None and load_as.key == "batch"
-            else [load_image(ref)[0] for _, ref in files]
-        )
-        return cls.outputs(load_as={"images": images}, file_names=[name for name, _ in files])
+        needed = needed_outputs()
+        want_masks = needed is None or "load_as.masks" in needed
+        batch = load_as is not None and load_as.key == "batch"
+        if not batch:
+            loaded = [load_image(ref, include_mask=want_masks) for _, ref in files]
+            result = {"images": [image for image, _ in loaded]}
+            if want_masks:
+                result["masks"] = [mask for _, mask in loaded]
+            return cls.outputs(load_as=result, file_names=[name for name, _ in files])
+        images, masks = load_image_batch([ref for _, ref in files], include_masks=want_masks)
+        result = {"images": images}
+        if want_masks:
+            result["masks"] = masks
+        return cls.outputs(load_as=result, file_names=[name for name, _ in files])
 
 
 class SaveImage(Node):
