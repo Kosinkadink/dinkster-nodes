@@ -118,7 +118,7 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
                 )
             },
         }
-        recipe["index"] = [{"node": "open", "output": "iteration_index"}]
+        nodes["position"] = _math("body", "a", a=_output("$index", "index"))
     else:
         for name, input in (
             ("start", "mode.start_iteration_index"),
@@ -137,12 +137,12 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
             b=_output("$index", "index"),
             c=_output("step", "INT"),
         )
-        opening.append(
-            {
-                "target": {"node": "open", "output": "iteration_index"},
-                "source": {"node": "position", "output": "INT"},
-            }
-        )
+    opening.append(
+        {
+            "target": {"node": "open", "output": "iteration_index"},
+            "source": {"node": "position", "output": "INT"},
+        }
+    )
     if carried:
         recipe["state"] = [
             {
