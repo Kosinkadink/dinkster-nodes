@@ -125,6 +125,9 @@ def test_save_text_collisions_and_security_boundaries(
     roots["snapshot"].write_text(json.dumps({"mounts": [], "outputMount": "default"}), "utf-8")
     with pytest.raises(AssetError, match="no ready mount"):
         SaveText.execute(text="revoked")
+    monkeypatch.delenv("DINKSTER_MOUNTS_SNAPSHOT")
+    with pytest.raises(AssetError, match="saving requires DINKSTER_MOUNTS_SNAPSHOT"):
+        SaveText.execute(text="no authority")
 
 
 def test_save_text_accepts_shared_mount_and_name_wires_without_changing_legacy_saves(
