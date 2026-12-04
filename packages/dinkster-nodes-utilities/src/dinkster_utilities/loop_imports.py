@@ -526,6 +526,8 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 "scope": "outside",
                 "values": {"video_latents": "join_end_to_end", "when_sizes_differ": "stop"},
             },
+            # Clear explicit indices too: KJ retains only the first chunk's indices,
+            # which can make ComfyUI sampling fail after picture-batch accumulation.
             "seed_behavior": {
                 "type": "dinkster.latent.latent_batch_seed_behavior",
                 "scope": "outside",

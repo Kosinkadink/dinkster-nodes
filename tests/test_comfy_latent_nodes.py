@@ -30,8 +30,10 @@ from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tests.async_scenarios import run_scenario
 
 
+@pytest.mark.parametrize("indices", [None, [9, 4]])
 def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
     monkeypatch: pytest.MonkeyPatch,
+    indices: list[int] | None,
 ) -> None:
     import torch
     from dinkster_api.v1 import (
@@ -66,7 +68,10 @@ def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
 
         @classmethod
         def execute(cls) -> Any:
-            return cls.outputs(latent={"samples": samples, "noise_mask": mask})
+            latent: dict[str, Any] = {"samples": samples, "noise_mask": mask}
+            if indices is not None:
+                latent["batch_index"] = indices
+            return cls.outputs(latent=latent)
 
     async def scenario() -> None:
         registry = TypeRegistry()
@@ -108,7 +113,7 @@ def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
         for latent in (control, reset):
             assert torch.equal(latent["samples"], expected_samples)
             assert torch.equal(latent["noise_mask"], expected_mask)
-        assert control["batch_index"] == [0, 1, 0, 1, 0]
+        assert control["batch_index"] == ([0, 1, 0, 1, 0] if indices is None else [9, 4, 9, 4, 9])
         assert "batch_index" not in reset
         expected_noise = torch.randn(
             expected_samples.shape, generator=torch.Generator().manual_seed(123)
