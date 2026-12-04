@@ -278,7 +278,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 ),
                 shared=(Input("overlap_frames", integer, default=8),),
             ),
-            Input("stop", boolean, required=False, default=False),
+            Input("stop", boolean, required=False, default=False, pin_first=True),
             Output("output", data),
         ),
     )
