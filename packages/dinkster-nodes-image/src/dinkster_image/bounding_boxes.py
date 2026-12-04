@@ -554,20 +554,20 @@ class CreateBoundingBoxes(Node):
             height, width = array.shape[:2]
             bg = Image.fromarray((array * 255).clip(0, 255).astype(np.uint8))
         else:
-            width, height = int(size["width"]), int(size["height"])
+            width, height = cast(int, size["width"]), cast(int, size["height"])
 
-        def read(value: Any, original: Any = None) -> Regions:
+        def read(value: object, original: object = None) -> Regions:
             if isinstance(value, SlotValue):
                 value = value.value
             if isinstance(value, Regions) or isinstance(value, dict) and "frames" in value:
-                result = coerce_regions(value)
+                result = coerce_regions(cast("Regions | dict[str, object]", value))
                 return Regions((result.frames[0] if result.frames else (),), (height, width))
             boxes = boxes_from_input(value, width, height)
             return fractions_to_bbox_frame(
                 boxes_to_regions(boxes, width, height),
                 width,
                 height,
-                original if original is not None else value,
+                original if original is not None else cast(object, value),
             )
 
         incoming = read(bboxes)
