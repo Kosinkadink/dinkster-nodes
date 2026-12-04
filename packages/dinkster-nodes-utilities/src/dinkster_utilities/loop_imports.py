@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -367,7 +368,64 @@ def tensor_loop_import() -> RepeatReplacementRule:
         ],
     }
     cases = wire["cases"]
-    base = cases[0]
+    base = cases.pop(0)
+    for mode in ("iterations", "total_frames"):
+        for wired_stop in (False, True):
+            case = deepcopy(base)
+            case["when"]["of"] = [
+                _equals("open", "mode", mode),
+                _equals("close", "accumulate", False),
+                _not(_connected("close", "accumulate")),
+                _connected("close", "stop") if wired_stop else _not(_connected("close", "stop")),
+            ]
+            case["nodes"]["rounds"] = {
+                "type": "dinkster.utilities.primitive_int",
+                "scope": "outside",
+                "inputs": {"value": _copy("open", f"mode.{mode}")},
+            }
+            source = _output("rounds", "INT")
+            expression = "a if a >= 0 else 1" if mode == "iterations" else "1 if a != 0 else 0"
+            case["nodes"]["count"] = _math("outside", expression, a=source)
+            case["repeat"]["count"] = _output("count", "INT")
+            if wired_stop:
+                case["nodes"]["limit"] = _math("outside", "max(1, a)", a=_output("count", "INT"))
+                case["repeat"]["count"] = _output("limit", "INT")
+                case["nodes"]["stop"] = {
+                    "type": "dinkster.utilities.primitive_boolean",
+                    "scope": "body",
+                    "inputs": {"value": _copy("close", "stop")},
+                }
+                case["repeat"]["until"] = "stopped"
+                case["repeat"]["outputs"].append(
+                    {
+                        "id": "stopped",
+                        "source": {"node": "stop", "output": "BOOLEAN"},
+                        "mode": "last",
+                    }
+                )
+                del case["repeat"]["outputs"][0]["target"]
+                case["nodes"]["enabled"] = _math("outside", "a != 0", a=source)
+                case["nodes"]["final"] = {
+                    "type": "dinkster.utilities.switch",
+                    "scope": "outside",
+                    "inputs": {
+                        "pick": _output("enabled", "BOOL"),
+                        "branch.branch1": _copy("open", "initial_value"),
+                    },
+                }
+                case["links"] = [
+                    {
+                        "from": {"node": "$repeat", "output": "result"},
+                        "to": {"node": "final", "input": "branch.branch2"},
+                    }
+                ]
+                case["repeat"]["closeOutputs"] = [
+                    {
+                        "target": {"node": "close", "output": "output"},
+                        "source": {"node": "final", "output": "value"},
+                    }
+                ]
+            cases.insert(-1, case)
     collecting = [
         _equals("close", "accumulate", True),
         _not(_connected("close", "accumulate")),
@@ -474,14 +532,14 @@ def tensor_loop_import() -> RepeatReplacementRule:
             },
         ]
         if wired_count:
-            nodes["count"] = _math("outside", "max(0, a)", a=_copy("open", "mode.iterations"))
+            nodes["count"] = _math("outside", "max(1, a)", a=_copy("open", "mode.iterations"))
             recipe["count"] = _output("count", "INT")
-            nodes["positive"] = _math("outside", "a > 0", a=_output("count", "INT"))
+            nodes["enabled"] = _math("outside", "a != 0", a=_copy("open", "mode.iterations"))
             nodes["final"] = {
                 "type": "dinkster.utilities.switch",
                 "scope": "outside",
                 "inputs": {
-                    "pick": _output("positive", "BOOL"),
+                    "pick": _output("enabled", "BOOL"),
                     "branch.branch1": _copy("open", "initial_value"),
                     "branch.branch2": _output("join", "LATENT"),
                 },
@@ -500,9 +558,6 @@ def tensor_loop_import() -> RepeatReplacementRule:
                     "mode": "last",
                 }
             )
-            if wired_count:
-                nodes["limit"] = _math("outside", "max(1, a)", a=_output("count", "INT"))
-                recipe["count"] = _output("limit", "INT")
         cases.insert(
             -1,
             {
