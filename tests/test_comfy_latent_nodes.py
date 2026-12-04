@@ -118,12 +118,12 @@ def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
         expected_noise = torch.randn(
             expected_samples.shape, generator=torch.Generator().manual_seed(123)
         )
-        assert torch.equal(
-            prepare_noise(reset["samples"], 123, reset.get("batch_index")), expected_noise
-        )
-        assert not torch.equal(
-            prepare_noise(control["samples"], 123, control["batch_index"]), expected_noise
-        )
+        reset_noise = prepare_noise(reset["samples"], 123, reset.get("batch_index"))
+        control_noise = prepare_noise(control["samples"], 123, control["batch_index"])
+        assert isinstance(reset_noise, torch.Tensor)
+        assert isinstance(control_noise, torch.Tensor)
+        assert torch.equal(reset_noise, expected_noise)
+        assert not torch.equal(control_noise, expected_noise)
 
     run_scenario(scenario())
 
