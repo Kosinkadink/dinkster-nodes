@@ -40,6 +40,7 @@ from dinkster_api.v1 import (
     from_comfy_layers,
     materialize_image,
 )
+from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 
 MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 MASK = TypeExpr.concrete(MASK_TYPE)
@@ -228,7 +229,7 @@ class Resize(Node):
                         ),
                         combo(
                             "method",
-                            ("nearest-exact", "bilinear", "bicubic", "area", "lanczos"),
+                            RESIZE_METHODS,
                             "bicubic",
                         ),
                     ),
@@ -865,9 +866,10 @@ class ImageInfo(Node):
             category="image/size",
             search_terms=("Get Image Size", "dimensions", "resolution"),
             body=(
-                Input("image", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),
+                Input("image", MEDIA),
                 *(Output(name, INT) for name in ("width", "height", "count")),
                 *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
+                Output("image", MEDIA),
             ),
         )
         return replace(
@@ -892,6 +894,7 @@ class ImageInfo(Node):
         value, _ = tensor(image)
         count, height, width = value.shape[:3]
         return cls.outputs(
+            image=image,
             width=width,
             height=height,
             count=count,

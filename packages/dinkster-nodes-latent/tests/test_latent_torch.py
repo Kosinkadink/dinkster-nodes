@@ -70,17 +70,32 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     }
     picked = _core(PickFromLatentBatch, "LatentFromBatch", samples=latent, batch_index=1, length=2)
     torch.testing.assert_close(picked["samples"].flatten(), torch.tensor([20.0, 30.0]))
-    for pick, indices in (
-        (Record("range", {"start": -2, "count": 2}), [2, 3]),
-        (Record("every_nth", {"nth": 2, "offset": 1}), [1, 3]),
-        (Record("indexes", {"indexes": "-1, 0, 1"}), [3, 0, 1]),
+    for pick, skip_missing, indices in (
+        (Record("range", {"start": -2, "count": 2}), False, [2, 3]),
+        (Record("every_nth", {"nth": 2, "offset": 1}), False, [1, 3]),
+        (Record("indexes", {"indexes": "-1, 0, 1"}), False, [3, 0, 1]),
+        (Record("indexes", {"indexes": "0:4:2, -1"}), False, [0, 2, 3]),
+        (Record("indexes", {"indexes": "3:0:-2, ::-1"}), False, [3, 1, 3, 2, 1, 0]),
+        (Record("indexes", {"indexes": "-3:-1, , 1"}), False, [1, 2, 1]),
+        (Record("indexes", {"indexes": "-7:7:2, 99"}), True, [1, 3]),
+        (Record("indexes", {"indexes": "8:-8:-3"}), True, [2]),
+        (Record("indexes", {"indexes": "99, 8:12"}), True, []),
     ):
-        result = PickFromLatentBatch.execute(samples=latent, pick=pick)["LATENT"]
+        result = PickFromLatentBatch.execute(samples=latent, pick=pick, skip_missing=skip_missing)[
+            "LATENT"
+        ]
         torch.testing.assert_close(result["samples"], latent["samples"][indices])
         torch.testing.assert_close(
             result["noise_mask"], latent["noise_mask"][[i % 2 for i in indices]]
         )
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
+    for text, problem in (
+        ("4", "an index is outside the batch"),
+        ("0:8:2", "an index is outside the batch"),
+        ("0:3:0", "nonzero step"),
+    ):
+        with pytest.raises(ValueError, match=f"input 'pick.indexes': .*{problem}"):
+            PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": text}))
 
 
 def test_transform_rotates_and_flips_samples_and_masks_together() -> None:
@@ -153,11 +168,9 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
     first = {"samples": torch.ones(1, 2, 3, 2, 4), "noise_mask": torch.full((1, 1, 2, 4), 0.25)}
     second = {"samples": torch.full((1, 2, 3, 1, 2), 7.0)}
     members = Members((Item("latent0", first), Item("latent1", second)))
-    with pytest.raises(ValueError, match="sizes differ"):
-        BatchLatentsNode.execute(latents=members)
-    result = BatchLatentsNode.execute(latents=members, when_sizes_differ="resize_to_first")[
-        "LATENT"
-    ]
+    with pytest.raises(ValueError, match="The latents differ in size: 4 x 2 and 2 x 1"):
+        BatchLatentsNode.execute(latents=members, if_sizes_differ=Record("stop", {}))
+    result = BatchLatentsNode.execute(latents=members)["LATENT"]
     torch.testing.assert_close(result["samples"][0], torch.ones(2, 3, 2, 4))
     torch.testing.assert_close(result["samples"][1], torch.full((2, 3, 2, 4), 7.0))
     assert "noise_mask" not in result

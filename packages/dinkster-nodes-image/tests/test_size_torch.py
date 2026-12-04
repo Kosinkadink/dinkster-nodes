@@ -84,7 +84,8 @@ def test_transform_keeps_kind_and_rotates_non_square_batches() -> None:
 def test_image_info_reports_dimensions_and_pixel_statistics() -> None:
     source = torch.arange(36, dtype=torch.float32).reshape(2, 2, 3, 3) / 35
     result = ImageInfo.execute(image=source)
-    assert result == {
+    assert result["image"] is source
+    assert {name: value for name, value in result.items() if name != "image"} == {
         "width": 3,
         "height": 2,
         "count": 2,
