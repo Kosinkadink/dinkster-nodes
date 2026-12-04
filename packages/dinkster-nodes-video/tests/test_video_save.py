@@ -68,6 +68,47 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_trims_images_to_sound_only_when_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.zeros((12, 32, 48, 3), dtype=np.float32)
+    audio = {"waveform": np.zeros((1, 1, 36000), dtype=np.float32), "sample_rate": 48000}
+    for index, (kind, trim, sound, count) in enumerate(
+        (
+            ("images", False, audio, 12),
+            ("images", True, audio, 3),
+            ("images", True, None, 12),
+            ("video", True, audio, 12),
+        )
+    ):
+        value = images if kind == "images" else assemble_video(images, fps=4, audio=sound)
+        options = {"fps": 4.0, "audio": sound} if kind == "images" else {}
+        result = SaveVideo.execute(
+            video=SlotValue(kind, value, options),
+            format=Record("ffv1", {}),
+            trim_to_audio=trim,
+            filename_prefix=f"trim-{index}",
+        )
+        assert result["result"] is value
+        path = next(output.glob(f"trim-{index}_*.mkv"))
+        with av.open(path) as container:
+            assert len(list(container.decode(video=0))) == count
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
 def test_save_video_writes_animated_images_with_frames_timing_and_loop(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

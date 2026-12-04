@@ -426,6 +426,17 @@ class SaveVideo(Node):
                             tooltip="Plays forward, then backward. Sound plays forward only.",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
+                        Input(
+                            "trim_to_audio",
+                            _BOOL,
+                            default=False,
+                            label="trim to audio",
+                            tooltip="Ends the saved video when the sound ends.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            visible=Formula(
+                                f'selected_variant(video) == "images" and {_NOT_ANIMATED}'
+                            ),
+                        ),
                         # Animated image formats carry no metadata, so they have no switch.
                         Input(
                             "metadata",
@@ -455,6 +466,7 @@ class SaveVideo(Node):
         avif_bit_depth: str = "auto",
         metadata: bool = True,
         ping_pong: bool = False,
+        trim_to_audio: bool = False,
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
@@ -549,6 +561,7 @@ class SaveVideo(Node):
                 profile=str(format.get("profile", "auto")),
                 metadata=embedded,
                 ping_pong=ping_pong,
+                trim_to_audio=trim_to_audio and video.variant == "images",
             )
             encoded.seek(0)
             ref = writer.save_stream(
