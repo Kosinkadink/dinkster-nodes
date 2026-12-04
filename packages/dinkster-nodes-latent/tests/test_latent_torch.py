@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 import torch
-from dinkster_api.v1 import Item, Members, Record
+from dinkster_api.v1 import Item, Members, MultiStreamLatent, Record
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
 from dinkster_latent.image_dimensions import GetLatentSize
@@ -160,8 +160,7 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
     ]
     torch.testing.assert_close(result["samples"][0], torch.ones(2, 3, 2, 4))
     torch.testing.assert_close(result["samples"][1], torch.full((2, 3, 2, 4), 7.0))
-    torch.testing.assert_close(result["noise_mask"][0], torch.full((1, 3, 2, 4), 0.25))
-    torch.testing.assert_close(result["noise_mask"][1], torch.ones(1, 3, 2, 4))
+    assert "noise_mask" not in result
     for shape, message in (
         ((1, 3, 3, 2, 4), "2 and 3 channels"),
         ((1, 2, 4, 2, 4), "frame counts"),
@@ -169,6 +168,61 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
         with pytest.raises(ValueError, match=message):
             BatchLatentsNode.execute(
                 latents=Members((Item("a", first), Item("b", {"samples": torch.zeros(shape)})))
+            )
+
+
+def test_batch_lists_join_video_time_parts_and_only_complete_fitting_masks() -> None:
+    clips = [
+        {
+            "samples": torch.full((1, 2, 3, 2, 4), float(i)),
+            "noise_mask": torch.full((1, 1, 3, 2, 4), i / 4),
+        }
+        for i in (1, 2, 3)
+    ]
+    members = Members((Item("latent0", clips[:2]), Item("latent1", clips[2])))
+    separate = BatchLatentsNode.execute(latents=members)["LATENT"]
+    joined = BatchLatentsNode.execute(latents=members, video_latents="join_end_to_end")["LATENT"]
+    torch.testing.assert_close(separate["samples"], torch.cat([c["samples"] for c in clips], dim=0))
+    torch.testing.assert_close(joined["samples"], torch.cat([c["samples"] for c in clips], dim=2))
+    torch.testing.assert_close(
+        joined["noise_mask"], torch.cat([c["noise_mask"] for c in clips], dim=2)
+    )
+    for bad in (
+        {"samples": clips[2]["samples"]},
+        {**clips[2], "noise_mask": torch.ones(1, 1, 3, 7, 4)},
+    ):
+        result = BatchLatentsNode.execute(latents=Members((Item("latent0", [*clips[:2], bad]),)))
+        assert "noise_mask" not in result["LATENT"]
+    parts = [
+        {
+            "samples": MultiStreamLatent.from_pairs(
+                (
+                    ("video", c["samples"][:, :, :i]),
+                    ("audio", torch.full((1, 2, i + 1, 5), float(i))),
+                )
+            )
+        }
+        for i, c in enumerate(clips, 1)
+    ]
+    result = BatchLatentsNode.execute(
+        latents=Members((Item("latent0", parts),)), video_latents="join_end_to_end"
+    )["LATENT"]["samples"]
+    for role in ("video", "audio"):
+        torch.testing.assert_close(
+            result.by_role(role), torch.cat([p["samples"].by_role(role) for p in parts], dim=2)
+        )
+    picture = {"samples": torch.full((1, 2, 2, 4), 9.0)}
+    pictures = BatchLatentsNode.execute(
+        latents=Members((Item("latent0", [picture, picture]),)), video_latents="join_end_to_end"
+    )["LATENT"]
+    torch.testing.assert_close(pictures["samples"], picture["samples"].repeat(2, 1, 1, 1))
+    for values, message in (
+        ([], "There are no latents to join."),
+        ([clips[0], picture], "Picture latents and video latents cannot be joined end to end."),
+    ):
+        with pytest.raises(ValueError, match=message):
+            BatchLatentsNode.execute(
+                latents=Members((Item("latent0", values),)), video_latents="join_end_to_end"
             )
 
 
