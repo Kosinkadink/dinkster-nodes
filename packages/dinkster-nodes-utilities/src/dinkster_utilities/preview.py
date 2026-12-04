@@ -8,6 +8,7 @@ from typing import Any
 
 from dinkster_api.v1 import (
     ABSENT,
+    CORE_FLOAT,
     IMAGE_TYPE,
     MASK_TYPE,
     Formula,
@@ -16,6 +17,7 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    State,
     TypeExpr,
     Value,
     materialize_image,
@@ -68,6 +70,9 @@ class Preview(Node):
                         )
                     ),
                 ),
+                # The rate a batch of pictures plays at in the preview: saved
+                # with the node, never received by the run.
+                State("frame_rate", TypeExpr.concrete(CORE_FLOAT), default=24.0, part_of_run=False),
                 Output(
                     "drawn",
                     TypeExpr.concrete(IMAGE_TYPE),
