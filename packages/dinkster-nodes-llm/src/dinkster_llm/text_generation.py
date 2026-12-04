@@ -181,6 +181,7 @@ class TextGenerate(Node):
                             required=False,
                             default=True,
                             tooltip="Use the built in system prompt/template if the model has one.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),

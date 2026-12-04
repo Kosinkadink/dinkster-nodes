@@ -702,7 +702,12 @@ class LatentComposite(Node):
                         collapsed=True,
                         rows=(
                             _integer("feather", 0, 0, 16384),
-                            Input("resize_source", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                            Input(
+                                "resize_source",
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            ),
                         ),
                     ),
                 ),

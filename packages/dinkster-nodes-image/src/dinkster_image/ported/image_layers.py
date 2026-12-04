@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LAYERS_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     ComboWidget,
     Input,
     Node,
@@ -174,6 +175,7 @@ class AddLayer(Node):
                     required=False,
                     default=False,
                     tooltip="Flip the layer horizontally.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Input(
                     "flip_v",
@@ -181,6 +183,7 @@ class AddLayer(Node):
                     required=False,
                     default=False,
                     tooltip="Flip the layer vertically.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Output("LAYERS", _LAYERS, tooltip="The layer stack with this layer appended."),
             ),

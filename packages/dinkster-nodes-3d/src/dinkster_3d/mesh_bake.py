@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     IMAGE_TYPE,
     MESH_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -203,6 +204,7 @@ class BakeNormalMapFromMesh(Node):
                     tooltip="Skip high-poly surfaces facing away from the texel, so "
                     "crevices/enclosed spaces don't grab the opposite wall. "
                     "Disable only if the high-poly winding is inconsistent.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="normal map"),
             ),
