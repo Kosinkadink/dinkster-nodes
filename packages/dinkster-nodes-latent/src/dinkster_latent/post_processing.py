@@ -78,14 +78,8 @@ def _join_samples(values: list[Any], when_sizes_differ: str, join_time: bool) ->
             raise ValueError("Cannot batch latents with different frame counts or dimensions.")
         if join_time and samples.shape[0] != first.shape[0]:
             raise ValueError("Cannot join video latents with different batch sizes end to end.")
-        if samples.shape[-2:] != first.shape[-2:]:
-            # Four-dimensional multipart audio uses axis 2 for time, not height.
-            spatial_mismatch = not (join_time and first.ndim == 4) or (
-                samples.shape[-1] != first.shape[-1]
-            )
-            if not spatial_mismatch:
-                tensors.append(samples.to(first))
-                continue
+        spatial_axes = slice(3, None) if join_time else slice(-2, None)
+        if samples.shape[spatial_axes] != first.shape[spatial_axes]:
             if when_sizes_differ == "stop":
                 raise ValueError("Latent sizes differ. Choose resize to the first to batch them.")
             samples = _common_upscale(
@@ -115,10 +109,10 @@ def _fitting_mask(mask: Any, samples: Any) -> Any:
     torch = importlib.import_module("torch")
     samples = torch.as_tensor(samples)
     mask = torch.as_tensor(mask).to(samples)
-    if mask.ndim == 3:
+    if mask.ndim == 3 and samples.ndim >= 4:
         mask = mask.unsqueeze(1)
-    if samples.ndim == 5 and mask.ndim == 4:
-        mask = mask.unsqueeze(2)
+    if mask.ndim == samples.ndim - 1:
+        mask = mask.unsqueeze(1)
     shape = (samples.shape[0], 1, *samples.shape[2:])
     if mask.ndim != len(shape) or any(
         actual not in (1, expected) for actual, expected in zip(mask.shape, shape, strict=True)
@@ -244,15 +238,8 @@ class BatchLatentsNode(Node):
         when_sizes_differ: str = "stop",
         video_latents: str = "keep_separate",
     ) -> Mapping[str, object]:
-        return cls.outputs(
-            LATENT=_batch_latents(
-                [
-                    cast(dict[str, Any], latent)
-                    for member in latents
-                    for value in [cast(Any, member.value)]
-                    for latent in (cast(list[Any], value) if isinstance(value, list) else [value])
-                ],
-                when_sizes_differ,
-                video_latents,
-            )
-        )
+        values: list[dict[str, Any]] = []
+        for member in latents:
+            value: Any = member.value
+            values.extend(cast(list[dict[str, Any]], value) if isinstance(value, list) else [value])
+        return cls.outputs(LATENT=_batch_latents(values, when_sizes_differ, video_latents))

@@ -199,6 +199,7 @@ def test_batch_lists_join_video_time_parts_and_only_complete_fitting_masks() -> 
                 (
                     ("video", c["samples"][:, :, :i]),
                     ("audio", torch.full((1, 2, i + 1, 5), float(i))),
+                    ("audio_sequence", torch.full((1, 2, i + 2), float(i))),
                 )
             )
         }
@@ -207,7 +208,7 @@ def test_batch_lists_join_video_time_parts_and_only_complete_fitting_masks() -> 
     result = BatchLatentsNode.execute(
         latents=Members((Item("latent0", parts),)), video_latents="join_end_to_end"
     )["LATENT"]["samples"]
-    for role in ("video", "audio"):
+    for role in ("video", "audio", "audio_sequence"):
         torch.testing.assert_close(
             result.by_role(role), torch.cat([p["samples"].by_role(role) for p in parts], dim=2)
         )
