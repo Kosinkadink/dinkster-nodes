@@ -396,7 +396,11 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
     for source in ("VHS_LoadImages", "VHS_LoadImagesPath"):
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for mode in ("all", "every nth", "capped"):
+        for mode, condition_input, condition_default in (
+            ("all", "select_every_nth", 1),
+            ("every nth", "image_load_cap", 0),
+            ("capped", "image_load_cap", 0),
+        ):
             picked = mode != "all"
             capped = mode == "capped"
             image = "cap:batch" if capped else "pick:batch" if picked else "load_as.images"
@@ -411,10 +415,18 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
             cases.append(
                 ReplacementCase.build(
                     "dinkster.image.load_images",
-                    when=ReplacementPredicate.value_equals("select_every_nth", 1)
-                    if mode == "all"
-                    else ReplacementPredicate.value_equals("image_load_cap", 0)
-                    if mode == "every nth"
+                    when=ReplacementPredicate.all_of(
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.input_connected(condition_input)
+                        ),
+                        ReplacementPredicate.any_of(
+                            ReplacementPredicate.value_equals(condition_input, condition_default),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.value_present(condition_input)
+                            ),
+                        ),
+                    )
+                    if not capped
                     else None,
                     nodes={
                         "info": ReplacementNode.build("dinkster.image.info"),
