@@ -229,8 +229,8 @@ class Batch(Node):
                         links=(ReplacementLink("batch", "info:image"),),
                         outputs={"batch": output, "info:count": "count"},
                         discard_inputs=("merge_strategy", "scale_method", "crop"),
-                        warning="If the pack matched B, images are fitted to the first one; "
-                        "bislerp scaling becomes bilinear.",
+                        warning='With VHS merge strategy "match B", Dinkster fits to the first '
+                        "input instead, and bislerp scaling becomes bilinear.",
                     )
                     for largest in (True, False)
                 ),

@@ -291,8 +291,8 @@ class BatchLatentsNode(Node):
                             links=(ReplacementLink("LATENT", "info:latent"),),
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
                             discard_inputs=("merge_strategy", "scale_method", "crop"),
-                            warning="If the pack matched B, images are fitted to the first one; "
-                            "bislerp scaling becomes bilinear.",
+                            warning='With VHS merge strategy "match B", Dinkster fits to the first '
+                            "input instead, and bislerp scaling becomes bilinear.",
                         )
                         for largest in (True, False)
                     ),
