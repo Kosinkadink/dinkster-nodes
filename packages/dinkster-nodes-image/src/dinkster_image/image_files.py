@@ -41,6 +41,9 @@ from dinkster_api.v1 import (
     OutputRepresents,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -269,6 +272,108 @@ class LoadImage(Node):
                             },
                             outputs={"mask": "MASK"},
                         ),
+                    ),
+                ),
+                ReplacementRule(
+                    from_type="VHS_LoadImagePath",
+                    migration=ReplacementMigration(
+                        ("image", "custom_width", "custom_height", "vae")
+                    ),
+                    source_body=(
+                        Input("image", _STRING),
+                        _integer("custom_width", 0, 0, 16384),
+                        _integer("custom_height", 0, 0, 16384),
+                        Input("vae", TypeExpr.concrete("VAE"), required=False),
+                        Output("IMAGE", TypeExpr.union(IMAGE_TYPE, "LATENT")),
+                        Output("mask", _MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (
+                                        ReplacementPredicate.value_equals("custom_width", 0),
+                                        ReplacementPredicate.value_equals("custom_height", 0),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("custom_width")
+                                        ),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("custom_height")
+                                        ),
+                                    )
+                                    if not resized
+                                    else ()
+                                ),
+                                *((ReplacementPredicate.input_connected("vae"),) if encode else ()),
+                            )
+                            if not resized or encode
+                            else None,
+                            nodes={
+                                **(
+                                    {"resize": ReplacementNode.build("dinkster.image.resize")}
+                                    if resized
+                                    else {}
+                                ),
+                                **(
+                                    {"encode": ReplacementNode.build("dinkster.latent.vae_encode")}
+                                    if encode
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                **(
+                                    {"resize:to": "size", "resize:to.fit": "fill and crop"}
+                                    if resized
+                                    else {}
+                                ),
+                            },
+                            inputs={
+                                **(
+                                    {
+                                        "resize:to.width": MappingSource.copy("custom_width"),
+                                        "resize:to.height": MappingSource.copy("custom_height"),
+                                        "resize:multiple": MappingSource.constant(8),
+                                        "resize:method": MappingSource.constant("lanczos"),
+                                    }
+                                    if resized
+                                    else {}
+                                ),
+                                **(
+                                    {
+                                        "encode:vae": MappingSource.copy("vae"),
+                                        "encode:tiles": MappingSource.constant(False),
+                                    }
+                                    if encode
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                *((ReplacementLink("images", "resize:input"),) if resized else ()),
+                                *(
+                                    (
+                                        ReplacementLink(
+                                            "resize:output" if resized else "images",
+                                            "encode:pixels",
+                                        ),
+                                    )
+                                    if encode
+                                    else ()
+                                ),
+                            ),
+                            outputs={
+                                "encode:LATENT"
+                                if encode
+                                else "resize:output"
+                                if resized
+                                else "images": "IMAGE",
+                                "mask": "mask",
+                            },
+                            discard_inputs=("image",),
+                            warning="The file must be chosen again.",
+                        )
+                        for resized in (False, True)
+                        for encode in (True, False)
                     ),
                 ),
             ),
