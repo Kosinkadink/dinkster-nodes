@@ -165,13 +165,20 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
 
 
 def inject_png_metadata(png_bytes: bytes, text: dict[str, str]) -> bytes:
-    """Add one tEXt chunk per entry right after the header, as Pillow writes them."""
+    """Add one text chunk per entry right after the header, as Pillow writes them:
+    tEXt, or uncompressed iTXt when the value is not Latin-1."""
     if not png_bytes.startswith(_PNG_SIGNATURE) or not text:
         return png_bytes
-    chunks = b"".join(
-        _png_chunk(b"tEXt", key.encode("latin-1") + b"\x00" + value.encode("latin-1", "replace"))
-        for key, value in text.items()
-    )
+
+    def chunk(key: str, value: str) -> bytes:
+        try:
+            return _png_chunk(b"tEXt", key.encode("latin-1") + b"\x00" + value.encode("latin-1"))
+        except UnicodeEncodeError:
+            return _png_chunk(
+                b"iTXt", key.encode("latin-1") + b"\x00\x00\x00\x00\x00" + value.encode("utf-8")
+            )
+
+    chunks = b"".join(chunk(key, value) for key, value in text.items())
     ihdr_end = 8 + 8 + struct.unpack(">I", png_bytes[8:12])[0] + 4
     return png_bytes[:ihdr_end] + chunks + png_bytes[ihdr_end:]
 
