@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from itertools import product
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -449,20 +450,25 @@ def tensor_loop_import() -> RepeatReplacementRule:
             },
         },
     )
-    for wired_count, wired_stop in ((False, False), (False, True), (True, False), (True, True)):
+    for mode, wired_count, wired_stop in product(
+        ("iterations", "total_frames"), (False, True), (False, True)
+    ):
+        count_input = f"mode.{mode}"
+        total_frames = mode == "total_frames"
         conditions = [
-            *iterations,
+            _equals("open", "mode", mode),
+            *collecting,
             known_types[2],
             _equals("close", "overlap", "disabled"),
             _connected("close", "stop") if wired_stop else _not(_connected("close", "stop")),
         ]
         conditions.append(
-            _connected("open", "mode.iterations")
+            _connected("open", count_input)
             if wired_count
-            else _not(_connected("open", "mode.iterations"))
+            else _not(_connected("open", count_input))
         )
-        if not wired_count:
-            conditions.append(_not(_equals("open", "mode.iterations", 0)))
+        if not wired_count and not total_frames:
+            conditions.append(_not(_equals("open", count_input, 0)))
         recipe: dict[str, Any] = {
             **base["repeat"],
             "state": [
@@ -492,13 +498,13 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 {
                     "target": {"node": "close", "output": "output"},
                     "source": {
-                        "node": "final" if wired_count else "join",
-                        "output": "value" if wired_count else "LATENT",
+                        "node": "final" if wired_count or total_frames else "join",
+                        "output": "value" if wired_count or total_frames else "LATENT",
                     },
                 }
             ],
         }
-        nodes = {
+        nodes: dict[str, Any] = {
             "iteration": base["nodes"]["iteration"],
             "info": {
                 "type": "dinkster.latent.get_latent_size",
@@ -532,26 +538,29 @@ def tensor_loop_import() -> RepeatReplacementRule:
             },
         ]
         if wired_count:
-            nodes["count"] = _math("outside", "max(1, a)", a=_copy("open", "mode.iterations"))
-            recipe["count"] = _output("count", "INT")
-            nodes["enabled"] = _math("outside", "a != 0", a=_copy("open", "mode.iterations"))
+            count = _copy("open", count_input)
+        else:
+            nodes["rounds"] = {
+                "type": "dinkster.utilities.primitive_int",
+                "scope": "outside",
+                "inputs": {"value": _copy("open", count_input)},
+            }
+            count = _output("rounds", "INT")
+        nodes["count"] = _math("outside", "max(1, a)", a=count)
+        recipe["count"] = _output("count", "INT")
+        if wired_count or total_frames:
+            nodes["enabled"] = _math("outside", "a != 0", a=count)
             nodes["final"] = {
                 "type": "dinkster.utilities.switch",
                 "scope": "outside",
                 "inputs": {
                     "pick": _output("enabled", "BOOL"),
                     "branch.branch1": _copy("open", "initial_value"),
-                    "branch.branch2": _output("join", "LATENT"),
+                    "branch.branch2": _output("limited", "value")
+                    if total_frames
+                    else _output("join", "LATENT"),
                 },
             }
-        else:
-            nodes["rounds"] = {
-                "type": "dinkster.utilities.primitive_int",
-                "scope": "outside",
-                "inputs": {"value": _copy("open", "mode.iterations")},
-            }
-            nodes["count"] = _math("outside", "max(1, a)", a=_output("rounds", "INT"))
-            recipe["count"] = _output("count", "INT")
         if wired_stop:
             nodes["stop"] = {
                 "type": "dinkster.utilities.primitive_boolean",
@@ -566,6 +575,77 @@ def tensor_loop_import() -> RepeatReplacementRule:
                     "mode": "last",
                 }
             )
+        if total_frames:
+            nodes["done"] = _math(
+                "body",
+                "b >= a or b <= c or d" if wired_stop else "b >= a or b <= c",
+                a=count,
+                b=_output("next_count", "INT"),
+                **({"d": _output("stop", "BOOLEAN")} if wired_stop else {}),
+            )
+            links.append(
+                {
+                    "from": {"node": "open", "output": "accumulated_count"},
+                    "to": {"node": "done", "input": "values.c"},
+                }
+            )
+            if wired_stop:
+                recipe["outputs"].pop()
+            recipe["until"] = "stopped"
+            recipe["outputs"].append(
+                {
+                    "id": "stopped",
+                    "source": {"node": "done", "output": "BOOL"},
+                    "mode": "last",
+                }
+            )
+            nodes["joined_info"] = {
+                "type": "dinkster.latent.get_latent_size",
+                "scope": "outside",
+                "inputs": {"latent": _output("join", "LATENT")},
+            }
+            nodes["video_prefix"] = {
+                "type": "dinkster.latent.latent_cut",
+                "scope": "outside",
+                "values": {"dim": "t", "index": 0},
+                "inputs": {"samples": _output("join", "LATENT"), "amount": count},
+            }
+            nodes["picture_prefix"] = {
+                "type": "dinkster.latent.pick_from_latent_batch",
+                "scope": "outside",
+                "values": {"pick": "range", "pick.start": 0},
+                "inputs": {"samples": _output("join", "LATENT"), "pick.count": count},
+            }
+            nodes["prefix"] = {
+                "type": "dinkster.utilities.switch",
+                "scope": "outside",
+                "inputs": {
+                    "pick": _output("joined_info", "is_video"),
+                    "branch.branch1": _output("picture_prefix", "LATENT"),
+                    "branch.branch2": _output("video_prefix", "LATENT"),
+                },
+            }
+            nodes["joined_frames"] = {
+                "type": "dinkster.utilities.switch",
+                "scope": "outside",
+                "inputs": {
+                    "pick": _output("joined_info", "is_video"),
+                    "branch.branch1": _output("joined_info", "batch_size"),
+                    "branch.branch2": _output("joined_info", "frames"),
+                },
+            }
+            nodes["needs_prefix"] = _math(
+                "outside", "a > 0 and a < b", a=count, b=_output("joined_frames", "value")
+            )
+            nodes["limited"] = {
+                "type": "dinkster.utilities.switch",
+                "scope": "outside",
+                "inputs": {
+                    "pick": _output("needs_prefix", "BOOL"),
+                    "branch.branch1": _output("join", "LATENT"),
+                    "branch.branch2": _output("prefix", "value"),
+                },
+            }
         cases.insert(
             -1,
             {
