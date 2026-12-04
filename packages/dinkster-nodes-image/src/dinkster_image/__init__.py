@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     resolver_from_env,
     validate_latent_encoded,
 )
+from dinkster_pack_helpers.pose import register_pose_type
 
 from .bounding_boxes import CreateBoundingBoxes
 from .crop import Crop
@@ -37,6 +38,7 @@ from .media_lists import BatchToList, ListToBatch
 from .paste import CompositeImages, PasteBack
 from .points import PointsAlongPath, PointsToText, TextToPoints
 from .points_picture import PointsPicture
+from .pose import POSE_NODES
 from .ported import NODES as PORTED_NODES
 from .size import NODES as SIZE_NODES
 from .webcam import WebcamCapture
@@ -66,6 +68,7 @@ NODES = (
     PointsToText,
     PointsAlongPath,
     PointsPicture,
+    *POSE_NODES,
 )
 
 
@@ -79,6 +82,7 @@ def register_types(registry: TypeRegistry) -> None:
     register_media_types(registry)
     register_box_types(registry)
     register_region_type(registry)
+    register_pose_type(registry)
     register_compositor_type(registry)
     if COLOR_TYPE not in registry:
         registry.register(COLOR_TYPE)

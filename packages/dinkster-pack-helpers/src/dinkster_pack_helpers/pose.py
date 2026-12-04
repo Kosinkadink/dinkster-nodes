@@ -18,6 +18,73 @@ MAX_KEYPOINT_COORDINATE = 32_767.0
 MAX_POSE_JSON_DEPTH = 1_000
 POSE_KINDS = frozenset(("person", "face", "left_hand", "right_hand", "animal"))
 
+BODY_EDGES = (
+    (1, 2),
+    (1, 5),
+    (2, 3),
+    (3, 4),
+    (5, 6),
+    (6, 7),
+    (1, 8),
+    (8, 9),
+    (9, 10),
+    (1, 11),
+    (11, 12),
+    (12, 13),
+    (1, 0),
+    (0, 14),
+    (14, 16),
+    (0, 15),
+    (15, 17),
+)
+FOOT_EDGES = ((13, 18), (18, 19), (18, 20), (10, 21), (21, 22), (21, 23))
+HAND_EDGES = (
+    (0, 1),
+    (1, 2),
+    (2, 3),
+    (3, 4),
+    (0, 5),
+    (5, 6),
+    (6, 7),
+    (7, 8),
+    (0, 9),
+    (9, 10),
+    (10, 11),
+    (11, 12),
+    (0, 13),
+    (13, 14),
+    (14, 15),
+    (15, 16),
+    (0, 17),
+    (17, 18),
+    (18, 19),
+    (19, 20),
+)
+
+
+def ordered_rings(edges: Sequence[tuple[int, int]]) -> list[list[int]]:
+    adjacency: dict[int, set[int]] = {}
+    for a, b in edges:
+        adjacency.setdefault(a, set()).add(b)
+        adjacency.setdefault(b, set()).add(a)
+    visited: set[int] = set()
+    rings: list[list[int]] = []
+    for start in adjacency:
+        if start in visited:
+            continue
+        ring = [start]
+        visited.add(start)
+        previous, current = -1, start
+        while True:
+            following = next((v for v in adjacency[current] if v != previous), None)
+            if following is None or following == start or following in visited:
+                break
+            ring.append(following)
+            visited.add(following)
+            previous, current = current, following
+        rings.append(ring)
+    return rings
+
 
 def _finite_number(value: object, subject: str) -> float:
     if type(value) not in (int, float):
