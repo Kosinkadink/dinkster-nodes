@@ -427,6 +427,15 @@ class SaveVideo(Node):
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
+                            "loop_count",
+                            _INT,
+                            default=0,
+                            label="loop count",
+                            tooltip="Plays the video this many extra times.",
+                            widget=NumberWidget(min=0, max=100, step=1),
+                            visible=Formula(_NOT_ANIMATED),
+                        ),
+                        Input(
                             "trim_to_audio",
                             _BOOL,
                             default=False,
@@ -466,6 +475,7 @@ class SaveVideo(Node):
         avif_bit_depth: str = "auto",
         metadata: bool = True,
         ping_pong: bool = False,
+        loop_count: int = 0,
         trim_to_audio: bool = False,
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
@@ -561,6 +571,7 @@ class SaveVideo(Node):
                 profile=str(format.get("profile", "auto")),
                 metadata=embedded,
                 ping_pong=ping_pong,
+                loop_count=loop_count,
                 trim_to_audio=trim_to_audio and video.variant == "images",
             )
             encoded.seek(0)

@@ -177,12 +177,13 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
 
 @pytest.mark.usefixtures("saved_artifact_context")
 @pytest.mark.parametrize(
-    ("name", "count", "expected"),
+    ("name", "count", "expected", "loops"),
     [
-        (name, 5, [0, 50, 110, 180, 250, 180, 110, 50])
+        (name, 5, [0, 50, 110, 180, 250, 180, 110, 50], 0)
         for name in ("gif", "webp", "png", "avif", "h264", "ffv1")
     ]
-    + [("png", 1, [0]), ("png", 2, [0, 50])],
+    + [("png", 1, [0], 0), ("png", 2, [0, 50], 0)]
+    + [(name, 5, [0, 50, 110, 180, 250, 180, 110, 50] * 3, 2) for name in ("h264", "ffv1")],
 )
 def test_save_video_ping_pong_plays_interior_pictures_backward(
     tmp_path: Path,
@@ -190,6 +191,7 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
     name: str,
     count: int,
     expected: list[int],
+    loops: int,
 ) -> None:
     snapshot = tmp_path / "mounts.json"
     snapshot.write_text(
@@ -205,12 +207,14 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
     images = np.empty((count, 32, 48, 3), dtype=np.float32)
     for position, level in enumerate([0, 50, 110, 180, 250][:count]):
         images[position] = level / 255
-    SaveVideo.execute(
+    result = SaveVideo.execute(
         video=SlotValue("images", images, {"fps": 5.0}),
         format=Record(name, {"quality": 100}),
         ping_pong=True,
+        loop_count=loops,
         filename_prefix="ping-pong",
     )
+    assert result["result"] is images
     extension = {"h264": "mp4", "ffv1": "mkv"}.get(name, name)
     path = tmp_path / f"ping-pong_00001.{extension}"
     if name in ("h264", "ffv1"):
