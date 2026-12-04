@@ -302,69 +302,191 @@ def tensor_loop_import() -> RepeatReplacementRule:
             Output("output", data),
         ),
     )
-    return RepeatReplacementRule(
-        {
-            "kind": "repeat",
-            "from": "TensorLoopClose",
-            "open": "TensorLoopOpen",
-            "pairing": {"kind": "link", "input": "flow_control", "output": "flow_control"},
-            "sourceBody": schema_to_wire(closing)["body"],
-            "openBody": schema_to_wire(opening)["body"],
-            "cases": [
-                {
-                    "when": {
-                        "kind": "all",
-                        "of": [
-                            _equals("open", "mode", "iterations"),
-                            _equals("close", "accumulate", False),
-                            _not(_connected("close", "accumulate")),
-                            _not(_connected("close", "stop")),
-                        ],
-                    },
-                    "repeat": {
-                        "count": _copy("open", "mode.iterations"),
-                        "state": [
-                            {
-                                "id": "previous",
-                                "initial": _copy("open", "initial_value"),
-                                "current": {"node": "open", "output": "previous_value"},
-                                "next": {"node": "close", "input": "processed"},
-                            }
-                        ],
-                        "openOutputs": [
-                            {
-                                "target": {"node": "open", "output": name},
-                                "source": {"node": helper, "output": "INT"},
-                            }
-                            for name, helper in (
-                                ("current_iteration", "iteration"),
-                                ("accumulated_count", "accumulated"),
-                            )
-                        ],
-                        "outputs": [
-                            {
-                                "id": "result",
-                                "source": {"node": "close", "input": "processed"},
-                                "mode": "state",
-                                "statePort": "previous",
-                                "target": {"node": "close", "output": "output"},
-                            }
-                        ],
-                    },
-                    "nodes": {
-                        "iteration": _math("body", "a + 1", a=_output("$index", "index")),
-                        "accumulated": {
-                            "type": "dinkster.utilities.primitive_int",
-                            "scope": "body",
-                            "values": {"value": 0},
-                        },
+    wire: dict[str, Any] = {
+        "kind": "repeat",
+        "from": "TensorLoopClose",
+        "open": "TensorLoopOpen",
+        "pairing": {"kind": "link", "input": "flow_control", "output": "flow_control"},
+        "sourceBody": schema_to_wire(closing)["body"],
+        "openBody": schema_to_wire(opening)["body"],
+        "cases": [
+            {
+                "when": {
+                    "kind": "all",
+                    "of": [
+                        _equals("open", "mode", "iterations"),
+                        _equals("close", "accumulate", False),
+                        _not(_connected("close", "accumulate")),
+                        _not(_connected("close", "stop")),
+                    ],
+                },
+                "repeat": {
+                    "count": _copy("open", "mode.iterations"),
+                    "state": [
+                        {
+                            "id": "previous",
+                            "initial": _copy("open", "initial_value"),
+                            "current": {"node": "open", "output": "previous_value"},
+                            "next": {"node": "close", "input": "processed"},
+                        }
+                    ],
+                    "openOutputs": [
+                        {
+                            "target": {"node": "open", "output": name},
+                            "source": {"node": helper, "output": "INT"},
+                        }
+                        for name, helper in (
+                            ("current_iteration", "iteration"),
+                            ("accumulated_count", "accumulated"),
+                        )
+                    ],
+                    "outputs": [
+                        {
+                            "id": "result",
+                            "source": {"node": "close", "input": "processed"},
+                            "mode": "state",
+                            "statePort": "previous",
+                            "target": {"node": "close", "output": "output"},
+                        }
+                    ],
+                },
+                "nodes": {
+                    "iteration": _math("body", "a + 1", a=_output("$index", "index")),
+                    "accumulated": {
+                        "type": "dinkster.utilities.primitive_int",
+                        "scope": "body",
+                        "values": {"value": 0},
                     },
                 },
+            },
+            {
+                "unsupported": (
+                    "These loop settings cannot be imported as Repeat. The nodes were kept."
+                )
+            },
+        ],
+    }
+    cases = wire["cases"]
+    base = cases[0]
+    collecting = [
+        _equals("close", "accumulate", True),
+        _not(_connected("close", "accumulate")),
+    ]
+    iterations = [_equals("open", "mode", "iterations"), *collecting]
+    known_types = [
+        {"kind": "inputTypeIs", "node": "close", "input": "processed", "type": kind}
+        for kind in (IMAGE_TYPE, MASK_TYPE, LATENT_TYPE)
+    ]
+    cases.insert(
+        1,
+        {
+            **base,
+            "when": {
+                "kind": "all",
+                "of": [
+                    *iterations,
+                    _not(_connected("open", "mode.iterations")),
+                    _equals("open", "mode.iterations", 0),
+                ],
+            },
+        },
+    )
+    for wired_count in (False, True):
+        conditions = [
+            *iterations,
+            known_types[2],
+            _equals("close", "overlap", "disabled"),
+            _not(_connected("close", "stop")),
+            {
+                "kind": "any",
+                "of": [
+                    _equals("close", "stop", False),
+                    _not({"kind": "valuePresent", "node": "close", "input": "stop"}),
+                ],
+            },
+        ]
+        conditions.append(
+            _connected("open", "mode.iterations")
+            if wired_count
+            else _not(_connected("open", "mode.iterations"))
+        )
+        if not wired_count:
+            conditions.append(_not(_equals("open", "mode.iterations", 0)))
+        recipe = {
+            **base["repeat"],
+            "openOutputs": [base["repeat"]["openOutputs"][0]],
+            "outputs": [
                 {
-                    "unsupported": (
-                        "These loop settings cannot be imported as Repeat. The nodes were kept."
-                    )
+                    "id": "chunks",
+                    "source": {"node": "close", "input": "processed"},
+                    "mode": "gather",
                 },
             ],
+            "closeOutputs": [
+                {
+                    "target": {"node": "close", "output": "output"},
+                    "source": {
+                        "node": "final" if wired_count else "join",
+                        "output": "value" if wired_count else "LATENT",
+                    },
+                }
+            ],
         }
+        nodes = {
+            "iteration": base["nodes"]["iteration"],
+            "join": {
+                "type": "dinkster.latent.batch_latents",
+                "scope": "outside",
+                "values": {"video_latents": "join_end_to_end", "when_sizes_differ": "stop"},
+            },
+        }
+        links = [
+            {
+                "from": {"node": "$repeat", "output": "chunks"},
+                "to": {"node": "join", "input": "latents.latent0"},
+            }
+        ]
+        if wired_count:
+            nodes["count"] = _math("outside", "max(0, a)", a=_copy("open", "mode.iterations"))
+            recipe["count"] = _output("count", "INT")
+            nodes["positive"] = _math("outside", "a > 0", a=_output("count", "INT"))
+            nodes["final"] = {
+                "type": "dinkster.utilities.switch",
+                "scope": "outside",
+                "inputs": {
+                    "pick": _output("positive", "BOOL"),
+                    "branch.branch1": _copy("open", "initial_value"),
+                    "branch.branch2": _output("join", "LATENT"),
+                },
+            }
+        cases.insert(
+            -1,
+            {
+                "when": {"kind": "all", "of": conditions},
+                "repeat": recipe,
+                "nodes": nodes,
+                "links": links,
+            },
+        )
+    for kind, predicate in zip(("pictures", "masks"), known_types[:2], strict=True):
+        cases.insert(
+            -1,
+            {
+                "when": {"kind": "all", "of": [*collecting, predicate]},
+                "unsupported": (
+                    f"This loop collects {kind}, whose results cannot yet be joined. "
+                    "Its nodes were kept."
+                ),
+            },
+        )
+    cases.insert(
+        -1,
+        {
+            "when": {"kind": "all", "of": [*collecting, _not({"kind": "any", "of": known_types})]},
+            "unsupported": (
+                "This loop collects a value whose kind is not known, so its results "
+                "cannot be joined. Its nodes were kept."
+            ),
+        },
     )
+    return RepeatReplacementRule(wire)
