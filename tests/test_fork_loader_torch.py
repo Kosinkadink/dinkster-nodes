@@ -184,10 +184,10 @@ def test_native_combined_real_checkpoint(
     else:
         assert isinstance(loaded["VAE"], AbsentOutput)
         assert loaded["VAE"].blocked
-        assert "VAE" in loaded["VAE"].reason
+        assert loaded["VAE"].reason == "This checkpoint has no VAE"
     assert isinstance(loaded["CLIP"], AbsentOutput)
     assert loaded["CLIP"].blocked
-    assert "CLIP" in loaded["CLIP"].reason
+    assert loaded["CLIP"].reason == "This checkpoint has no CLIP"
     assert "No VAE weights detected" not in caplog.text
     assert "no CLIP/text encoder weights" not in caplog.text
 
