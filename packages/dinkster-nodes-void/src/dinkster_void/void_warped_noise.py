@@ -99,7 +99,7 @@ class VOIDWarpedNoise(Node):
         latent_h, latent_w = height // 8, width // 8
         device = management.get_torch_device()
         management.load_model_gpu(optical_flow)
-        raft = warp.RaftOpticalFlow(optical_flow.model, device=device)
+        raft = warp.RaftOpticalFlow(optical_flow.model)
         frames = materialize_image(video)[:length].to(device)
         frames = utils.common_upscale(
             frames.movedim(-1, 1), width, height, "bilinear", "center"
