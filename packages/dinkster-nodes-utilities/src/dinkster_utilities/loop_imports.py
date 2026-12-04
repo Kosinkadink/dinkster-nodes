@@ -498,7 +498,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 {
                     "target": {"node": "close", "output": "output"},
                     "source": {
-                        "node": "final" if wired_count or total_frames else "join",
+                        "node": "final" if wired_count or total_frames else "seed_behavior",
                         "output": "value" if wired_count or total_frames else "LATENT",
                     },
                 }
@@ -525,6 +525,16 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 "type": "dinkster.latent.batch_latents",
                 "scope": "outside",
                 "values": {"video_latents": "join_end_to_end", "when_sizes_differ": "stop"},
+            },
+            "seed_behavior": {
+                "type": "dinkster.latent.latent_batch_seed_behavior",
+                "scope": "outside",
+                "values": {"seed_behavior": "random"},
+                "inputs": {
+                    "samples": _output("limited", "value")
+                    if total_frames
+                    else _output("join", "LATENT"),
+                },
             },
         }
         links = [
@@ -556,9 +566,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 "inputs": {
                     "pick": _output("enabled", "BOOL"),
                     "branch.branch1": _copy("open", "initial_value"),
-                    "branch.branch2": _output("limited", "value")
-                    if total_frames
-                    else _output("join", "LATENT"),
+                    "branch.branch2": _output("seed_behavior", "LATENT"),
                 },
             }
         if wired_stop:

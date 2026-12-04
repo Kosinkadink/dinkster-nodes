@@ -30,6 +30,99 @@ from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tests.async_scenarios import run_scenario
 
 
+def test_accumulated_latent_seed_reset_preserves_tensors_and_batch_control(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import torch
+    from dinkster_api.v1 import (
+        LATENT_TYPE,
+        TypeRegistry,
+        materialize_latent,
+        register_inference_types,
+    )
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_inference.cli_args import args
+    from dinkster_latent.latent import PickFromLatentBatch
+    from dinkster_latent.latent_advanced import LatentBatchSeedBehavior
+    from dinkster_latent.post_processing import BatchLatentsNode
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_workers import InProcessWorker
+
+    monkeypatch.setattr(args, "cpu", True)
+    from dinkster_inference.sample import prepare_noise
+
+    samples = torch.arange(48, dtype=torch.float32).reshape(2, 4, 2, 3) / 7
+    mask = torch.arange(12, dtype=torch.float32).reshape(2, 1, 2, 3) / 12
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                "latent-fixture.seed_source",
+                body=(Output("latent", TypeExpr.concrete(LATENT_TYPE)),),
+            )
+
+        @classmethod
+        def execute(cls) -> Any:
+            return cls.outputs(latent={"samples": samples, "noise_mask": mask})
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_inference_types(registry)
+        nodes = (Source, BatchLatentsNode, PickFromLatentBatch, LatentBatchSeedBehavior)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        result = await engine.run(
+            Graph(
+                {
+                    "source": GraphNode("latent-fixture.seed_source"),
+                    "join": GraphNode(
+                        "dinkster.latent.batch_latents",
+                        {f"latents.latent{i}": Link("source", "latent") for i in range(3)},
+                        output_members={"latents": ("latent0", "latent1", "latent2")},
+                    ),
+                    "prefix": GraphNode(
+                        "dinkster.latent.pick_from_latent_batch",
+                        {"samples": Link("join", "LATENT"), "pick.start": 0, "pick.count": 5},
+                        slot_variants={"pick": "range"},
+                    ),
+                    "reset": GraphNode(
+                        "dinkster.latent.latent_batch_seed_behavior",
+                        {"samples": Link("prefix", "LATENT"), "seed_behavior": "random"},
+                    ),
+                }
+            ),
+            ["prefix", "reset"],
+        )
+        control = materialize_latent(result.outputs["prefix"]["LATENT"].resolve())
+        reset = materialize_latent(result.outputs["reset"]["LATENT"].resolve())
+        expected_samples = torch.cat([samples] * 3)[:5]
+        expected_mask = torch.cat([mask] * 3)[:5]
+        for latent in (control, reset):
+            assert torch.equal(latent["samples"], expected_samples)
+            assert torch.equal(latent["noise_mask"], expected_mask)
+        assert control["batch_index"] == [0, 1, 0, 1, 0]
+        assert "batch_index" not in reset
+        expected_noise = torch.randn(
+            expected_samples.shape, generator=torch.Generator().manual_seed(123)
+        )
+        assert torch.equal(
+            prepare_noise(reset["samples"], 123, reset.get("batch_index")), expected_noise
+        )
+        assert not torch.equal(
+            prepare_noise(control["samples"], 123, control["batch_index"]), expected_noise
+        )
+
+    run_scenario(scenario())
+
+
 def test_latent_info_unknown_dimensions_do_not_fail_worker_execution() -> None:
     import torch
     from dinkster_api.v1 import (
