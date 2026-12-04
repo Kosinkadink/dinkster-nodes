@@ -475,7 +475,9 @@ class PickFromLatentBatch(Node):
                                     for helper in ("size", "first_info", "second_info")
                                 },
                                 **{
-                                    helper: ReplacementNode.build("dinkster.utilities.math_expression")
+                                    helper: ReplacementNode.build(
+                                        "dinkster.utilities.math_expression"
+                                    )
                                     for helper in ("first_count", "second_start")
                                 },
                             },
