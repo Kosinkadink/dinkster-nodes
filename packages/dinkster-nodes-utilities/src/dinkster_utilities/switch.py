@@ -19,7 +19,9 @@ from dinkster_api.v1 import (
     Numbered,
     Output,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     SelectorSpec,
@@ -99,6 +101,34 @@ class Switch(Node):
                     "ComfySwitchNode",
                     _if_else_cases(),
                     migration=ReplacementMigration(("switch", "on_false", "on_true")),
+                ),
+                ReplacementRule(
+                    "BranchNode",
+                    (
+                        ReplacementCase.build(
+                            "dinkster.utilities.switch",
+                            nodes={
+                                "selection": ReplacementNode.build(
+                                    "dinkster.utilities.primitive_string"
+                                ),
+                            },
+                            inputs={
+                                "selection:value": MappingSource.copy("branch"),
+                                "names": MappingSource.copy("branch_names"),
+                            },
+                            input_families={
+                                "branch": InputFamilyMapping.copy(
+                                    "autogrow",
+                                    inputs={"branch": MappingSource.copy("branch")},
+                                    source_template=("branch",),
+                                    member_ids="targetPositions",
+                                ),
+                            },
+                            links=(ReplacementLink("selection:STRING", "pick"),),
+                            outputs={"value": "output"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("branch", "branch_names", "autogrow")),
                 ),
             ),
         )
