@@ -258,7 +258,9 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         "selected_frames": Formula(selected),
         "fit_step": Formula(step),
         "fit_extra": Formula(extra),
-        "fitted_frame_count": Formula("selected_frames - (selected_frames - fit_extra) % fit_step"),
+        "fitted_frame_count": Formula(
+            "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
+        ),
     }
 
 
