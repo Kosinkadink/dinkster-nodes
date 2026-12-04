@@ -63,6 +63,7 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                 inputs: dict[str, MappingSource] = {}
                 variants = {"frames": "off" if trim else "on"}
                 window = "window:" if trim else "frames."
+                variants[window + "fit_to"] = "nothing"
                 if not path:
                     inputs["file"] = MappingSource.copy("video")
                 if trim:
