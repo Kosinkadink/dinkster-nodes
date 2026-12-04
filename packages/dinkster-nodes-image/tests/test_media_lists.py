@@ -37,7 +37,9 @@ def test_list_batch_stops_for_sizes_or_resizes_to_first_without_reordering() -> 
             ListToBatch.execute(list=[first, second], if_sizes_differ=Record("stop", {}))
         joined = ListToBatch.execute(
             list=[first, second],
-            if_sizes_differ=Record("resize to the first", {"interpolation": "nearest-exact"}),
+            if_sizes_differ=Record(
+                "resize to the first", {"method": "nearest-exact", "fit": "fill and crop"}
+            ),
         )["batch"]
         torch.testing.assert_close(joined, torch.cat((first, torch.full_like(first[:1], 0.75))))
         torch.testing.assert_close(second, torch.full_like(second, 0.75))
@@ -46,7 +48,9 @@ def test_list_batch_stops_for_sizes_or_resizes_to_first_without_reordering() -> 
             wide = wide.unsqueeze(-1).expand(1, 2, 7, 3)
         cropped = ListToBatch.execute(
             list=[first, wide],
-            if_sizes_differ=Record("resize to the first", {"interpolation": "nearest-exact"}),
+            if_sizes_differ=Record(
+                "resize to the first", {"method": "nearest-exact", "fit": "fill and crop"}
+            ),
         )["batch"]
         torch.testing.assert_close(cropped[2:], wide[:, :, 2:5])
     with pytest.raises(ValueError, match="The list is empty"):
