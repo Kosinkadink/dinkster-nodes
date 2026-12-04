@@ -21,6 +21,8 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -32,6 +34,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -374,7 +377,7 @@ class PickFromLatentBatch(Node):
 class RepeatLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.latent.repeat_latent_batch",
                 "Repeat Latent Batch",
@@ -382,6 +385,73 @@ class RepeatLatentBatch(Node):
                 "model/latent/batch",
             ),
             "RepeatLatentBatch",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "VHS_DuplicateLatents",
+                    tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected("multiply_by")
+                            if wired
+                            else None,
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "amount:expression": MappingSource.constant("min(a, 64)"),
+                                **(
+                                    {}
+                                    if wired
+                                    else {"number:value": MappingSource.from_value("multiply_by")}
+                                ),
+                            },
+                            nodes={
+                                "amount": ReplacementNode.build(
+                                    "dinkster.utilities.math_expression"
+                                ),
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size"),
+                                **(
+                                    {}
+                                    if wired
+                                    else {
+                                        "number": ReplacementNode.build(
+                                            "dinkster.utilities.primitive_int"
+                                        )
+                                    }
+                                ),
+                            },
+                            input_families={
+                                "amount:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "a", inputs={"value": MappingSource.link("multiply_by")}
+                                    ),
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("amount:INT", "amount"),
+                                ReplacementLink("LATENT", "info:latent"),
+                                *(
+                                    ()
+                                    if wired
+                                    else (ReplacementLink("number:INT", "amount:values.a"),)
+                                ),
+                            ),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                            warning="At most 64 repeats are kept.",
+                        )
+                        for wired in (True, False)
+                    ),
+                    migration=ReplacementMigration(("latents", "multiply_by")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("multiply_by", 1, 1, 2**53 - 1),
+                        Output("LATENT", _LATENT),
+                        Output("count", TypeExpr.concrete(CORE_INT)),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
