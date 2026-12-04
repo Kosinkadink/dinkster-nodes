@@ -6,6 +6,7 @@ import torch
 import torch.nn.functional as functional
 from dinkster_api.v1 import AssetRef, initialize_inference_process
 from dinkster_assets import digest_file
+from dinkster_video.deflicker import VideoDeflicker
 from dinkster_video.optical_flow import OpticalFlowLoader, RaftOpticalFlow
 from safetensors.torch import save_file
 from torchvision.models.optical_flow import raft_large
@@ -41,3 +42,33 @@ def test_checkpoint_flow_matches_torchvision_in_source_pixel_units(tmp_path: Pat
         expected[1] *= 79 / 128
         actual = raft(images[0], images[1])
     torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-4)
+
+    # A constant guide makes the temporal weight one regardless of the learned flow.
+    # Neumann boundaries conserve the mean: 4/5 previous + 1/5 current per pass.
+    # The finite iterative solve has spatial residuals even for constant input.
+    frames = torch.tensor([0.2, 0.8, 0.4, 0.9])[:, None, None, None].expand(4, 35, 47, 3)
+    guide = torch.zeros(3, 41, 55, 3)
+    with torch.inference_mode():
+        for direction, values in (
+            ("forward", [0.2, 0.32, 0.336, 0.9]),
+            ("bidirectional", [0.312, 0.4, 0.368, 0.9]),
+        ):
+            result = VideoDeflicker.execute(
+                optical_flow=loaded,
+                images=frames,
+                guide=guide,
+                strength=1.0,
+                threshold=0.0,
+                direction=direction,
+            )["IMAGE"]
+            expected_means = torch.tensor(values)[:, None].expand(4, 3)
+            torch.testing.assert_close(result.mean((1, 2)), expected_means, rtol=2e-5, atol=2e-5)
+            torch.testing.assert_close(result[3:], frames[3:], rtol=0, atol=0)
+        bypass = VideoDeflicker.execute(
+            optical_flow=None,
+            images=frames,
+            strength=0.0,
+            threshold=0.1,
+            direction="bidirectional",
+        )["IMAGE"]
+        torch.testing.assert_close(bypass, frames, rtol=0, atol=0)
