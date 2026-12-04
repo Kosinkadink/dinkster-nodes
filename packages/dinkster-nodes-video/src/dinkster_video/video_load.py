@@ -104,10 +104,7 @@ class LoadVideo(Node):
             fps=cast(float, frames.get("fps", 0.0)),
             width=cast(int, frames.get("width", 0)),
             height=cast(int, frames.get("height", 0)),
-            fit_to=cast(str, frames.get("fit_to", "nothing")),
-            size_multiple=cast(int, frames.get("size_multiple", 8)),
-            frame_step=cast(int, frames.get("frame_step", 4)),
-            frame_extra=cast(int, frames.get("frame_extra", 1)),
+            fit_to=cast(Record | None, frames.get("fit_to")),
             output_prefix="frames.",
         )
         video = outputs.pop("video", None)

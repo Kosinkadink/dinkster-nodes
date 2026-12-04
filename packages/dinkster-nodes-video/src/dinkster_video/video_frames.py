@@ -8,14 +8,11 @@ from typing import cast
 from dinkster_api.v1 import (
     ABSENT,
     AUDIO_TYPE,
-    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
     VIDEO_TYPE,
     Choice,
-    ComboOption,
-    ComboWidget,
     CustomWidgetDescriptor,
     Editor,
     Formula,
@@ -36,6 +33,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    Set,
     TypeExpr,
     Use,
     bind_video_value,
@@ -65,41 +63,14 @@ FIT_RULES = {
 }
 
 
-def fit_rows() -> tuple[Input, ...]:
-    return (
-        Input(
-            "fit_to",
-            TypeExpr.concrete(CORE_COMBO),
-            default="nothing",
-            label="fit to",
-            widget=ComboWidget(
-                options=(
-                    *(
-                        ComboOption(
-                            name,
-                            info=(
-                                "Size and frame count are left as they are."
-                                if name == "nothing"
-                                else f"Size to a multiple of {multiple}."
-                                + (f" Frames: {step}n + {extra}." if step > 1 else "")
-                            ),
-                        )
-                        for name, (multiple, step, extra) in FIT_RULES.items()
-                    ),
-                    ComboOption(
-                        "custom", info="Set the size multiple and the frame rule yourself."
-                    ),
-                )
-            ),
-            tooltip="Rounds size to the nearest multiple (halves up) and cuts frames from the end.",
-        ),
+def fit_rows() -> tuple[Choice, ...]:
+    rows = (
         Input(
             "size_multiple",
             _INT,
             default=8,
             label="size multiple",
             widget=NumberWidget(min=1, step=1),
-            visible=Formula("fit_to == 'custom'"),
             tooltip="Round width and height to the nearest multiple of this number, halves up.",
         ),
         Input(
@@ -108,7 +79,7 @@ def fit_rows() -> tuple[Input, ...]:
             default=4,
             label="frame step",
             widget=NumberWidget(min=1, step=1),
-            visible=Formula("fit_to == 'custom'"),
+            on_edit=(Set("frame_extra", Formula("min(frame_extra, frame_step - 1)")),),
             tooltip="Keep a frame count that is a multiple of this number plus frame extra.",
         ),
         Input(
@@ -117,8 +88,32 @@ def fit_rows() -> tuple[Input, ...]:
             default=1,
             label="frame extra",
             widget=NumberWidget(min=0, max=Formula("frame_step - 1"), step=1),
-            visible=Formula("fit_to == 'custom'"),
             tooltip="Add this number to a multiple of frame step to get the kept frame count.",
+        ),
+    )
+    return (
+        Choice(
+            "fit_to",
+            label="fit to",
+            default="nothing",
+            tooltip="Rounds size to the nearest multiple (halves up) and cuts frames from the end.",
+            options=(
+                *(
+                    Option(
+                        name,
+                        info=(
+                            "Size and frame count are left as they are."
+                            if name == "nothing"
+                            else f"Size to a multiple of {multiple}."
+                            + (f" Frames: {step}n + {extra}." if step > 1 else "")
+                        ),
+                    )
+                    for name, (multiple, step, extra) in FIT_RULES.items()
+                ),
+                Option(
+                    "custom", rows=rows, info="Set the size multiple and the frame rule yourself."
+                ),
+            ),
         ),
     )
 
@@ -132,7 +127,7 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(source: str) -> tuple[Section | Input | Editor, ...]:
+def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
     return (
         Section(
             "window",
@@ -229,9 +224,9 @@ def window_rows(source: str) -> tuple[Section | Input | Editor, ...]:
                             "width",
                             "height",
                             "fit_to",
-                            "size_multiple",
-                            "frame_step",
-                            "frame_extra",
+                            "fit_to.size_multiple",
+                            "fit_to.frame_step",
+                            "fit_to.frame_extra",
                         )
                     },
                 },
@@ -254,7 +249,7 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         f"if {prefix}frame_count > 0 else "
         f"min(available_frames, {prefix}pick.count)"
     )
-    step, extra = f"{prefix}frame_step", f"{prefix}frame_extra"
+    step, extra = f"{prefix}fit_to.frame_step", f"{prefix}fit_to.frame_extra"
     for name, (_, rule_step, rule_extra) in reversed(FIT_RULES.items()):
         step = f"({rule_step} if {prefix}fit_to == '{name}' else {step})"
         extra = f"({rule_extra} if {prefix}fit_to == '{name}' else {extra})"
@@ -280,6 +275,7 @@ def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
                 "if known(fitted_frame_count) and fitted_frame_count > 0 else 'frame count'"
             ),
             visible=visible,
+            mirror=Formula("fitted_frame_count"),
         ),
     )
 
@@ -293,10 +289,7 @@ def window_outputs(
     fps: float = 0.0,
     width: int = 0,
     height: int = 0,
-    fit_to: str = "nothing",
-    size_multiple: int = 8,
-    frame_step: int = 4,
-    frame_extra: int = 1,
+    fit_to: Record | None = None,
     output_prefix: str = "",
 ) -> dict[str, object]:
     value = coerce_video(video)
@@ -341,15 +334,19 @@ def window_outputs(
                 }
             },
         )
-    if fit_to == "custom":
-        multiple, step, extra = size_multiple, frame_step, frame_extra
+    fit_key = fit_to.key if fit_to is not None else "nothing"
+    if fit_key == "custom":
+        assert fit_to is not None
+        multiple = cast(int, fit_to.get("size_multiple", 8))
+        step = cast(int, fit_to.get("frame_step", 4))
+        extra = cast(int, fit_to.get("frame_extra", 1))
         if multiple < 1 or step < 1 or not 0 <= extra < step:
             raise ValueError(
                 "The custom fit rule needs positive multiples and a valid frame extra."
             )
     else:
-        multiple, step, extra = FIT_RULES[fit_to]
-    if fit_to != "nothing":
+        multiple, step, extra = FIT_RULES[fit_key]
+    if fit_key != "nothing":
         facts = effective_video_facts(value)
         count = cast(int, facts["frame_count"])
         kept = count - (count - extra) % step
@@ -531,10 +528,7 @@ class GetVideoFrames(Node):
         fps: float = 0.0,
         width: int = 0,
         height: int = 0,
-        fit_to: str = "nothing",
-        size_multiple: int = 8,
-        frame_step: int = 4,
-        frame_extra: int = 1,
+        fit_to: Record | None = None,
     ) -> Mapping[str, object]:
         return cls.outputs(
             **window_outputs(
@@ -546,8 +540,5 @@ class GetVideoFrames(Node):
                 width=width,
                 height=height,
                 fit_to=fit_to,
-                size_multiple=size_multiple,
-                frame_step=frame_step,
-                frame_extra=frame_extra,
             )
         )
