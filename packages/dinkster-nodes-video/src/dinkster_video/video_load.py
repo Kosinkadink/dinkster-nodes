@@ -99,11 +99,11 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                     conditions.append(ReplacementPredicate.value_equals("start_time", 0))
                 if encode:
                     conditions.append(ReplacementPredicate.input_connected("vae"))
-                warning = "Model-specific size rounding and frame-count rules were not kept."
+                warning = "The size and frame count are no longer rounded to suit a model."
                 if path:
                     warning = "The file must be chosen again. " + warning
                 if ffmpeg:
-                    warning += " The alpha mask was not kept."
+                    warning += " The transparency mask was not kept."
                 cases.append(
                     ReplacementCase.build(
                         "dinkster.video.load_video",
