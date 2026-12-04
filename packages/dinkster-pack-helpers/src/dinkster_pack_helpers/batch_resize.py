@@ -22,6 +22,7 @@ RESIZE_METHODS = ("nearest-exact", "bilinear", "bicubic", "area", "lanczos")
 def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
     sizes = f"sizes({source})"
     subject = "'latents'" if latent else f"('masks' if kind({source}) == 'mask' else 'pictures')"
+    ending = " latent cells." if latent else "."
     return Rule(
         Formula(
             f"if_sizes_differ != 'stop' or len({sizes}) < 2 or "
@@ -29,7 +30,7 @@ def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
         ),
         Formula(
             f"'The ' + {subject} + ' differ in size: ' + {sizes}[0] + ' and ' + "
-            f"[size for size in {sizes} if size != {sizes}[0]][0] + '.'",
+            f"[size for size in {sizes} if size != {sizes}[0]][0] + '{ending}'",
             fallback="The items differ in size.",
         ),
     )
@@ -85,8 +86,10 @@ def batch_target_size(
         first = sizes[0]
         for height, width in sizes[1:]:
             if (height, width) != first:
+                ending = " latent cells." if subject == "latents" else "."
                 raise ValueError(
-                    f"The {subject} differ in size: {first[1]} x {first[0]} and {width} x {height}."
+                    f"The {subject} differ in size: {first[1]} x {first[0]} "
+                    f"and {width} x {height}{ending}"
                 )
         return first
     if key == "resize to the first":

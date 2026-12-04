@@ -112,8 +112,9 @@ def test_batch_stop_names_first_differing_sizes_for_each_media_kind() -> None:
                     )
                 }
             )
+            units = " latent cells" if kind == "latents" else ""
             with pytest.raises(
-                ValueError, match=f"^The {kind} differ in size: 3 x 2 and 5 x 4\\.$"
+                ValueError, match=f"^The {kind} differ in size: 3 x 2 and 5 x 4{units}\\.$"
             ):
                 node.execute(**inputs, if_sizes_differ=Record("stop", {}))
 
