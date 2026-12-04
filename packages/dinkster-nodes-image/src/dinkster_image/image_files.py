@@ -34,6 +34,8 @@ from dinkster_api.v1 import (
     Formula,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Members,
     Node,
@@ -45,6 +47,9 @@ from dinkster_api.v1 import (
     OutputRepresents,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -465,6 +470,108 @@ class LoadImage(Node):
                         ),
                     ),
                 ),
+                ReplacementRule(
+                    from_type="VHS_LoadImagePath",
+                    migration=ReplacementMigration(
+                        ("image", "custom_width", "custom_height", "vae")
+                    ),
+                    source_body=(
+                        Input("image", _STRING),
+                        _integer("custom_width", 0, 0, 16384),
+                        _integer("custom_height", 0, 0, 16384),
+                        Input("vae", TypeExpr.concrete("VAE"), required=False),
+                        Output("IMAGE", TypeExpr.union(IMAGE_TYPE, "LATENT")),
+                        Output("mask", _MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (
+                                        ReplacementPredicate.value_equals("custom_width", 0),
+                                        ReplacementPredicate.value_equals("custom_height", 0),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("custom_width")
+                                        ),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("custom_height")
+                                        ),
+                                    )
+                                    if not resized
+                                    else ()
+                                ),
+                                *((ReplacementPredicate.input_connected("vae"),) if encode else ()),
+                            )
+                            if not resized or encode
+                            else None,
+                            nodes={
+                                **(
+                                    {"resize": ReplacementNode.build("dinkster.image.resize")}
+                                    if resized
+                                    else {}
+                                ),
+                                **(
+                                    {"encode": ReplacementNode.build("dinkster.latent.vae_encode")}
+                                    if encode
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                **(
+                                    {"resize:to": "size", "resize:to.fit": "fill and crop"}
+                                    if resized
+                                    else {}
+                                ),
+                            },
+                            inputs={
+                                **(
+                                    {
+                                        "resize:to.width": MappingSource.copy("custom_width"),
+                                        "resize:to.height": MappingSource.copy("custom_height"),
+                                        "resize:multiple": MappingSource.constant(8),
+                                        "resize:method": MappingSource.constant("lanczos"),
+                                    }
+                                    if resized
+                                    else {}
+                                ),
+                                **(
+                                    {
+                                        "encode:vae": MappingSource.copy("vae"),
+                                        "encode:tiles": MappingSource.constant(False),
+                                    }
+                                    if encode
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                *((ReplacementLink("images", "resize:input"),) if resized else ()),
+                                *(
+                                    (
+                                        ReplacementLink(
+                                            "resize:output" if resized else "images",
+                                            "encode:pixels",
+                                        ),
+                                    )
+                                    if encode
+                                    else ()
+                                ),
+                            ),
+                            outputs={
+                                "encode:LATENT"
+                                if encode
+                                else "resize:output"
+                                if resized
+                                else "images": "IMAGE",
+                                "mask": "mask",
+                            },
+                            discard_inputs=("image",),
+                            warning="The file must be chosen again.",
+                        )
+                        for resized in (False, True)
+                        for encode in (True, False)
+                    ),
+                ),
             ),
         )
 
@@ -477,6 +584,159 @@ class LoadImage(Node):
                 raise ValueError("mask from must be alpha, red, green or blue")
             mask = images[..., channels[mask_from]].clone()
         return cls.outputs(images=images, mask=mask)
+
+
+def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
+    rules: list[ReplacementRule] = []
+    for source in ("VHS_LoadImages", "VHS_LoadImagesPath"):
+        path = source.endswith("Path")
+        cases: list[ReplacementCase] = []
+        for mode, condition_input, condition_default in (
+            ("all", "select_every_nth", 1),
+            ("wired cap", "image_load_cap", 0),
+            ("every nth", "image_load_cap", 0),
+            ("capped", "image_load_cap", 0),
+        ):
+            picked = mode != "all"
+            wired_cap = mode == "wired cap"
+            capped = mode in {"capped", "wired cap"}
+            image = "cap:batch" if capped else "pick:batch" if picked else "load_as.images"
+            warning = "The transparency mask was not kept."
+            if path:
+                warning = "The folder must be chosen again. " + warning
+            if picked:
+                warning += (
+                    " Every picture is loaded before every nth is picked, which uses more memory."
+                )
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.image.load_images",
+                    when=ReplacementPredicate.all_of(
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.input_connected(condition_input)
+                        ),
+                        ReplacementPredicate.any_of(
+                            ReplacementPredicate.value_equals(condition_input, condition_default),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.value_present(condition_input)
+                            ),
+                        ),
+                    )
+                    if mode in {"all", "every nth"}
+                    else ReplacementPredicate.input_connected("image_load_cap")
+                    if wired_cap
+                    else None,
+                    nodes={
+                        "info": ReplacementNode.build("dinkster.image.info"),
+                        **(
+                            {"pick": ReplacementNode.build("dinkster.image.pick_from_batch")}
+                            if picked
+                            else {}
+                        ),
+                        **(
+                            {"cap": ReplacementNode.build("dinkster.image.pick_from_batch")}
+                            if capped
+                            else {}
+                        ),
+                        **(
+                            {
+                                "selected": ReplacementNode.build("dinkster.image.info"),
+                                "count": ReplacementNode.build(
+                                    "dinkster.utilities.math_expression"
+                                ),
+                            }
+                            if wired_cap
+                            else {}
+                        ),
+                    },
+                    slot_variants={
+                        "load_as": "batch",
+                        **({"pick:pick": "every nth"} if picked else {}),
+                        **({"cap:pick": "range"} if capped else {}),
+                    },
+                    inputs={
+                        "start": MappingSource.copy("skip_first_images"),
+                        "limit": MappingSource.constant(0)
+                        if picked
+                        else MappingSource.copy("image_load_cap"),
+                        **(
+                            {}
+                            if path
+                            else {
+                                "place": MappingSource.from_value(
+                                    "directory", ValueTransform.prefix("mounts/input/")
+                                )
+                            }
+                        ),
+                        **(
+                            {"pick:pick.nth": MappingSource.copy("select_every_nth")}
+                            if picked
+                            else {}
+                        ),
+                        **(
+                            {"cap:pick.count": MappingSource.copy("image_load_cap")}
+                            if mode == "capped"
+                            else {}
+                        ),
+                        **(
+                            {
+                                "count:expression": MappingSource.constant(
+                                    "max(1, a if a > 0 else b)"
+                                )
+                            }
+                            if wired_cap
+                            else {}
+                        ),
+                    },
+                    input_families={
+                        "count:values": InputFamilyMapping.from_members(
+                            InputFamilyMember.build(
+                                "a", inputs={"value": MappingSource.link("image_load_cap")}
+                            ),
+                            InputFamilyMember.build("b", inputs={}),
+                        ),
+                    }
+                    if wired_cap
+                    else {},
+                    links=(
+                        ReplacementLink(image, "info:image"),
+                        *((ReplacementLink("load_as.images", "pick:batch"),) if picked else ()),
+                        *((ReplacementLink("pick:batch", "cap:batch"),) if capped else ()),
+                        *(
+                            (
+                                ReplacementLink("pick:batch", "selected:image"),
+                                ReplacementLink("selected:count", "count:values.b"),
+                                ReplacementLink("count:INT", "cap:pick.count"),
+                            )
+                            if wired_cap
+                            else ()
+                        ),
+                    ),
+                    outputs={image: "IMAGE", "info:count": "frame_count"},
+                    warning=warning,
+                    discard_inputs=("meta_batch", "directory") if path else ("meta_batch",),
+                )
+            )
+        rules.append(
+            ReplacementRule(
+                source,
+                tuple(cases),
+                migration=ReplacementMigration(
+                    ("directory", "image_load_cap", "skip_first_images", "select_every_nth")
+                ),
+                source_body=(
+                    Input("directory", _STRING, widget=StringWidget()),
+                    _integer("image_load_cap", 0, 0, 2**53 - 1),
+                    _integer("skip_first_images", 0, 0, 2**53 - 1),
+                    _integer("select_every_nth", 1, 1, 2**53 - 1),
+                    Input("meta_batch", TypeExpr.concrete("VHS_BatchManager"), required=False),
+                    Output("IMAGE", _IMAGE),
+                    Output("MASK", _MASK),
+                    Output("frame_count", _INT),
+                ),
+            )
+        )
+    return tuple(rules)
 
 
 class LoadImages(Node):
@@ -564,6 +824,7 @@ class LoadImages(Node):
                         ),
                     ),
                 ),
+                *_vhs_folder_rules(),
             ),
         )
 
