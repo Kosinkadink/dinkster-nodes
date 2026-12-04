@@ -108,6 +108,21 @@ def test_create_mask_follows_wired_points_and_levels() -> None:
     np.testing.assert_array_equal(listed["mask"][:, 0, 0], [1.0, 0.5])
     single = CreateMask.execute(**solid, frames=3, level=Record("values", {"values": 0.25}))
     np.testing.assert_array_equal(single["mask"][:, 0, 0], [0.25, 0.25, 0.25])
+    # A typed polygon is steady and follows a list of levels; one wired frame must agree with it.
+    square = Record("polygon", {"points": {"width": 8, "height": 4, "frames": corners[:1]}})
+    steady = CreateMask.execute(
+        size=Record("typed", {"width": 16, "height": 8}),
+        shape=square,
+        level=Record("values", {"values": [1.0, 0.5]}),
+    )["mask"]
+    assert steady.shape == (2, 8, 16) and steady[1, 2, 2] == 0.5
+    with pytest.raises(ValueError, match="points 1, values 2"):
+        CreateMask.execute(
+            size=Record("typed", {"width": 16, "height": 8}),
+            shape=square,
+            frames_from_wires=True,
+            level=Record("values", {"values": [1.0, 0.5]}),
+        )
     with pytest.raises(ValueError, match="position 3, values 2"):
         CreateMask.execute(
             size=Record("typed", {"width": 10, "height": 6}),

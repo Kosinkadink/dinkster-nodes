@@ -486,7 +486,8 @@ class CreateMask(Node):
         if shape.key == "polygon":
             points = coerce_points(fields["points"]).scaled(w, h)
             polygons = [[(p.x, p.y) for p in frame if p.visible] for frame in points.frames]
-            if len(polygons) > 1:
+            # Typed points are one steady polygon; wired ones give the frame count.
+            if len(polygons) > 1 or frames_from_wires:
                 counts["points"] = len(polygons)
         elif shape.key in ("rectangle", "ellipse") and fields.get("position") is not None:
             path = _path(coerce_points(fields["position"]).scaled(w, h))
