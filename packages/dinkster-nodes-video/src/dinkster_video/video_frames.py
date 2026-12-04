@@ -78,6 +78,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _INT,
                     default=0,
                     label="frame count",
+                    automatic_fallback_safe=True,
                     automatic=Formula(
                         f"ceil(max(0, ceil(frames({source}) * "
                         f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
@@ -117,6 +118,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _FLOAT,
                     default=0.0,
                     automatic=Formula(f"fps({source})"),
+                    automatic_fallback_safe=True,
                     widget=NumberWidget(min=0.0, max=1000.0, step=0.01),
                 ),
                 Input(
@@ -124,6 +126,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _INT,
                     default=0,
                     automatic=Formula(f"width({source})"),
+                    automatic_fallback_safe=True,
                     widget=NumberWidget(min=0, max=16384, step=2),
                 ),
                 Input(
@@ -131,6 +134,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _INT,
                     default=0,
                     automatic=Formula(f"height({source})"),
+                    automatic_fallback_safe=True,
                     widget=NumberWidget(min=0, max=16384, step=2),
                 ),
             ),
