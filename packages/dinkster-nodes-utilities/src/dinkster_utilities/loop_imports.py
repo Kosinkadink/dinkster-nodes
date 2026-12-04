@@ -178,7 +178,11 @@ def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dic
                 "source": {"node": "final", "output": "value"},
             }
         ]
-    case = {"when": {"kind": "all", "of": conditions}, "repeat": recipe, "nodes": nodes}
+    case: dict[str, Any] = {
+        "when": {"kind": "all", "of": conditions},
+        "repeat": recipe,
+        "nodes": nodes,
+    }
     if not accumulate:
         case["links"] = [
             {
