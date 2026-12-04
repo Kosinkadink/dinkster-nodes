@@ -9,6 +9,7 @@ from typing import Any
 from dinkster_api.v1 import (
     CORE_INT,
     IMAGE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -38,7 +39,11 @@ def _integer(
 
 
 def _schema(
-    node_type: str, display_name: str, category: str, inputs: tuple[Input, ...]
+    node_type: str,
+    display_name: str,
+    category: str,
+    inputs: tuple[Input, ...],
+    output: Output | None = None,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -46,7 +51,7 @@ def _schema(
         category=category,
         body=(
             *inputs,
-            Output("IMAGE", _IMAGE),
+            output if output is not None else Output("IMAGE", _IMAGE),
         ),
     )
 
@@ -90,6 +95,15 @@ class EmptyImage(Node):
                         default=0,
                         widget=NumberWidget(min=0, max=0xFFFFFF, step=1, display="color"),
                     ),
+                ),
+                Output(
+                    "IMAGE",
+                    _IMAGE,
+                    media_facts={
+                        "width": Formula("width"),
+                        "height": Formula("height"),
+                        "frames": Formula("batch_size"),
+                    },
                 ),
             ),
             "EmptyImage",
