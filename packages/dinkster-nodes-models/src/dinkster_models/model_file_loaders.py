@@ -39,6 +39,9 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     embedding_roots as _embedding_roots,
 )
+from dinkster_pack_helpers.model_file_loaders import (
+    load_checkpoint_components,
+)
 
 __all__ = [
     "CheckpointLoaderSimple",
@@ -207,9 +210,8 @@ class CheckpointLoaderSimple(Node):
     def execute(cls, *, ckpt_name: object) -> Mapping[str, object]:
         path = _path(ckpt_name, "ckpt_name")
         initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, clip, vae, *_ = sd.load_checkpoint_guess_config(
-            path, output_vae=True, output_clip=True, embedding_directory=_embedding_roots()
+        model, clip, vae, *_ = load_checkpoint_components(
+            path, embedding_directory=_embedding_roots()
         )
         return cls.outputs(MODEL=model, CLIP=clip, VAE=vae)
 
