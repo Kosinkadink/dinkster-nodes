@@ -802,6 +802,7 @@ class RenderPose(Node):
                                 name,
                                 BOOLEAN,
                                 default=default,
+                                label="tessellation" if name == "tesselation" else "",
                                 widget=BooleanWidget(label_on="on", label_off="off"),
                             )
                             for name, default in _FACE_FEATURES
@@ -816,7 +817,7 @@ class RenderPose(Node):
         by_id = {row.id: row for row in fields}
         schema = NodeSchema(
             node_type="dinkster.pose.render",
-            display_name="Render pose",
+            display_name="Render Pose",
             category="image/pose",
             body=(
                 Input("poses", POSE_LIST, label="pose"),
@@ -963,7 +964,7 @@ class PoseToPoints(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.pose.to_points",
-            display_name="Pose to points",
+            display_name="Pose to Points",
             category="image/pose",
             body=(
                 Input("poses", POSE_LIST, label="pose"),
