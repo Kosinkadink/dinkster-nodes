@@ -1,8 +1,11 @@
+"""SCAIL identity colors from regions or a plain reference mask."""
+
 from __future__ import annotations
 
 import importlib
+import math
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
@@ -10,33 +13,20 @@ from dinkster_api.v1 import (
     CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
-    SAM3_TRACK_DATA_TYPE,
+    REGION_TYPE,
     ComboWidget,
     Input,
     Node,
     NodeSchema,
     Output,
+    RegionItem,
+    Regions,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
-    materialize_latent,
     with_identity_replacement,
 )
-
-_CATEGORY = "model/conditioning/wan/scail"
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_REFERENCE_MASKS = TypeExpr.union(SAM3_TRACK_DATA_TYPE, MASK_TYPE)
-
-_SAM3_TRACK_DATA = TypeExpr.concrete(SAM3_TRACK_DATA_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 _PALETTE = (
     (0.0, 0.0, 1.0),
@@ -46,110 +36,95 @@ _PALETTE = (
     (0.0, 1.0, 1.0),
     (1.0, 1.0, 0.0),
 )
-
 _SORT_OPTIONS = ("none", "left_to_right", "area")
+type Identity = tuple[str, int | str]
 
 
-def _runtime() -> tuple[Any, Any, Any]:
-    initialize_inference_process()
+def _identity(item: RegionItem, position: int) -> Identity:
+    return ("track", item.track_id) if item.track_id is not None else ("index", position)
+
+
+def _size(regions: Regions) -> tuple[int, int]:
+    if regions.image_size is not None:
+        return regions.image_size
     return (
-        importlib.import_module("torch"),
-        importlib.import_module("torch.nn.functional"),
-        importlib.import_module("dinkster_inference.model_management"),
+        max(
+            1,
+            math.ceil(
+                max((item.box.bottom for frame in regions.frames for item in frame), default=1)
+            ),
+        ),
+        max(
+            1,
+            math.ceil(
+                max((item.box.right for frame in regions.frames for item in frame), default=1)
+            ),
+        ),
     )
 
 
-def _unpack(track_data: Mapping[str, Any]) -> Any:
-    packed = track_data["packed_masks"]
-    if packed is None or packed.shape[1] == 0:
-        return None
-    tracker = importlib.import_module("dinkster_inference.ldm.sam3.tracker")
-    return tracker.unpack_masks(packed)
-
-
-def _first_appearance_cx_area(
-    masks_bool: Any, torch: Any
-) -> tuple[list[int], list[float], list[float]]:
-    masks = masks_bool.float()
-    frames, height, width = masks.shape[0], masks.shape[-2], masks.shape[-1]
-    grid_x = torch.arange(width, device=masks.device, dtype=masks.dtype).view(1, 1, 1, width)
-    area_per_frame = masks.sum(dim=(-1, -2))
-    center_x_per_frame = (masks * grid_x).sum(dim=(-1, -2)) / area_per_frame.clamp(min=1)
-    present = area_per_frame > 0
-    frame_indices = torch.arange(frames, device=masks.device).unsqueeze(1)
-    first_frame = torch.where(present, frame_indices, frames).amin(dim=0)
-    selected = first_frame.clamp(max=frames - 1).unsqueeze(0)
-    center_x = center_x_per_frame.gather(0, selected).squeeze(0)
-    area = area_per_frame.gather(0, selected).squeeze(0)
-    return first_frame.tolist(), (center_x / width).tolist(), (area / (height * width)).tolist()
-
-
-def _subset_track_data(track_data: Mapping[str, Any], object_indices: list[int]) -> dict[str, Any]:
-    result = dict(track_data)
-    packed = track_data["packed_masks"]
-    if packed is None or not object_indices:
-        result["packed_masks"] = None
-        if "scores" in result:
-            result["scores"] = []
-        return result
-    result["packed_masks"] = packed[:, object_indices].contiguous()
-    scores = track_data.get("scores")
-    if scores is not None:
-        result["scores"] = [scores[index] for index in object_indices if index < len(scores)]
-    return result
-
-
-def _render_colored_masks(
-    track_data: Mapping[str, Any], background: str, torch: Any, functional: Any, management: Any
+def _render_regions(
+    regions: Regions,
+    background: float,
+    sort_by: str,
+    object_indices: str,
+    torch: Any,
+    management: Any,
 ) -> Any:
-    packed = track_data["packed_masks"]
-    height, width = track_data["orig_size"]
-    device = management.intermediate_device()
-    dtype = management.intermediate_dtype()
-    background_rgb = (1.0, 1.0, 1.0) if background.startswith("white") else (0.0, 0.0, 0.0)
-    if packed is None or packed.shape[1] == 0:
-        frames = track_data.get("n_frames", 1) if packed is None else packed.shape[0]
-        output = torch.empty(frames, height, width, 3, device=device, dtype=dtype)
-        output[..., 0], output[..., 1], output[..., 2] = background_rgb
-        return output
-    frames, objects = packed.shape[:2]
-    colors = torch.tensor(
-        [_PALETTE[index % len(_PALETTE)] for index in range(objects)], device=device, dtype=dtype
+    height, width = _size(regions)
+    frames = regions.frames or ((),)
+    first: dict[Identity, tuple[int, float, float]] = {}
+    for index, frame in enumerate(frames):
+        for position, item in enumerate(frame):
+            identity = _identity(item, position)
+            if identity in first and first[identity][0] < len(frames):
+                continue
+            mask = torch.from_numpy(item.to_mask(width, height)) > 0.5
+            if mask.any():
+                ys, xs = torch.where(mask)
+                first[identity] = (index, float(xs.float().mean()) / width, float(len(ys)))
+            else:
+                first.setdefault(identity, (len(frames), 0.0, 0.0))
+    order = list(first)
+    if sort_by == "left_to_right":
+        order.sort(key=lambda key: first[key][:2])
+    elif sort_by == "area":
+        order.sort(key=lambda key: (first[key][0], -first[key][2]))
+    elif sort_by != "none":
+        raise ValueError(f"unknown SCAIL region order: {sort_by}")
+    if object_indices.strip():
+        indices = [
+            int(part.strip()) for part in object_indices.split(",") if part.strip().isdigit()
+        ]
+        order = [order[index] for index in indices if index < len(order)]
+    output = torch.full(
+        (len(frames), height, width, 3),
+        background,
+        device=management.intermediate_device(),
+        dtype=management.intermediate_dtype(),
     )
-    tracker = importlib.import_module("dinkster_inference.ldm.sam3.tracker")
-    masks = tracker.unpack_masks(packed.to(device)).float()
-    mask_height, mask_width = masks.shape[-2:]
-    masks = (
-        functional.interpolate(
-            masks.view(frames * objects, 1, mask_height, mask_width),
-            size=(height, width),
-            mode="nearest",
-        ).view(frames, objects, height, width)
-        > 0.5
-    )
-    any_mask = masks.any(dim=1)
-    overlay = colors[masks.to(torch.uint8).argmax(dim=1)]
-    background_tensor = torch.tensor(background_rgb, device=device, dtype=overlay.dtype).view(
-        1, 1, 1, 3
-    )
-    return torch.where(any_mask.unsqueeze(-1), overlay, background_tensor.expand_as(overlay))
+    for index, frame in enumerate(frames):
+        by_id = {_identity(item, position): item for position, item in enumerate(frame)}
+        covered = torch.zeros((height, width), dtype=torch.bool, device=output.device)
+        for color_index, identity in enumerate(order):
+            item = by_id.get(identity)
+            if item is None:
+                continue
+            mask = torch.from_numpy(item.to_mask(width, height)).to(output.device) > 0.5
+            output[index][mask & ~covered] = output.new_tensor(
+                _PALETTE[color_index % len(_PALETTE)]
+            )
+            covered |= mask
+    return output
 
 
-def _render_mask_as_identity(mask: Any, background: str, torch: Any, management: Any) -> Any:
-    device = management.intermediate_device()
-    dtype = management.intermediate_dtype()
+def _render_mask(mask: Any, background: float, torch: Any, management: Any) -> Any:
     if mask.ndim == 2:
         mask = mask.unsqueeze(0)
-    mask = mask.to(device=device, dtype=dtype)
-    batch, height, width = mask.shape
-    background_rgb = (1.0, 1.0, 1.0) if background.startswith("white") else (0.0, 0.0, 0.0)
-    color = torch.tensor(_PALETTE[0], device=device, dtype=dtype).view(1, 1, 1, 3)
-    background_tensor = torch.tensor(background_rgb, device=device, dtype=dtype).view(1, 1, 1, 3)
-    return torch.where(
-        (mask > 0.5).unsqueeze(-1),
-        color.expand(batch, height, width, 3),
-        background_tensor.expand(batch, height, width, 3),
-    )
+    mask = mask.to(device=management.intermediate_device(), dtype=management.intermediate_dtype())
+    output = torch.full((*mask.shape, 3), background, device=mask.device, dtype=mask.dtype)
+    output[mask > 0.5] = output.new_tensor(_PALETTE[0])
+    return output
 
 
 class SCAIL2ColoredMask(Node):
@@ -158,34 +133,32 @@ class SCAIL2ColoredMask(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.scail2_colored_mask",
             display_name="Create SCAIL-2 Colored Mask",
-            category=_CATEGORY,
+            category="model/conditioning/wan/scail",
+            search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
             body=(
-                Input("driving_track_data", _SAM3_TRACK_DATA),
+                Input("driving_track_data", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 Input(
                     "ref_track_data",
-                    _REFERENCE_MASKS,
+                    TypeExpr.union(REGION_TYPE, MASK_TYPE),
                     required=False,
                     label="reference masks",
-                    tooltip=(
-                        "SAM3 track of the reference image(s), or a plain MASK of the reference "
-                        "subject rendered as a single identity."
-                    ),
+                    tooltip="Reference regions, or a plain mask rendered as one identity.",
                 ),
                 Input(
                     "object_indices",
-                    _STRING,
+                    TypeExpr.concrete(CORE_STRING),
                     default="",
                     widget=StringWidget(multiline=False),
                 ),
                 Input(
                     "sort_by",
-                    _COMBO,
+                    TypeExpr.concrete(CORE_COMBO),
                     default="left_to_right",
                     widget=ComboWidget(options=_SORT_OPTIONS),
                 ),
-                Input("replacement_mode", _BOOLEAN, default=False),
-                Output("pose_video_mask", _IMAGE),
-                Output("reference_image_mask", _IMAGE),
+                Input("replacement_mode", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                Output("pose_video_mask", TypeExpr.concrete(IMAGE_TYPE)),
+                Output("reference_image_mask", TypeExpr.concrete(IMAGE_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "SCAIL2ColoredMask")
@@ -194,74 +167,34 @@ class SCAIL2ColoredMask(Node):
     def execute(
         cls,
         *,
-        driving_track_data: object,
+        driving_track_data: Regions,
         object_indices: str,
         sort_by: str,
         replacement_mode: bool,
         ref_track_data: object = None,
     ) -> Mapping[str, object]:
-        torch, functional, management = _runtime()
-
-        def prepare(track_data: object) -> dict[str, Any]:
-            data = materialize_latent(track_data)
-            if not isinstance(data, Mapping):
-                raise TypeError("track data must be a mapping")
-            prepared: dict[str, Any] = dict(cast(Mapping[str, Any], data))
-            masks = _unpack(prepared)
-            if sort_by != "none" and masks is not None:
-                first_frame, center_x, area = _first_appearance_cx_area(masks, torch)
-                if sort_by == "left_to_right":
-                    order = sorted(
-                        range(len(center_x)),
-                        key=lambda index: (first_frame[index], center_x[index]),
-                    )
-                else:
-                    order = sorted(
-                        range(len(area)), key=lambda index: (first_frame[index], -area[index])
-                    )
-                prepared = _subset_track_data(prepared, order)
-            if object_indices.strip():
-                indices = [
-                    int(index.strip())
-                    for index in object_indices.split(",")
-                    if index.strip().isdigit()
-                ]
-                packed = prepared.get("packed_masks")
-                objects = packed.shape[1] if packed is not None else 0
-                prepared = _subset_track_data(
-                    prepared, [index for index in indices if 0 <= index < objects]
-                )
-            return prepared
-
-        driving = prepare(driving_track_data)
-        pose_background = "white" if replacement_mode else "black"
-        pose_video_mask = _render_colored_masks(
-            driving, pose_background, torch, functional, management
+        initialize_inference_process()
+        torch = importlib.import_module("torch")
+        management = importlib.import_module("dinkster_inference.model_management")
+        pose_background = 1.0 if replacement_mode else 0.0
+        reference_background = 1.0 - pose_background
+        pose = _render_regions(
+            driving_track_data, pose_background, sort_by, object_indices, torch, management
         )
-        reference_background = "black" if replacement_mode else "white"
-        if ref_track_data is not None:
-            if not isinstance(ref_track_data, Mapping):
-                reference_image_mask = _render_mask_as_identity(
-                    materialize_image(ref_track_data), reference_background, torch, management
-                )
-            else:
-                reference_image_mask = _render_colored_masks(
-                    prepare(cast(object, ref_track_data)),
-                    reference_background,
-                    torch,
-                    functional,
-                    management,
-                )
+        if isinstance(ref_track_data, Regions):
+            reference = _render_regions(
+                ref_track_data, reference_background, sort_by, object_indices, torch, management
+            )
+        elif ref_track_data is not None:
+            reference = _render_mask(
+                materialize_image(ref_track_data), reference_background, torch, management
+            )
         else:
-            height, width = driving["orig_size"]
-            fill_value = 1.0 if reference_background == "white" else 0.0
-            reference_image_mask = torch.full(
+            height, width = _size(driving_track_data)
+            reference = torch.full(
                 (1, height, width, 3),
-                fill_value,
+                reference_background,
                 device=management.intermediate_device(),
                 dtype=management.intermediate_dtype(),
             )
-        return cls.outputs(
-            pose_video_mask=pose_video_mask,
-            reference_image_mask=reference_image_mask,
-        )
+        return cls.outputs(pose_video_mask=pose, reference_image_mask=reference)
