@@ -20,6 +20,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     MEBIBYTE,
     POINTS_TYPE,
+    BooleanWidget,
     Choice,
     ColorWidget,
     Input,
@@ -745,11 +746,36 @@ class RenderPose(Node):
         integer = TypeExpr.concrete(CORE_INT)
         fields = (
             Input("image", IMAGE, required=False, tooltip="Optional background; otherwise black."),
-            Input("draw_body", BOOLEAN, default=True),
-            Input("draw_hands", BOOLEAN, default=True),
-            Input("draw_face", BOOLEAN, default=True),
-            Input("draw_feet", BOOLEAN, default=False),
-            Input("draw_head", BOOLEAN, default=True),
+            Input(
+                "draw_body",
+                BOOLEAN,
+                default=True,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
+            Input(
+                "draw_hands",
+                BOOLEAN,
+                default=True,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
+            Input(
+                "draw_face",
+                BOOLEAN,
+                default=True,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
+            Input(
+                "draw_feet",
+                BOOLEAN,
+                default=False,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
+            Input(
+                "draw_head",
+                BOOLEAN,
+                default=True,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
             Input("stick_width", integer, default=4, widget=NumberWidget(min=1, max=10, step=1)),
             Input(
                 "face_point_size", integer, default=3, widget=NumberWidget(min=1, max=10, step=1)
@@ -757,7 +783,12 @@ class RenderPose(Node):
             Input(
                 "score_threshold", FLOAT, default=0.3, widget=NumberWidget(min=0, max=1, step=0.01)
             ),
-            Input("render_animal", BOOLEAN, default=True),
+            Input(
+                "render_animal",
+                BOOLEAN,
+                default=True,
+                widget=BooleanWidget(label_on="on", label_off="off"),
+            ),
             Choice(
                 "connections",
                 default="all",
@@ -767,7 +798,12 @@ class RenderPose(Node):
                     Option(
                         "custom",
                         rows=tuple(
-                            Input(name, BOOLEAN, default=default)
+                            Input(
+                                name,
+                                BOOLEAN,
+                                default=default,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            )
                             for name, default in _FACE_FEATURES
                         ),
                     ),
