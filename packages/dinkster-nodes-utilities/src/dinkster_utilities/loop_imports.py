@@ -1,0 +1,346 @@
+"""ComfyUI loop imports use the native Repeat frame and ordinary value nodes."""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+from dinkster_api.v1 import (
+    CORE_BOOLEAN,
+    CORE_INT,
+    IMAGE_TYPE,
+    LATENT_TYPE,
+    MASK_TYPE,
+    Choice,
+    Input,
+    NodeSchema,
+    Option,
+    Output,
+    RepeatReplacementRule,
+    TypeExpr,
+    Use,
+    schema_to_wire,
+)
+
+from .loops import EndLoop, StartLoop
+
+
+def _copy(node: str, input: str) -> dict[str, object]:
+    return {"kind": "copy", "node": node, "input": input}
+
+
+def _output(node: str, output: str) -> dict[str, object]:
+    return {"kind": "output", "node": node, "output": output}
+
+
+def _equals(node: str, input: str, value: object) -> dict[str, object]:
+    return {"kind": "valueEquals", "node": node, "input": input, "value": value}
+
+
+def _connected(node: str, input: str) -> dict[str, object]:
+    return {"kind": "inputConnected", "node": node, "input": input}
+
+
+def _not(predicate: dict[str, object]) -> dict[str, object]:
+    return {"kind": "not", "of": predicate}
+
+
+def _math(scope: str, expression: str, **inputs: object) -> dict[str, object]:
+    return {
+        "type": "dinkster.utilities.math_expression",
+        "scope": scope,
+        "values": {"expression": expression},
+        "inputs": {f"values.{name}": value for name, value in inputs.items()},
+    }
+
+
+def _case(mode: str, *, raw_index: bool, accumulate: bool, carried: bool) -> dict[str, Any]:
+    conditions = [_equals("open", "mode", mode), _equals("close", "accumulate", accumulate)]
+    conditions.append(
+        _connected("close", "next_iteration_value")
+        if carried
+        else _not(_connected("close", "next_iteration_value"))
+    )
+    if mode == "simple":
+        count = _math("outside", "max(0, a)", a=_output("rounds", "INT"))
+    elif raw_index:
+        conditions.extend(
+            [
+                _not(_connected("open", "mode.start_iteration_index")),
+                _not(_connected("open", "mode.step")),
+                _equals("open", "mode.start_iteration_index", 0),
+                _equals("open", "mode.step", 1),
+            ]
+        )
+        count = _math("outside", "max(0, a)", a=_output("rounds", "INT"))
+    else:
+        count = _math(
+            "outside",
+            "max(0, (b - a + c - (1 if c > 0 else -1)) // c)",
+            a=_output("start", "INT"),
+            b=_output("stop", "INT"),
+            c=_output("step", "INT"),
+        )
+    nodes = {
+        "count": count,
+        "first": _math("body", "a == 0", a=_output("$index", "index")),
+        "last": _math(
+            "body", "a == b - 1", a=_output("$index", "index"), b=_output("count", "INT")
+        ),
+        "result": {
+            "type": "dinkster.utilities.create_list",
+            "scope": "body",
+            "inputs": {"inputs.input0": _copy("close", "output_value")},
+        },
+    }
+    opening = [
+        {"target": {"node": "open", "output": name}, "source": {"node": helper, "output": "BOOL"}}
+        for name, helper in (("is_first", "first"), ("is_last", "last"))
+    ]
+    recipe: dict[str, Any] = {
+        "count": _output("count", "INT"),
+        "openOutputs": opening,
+        "outputs": [
+            {
+                "id": "result",
+                "source": {"node": "result", "output": "list"},
+                "mode": "flatten",
+                "target": {"node": "close", "output": "outputs"},
+            }
+        ],
+    }
+    if raw_index:
+        nodes["rounds"] = {
+            "type": "dinkster.utilities.primitive_int",
+            "scope": "outside",
+            "inputs": {
+                "value": _copy(
+                    "open", "mode.num_iterations" if mode == "simple" else "mode.max_iteration"
+                )
+            },
+        }
+        recipe["index"] = [{"node": "open", "output": "iteration_index"}]
+    else:
+        for name, input in (
+            ("start", "mode.start_iteration_index"),
+            ("stop", "mode.max_iteration"),
+            ("step", "mode.step"),
+        ):
+            nodes[name] = {
+                "type": "dinkster.utilities.primitive_int",
+                "scope": "outside",
+                "inputs": {"value": _copy("open", input)},
+            }
+        nodes["position"] = _math(
+            "body",
+            "a + b * c",
+            a=_output("start", "INT"),
+            b=_output("$index", "index"),
+            c=_output("step", "INT"),
+        )
+        opening.append(
+            {
+                "target": {"node": "open", "output": "iteration_index"},
+                "source": {"node": "position", "output": "INT"},
+            }
+        )
+    if carried:
+        recipe["state"] = [
+            {
+                "id": "carried",
+                "initial": _copy("open", "initial_iteration_value"),
+                "current": {"node": "open", "output": "current_iteration_value"},
+                "next": {"node": "close", "input": "next_iteration_value"},
+            }
+        ]
+    else:
+        nodes["initial"] = {
+            "type": "dinkster.utilities.primitive",
+            "scope": "body",
+            "inputs": {"value": _copy("open", "initial_iteration_value")},
+        }
+        opening.append(
+            {
+                "target": {"node": "open", "output": "current_iteration_value"},
+                "source": {"node": "initial", "output": "value"},
+            }
+        )
+    if not accumulate:
+        nodes["final"] = {
+            "type": "dinkster.utilities.or_else",
+            "scope": "outside",
+            "values": {"values.2": []},
+        }
+        recipe["outputs"][0]["mode"] = "last"
+        del recipe["outputs"][0]["target"]
+        recipe["closeOutputs"] = [
+            {
+                "target": {"node": "close", "output": "outputs"},
+                "source": {"node": "final", "output": "value"},
+            }
+        ]
+    case = {"when": {"kind": "all", "of": conditions}, "repeat": recipe, "nodes": nodes}
+    if not accumulate:
+        case["links"] = [
+            {
+                "from": {"node": "$repeat", "output": "result"},
+                "to": {"node": "final", "input": "values.1"},
+            }
+        ]
+    return case
+
+
+def comfy_loop_import() -> RepeatReplacementRule:
+    """Keep the historical interface independent of an installed loop implementation."""
+    cases: list[dict[str, Any]] = [
+        {
+            "when": _connected("close", "accumulate"),
+            "unsupported": "This loop changes whether it collects results while it runs.",
+        },
+        {
+            "when": {
+                "kind": "any",
+                "of": [_connected("close", f"terminations.termination{i}") for i in range(50)],
+            },
+            "unsupported": (
+                "This loop asks for extra values every round. Repeat cannot keep that request yet."
+            ),
+        },
+        {
+            "when": _equals("open", "mode", "List"),
+            "unsupported": (
+                "This loop needs the number of items in its list. "
+                "That operation is not available yet."
+            ),
+        },
+    ]
+    for mode, raw_index in (("simple", True), ("For", True), ("For", False)):
+        for accumulate in (True, False):
+            for carried in (True, False):
+                cases.append(
+                    _case(mode, raw_index=raw_index, accumulate=accumulate, carried=carried)
+                )
+    cases.append(
+        {"unsupported": "These loop settings cannot be imported as Repeat. The nodes were kept."}
+    )
+    return RepeatReplacementRule(
+        {
+            "kind": "repeat",
+            "from": "EndLoop",
+            "open": "StartLoop",
+            "pairing": {"kind": "dataflow"},
+            "sourceBody": cast("list[object]", schema_to_wire(EndLoop.define_schema())["body"]),
+            "openBody": cast("list[object]", schema_to_wire(StartLoop.define_schema())["body"]),
+            "cases": cases,
+        }
+    )
+
+
+def tensor_loop_import() -> RepeatReplacementRule:
+    integer = TypeExpr.concrete(CORE_INT)
+    boolean = TypeExpr.concrete(CORE_BOOLEAN)
+    data = TypeExpr.variable("data", (IMAGE_TYPE, MASK_TYPE, LATENT_TYPE))
+    flow = TypeExpr.wildcard()
+    opening = NodeSchema(
+        "TensorLoopOpen",
+        body=(
+            Choice(
+                "mode",
+                options=(
+                    Option("iterations", rows=(Input("iterations", integer, default=4),)),
+                    Option("total_frames", rows=(Input("total_frames", integer, default=100),)),
+                ),
+            ),
+            Input("initial_value", data, required=False),
+            Output("flow_control", flow),
+            Output("previous_value", data),
+            Output("accumulated_count", integer),
+            Output("current_iteration", integer),
+        ),
+    )
+    closing = NodeSchema(
+        "TensorLoopClose",
+        body=(
+            Input("flow_control", flow),
+            Input("processed", data),
+            Input("accumulate", boolean, default=True),
+            Choice(
+                "overlap",
+                options=(
+                    Option("disabled"),
+                    *(
+                        Option(name, rows=(Use("overlap_frames"),))
+                        for name in ("start", "end", "fade_linear", "fade_smooth")
+                    ),
+                ),
+                shared=(Input("overlap_frames", integer, default=8),),
+            ),
+            Input("stop", boolean, required=False, default=False),
+            Output("output", data),
+        ),
+    )
+    return RepeatReplacementRule(
+        {
+            "kind": "repeat",
+            "from": "TensorLoopClose",
+            "open": "TensorLoopOpen",
+            "pairing": {"kind": "link", "input": "flow_control", "output": "flow_control"},
+            "sourceBody": schema_to_wire(closing)["body"],
+            "openBody": schema_to_wire(opening)["body"],
+            "cases": [
+                {
+                    "when": {
+                        "kind": "all",
+                        "of": [
+                            _equals("open", "mode", "iterations"),
+                            _equals("close", "accumulate", False),
+                            _not(_connected("close", "accumulate")),
+                            _not(_connected("close", "stop")),
+                        ],
+                    },
+                    "repeat": {
+                        "count": _copy("open", "mode.iterations"),
+                        "state": [
+                            {
+                                "id": "previous",
+                                "initial": _copy("open", "initial_value"),
+                                "current": {"node": "open", "output": "previous_value"},
+                                "next": {"node": "close", "input": "processed"},
+                            }
+                        ],
+                        "openOutputs": [
+                            {
+                                "target": {"node": "open", "output": name},
+                                "source": {"node": helper, "output": "INT"},
+                            }
+                            for name, helper in (
+                                ("current_iteration", "iteration"),
+                                ("accumulated_count", "accumulated"),
+                            )
+                        ],
+                        "outputs": [
+                            {
+                                "id": "result",
+                                "source": {"node": "close", "input": "processed"},
+                                "mode": "state",
+                                "statePort": "previous",
+                                "target": {"node": "close", "output": "output"},
+                            }
+                        ],
+                    },
+                    "nodes": {
+                        "iteration": _math("body", "a + 1", a=_output("$index", "index")),
+                        "accumulated": {
+                            "type": "dinkster.utilities.primitive_int",
+                            "scope": "body",
+                            "values": {"value": 0},
+                        },
+                    },
+                },
+                {
+                    "unsupported": (
+                        "These loop settings cannot be imported as Repeat. The nodes were kept."
+                    )
+                },
+            ],
+        }
+    )
