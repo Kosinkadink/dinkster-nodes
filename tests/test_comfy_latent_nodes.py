@@ -60,7 +60,7 @@ def test_latent_info_unknown_dimensions_do_not_fail_worker_execution() -> None:
         @classmethod
         def execute(cls, *, case: int) -> Any:
             samples = torch.ones((2, 4, 2, 3) if case == 0 else (5, 4, 7, 2, 3))
-            latent = {"samples": samples}
+            latent: dict[str, Any] = {"samples": samples}
             if case == 2:
                 latent.update(downscale_ratio_spacial=8, frame_count_latent=7, picture_frames=25)
             return cls.outputs(latent=latent)
