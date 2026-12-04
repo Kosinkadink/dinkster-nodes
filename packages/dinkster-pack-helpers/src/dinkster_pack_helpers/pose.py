@@ -132,10 +132,12 @@ class PoseSkeleton:
             if type(name) is not str or not name or len(name) > 128 or name in names:
                 raise ValueError("pose connection set names must be unique nonempty strings")
             selected = tuple(tuple(edge) for edge in members)
+            if any(len(edge) != 2 or any(type(i) is not int for i in edge) for edge in selected):
+                raise TypeError("pose connection set edges must contain two integer indexes")
             if len(set(selected)) != len(selected) or not set(selected) <= topology:
                 raise ValueError("pose connection sets must contain unique skeleton edges")
             names.add(name)
-            groups.append((name, selected))
+            groups.append((name, cast("tuple[tuple[int, int], ...]", selected)))
         object.__setattr__(self, "keypoints", keypoints)
         object.__setattr__(self, "edges", tuple(edges))
         object.__setattr__(self, "connection_sets", tuple(groups))
