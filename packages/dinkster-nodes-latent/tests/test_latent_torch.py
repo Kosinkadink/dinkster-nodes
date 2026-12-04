@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 import torch
-from dinkster_api.v1 import Item, Members, Record
+from dinkster_api.v1 import ABSENT, Item, Members, MultiStreamLatent, Record
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
 from dinkster_latent.image_dimensions import GetLatentSize
@@ -70,17 +70,32 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     }
     picked = _core(PickFromLatentBatch, "LatentFromBatch", samples=latent, batch_index=1, length=2)
     torch.testing.assert_close(picked["samples"].flatten(), torch.tensor([20.0, 30.0]))
-    for pick, indices in (
-        (Record("range", {"start": -2, "count": 2}), [2, 3]),
-        (Record("every_nth", {"nth": 2, "offset": 1}), [1, 3]),
-        (Record("indexes", {"indexes": "-1, 0, 1"}), [3, 0, 1]),
+    for pick, skip_missing, indices in (
+        (Record("range", {"start": -2, "count": 2}), False, [2, 3]),
+        (Record("every_nth", {"nth": 2, "offset": 1}), False, [1, 3]),
+        (Record("indexes", {"indexes": "-1, 0, 1"}), False, [3, 0, 1]),
+        (Record("indexes", {"indexes": "0:4:2, -1"}), False, [0, 2, 3]),
+        (Record("indexes", {"indexes": "3:0:-2, ::-1"}), False, [3, 1, 3, 2, 1, 0]),
+        (Record("indexes", {"indexes": "-3:-1, , 1"}), False, [1, 2, 1]),
+        (Record("indexes", {"indexes": "-7:7:2, 99"}), True, [1, 3]),
+        (Record("indexes", {"indexes": "8:-8:-3"}), True, [2]),
+        (Record("indexes", {"indexes": "99, 8:12"}), True, []),
     ):
-        result = PickFromLatentBatch.execute(samples=latent, pick=pick)["LATENT"]
+        result = PickFromLatentBatch.execute(samples=latent, pick=pick, skip_missing=skip_missing)[
+            "LATENT"
+        ]
         torch.testing.assert_close(result["samples"], latent["samples"][indices])
         torch.testing.assert_close(
             result["noise_mask"], latent["noise_mask"][[i % 2 for i in indices]]
         )
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
+    for text, problem in (
+        ("4", "an index is outside the batch"),
+        ("0:8:2", "an index is outside the batch"),
+        ("0:3:0", "nonzero step"),
+    ):
+        with pytest.raises(ValueError, match=f"input 'pick.indexes': .*{problem}"):
+            PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": text}))
 
 
 def test_transform_rotates_and_flips_samples_and_masks_together() -> None:
@@ -153,15 +168,12 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
     first = {"samples": torch.ones(1, 2, 3, 2, 4), "noise_mask": torch.full((1, 1, 2, 4), 0.25)}
     second = {"samples": torch.full((1, 2, 3, 1, 2), 7.0)}
     members = Members((Item("latent0", first), Item("latent1", second)))
-    with pytest.raises(ValueError, match="sizes differ"):
-        BatchLatentsNode.execute(latents=members)
-    result = BatchLatentsNode.execute(latents=members, when_sizes_differ="resize_to_first")[
-        "LATENT"
-    ]
+    with pytest.raises(ValueError, match="The latents differ in size: 4 x 2 and 2 x 1"):
+        BatchLatentsNode.execute(latents=members, if_sizes_differ=Record("stop", {}))
+    result = BatchLatentsNode.execute(latents=members)["LATENT"]
     torch.testing.assert_close(result["samples"][0], torch.ones(2, 3, 2, 4))
     torch.testing.assert_close(result["samples"][1], torch.full((2, 3, 2, 4), 7.0))
-    torch.testing.assert_close(result["noise_mask"][0], torch.full((1, 3, 2, 4), 0.25))
-    torch.testing.assert_close(result["noise_mask"][1], torch.ones(1, 3, 2, 4))
+    assert "noise_mask" not in result
     for shape, message in (
         ((1, 3, 3, 2, 4), "2 and 3 channels"),
         ((1, 2, 4, 2, 4), "frame counts"),
@@ -169,6 +181,62 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
         with pytest.raises(ValueError, match=message):
             BatchLatentsNode.execute(
                 latents=Members((Item("a", first), Item("b", {"samples": torch.zeros(shape)})))
+            )
+
+
+def test_batch_lists_join_video_time_parts_and_only_complete_fitting_masks() -> None:
+    clips = [
+        {
+            "samples": torch.full((1, 2, 3, 2, 4), float(i)),
+            "noise_mask": torch.full((1, 1, 3, 2, 4), i / 4),
+        }
+        for i in (1, 2, 3)
+    ]
+    members = Members((Item("latent0", clips[:2]), Item("latent1", clips[2])))
+    separate = BatchLatentsNode.execute(latents=members)["LATENT"]
+    joined = BatchLatentsNode.execute(latents=members, video_latents="join_end_to_end")["LATENT"]
+    torch.testing.assert_close(separate["samples"], torch.cat([c["samples"] for c in clips], dim=0))
+    torch.testing.assert_close(joined["samples"], torch.cat([c["samples"] for c in clips], dim=2))
+    torch.testing.assert_close(
+        joined["noise_mask"], torch.cat([c["noise_mask"] for c in clips], dim=2)
+    )
+    for bad in (
+        {"samples": clips[2]["samples"]},
+        {**clips[2], "noise_mask": torch.ones(1, 1, 3, 7, 4)},
+    ):
+        result = BatchLatentsNode.execute(latents=Members((Item("latent0", [*clips[:2], bad]),)))
+        assert "noise_mask" not in result["LATENT"]
+    parts = [
+        {
+            "samples": MultiStreamLatent.from_pairs(
+                (
+                    ("video", c["samples"][:, :, :i]),
+                    ("audio", torch.full((1, 2, i + 1, 5), float(i))),
+                    ("audio_sequence", torch.full((1, 2, i + 2), float(i))),
+                )
+            )
+        }
+        for i, c in enumerate(clips, 1)
+    ]
+    result = BatchLatentsNode.execute(
+        latents=Members((Item("latent0", parts),)), video_latents="join_end_to_end"
+    )["LATENT"]["samples"]
+    for role in ("video", "audio", "audio_sequence"):
+        torch.testing.assert_close(
+            result.by_role(role), torch.cat([p["samples"].by_role(role) for p in parts], dim=2)
+        )
+    picture = {"samples": torch.full((1, 2, 2, 4), 9.0)}
+    pictures = BatchLatentsNode.execute(
+        latents=Members((Item("latent0", [picture, picture]),)), video_latents="join_end_to_end"
+    )["LATENT"]
+    torch.testing.assert_close(pictures["samples"], picture["samples"].repeat(2, 1, 1, 1))
+    for values, message in (
+        ([], "There are no latents to join."),
+        ([clips[0], picture], "Picture latents and video latents cannot be joined end to end."),
+    ):
+        with pytest.raises(ValueError, match=message):
+            BatchLatentsNode.execute(
+                latents=Members((Item("latent0", values),)), video_latents="join_end_to_end"
             )
 
 
@@ -184,6 +252,7 @@ def test_info_reports_known_pixels_and_exact_picture_frames_only() -> None:
         "width": 5,
         "height": 3,
         "frames": 4,
+        "is_video": True,
         "batch_size": 2,
         "channels": 16,
         "pixel_width": 160,
@@ -191,6 +260,20 @@ def test_info_reports_known_pixels_and_exact_picture_frames_only() -> None:
         "picture_frames": 25,
     }
     unknown = GetLatentSize.execute(latent={"samples": latent["samples"]})
-    assert unknown["pixel_width"] is None and unknown["picture_frames"] is None
+    assert unknown["pixel_width"] is ABSENT and unknown["picture_frames"] is ABSENT
     changed = GetLatentSize.execute(latent={**latent, "samples": latent["samples"][:, :, :2]})
-    assert changed["frames"] == 2 and changed["picture_frames"] is None
+    assert changed["frames"] == 2 and changed["picture_frames"] is ABSENT
+    for shape, is_video, count in (
+        ((2, 4, 1, 1), False, 2),
+        ((2, 4, 1, 1, 1), True, 1),
+        ((2, 4, 3, 1, 1), True, 3),
+    ):
+        info = GetLatentSize.execute(
+            latent={
+                "samples": torch.zeros(shape),
+                "frame_count_latent": 1,
+                "picture_frames": 1,
+            }
+        )
+        assert info["is_video"] is is_video
+        assert (info["frames"] if info["is_video"] else info["batch_size"]) == count

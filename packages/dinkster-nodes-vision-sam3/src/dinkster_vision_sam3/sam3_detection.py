@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import importlib
-import json
 from collections.abc import Mapping
-from typing import Any, cast
+from dataclasses import replace
+from typing import Any
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     CONDITIONING_TYPE,
     CORE_BOOLEAN,
     CORE_FLOAT,
@@ -17,13 +16,23 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
     MODEL_TYPE,
+    POINTS_TYPE,
+    REGION_TYPE,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Points,
+    Region,
+    RegionItem,
+    Regions,
+    ReplacementLink,
+    ReplacementNode,
     StringWidget,
     TypeExpr,
+    coerce_points,
     initialize_inference_process,
     materialize_image,
     materialize_latent,
@@ -110,6 +119,12 @@ class SAM3_Detect(Node):
                 "open vocabulary",
                 "text detection",
                 "segment",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
             ),
             body=(
                 Input("model", TypeExpr.concrete(MODEL_TYPE), label="model"),
@@ -122,29 +137,24 @@ class SAM3_Detect(Node):
                     tooltip="Text conditioning from CLIPTextEncode",
                 ),
                 Input(
-                    "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
-                    label="bboxes",
+                    "regions",
+                    TypeExpr.concrete(REGION_TYPE),
+                    label="regions",
                     required=False,
                     pin_first=True,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
-                    tooltip="Bounding boxes to segment within",
+                    tooltip="Regions whose boxes prompt segmentation.",
                 ),
                 *(
                     Input(
                         name,
-                        TypeExpr.concrete(CORE_STRING),
+                        TypeExpr.concrete(POINTS_TYPE),
                         required=False,
                         pin_first=True,
-                        widget=StringWidget(multiline=False),
-                        tooltip=(
-                            f'{label} point prompts as JSON [{{"x": int, "y": int}}, ...] '
-                            "(pixel coords)"
-                        ),
+                        tooltip=f"{label} points, scaled from their source frame size.",
                     )
                     for name, label in (
-                        ("positive_coords", "Positive"),
-                        ("negative_coords", "Negative"),
+                        ("include", "Include"),
+                        ("exclude", "Exclude"),
                     )
                 ),
                 Input(
@@ -168,10 +178,67 @@ class SAM3_Detect(Node):
                     tooltip="Output per-object masks instead of union",
                 ),
                 Output("masks", TypeExpr.concrete(MASK_TYPE)),
-                Output("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE)),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
         )
-        return with_identity_replacement(schema, "SAM3_Detect")
+        declared = with_identity_replacement(schema, "SAM3_Detect")
+        rule = declared.replacements[0]
+        case = rule.cases[0]
+        return replace(
+            declared,
+            replacements=(
+                replace(
+                    rule,
+                    source_body=tuple(
+                        replace(row, id="bboxes")
+                        if isinstance(row, (Input, Output)) and row.id == "regions"
+                        else replace(
+                            row,
+                            id={"include": "positive_coords", "exclude": "negative_coords"}[row.id],
+                            type=TypeExpr.concrete(CORE_STRING),
+                            pin_first=False,
+                            widget=StringWidget(multiline=False),
+                        )
+                        if isinstance(row, Input) and row.id in ("include", "exclude")
+                        else row
+                        for row in schema.body
+                    ),
+                    cases=(
+                        replace(
+                            case,
+                            nodes=(
+                                ("size", ReplacementNode("dinkster.image.info")),
+                                ("include", ReplacementNode("dinkster.image.text_to_points")),
+                                ("exclude", ReplacementNode("dinkster.image.text_to_points")),
+                            ),
+                            inputs=tuple(
+                                (
+                                    name,
+                                    MappingSource.copy("bboxes") if name == "regions" else source,
+                                )
+                                for name, source in case.inputs
+                                if name not in ("image", "include", "exclude")
+                            )
+                            + (
+                                ("size:image", MappingSource.copy("image")),
+                                ("include:text", MappingSource.copy("positive_coords")),
+                                ("exclude:text", MappingSource.copy("negative_coords")),
+                            ),
+                            links=(
+                                ReplacementLink("size:image", "image"),
+                                ReplacementLink("size:width", "include:width"),
+                                ReplacementLink("size:height", "include:height"),
+                                ReplacementLink("size:width", "exclude:width"),
+                                ReplacementLink("size:height", "exclude:height"),
+                                ReplacementLink("include:points", "include"),
+                                ReplacementLink("exclude:points", "exclude"),
+                            ),
+                            outputs=(("masks", "masks"), ("regions", "bboxes")),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -180,9 +247,9 @@ class SAM3_Detect(Node):
         model: Any,
         image: Any,
         conditioning: Any = None,
-        bboxes: Any = None,
-        positive_coords: str | None = None,
-        negative_coords: str | None = None,
+        regions: Regions | None = None,
+        include: Points | None = None,
+        exclude: Points | None = None,
         threshold: float = 0.5,
         refine_iterations: int = 2,
         individual_masks: bool = False,
@@ -203,10 +270,10 @@ class SAM3_Detect(Node):
                 [
                     [
                         [
-                            (box["x"] + box["width"] / 2) / width,
-                            (box["y"] + box["height"] / 2) / height,
-                            box["width"] / width,
-                            box["height"] / height,
+                            (box.x + box.width / 2) / width,
+                            (box.y + box.height / 2) / height,
+                            box.width / width,
+                            box.height / height,
                         ]
                         for box in boxes
                     ]
@@ -215,48 +282,61 @@ class SAM3_Detect(Node):
             )
 
         per_frame_boxes: list[Any] | None = None
-        if isinstance(bboxes, dict):
-            per_frame_boxes = [box_tensor([bboxes])] * batch
-        elif isinstance(bboxes, list) and bboxes:
-            if isinstance(bboxes[0], list):
-                per_frame_boxes = [
-                    box_tensor(boxes) if boxes else None for boxes in cast("list[Any]", bboxes)
-                ]
-                while len(per_frame_boxes) < batch:
-                    per_frame_boxes.append(per_frame_boxes[-1] if per_frame_boxes else None)
-            else:
-                per_frame_boxes = [box_tensor(bboxes)] * batch
-        positive: Any = json.loads(positive_coords) if positive_coords else []
-        negative: Any = json.loads(negative_coords) if negative_coords else []
+        if regions is not None and regions.frames:
+            if len(regions.frames) not in (1, batch):
+                raise ValueError("regions must have one frame or match the image count")
+            per_frame_boxes = [
+                box_tensor([area.box for area in areas]) if areas else None
+                for areas in regions.frames
+            ]
+            while len(per_frame_boxes) < batch:
+                per_frame_boxes.append(per_frame_boxes[-1])
+        prompts_by_side = [
+            coerce_points(value).scaled(width, height) if value is not None else None
+            for value in (include, exclude)
+        ]
+        if any(
+            value is not None and len(value.frames) not in (1, batch) for value in prompts_by_side
+        ):
+            raise ValueError("points must have one frame or match the image count")
         management.load_model_gpu(model)
         device = management.get_torch_device()
         dtype = model.model.get_dtype()
         sam = model.model.diffusion_model
-        points = None
-        if positive or negative:
-            coordinates = [
-                [p["x"] / width * 1008, p["y"] / height * 1008] for p in positive + negative
-            ]
-            points = {
-                "point_coords": torch.tensor([coordinates], dtype=dtype, device=device),
-                "point_labels": torch.tensor(
-                    [[1] * len(positive) + [0] * len(negative)], dtype=torch.int32, device=device
-                ),
-            }
         prompts = (
             extract_text_prompts(materialize_latent(conditioning), device, dtype)
             if conditioning is not None and len(conditioning) > 0
             else []
         )
-        all_boxes: list[Any] = []
+        region_frames: list[tuple[RegionItem, ...]] = []
         all_masks: list[Any] = []
         progress = utils.ProgressBar(batch)
         for index in range(batch):
             frame = image_in[index : index + 1].to(device=device, dtype=dtype)
+            positive, negative = (
+                [point for point in value.frames[index % len(value.frames)] if point.visible]
+                if value is not None
+                else []
+                for value in prompts_by_side
+            )
+            points = None
+            if positive or negative:
+                coordinates = [
+                    [point.x / width * 1008, point.y / height * 1008]
+                    for point in positive + negative
+                ]
+                points = {
+                    "point_coords": torch.tensor([coordinates], dtype=dtype, device=device),
+                    "point_labels": torch.tensor(
+                        [[1] * len(positive) + [0] * len(negative)],
+                        dtype=torch.int32,
+                        device=device,
+                    ),
+                }
             boxes = None
             if per_frame_boxes is not None and per_frame_boxes[index] is not None:
                 boxes = per_frame_boxes[index].to(device=device, dtype=dtype)
-            frame_boxes: list[Any] = []
+            frame_regions: list[RegionItem] = []
             frame_masks: list[Any] = []
             if points is not None:
                 logits = sam.forward_segment(frame, point_inputs=points)
@@ -265,9 +345,14 @@ class SAM3_Detect(Node):
                 mask = functional.interpolate(
                     logits, size=(height, width), mode="bilinear", align_corners=False
                 )
-                frame_masks.append((mask[0] > 0).float())
+                pixels = (mask[0] > 0).float()
+                frame_masks.append(pixels)
+                frame_regions.extend(
+                    RegionItem.from_mask(plane.detach().cpu().numpy()) for plane in pixels
+                )
             if boxes is not None and not prompts:
-                for box in boxes[0]:
+                source_regions = regions.frames[index % len(regions.frames)] if regions else ()
+                for box_index, box in enumerate(boxes[0]):
                     cx, cy, bw, bh = box.tolist()
                     corners = torch.tensor(
                         [
@@ -285,7 +370,15 @@ class SAM3_Detect(Node):
                     mask = functional.interpolate(
                         logits, size=(height, width), mode="bilinear", align_corners=False
                     )
-                    frame_masks.append((mask[0] > 0).float())
+                    pixels = (mask[0] > 0).float()
+                    frame_masks.append(pixels)
+                    for plane in pixels:
+                        segmented = RegionItem.from_mask(plane.detach().cpu().numpy())
+                        frame_regions.append(
+                            source_regions[box_index].with_changes(
+                                box=segmented.box, mask=segmented.mask
+                            )
+                        )
             for embedding, text_mask, maximum in prompts:
                 result = sam(
                     frame,
@@ -306,31 +399,33 @@ class SAM3_Detect(Node):
                     kept_scores[order],
                     kept_masks[order],
                 )
-                for box, score in zip(kept_boxes, kept_scores, strict=False):
-                    frame_boxes.append(
-                        {
-                            "x": float(box[0]),
-                            "y": float(box[1]),
-                            "width": float(box[2] - box[0]),
-                            "height": float(box[3] - box[1]),
-                            "score": float(score),
-                        }
+                for box, score, mask in zip(kept_boxes, kept_scores, kept_masks, strict=True):
+                    pixels = _refine_mask(
+                        sam,
+                        image[index],
+                        mask,
+                        box,
+                        height,
+                        width,
+                        device,
+                        dtype,
+                        refine_iterations,
                     )
-                for mask, box in zip(kept_masks, kept_boxes, strict=False):
-                    frame_masks.append(
-                        _refine_mask(
-                            sam,
-                            image[index],
-                            mask,
-                            box,
-                            height,
-                            width,
-                            device,
-                            dtype,
-                            refine_iterations,
+                    frame_masks.append(pixels)
+                    frame_regions.append(
+                        RegionItem(
+                            label="object",
+                            score=float(score),
+                            box=Region(
+                                float(box[0]),
+                                float(box[1]),
+                                float(box[2] - box[0]),
+                                float(box[3] - box[1]),
+                            ),
+                            mask=pixels[0].detach().cpu().numpy(),
                         )
                     )
-            all_boxes.append(frame_boxes)
+            region_frames.append(tuple(frame_regions))
             if frame_masks:
                 combined = torch.cat(frame_masks, dim=0)
                 all_masks.append(
@@ -342,4 +437,7 @@ class SAM3_Detect(Node):
             progress.update(1)
         all_masks = [mask.to(management.intermediate_device()) for mask in all_masks]
         output = torch.cat(all_masks, dim=0) if individual_masks else torch.stack(all_masks)
-        return cls.outputs(masks=output, bboxes=all_boxes)
+        return cls.outputs(
+            masks=output,
+            regions=Regions(tuple(region_frames), (height, width)),
+        )

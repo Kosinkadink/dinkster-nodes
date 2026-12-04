@@ -14,10 +14,9 @@ import torch
 from dinkster_3d.mesh_render import RenderMesh
 from dinkster_3d.splat_render import RenderSplat
 from dinkster_api.v1 import ColorWidget, Input, Node, Record, TriangleMeshBatch
-from dinkster_image.drawing import DrawMask, DrawRegion, DrawText, MakeImage
+from dinkster_image.drawing import DrawMask, DrawText, MakeImage
 from dinkster_image.ported.image_file_tools import Painter
 from dinkster_image.ported.text_overlay import TextOverlay
-from dinkster_image.types import Region
 from dinkster_utilities.color_resolution import ColorToRGBInt
 from dinkster_values.colors import fit_color
 from dinkster_vision_mediapipe.mediapipe import MediaPipeFaceMeshVisualize
@@ -154,17 +153,6 @@ CASES = {
         True,
         lambda color: DrawText.execute(
             image=_canvas(), text="Hi", x=1, y=0, font_size=10, color=color
-        ),
-    ),
-    "DrawRegion.color": Case(
-        DrawRegion,
-        "color",
-        True,
-        lambda color: DrawRegion.execute(
-            image=_canvas(),
-            region=Region(x=2, y=2, width=8, height=6),
-            mode="fill",
-            color=color,
         ),
     ),
     "DrawMask.color": Case(

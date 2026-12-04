@@ -72,7 +72,7 @@ _BOOL = TypeExpr.concrete(CORE_BOOLEAN)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
 # Animated image formats: no sound, and they loop.
 _ANIMATED = ("gif", "webp", "png", "avif")
-_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", *_ANIMATED)
+_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", "ffv1", *_ANIMATED)
 _NOT_ANIMATED = " and ".join(f'format != "{key}"' for key in _ANIMATED)
 _SOUND = Formula(_NOT_ANIMATED)
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
@@ -382,6 +382,7 @@ class SaveVideo(Node):
                         Option("h265", label="H.265", rows=quality(18.0, 51.0)),
                         Option("av1", label="AV1", rows=quality(24.0, 63.0)),
                         Option("vp9", label="VP9 (WebM)", rows=quality(32.0, 63.0)),
+                        Option("ffv1", label="FFV1"),
                         Option(
                             "prores",
                             label="ProRes (mov)",
@@ -416,8 +417,35 @@ class SaveVideo(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
-                    visible=Formula(f'({_NOT_ANIMATED}) or format == "avif"'),
                     rows=(
+                        Input(
+                            "ping_pong",
+                            _BOOL,
+                            default=False,
+                            label="ping-pong",
+                            tooltip="Plays forward, then backward. Sound plays forward only.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "loop_count",
+                            _INT,
+                            default=0,
+                            label="loop count",
+                            tooltip="Plays the video this many extra times.",
+                            widget=NumberWidget(min=0, max=100, step=1),
+                            visible=Formula(_NOT_ANIMATED),
+                        ),
+                        Input(
+                            "trim_to_audio",
+                            _BOOL,
+                            default=False,
+                            label="trim to audio",
+                            tooltip="Ends the saved video when the sound ends.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            visible=Formula(
+                                f'selected_variant(video) == "images" and {_NOT_ANIMATED}'
+                            ),
+                        ),
                         # Animated image formats carry no metadata, so they have no switch.
                         Input(
                             "metadata",
@@ -446,6 +474,9 @@ class SaveVideo(Node):
         avif_color_space: str = "sRGB",
         avif_bit_depth: str = "auto",
         metadata: bool = True,
+        ping_pong: bool = False,
+        loop_count: int = 0,
+        trim_to_audio: bool = False,
         filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
@@ -476,6 +507,7 @@ class SaveVideo(Node):
                     avif_crf(cast(int, format.get("quality", 80))),
                     fps=fps,
                     loop_count=loop,
+                    ping_pong=ping_pong,
                 )
             else:
                 rows = {"gif": ("colors", "dither"), "webp": ("quality", "lossless")}
@@ -489,6 +521,7 @@ class SaveVideo(Node):
                         for row in rows.get(name, ("compression",))
                         if format.get(row) is not None
                     },
+                    ping_pong=ping_pong,
                 )
             with BytesIO(data) as encoded:
                 ref = writer.save_stream(
@@ -527,7 +560,7 @@ class SaveVideo(Node):
             if submitted is not None
             else None
         )
-        container = {"vp9": "webm", "av1": "webm", "prores": "mov"}.get(name, "mp4")
+        container = {"vp9": "webm", "av1": "webm", "prores": "mov", "ffv1": "mkv"}.get(name, "mp4")
         with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
             suffix, mime = save_video_stream(
                 value,
@@ -537,6 +570,9 @@ class SaveVideo(Node):
                 crf=cast(float | None, format.get("crf")),
                 profile=str(format.get("profile", "auto")),
                 metadata=embedded,
+                ping_pong=ping_pong,
+                loop_count=loop_count,
+                trim_to_audio=trim_to_audio and video.variant == "images",
             )
             encoded.seek(0)
             ref = writer.save_stream(

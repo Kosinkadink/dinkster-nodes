@@ -42,6 +42,7 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
         ("av1", "webm", "av1"),
         ("vp9", "webm", "vp9"),
         ("prores", "mov", "prores"),
+        ("ffv1", "mkv", "ffv1"),
     ):
         for kind, value, options in (("images", images, {"fps": 6.0}), ("video", video, {})):
             result = SaveVideo.execute(
@@ -58,7 +59,53 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
                 frames = np.stack(
                     [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
                 )
-            np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
+            if name == "ffv1":
+                np.testing.assert_array_equal(
+                    frames[:, 0, 0], [[191, 0, 0], [0, 128, 0], [0, 0, 64]]
+                )
+            else:
+                np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_trims_images_to_sound_only_when_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.zeros((12, 32, 48, 3), dtype=np.float32)
+    audio = {"waveform": np.zeros((1, 1, 36000), dtype=np.float32), "sample_rate": 48000}
+    for index, (kind, trim, sound, count) in enumerate(
+        (
+            ("images", False, audio, 12),
+            ("images", True, audio, 3),
+            ("images", True, None, 12),
+            ("video", True, audio, 12),
+        )
+    ):
+        value = images if kind == "images" else assemble_video(images, fps=4, audio=sound)
+        options = {"fps": 4.0, "audio": sound} if kind == "images" else {}
+        result = SaveVideo.execute(
+            video=SlotValue(kind, value, options),
+            format=Record("ffv1", {}),
+            trim_to_audio=trim,
+            filename_prefix=f"trim-{index}",
+        )
+        assert result["result"] is value
+        path = next(output.glob(f"trim-{index}_*.mkv"))
+        with av.open(path) as container:
+            assert len(list(container.decode(video=0))) == count
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
@@ -126,6 +173,62 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
             9,
         )
         assert container.streams.video[-1].frames == 3
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+@pytest.mark.parametrize(
+    ("name", "count", "expected", "loops"),
+    [
+        (name, 5, [0, 50, 110, 180, 250, 180, 110, 50], 0)
+        for name in ("gif", "webp", "png", "avif", "h264", "ffv1")
+    ]
+    + [("png", 1, [0], 0), ("png", 2, [0, 50], 0)]
+    + [(name, 5, [0, 50, 110, 180, 250, 180, 110, 50] * 3, 2) for name in ("h264", "ffv1")],
+)
+def test_save_video_ping_pong_plays_interior_pictures_backward(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    count: int,
+    expected: list[int],
+    loops: int,
+) -> None:
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.empty((count, 32, 48, 3), dtype=np.float32)
+    for position, level in enumerate([0, 50, 110, 180, 250][:count]):
+        images[position] = level / 255
+    result = SaveVideo.execute(
+        video=SlotValue("images", images, {"fps": 5.0}),
+        format=Record(name, {"quality": 100}),
+        ping_pong=True,
+        loop_count=loops,
+        filename_prefix="ping-pong",
+    )
+    assert result["result"] is images
+    extension = {"h264": "mp4", "ffv1": "mkv"}.get(name, name)
+    path = tmp_path / f"ping-pong_00001.{extension}"
+    if name in ("h264", "ffv1"):
+        with av.open(path) as container:
+            pixels = [
+                frame.to_ndarray(format="rgb24")[8, 12] for frame in container.decode(video=0)
+            ]
+    else:
+        with Image.open(path) as saved:
+            pixels = []
+            for position in range(saved.n_frames):
+                saved.seek(position)
+                pixels.append(saved.convert("RGB").getpixel((12, 8)))
+    np.testing.assert_allclose(pixels, np.repeat(np.array(expected)[:, None], 3, axis=1), atol=10)
 
 
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:

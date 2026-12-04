@@ -17,10 +17,13 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     Choice,
     ComboOption,
     ComboWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -29,8 +32,13 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
+    StringWidget,
     TypeExpr,
     ValueTransform,
     initialize_inference_process,
@@ -259,6 +267,55 @@ class ResizeLatent(Node):
         return cls.outputs(LATENT=result)
 
 
+def _parse_indexes(text: str, *, size: int, skip_missing: bool) -> list[int]:
+    indexes: list[int] = []
+    try:
+        for token in text.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if ":" not in token:
+                index = int(token)
+                index = index + size if index < 0 else index
+                if not 0 <= index < size:
+                    if skip_missing:
+                        continue
+                    raise IndexError("an index is outside the batch")
+                indexes.append(index)
+                continue
+            parts = token.split(":")
+            if len(parts) not in (2, 3):
+                raise ValueError("a range needs start:end:step")
+            bounds = [int(part) if part.strip() else None for part in parts]
+            start, end = bounds[:2]
+            step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
+            if step == 0:
+                raise ValueError("a range step cannot be zero")
+            if start is None or end is None:
+                indexes.extend(range(*slice(start, end, step).indices(size)))
+                continue
+            start = start + size if start < 0 else start
+            end = end + size if end < 0 else end
+            positions = range(start, end, step)
+            if not positions:
+                continue
+            if not skip_missing and not (0 <= positions[0] < size and 0 <= positions[-1] < size):
+                raise IndexError("an index is outside the batch")
+            # Clip to valid positions without changing the range's phase.
+            if step > 0:
+                start += max(0, (-start + step - 1) // step) * step
+                end = min(end, size)
+            else:
+                start -= max(0, (start - size - step) // -step) * -step
+                end = max(end, -1)
+            indexes.extend(range(start, end, step))
+    except ValueError as exc:
+        raise ValueError(
+            "indexes must be whole numbers or start:end:step ranges with a nonzero step"
+        ) from exc
+    return indexes
+
+
 class PickFromLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -287,13 +344,41 @@ class PickFromLatentBatch(Node):
                         Option(
                             "indexes",
                             label="indexes",
-                            rows=(Input("indexes", TypeExpr.concrete(CORE_STRING), default="0"),),
+                            rows=(
+                                Input(
+                                    "indexes",
+                                    TypeExpr.concrete(CORE_STRING),
+                                    default="0",
+                                    widget=StringWidget(multiline=False),
+                                    tooltip=(
+                                        "Positions start at 0; "
+                                        "negative positions count from the end. "
+                                        "Ranges use start:end:step, excluding end; "
+                                        "open bounds mean start/end of batch. "
+                                        "For example: 0, 2, 5:10:2."
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "skip_missing",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            label="skip missing",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),
             ),
         )
-        return replacement(
+        schema = replacement(
             schema,
             "LatentFromBatch",
             {
@@ -303,6 +388,34 @@ class PickFromLatentBatch(Node):
                 "count": MappingSource.copy("length"),
             },
         )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="VHS_SelectEveryNthLatent",
+                    migration=ReplacementMigration(
+                        ("latents", "select_every_nth", "skip_first_latents")
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"pick": "every_nth"},
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "pick.nth": MappingSource.copy("select_every_nth"),
+                                "pick.offset": MappingSource.copy("skip_first_latents"),
+                            },
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size")
+                            },
+                            links=(ReplacementLink("LATENT", "info:latent"),),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -310,6 +423,7 @@ class PickFromLatentBatch(Node):
         *,
         samples: Any,
         pick: Record,
+        skip_missing: bool = False,
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
@@ -323,11 +437,14 @@ class PickFromLatentBatch(Node):
             indices = list(range(int(values["offset"]), size, int(values["nth"])))
         else:
             try:
-                indices = [int(value.strip()) for value in str(values["indexes"]).split(",")]
-            except ValueError:
-                raise ValueError("Use comma-separated whole numbers for indexes.") from None
-            indices = [index + size if index < 0 else index for index in indices]
-        if not indices or any(index < 0 or index >= size for index in indices):
+                indices = _parse_indexes(
+                    str(values["indexes"]), size=size, skip_missing=skip_missing
+                )
+            except (ValueError, IndexError) as exc:
+                raise ValueError(f"input 'pick.indexes': {exc}") from exc
+        if pick.key != "indexes" and (
+            not indices or any(index < 0 or index >= size for index in indices)
+        ):
             raise ValueError(f"Pick at least one index between {-size} and {size - 1}.")
         result = latent.copy()
         result["samples"] = source[indices].clone()
@@ -343,7 +460,7 @@ class PickFromLatentBatch(Node):
 class RepeatLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.latent.repeat_latent_batch",
                 "Repeat Latent Batch",
@@ -351,6 +468,92 @@ class RepeatLatentBatch(Node):
                 "model/latent/batch",
             ),
             "RepeatLatentBatch",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "VHS_DuplicateLatents",
+                    tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected("multiply_by")
+                            if wired
+                            else (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.value_present("multiply_by"),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.any_of(
+                                            *(
+                                                ReplacementPredicate.value_equals(
+                                                    "multiply_by", amount
+                                                )
+                                                for amount in range(1, 65)
+                                            )
+                                        )
+                                    ),
+                                )
+                                if capped
+                                else None
+                            ),
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "amount:expression": MappingSource.constant("min(a, 64)"),
+                                **(
+                                    {}
+                                    if wired
+                                    else {"number:value": MappingSource.from_value("multiply_by")}
+                                ),
+                            },
+                            nodes={
+                                "amount": ReplacementNode.build(
+                                    "dinkster.utilities.math_expression"
+                                ),
+                                "info": ReplacementNode.build("dinkster.latent.get_latent_size"),
+                                **(
+                                    {}
+                                    if wired
+                                    else {
+                                        "number": ReplacementNode.build(
+                                            "dinkster.utilities.primitive_int"
+                                        )
+                                    }
+                                ),
+                            },
+                            input_families={
+                                "amount:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "a",
+                                        inputs={"value": MappingSource.link("multiply_by")}
+                                        if wired
+                                        else {},
+                                    ),
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("amount:INT", "amount"),
+                                ReplacementLink("LATENT", "info:latent"),
+                                *(
+                                    ()
+                                    if wired
+                                    else (ReplacementLink("number:INT", "amount:values.a"),)
+                                ),
+                            ),
+                            outputs={"LATENT": "LATENT", "info:batch_size": "count"},
+                            warning="Repeats above 64 were cut to 64." if capped else "",
+                        )
+                        for wired, capped in ((True, False), (False, True), (False, False))
+                    ),
+                    migration=ReplacementMigration(("latents", "multiply_by")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("multiply_by", 1, 1, 2**53 - 1),
+                        Output("LATENT", _LATENT),
+                        Output("count", TypeExpr.concrete(CORE_INT)),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
