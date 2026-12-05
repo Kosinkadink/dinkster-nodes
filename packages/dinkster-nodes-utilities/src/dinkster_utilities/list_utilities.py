@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import cast
 
 from dinkster_api.v1 import (
     CORE_INT,
+    CORE_STRING,
     Formula,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
+    MappingSource,
     Members,
     MirrorBinding,
     Node,
@@ -18,6 +23,9 @@ from dinkster_api.v1 import (
     Numbered,
     Output,
     OutputListCount,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     TypeExpr,
     Value,
     list_children,
@@ -78,7 +86,40 @@ class CreateList(Node):
             ),
             input_values=True,
         )
-        return with_identity_replacement(schema, "CreateList")
+        schema = with_identity_replacement(schema, "CreateList")
+        string = TypeExpr.concrete(CORE_STRING)
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "AppendStringsToList",
+                    migration=ReplacementMigration(("string1", "string2")),
+                    source_body=(
+                        Input("string1", string, accepts_list=True, pin_first=True),
+                        Input("string2", string, accepts_list=True, pin_first=True),
+                        Output("STRING", TypeExpr.list_of(string)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            input_families={
+                                "inputs": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            f"input{index}",
+                                            inputs={"input": MappingSource.link(name)},
+                                        )
+                                        for index, name in enumerate(("string1", "string2"))
+                                    )
+                                ),
+                            },
+                            outputs={"list": "STRING"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
