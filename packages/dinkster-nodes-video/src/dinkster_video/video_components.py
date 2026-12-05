@@ -89,6 +89,18 @@ class CreateVideo(Node):
                         "HDR PQ selects BT.2020/PQ."
                     ),
                 ),
+                Input(
+                    "chroma_subsampling",
+                    _COMBO,
+                    default="auto",
+                    required=False,
+                    widget=ComboWidget(options=("auto", "444", "422", "420", "none")),
+                    tooltip=(
+                        "444 keeps full color resolution; 422 halves horizontal resolution; "
+                        "420 halves both axes. Auto uses the codec default. Unsupported "
+                        "choices use the closest supported mode."
+                    ),
+                ),
                 Section(
                     "advanced",
                     label="Advanced",
@@ -99,7 +111,7 @@ class CreateVideo(Node):
                             _COMBO,
                             default="none",
                             required=False,
-                            widget=ComboWidget(options=("none", "auto", "h264", "av1")),
+                            widget=ComboWidget(options=("none", "auto", "h264", "av1", "prores")),
                             tooltip=(
                                 "Optionally encode the video immediately. None keeps the images "
                                 "in tensor form; Auto uses H.264."
@@ -132,6 +144,7 @@ class CreateVideo(Node):
         bit_depth: int | str = "auto",
         color_space: str = "sRGB",
         codec: str = "none",
+        chroma_subsampling: str = "auto",
     ) -> Mapping[str, object]:
         np = importlib.import_module("numpy")
         pixels = copy_media_semantics(
@@ -146,9 +159,14 @@ class CreateVideo(Node):
             audio=audio,
             bit_depth=str(bit_depth),
             color_space=color_space,
+            **(
+                {"chroma_subsampling": chroma_subsampling}
+                if chroma_subsampling in ("444", "422", "420")
+                else {}
+            ),
         )
         if codec != "none":
-            if codec not in ("auto", "h264", "av1"):
+            if codec not in ("auto", "h264", "av1", "prores"):
                 raise ValueError(f"Unsupported video codec: {codec}")
             with io.BytesIO() as encoded:
                 save_video_stream(
