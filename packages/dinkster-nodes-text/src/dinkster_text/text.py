@@ -24,8 +24,6 @@ from dinkster_api.v1 import (
     Formula,
     Group,
     Input,
-    InputFamilyMapping,
-    InputFamilyMember,
     Item,
     MappingSource,
     Members,
@@ -99,62 +97,7 @@ class StringFormat(Node):
                 Output("STRING", STRING),
             ),
         )
-        schema = with_identity_replacement(schema, "StringFormat")
-        return replace(
-            schema,
-            replacements=(
-                *schema.replacements,
-                ReplacementRule(
-                    "SomethingToString",
-                    migration=ReplacementMigration(("prefix", "suffix")),
-                    source_body=(
-                        Input("input", TypeExpr.wildcard()),
-                        Input(
-                            "prefix",
-                            STRING,
-                            required=False,
-                            default="",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        Input(
-                            "suffix",
-                            STRING,
-                            required=False,
-                            default="",
-                            widget=StringWidget(multiline=False),
-                        ),
-                        Output("STRING", STRING),
-                    ),
-                    cases=(
-                        ReplacementCase.build(
-                            schema.node_type,
-                            inputs={
-                                "f_string": MappingSource.constant("{a}{b}{c}"),
-                            },
-                            input_families={
-                                "values": InputFamilyMapping.from_members(
-                                    *(
-                                        InputFamilyMember.build(
-                                            member, inputs={"value": MappingSource.copy(source)}
-                                        )
-                                        for member, source in (
-                                            ("a", "prefix"),
-                                            ("b", "input"),
-                                            ("c", "suffix"),
-                                        )
-                                    )
-                                )
-                            },
-                            outputs={"STRING": "STRING"},
-                            warning=(
-                                "Lists are written in brackets; inputs that are not "
-                                "text-like are turned into text."
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        )
+        return with_identity_replacement(schema, "StringFormat")
 
     @classmethod
     def execute(cls, *, values: Members[Item], f_string: str) -> Mapping[str, object]:
