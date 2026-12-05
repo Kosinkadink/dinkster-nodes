@@ -6,6 +6,7 @@ import json
 import re
 import string
 from collections.abc import Mapping
+from dataclasses import replace
 from decimal import Decimal
 from typing import cast
 
@@ -32,6 +33,7 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     ReplacementCase,
+    ReplacementMigration,
     ReplacementRule,
     Section,
     StringWidget,
@@ -116,7 +118,34 @@ class StringConcatenate(Node):
                 Output("STRING", STRING, mirror=Formula("string_a + delimiter + string_b")),
             ),
         )
-        return with_identity_replacement(schema, "StringConcatenate")
+        schema = with_identity_replacement(schema, "StringConcatenate")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "JoinStrings",
+                    migration=ReplacementMigration(("delimiter",)),
+                    source_body=(
+                        _text("delimiter", multiline=False, default=" "),
+                        _text("string1", default=""),
+                        _text("string2", default=""),
+                        Output("STRING", STRING),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "string_a": MappingSource.copy("string1"),
+                                "string_b": MappingSource.copy("string2"),
+                                "delimiter": MappingSource.copy("delimiter"),
+                            },
+                            outputs={"STRING": "STRING"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, string_a: str, string_b: str, delimiter: str) -> Mapping[str, object]:
