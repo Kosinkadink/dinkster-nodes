@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     resolver_from_env,
 )
 
+from .deflicker import VideoDeflicker
 from .interpolation import FrameInterpolate
 from .interpolation_loader import FrameInterpolationModelLoader
 from .optical_flow import OpticalFlowLoader
@@ -54,6 +55,7 @@ NODES = (
     SaveVideo,
     SelectVideoFrames,
     TrimVideo,
+    VideoDeflicker,
     VideoInfo,
 )
 

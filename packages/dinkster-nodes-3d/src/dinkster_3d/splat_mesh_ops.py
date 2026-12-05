@@ -9,6 +9,7 @@ components preserve the reference's bounded-memory fast paths.
 from __future__ import annotations
 
 import logging
+import math
 from typing import cast
 
 import numpy as np
@@ -20,6 +21,11 @@ from scipy.ndimage import maximum as ndi_maximum
 from scipy.ndimage import minimum as ndi_minimum
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+
+from .gaussian_splat import _quaternion_matrix
+from .mesh_bake_ops import closest_points, vertex_normals
+from .mesh_remesh_ops import remesh_narrow_band_dc
+from .mesh_render_ops import build_bvh
 
 
 def _inverse_covariance(scale, quat):
@@ -42,13 +48,32 @@ def _inverse_covariance(scale, quat):
     return torch.einsum("nij,nj,nkj->nik", rotation, 1.0 / scale.clamp_min(1e-8) ** 2, rotation)
 
 
-def _splat_density(xyz, opacity, scale, quat, rgb, res, kernel, device, color_sharpen, progress):
-    pad = 4.0 * scale.median()
-    lo, hi = xyz.amin(0) - pad, xyz.amax(0) + pad
-    voxel = ((hi - lo).max() / res).clamp_min(1e-8)
-    dx, dy, dz = (torch.ceil((hi - lo) / voxel).long() + 1).tolist()
+def _splat_density(
+    xyz,
+    opacity,
+    scale,
+    quat,
+    rgb,
+    res,
+    kernel,
+    device,
+    color_sharpen=1.0,
+    progress=None,
+    col_dtype=torch.float16,
+    frame=None,
+):
+    if frame is None:
+        pad = 4.0 * scale.median()
+        lo, hi = xyz.amin(0) - pad, xyz.amax(0) + pad
+        voxel = ((hi - lo).max() / res).clamp_min(1e-8)
+        dx, dy, dz = (torch.ceil((hi - lo) / voxel).long() + 1).tolist()
+    else:
+        lo = torch.as_tensor(frame[0], device=device, dtype=torch.float32)
+        voxel = torch.tensor(frame[1], device=device)
+        dx, dy, dz = frame[2]
     sharp = color_sharpen != 1.0
-    volume_bytes = dx * dy * dz * (4 + 3 * 2 + (2 if sharp else 0))
+    color_bytes = col_dtype.itemsize
+    volume_bytes = dx * dy * dz * (4 + 3 * color_bytes + (color_bytes if sharp else 0))
     if (
         not model_management.is_device_cpu(device)
         and cast(float, model_management.get_free_memory(device)) < volume_bytes
@@ -60,8 +85,8 @@ def _splat_density(xyz, opacity, scale, quat, rgb, res, kernel, device, color_sh
     sinv = _inverse_covariance(scale, quat)
     kreq = torch.ceil(3.0 * scale.amax(-1) / voxel).long().clamp(1, int(kernel))
     vol = torch.zeros(dx * dy * dz, device=device)
-    colvol = torch.zeros(dx * dy * dz, 3, device=device, dtype=torch.float16)
-    wcol = torch.zeros(dx * dy * dz, device=device, dtype=torch.float16) if sharp else None
+    colvol = torch.zeros(dx * dy * dz, 3, device=device, dtype=col_dtype)
+    wcol = torch.zeros(dx * dy * dz, device=device, dtype=col_dtype) if sharp else None
     done = 0
     for k in range(1, int(kernel) + 1):
         sel = (kreq == k).nonzero(as_tuple=True)[0]
@@ -86,11 +111,14 @@ def _splat_density(xyz, opacity, scale, quat, rgb, res, kernel, device, color_sh
             flat = (ix * (dy * dz) + iy * dz + iz).reshape(-1)
             vol.index_add_(0, flat, weight.reshape(-1))
             wp = weight.pow(color_sharpen) if sharp else weight
-            colvol.index_add_(0, flat, (wp[..., None] * rgb[gi, None, :]).reshape(-1, 3).half())
+            colvol.index_add_(
+                0, flat, (wp[..., None] * rgb[gi, None, :]).reshape(-1, 3).to(col_dtype)
+            )
             if wcol is not None:
-                wcol.index_add_(0, flat, wp.reshape(-1).half())
+                wcol.index_add_(0, flat, wp.reshape(-1).to(col_dtype))
             done += gi.numel()
-            progress(min(1.0, done / max(1, xyz.shape[0])))
+            if progress is not None:
+                progress(min(1.0, done / max(1, xyz.shape[0])))
     norm = (wcol if wcol is not None else vol).reshape(dx, dy, dz)
     return (
         vol.reshape(dx, dy, dz),
@@ -379,6 +407,194 @@ def _sample_vertex_colours_gpu(colvol, colnorm, verts, origin, voxel, device):
     return (sample(colvol) / sample(colnorm[..., None]).clamp_min(1e-8)).T.cpu().numpy()
 
 
+def _surfel_normals(xyz, scale, quat, verts, faces, device):
+    tri = torch.as_tensor(verts, device=device, dtype=torch.float32)[
+        torch.as_tensor(faces, device=device)
+    ]
+    normals = torch.linalg.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    normals = normals / normals.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+    closest, face = closest_points(xyz, tri, build_bvh(tri), return_face=True)
+    normals = normals[face]
+    thin = _quaternion_matrix(torch, quat)[
+        torch.arange(xyz.shape[0], device=device), :, scale.argmin(-1)
+    ]
+    dot = (thin * normals).sum(-1)
+    keep = (xyz - closest).norm(dim=-1) < 0.0135 * (tri.amax((0, 1)) - tri.amin((0, 1))).amax()
+    return torch.where((dot.abs() > 0.5)[:, None], thin * torch.sign(dot)[:, None], normals)[
+        keep
+    ], keep
+
+
+def _poisson_indicator(field, device, smooth=1.0, pad=8):
+    dx, dy, dz = (s + 2 * pad for s in field.shape[:3])
+    kx = 2.0 * math.pi * torch.fft.fftfreq(dx, device=device)[:, None, None]
+    ky = 2.0 * math.pi * torch.fft.fftfreq(dy, device=device)[None, :, None]
+    kz = 2.0 * math.pi * torch.fft.rfftfreq(dz, device=device)[None, None, :]
+    spectrum = None
+    for channel, frequency in enumerate((kx, ky, kz)):
+        value = torch.nn.functional.pad(-field[..., channel].to(device)[None, None], (pad,) * 6)[
+            0, 0
+        ]
+        contribution = torch.fft.rfftn(value).mul_(-1j * frequency)
+        del value
+        spectrum = contribution if spectrum is None else spectrum.add_(contribution)
+        del contribution
+    spectrum = cast(torch.Tensor, spectrum)
+    squared = kx * kx + ky * ky + kz * kz
+    squared[0, 0, 0] = 1.0
+    spectrum.mul_(torch.exp(-0.5 * smooth * smooth * squared)).div_(squared)
+    spectrum[0, 0, 0] = 0.0
+    return torch.fft.irfftn(spectrum, s=(dx, dy, dz))[pad:-pad, pad:-pad, pad:-pad]
+
+
+def _sample_grid(volume, points, origin, voxel):
+    size = torch.tensor(volume.shape[1:], device=points.device, dtype=torch.float32)
+    grid = (
+        2.0
+        * (points - torch.as_tensor(origin, device=points.device, dtype=torch.float32))
+        / voxel
+        / (size - 1)
+        - 1.0
+    )
+    sampled = torch.nn.functional.grid_sample(
+        volume[None],
+        grid[:, [2, 1, 0]][None, None, None],
+        mode="bilinear",
+        padding_mode="border",
+        align_corners=True,
+    )
+    return sampled[0, :, 0, 0, :].T
+
+
+def _refine_to_normals(verts, faces, field, origin, voxel, device):
+    vertices = torch.as_tensor(verts, device=device, dtype=torch.float32)
+    faces = torch.as_tensor(faces, device=device)
+    original = vertices
+    grid = field.permute(3, 0, 1, 2).to(device)
+    degree = torch.bincount(faces.reshape(-1), minlength=vertices.shape[0]).clamp_min(1)[:, None]
+    typical = None
+    for _ in range(20):
+        triangles = vertices[faces]
+        center = triangles.mean(1)
+        current = torch.linalg.cross(
+            triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+        )
+        current = current / current.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+        sampled = _sample_grid(grid, center, origin, voxel)
+        magnitude = sampled.norm(dim=-1, keepdim=True)
+        if typical is None:
+            typical = magnitude.median()
+        weight = (magnitude / typical.clamp_min(1e-8)).clamp(0, 1)
+        target = weight * sampled / magnitude.clamp_min(1e-8) + (1 - weight) * current
+        target = target / target.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+        target = torch.where((target * current).sum(-1, keepdim=True) > 0.2, target, current)
+        delta = torch.zeros_like(vertices)
+        for corner in range(3):
+            delta.index_add_(
+                0,
+                faces[:, corner],
+                target * (target * (center - vertices[faces[:, corner]])).sum(-1, keepdim=True),
+            )
+        vertices = vertices + 0.7 * delta / degree + 0.05 * (original - vertices)
+    return (
+        (vertices - 0.35 * voxel * vertex_normals(vertices, faces)).cpu().numpy().astype(np.float32)
+    )
+
+
+def _gaussian_lowpass(value, sigma):
+    pad = math.ceil(3.0 * sigma)
+    dx, dy, dz = (d + 2 * pad for d in value.shape)
+    kx = 2.0 * math.pi * torch.fft.fftfreq(dx, device=value.device)[:, None, None]
+    ky = 2.0 * math.pi * torch.fft.fftfreq(dy, device=value.device)[None, :, None]
+    kz = 2.0 * math.pi * torch.fft.rfftfreq(dz, device=value.device)[None, None, :]
+    spectrum = torch.fft.rfftn(torch.nn.functional.pad(value[None, None], (pad,) * 6)[0, 0])
+    spectrum.mul_(torch.exp(-0.5 * sigma * sigma * (kx * kx + ky * ky + kz * kz)))
+    return torch.fft.irfftn(spectrum, s=(dx, dy, dz))[pad:-pad, pad:-pad, pad:-pad]
+
+
+def _surfel_interior(
+    xyz, scale, quat, opacity, verts, faces, res, voxel, origin, shape, fill, device
+):
+    vertices = torch.as_tensor(verts, device=device, dtype=torch.float32)
+    triangles = torch.as_tensor(faces, device=device, dtype=torch.int64)
+    solid_v, solid_f, _ = remesh_narrow_band_dc(
+        vertices,
+        triangles,
+        resolution=384,
+        qef=False,
+        sign_mode="solid",
+        fill=fill,
+        drop_small_components=0.0,
+        drop_inverted_components=False,
+        drop_enclosed_components=False,
+    )
+    del vertices, triangles
+    xyz, scale, quat, opacity = (v.to(device) for v in (xyz, scale, quat, opacity))
+    normals, keep = _surfel_normals(xyz, scale, quat, solid_v, solid_f, device)
+    del solid_v, solid_f
+    xyz, scale, quat, opacity = xyz[keep], scale[keep], quat[keep], opacity[keep]
+    if xyz.shape[0] == 0:
+        return None
+    stamp = (0.5 * scale).clamp_min(0.75 * voxel)
+    density, field, *_ = _splat_density(
+        xyz,
+        opacity,
+        stamp,
+        quat,
+        normals,
+        res,
+        min(math.ceil(3.0 * float(stamp.amax()) / voxel) + 1, 8),
+        device,
+        col_dtype=torch.float32,
+        frame=(origin, voxel, shape),
+    )
+    cap = 0.5 * _sample_grid(
+        density[None], xyz.to(density.device), origin, voxel
+    ).median().clamp_min(1e-8)
+    field = field.mul_((cap / density.clamp_min(cap))[..., None]).cpu()
+    del density
+    model_management.soft_empty_cache()
+    numel = shape[0] * shape[1] * shape[2]
+    fft_device = (
+        device
+        if device.type == "cuda" and model_management.get_free_memory(device) > 6 * numel * 4
+        else torch.device("cpu")
+    )
+    indicator = _poisson_indicator(field, fft_device)
+    front = (xyz + normals * (2.0 * scale.amin(-1))[:, None]).to(fft_device)
+    weight = opacity.to(fft_device)
+    value = _sample_grid(indicator[None], front, origin, voxel)[:, 0] * weight
+    indices = (
+        ((front - torch.as_tensor(origin, device=fft_device, dtype=torch.float32)) / voxel)
+        .round()
+        .long()
+    )
+    flat = (
+        indices[:, 0].clamp(0, shape[0] - 1) * (shape[1] * shape[2])
+        + indices[:, 1].clamp(0, shape[1] - 1) * shape[2]
+        + indices[:, 2].clamp(0, shape[2] - 1)
+    )
+
+    def local_level(sigma, far):
+        numerator = _gaussian_lowpass(
+            torch.zeros(numel, device=fft_device).index_add_(0, flat, value).reshape(shape), sigma
+        )
+        denominator = _gaussian_lowpass(
+            torch.zeros(numel, device=fft_device).index_add_(0, flat, weight).reshape(shape), sigma
+        )
+        epsilon = denominator.amax() * 1e-3
+        return (numerator + epsilon * far) / (denominator + epsilon)
+
+    surface = local_level(res / 128.0, local_level(res / 32.0, value.sum() / weight.sum()))
+    slope = (
+        _sample_grid(field.permute(3, 0, 1, 2), xyz.cpu(), origin, voxel)
+        .norm(dim=-1)
+        .median()
+        .to(fft_device)
+    )
+    return ((indicator - surface) / (2.0 * slope) + 0.5).clamp(0, 1), field
+
+
 def _gaussian_to_mesh(
     splat,
     index,
@@ -389,6 +605,8 @@ def _gaussian_to_mesh(
     min_component,
     min_opacity,
     color_sharpen,
+    solid,
+    fill,
     device,
     progress,
 ):
@@ -405,10 +623,15 @@ def _gaussian_to_mesh(
     xyz, scale, quat, opacity, rgb = xyz[keep], scale[keep], quat[keep], opacity[keep], rgb[keep]
     if xyz.shape[0] == 0:
         return None
+    density_scale, density_opacity = scale, opacity
+    if solid:
+        voxel = float(((xyz.amax(0) - xyz.amin(0)).amax() + 8.0 * scale.median()) / res)
+        density_scale = (scale.square() + (0.5 * voxel) ** 2).sqrt()
+        density_opacity = opacity * (scale / density_scale).prod(-1)
     vol, colvol, colnorm, origin, voxel = _splat_density(
         xyz,
-        opacity,
-        scale,
+        density_opacity,
+        density_scale,
         quat,
         rgb,
         res,
@@ -446,6 +669,32 @@ def _gaussian_to_mesh(
     ):
         sn_device, vol = torch.device("cpu"), vol.cpu()
     verts, faces = _surface_nets(vol, level, voxel, origin, sn_device)
+    filled = (
+        _surfel_interior(
+            xyz,
+            scale,
+            quat,
+            opacity,
+            verts,
+            faces,
+            res,
+            voxel,
+            origin,
+            tuple(vol.shape),
+            fill,
+            device,
+        )
+        if solid and len(faces) > 0
+        else None
+    )
+    if filled is not None:
+        interior, field = filled
+        vol = torch.maximum(vol, 2.0 * level * interior.to(sn_device))
+        del interior
+        verts, faces = _surface_nets(vol, level, voxel, origin, sn_device)
+        if len(faces) > 0:
+            verts = _refine_to_normals(verts, faces, field, origin, voxel, sn_device)
+        del field
     del vol
     progress(0.55)
     if min_component > 0 and len(faces) > 0:
@@ -483,9 +732,15 @@ def splat_to_mesh(
     min_component,
     min_opacity,
     color_sharpen,
+    solid,
+    fill,
     report_progress,
 ):
     device = model_management.get_torch_device()
+    if solid:
+        model_management.free_memory(
+            resolution**3 * 45 + model_management.minimum_inference_memory(), device
+        )
     batch = splat.positions.shape[0]
     vertices, faces, colors = [], [], []
     for index in range(batch):
@@ -503,6 +758,8 @@ def splat_to_mesh(
             min_component,
             min_opacity,
             color_sharpen,
+            solid,
+            fill,
             device,
             progress,
         )

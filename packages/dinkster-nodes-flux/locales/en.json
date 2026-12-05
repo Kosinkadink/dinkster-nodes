@@ -1,5 +1,8 @@
 {
   "nodes": {
+    "dinkster.flux.ultra_tex_conditioning": {
+      "displayName": "UltraTex conditioning"
+    },
     "dinkster.flux.clip_text_encode_flux": {
       "displayName": "CLIPTextEncodeFlux"
     },

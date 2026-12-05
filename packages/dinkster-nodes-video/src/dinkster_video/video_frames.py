@@ -8,11 +8,13 @@ from typing import cast
 from dinkster_api.v1 import (
     ABSENT,
     AUDIO_TYPE,
+    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
     VIDEO_TYPE,
     Choice,
+    ComboWidget,
     CustomWidgetDescriptor,
     Editor,
     Formula,
@@ -388,7 +390,7 @@ def window_outputs(
         bound = bind_video_value(
             value, resolver_from_env(), for_audio_extraction="audio" in requested
         )
-        components = disassemble_video(bound, images="images" in requested)
+        components = disassemble_video(bound, images="images" in requested, deferred=True)
         if "images" in requested:
             result["images"] = components["images"]
         if "audio" in requested:
@@ -425,6 +427,14 @@ class GetVideoFrames(Node):
             replacements=(
                 ReplacementRule(
                     from_type="GetVideoComponents",
+                    source_body=(
+                        Input("video", _VIDEO),
+                        Output("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("audio", TypeExpr.concrete(AUDIO_TYPE)),
+                        Output("fps", _FLOAT),
+                        Output("bit_depth", TypeExpr.concrete(CORE_COMBO)),
+                        Output("color_space", TypeExpr.concrete(CORE_COMBO)),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
@@ -442,6 +452,23 @@ class GetVideoFrames(Node):
                 ),
                 ReplacementRule(
                     from_type="VideoFrameSample",
+                    source_body=(
+                        Input("video", _VIDEO),
+                        Input("num_frames", _INT, default=16, widget=NumberWidget(min=1, max=9999)),
+                        Input(
+                            "strategy",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="uniform",
+                            widget=ComboWidget(options=("uniform", "head", "tail", "random")),
+                        ),
+                        Input(
+                            "seed",
+                            _INT,
+                            default=0,
+                            widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                        ),
+                        Output("video", _VIDEO),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",

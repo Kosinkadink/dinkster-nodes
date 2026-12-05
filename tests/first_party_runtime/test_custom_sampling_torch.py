@@ -47,6 +47,9 @@ class _RealModel(torch.nn.Module):
     def get_dtype(self) -> torch.dtype:
         return torch.float32
 
+    def get_writable_model(self, *_args: object) -> None:
+        return None
+
     def get_model_object(self, name: str) -> object:
         return getattr(self, name)
 

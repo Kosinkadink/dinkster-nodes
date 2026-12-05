@@ -125,6 +125,7 @@ def test_audio_generators_feed_consumer_twice_in_both_hosts(
                         ("dinkster-latent", "dinkster_latent"),
                         ("dinkster-conditioning", "dinkster_conditioning"),
                         ("dinkster-audio", "dinkster_audio"),
+                        ("dinkster-models", "dinkster_models"),
                         ("dinkster-minimax", "dinkster_minimax"),
                     )
                 ),

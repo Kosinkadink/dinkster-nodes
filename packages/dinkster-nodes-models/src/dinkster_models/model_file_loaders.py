@@ -117,6 +117,7 @@ _CLIP_TYPES = (
     "flux3",
     "moss_image",
     "fibo2",
+    "pan2",
 )
 
 

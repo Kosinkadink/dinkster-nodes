@@ -644,12 +644,16 @@ def test_models_pack_preserves_host_bound_assets(
 
 
 @pytest.mark.parametrize("source", ["image-list", "video-asset"])
-def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: str) -> None:
+def test_subprocess_official_pack_values_through_jobs(
+    tmp_path: Path, source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import io
 
     import av
     import numpy as np
     from PIL import Image
+
+    monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
 
     async def scenario() -> None:
         vault = AssetVault(tmp_path / "vault")

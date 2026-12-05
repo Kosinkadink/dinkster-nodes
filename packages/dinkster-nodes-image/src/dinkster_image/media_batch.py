@@ -400,6 +400,13 @@ class PickFromBatch(Node):
                             ),
                         ),
                         migration=ReplacementMigration((name, "select_every_nth", skip)),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("select_every_nth", 1, 1, 2**53 - 1),
+                            _integer(skip, 0, 0, 2**53 - 1),
+                            Output(output, TypeExpr.concrete(output)),
+                            Output("count", TypeExpr.concrete(CORE_INT)),
+                        ),
                     )
                     for source, name, skip, output in (
                         ("VHS_SelectEveryNthImage", "images", "skip_first_images", "IMAGE"),
@@ -684,6 +691,12 @@ class EditBatch(Node):
                             ),
                         ),
                         migration=ReplacementMigration((name, "multiply_by")),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("multiply_by", 1, 1, 2**53 - 1),
+                            Output(output, TypeExpr.concrete(output)),
+                            Output("count", TypeExpr.concrete(CORE_INT)),
+                        ),
                     )
                     for source, name, output in (
                         ("VHS_DuplicateImages", "images", "IMAGE"),

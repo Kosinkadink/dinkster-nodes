@@ -5,7 +5,9 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
+    Input,
     NodeSchema,
+    Output,
     Record,
     with_identity_replacement,
 )
@@ -145,11 +147,17 @@ AESTHETIC QUALITY (in addition to the above, without breaking the objective capt
 class TextGenerateLTX2Prompt(TextGenerate):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        parent = super().define_schema()
         schema = replace(
-            super().define_schema(),
+            parent,
             node_type="dinkster.ltx.text_generate_ltx2_prompt",
             display_name="Generate LTX2 Prompt",
             search_terms=("prompt enhance", "LLM", "gemma"),
+            body=tuple(
+                row
+                for row in parent.body
+                if not isinstance(row, (Input, Output)) or row.id != "model_state"
+            ),
         )
         return with_identity_replacement(schema, "TextGenerateLTX2Prompt")
 
@@ -168,6 +176,7 @@ class TextGenerateLTX2Prompt(TextGenerate):
         audio: object = None,
         mtp: str = "auto",
         system_prompt: str = "",
+        model_state: Any = None,
     ) -> Mapping[str, object]:
         is_gemma4 = "gemma4" in getattr(clip.tokenizer, "clip_name", "")
         if is_gemma4:
@@ -207,5 +216,6 @@ class TextGenerateLTX2Prompt(TextGenerate):
             video=video,
             audio=audio,
             mtp=mtp,
+            model_state=model_state,
         )
         return cls.outputs(generated_text=out["generated_text"] or prompt, thinking=out["thinking"])

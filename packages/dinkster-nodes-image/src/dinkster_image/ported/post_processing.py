@@ -75,7 +75,17 @@ class ColorTransfer(Node):
             body=(
                 Input("image_target", _IMAGE, tooltip="Image(s) to apply the color transform to."),
                 Input("image_ref", _IMAGE, tooltip="Reference image(s) to match colors to."),
-                _combo("method", ("reinhard_lab", "mkl_lab", "histogram"), "reinhard_lab"),
+                _combo(
+                    "method",
+                    ("reinhard_lab", "mkl_lab", "histogram", "wavelet"),
+                    "reinhard_lab",
+                    doc=(
+                        "reinhard_lab: match Lab mean and spread. mkl_lab: match Lab covariance. "
+                        "histogram: match RGB histograms. wavelet: take low frequencies from "
+                        "the reference, keeping fine detail. Needs the same picture as "
+                        "reference (e.g. the input before upscaling) and ignores source_stats."
+                    ),
+                ),
                 Choice(
                     "source_stats",
                     options=(
@@ -281,12 +291,26 @@ class ColorTransfer(Node):
             management.intermediate_device(),
             management.intermediate_dtype(),
         )
+        output = torch.empty(target.shape, device=output_device, dtype=output_dtype)
+        output[..., 3:] = target[..., 3:]
+        target, reference = target[..., :3], reference[..., :3]
         frames, height, width, channels = target.shape
-        output = torch.empty(
-            frames, height, width, channels, device=output_device, dtype=output_dtype
-        )
         stats, target_index = source_stats.key, cast("int", source_stats.get("target_index", 0))
-        if method == "histogram":
+        if method == "wavelet":
+            reconstruct = importlib.import_module(
+                "dinkster_inference.ldm.seedvr.color_fix"
+            ).wavelet_reconstruction
+            for index in range(frames):
+                source = target[index : index + 1].to(device, dtype=torch.float32).movedim(-1, 1)
+                ref_index = min(index, reference.shape[0] - 1)
+                ref = reference[ref_index : ref_index + 1].to(device, dtype=torch.float32)
+                matched = reconstruct(source, ref.movedim(-1, 1))
+                result = matched if strength == 1.0 else torch.lerp(source, matched, strength)
+                output[index, ..., :3] = (
+                    result[0].movedim(0, -1).clamp_(0, 1).to(output_device, output_dtype)
+                )
+                report_progress(index + 1, frames)
+        elif method == "histogram":
             uniform = cls._histogram_transform(target, reference, device, stats, target_index)
             for index in range(frames):
                 source = target[index].to(device, dtype=torch.float32).permute(2, 0, 1)
@@ -303,7 +327,7 @@ class ColorTransfer(Node):
                 matched = lut.gather(1, (flat * 255).long().clamp(0, 255)).view(
                     channels, height, width
                 )
-                output[index] = (
+                output[index, ..., :3] = (
                     (matched if strength == 1.0 else torch.lerp(source, matched, strength))
                     .permute(1, 2, 0)
                     .clamp_(0, 1)
@@ -324,7 +348,7 @@ class ColorTransfer(Node):
                         torch.lerp(source, corrected.view(1, channels, height, width), strength)
                     )
                 )
-                output[index] = (
+                output[index, ..., :3] = (
                     result.squeeze(0)
                     .permute(1, 2, 0)
                     .clamp_(0, 1)
