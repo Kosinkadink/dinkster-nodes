@@ -4,7 +4,6 @@ from dinkster_api.v1 import (
     ASSET_TYPE,
     COLOR_TYPE,
     FACE_DETECTION_MODEL_TYPE,
-    FACE_LANDMARKS_TYPE,
     TypeRegistry,
     comfy_resident_meta,
     default_pool,
@@ -14,18 +13,17 @@ from dinkster_api.v1 import (
     register_media_types,
     register_region_type,
     register_resident_type,
-    register_vision_packet_types,
     resolver_from_env,
 )
+from dinkster_pack_helpers.pose import register_pose_type
 
-from .mediapipe import MediaPipeFaceMask, MediaPipeFaceMeshVisualize
+from .mediapipe import MediaPipeFaceMask
 from .mediapipe_detection import LoadMediaPipeFaceLandmarker, MediaPipeFaceLandmarker
 
 NODES = (
     LoadMediaPipeFaceLandmarker,
     MediaPipeFaceLandmarker,
     MediaPipeFaceMask,
-    MediaPipeFaceMeshVisualize,
 )
 
 
@@ -41,7 +39,7 @@ def register_types(registry: TypeRegistry) -> None:
         register_resident_type(
             registry, FACE_DETECTION_MODEL_TYPE, table=default_pool(), meta=comfy_resident_meta
         )
-    register_vision_packet_types(registry, type_ids=(FACE_LANDMARKS_TYPE,))
+    register_pose_type(registry)
 
 
 inference_nodes(NODES)

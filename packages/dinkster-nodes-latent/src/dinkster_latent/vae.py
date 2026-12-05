@@ -22,6 +22,7 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     ReplacementCase,
+    ReplacementMigration,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -86,6 +87,33 @@ def _schema(*, encode: bool) -> NodeSchema:
         schema,
         replacements=(
             *schema.replacements,
+            ReplacementRule(
+                from_type="VHS_VAEEncodeBatched" if encode else "VHS_VAEDecodeBatched",
+                source_body=(
+                    Input(source, TypeExpr.concrete(IMAGE_TYPE if encode else LATENT_TYPE)),
+                    Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Input(
+                        "per_batch",
+                        TypeExpr.concrete(CORE_INT),
+                        default=16,
+                        widget=NumberWidget(min=1),
+                    ),
+                    Output(output, TypeExpr.concrete(LATENT_TYPE if encode else IMAGE_TYPE)),
+                ),
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={
+                            source: MappingSource.copy(source),
+                            "vae": MappingSource.copy("vae"),
+                            "tiles": MappingSource.constant(False),
+                        },
+                        outputs={output: output},
+                        discard_inputs=("per_batch",),
+                    ),
+                ),
+                migration=ReplacementMigration((source, "vae", "per_batch")),
+            ),
             ReplacementRule(
                 from_type=name + "Tiled",
                 cases=(

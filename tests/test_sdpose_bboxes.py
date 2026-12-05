@@ -4,6 +4,7 @@ import copy
 
 import pytest
 from dinkster_api.v1 import Region, RegionItem, Regions
+from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton
 from dinkster_vision_sdpose.sdpose import SDPoseFaceBBoxes
 
 
@@ -19,11 +20,15 @@ def test_face_bbox_area_scale_and_asymmetric_vertical_expansion(
     scale: float, square: bool, expected: Region
 ) -> None:
     keypoints = [
-        {
-            "canvas_width": 64,
-            "canvas_height": 32,
-            "people": [{"face_keypoints_2d": [8, 8, -2, 24, 12, 0]}],
-        }
+        Pose(
+            64,
+            32,
+            (
+                PoseSkeleton(
+                    "face", "test", 0, False, (PoseKeypoint(8, 8), None, PoseKeypoint(24, 12)), ()
+                ),
+            ),
+        )
     ]
     before = copy.deepcopy(keypoints)
     assert SDPoseFaceBBoxes.execute(keypoints=keypoints, scale=scale, force_square=square) == {
@@ -34,19 +39,24 @@ def test_face_bbox_area_scale_and_asymmetric_vertical_expansion(
 
 def test_face_boxes_keep_frame_person_order_and_reanchor_square_at_edge() -> None:
     keypoints = [
-        {
-            "canvas_width": 64,
-            "canvas_height": 32,
-            "people": [
-                {},
-                {"face_keypoints_2d": None},
-                {"face_keypoints_2d": []},
-                {"face_keypoints_2d": [48, 24, 0, 60, 28, 0]},
-                {"face_keypoints_2d": [4, 2, 1, 8, 14, 1]},
-                {"face_keypoints_2d": [5, 9, 1, 5, 17, 1]},
-            ],
-        },
-        {"canvas_width": 32, "canvas_height": 64, "people": []},
+        Pose(
+            64,
+            32,
+            tuple(
+                PoseSkeleton(
+                    "face",
+                    "test",
+                    index,
+                    True,
+                    tuple(PoseKeypoint(x / 64, y / 32) for x, y in points) or (None,),
+                    (),
+                )
+                for index, points in enumerate(
+                    ((), ((48, 24), (60, 28)), ((4, 2), (8, 14)), ((5, 9), (5, 17)))
+                )
+            ),
+        ),
+        Pose(32, 64, ()),
     ]
     assert SDPoseFaceBBoxes.execute(keypoints=keypoints, scale=1, force_square=True) == {
         "bboxes": Regions(

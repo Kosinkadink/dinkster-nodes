@@ -9,6 +9,7 @@ dependencies = [
     "dinkster-inference",
     "numpy>=1.26",
     "pillow>=10",
+    "dinkster-pack-helpers>=0.0.2,<1",
 ]
 
 [build-system]
@@ -22,3 +23,6 @@ packages = ["src/dinkster_vision_mediapipe"]
 [tool.hatch.build.targets.wheel.force-include]
 "dinkster-pack.toml" = "dinkster_vision_mediapipe/dinkster-pack.toml"
 "locales" = "dinkster_vision_mediapipe/locales"
+
+[tool.uv.sources]
+dinkster-pack-helpers = { workspace = true }

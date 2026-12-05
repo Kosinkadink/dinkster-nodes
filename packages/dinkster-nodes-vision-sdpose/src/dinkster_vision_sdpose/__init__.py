@@ -2,7 +2,6 @@
 
 from dinkster_api.v1 import (
     MODEL_TYPE,
-    POSE_KEYPOINT_TYPE,
     VAE_TYPE,
     TypeRegistry,
     comfy_resident_meta,
@@ -12,13 +11,12 @@ from dinkster_api.v1 import (
     register_region_type,
     register_resident_type,
 )
-from dinkster_inference_wire.pose_keypoint import register_pose_keypoint_type
+from dinkster_pack_helpers.pose import register_pose_type
 
-from .sdpose import SDPoseDrawKeypoints, SDPoseFaceBBoxes
+from .sdpose import SDPoseFaceBBoxes
 from .sdpose_extract import SDPoseKeypointExtractor
 
 NODES = (
-    SDPoseDrawKeypoints,
     SDPoseFaceBBoxes,
     SDPoseKeypointExtractor,
 )
@@ -32,8 +30,7 @@ def register_types(registry: TypeRegistry) -> None:
             register_resident_type(
                 registry, type_id, table=default_pool(), meta=comfy_resident_meta
             )
-    if POSE_KEYPOINT_TYPE not in registry:
-        register_pose_keypoint_type(registry)
+    register_pose_type(registry)
 
 
 inference_nodes(NODES)

@@ -4,8 +4,8 @@ version = "0.0.8"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.vision.mediapipe"]
-type-namespaces = ["FACE_DETECTION_MODEL", "FACE_LANDMARKS"]
-requires = ["torch", "dinkster-inference", "numpy>=1.26", "pillow>=10"]
+type-namespaces = ["FACE_DETECTION_MODEL"]
+requires = ["torch", "dinkster-inference", "numpy>=1.26", "pillow>=10", "dinkster-pack-helpers>=0.0.2,<1"]
 
 [pack.sandbox]
 gpu = true

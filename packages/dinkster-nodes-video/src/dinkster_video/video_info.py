@@ -13,9 +13,13 @@ from dinkster_api.v1 import (
     CORE_INT,
     VIDEO_TYPE,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     TypeExpr,
     coerce_video,
@@ -65,6 +69,30 @@ class VideoInfo(Node):
                         )
                     ),
                 ),
+            ),
+            replacements=tuple(
+                ReplacementRule(
+                    from_type=source,
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.video.video_info",
+                            inputs={"video": MappingSource.copy("video_info")},
+                            outputs={
+                                (
+                                    f"source_{name}" if prefix == "source_" else name
+                                ): f"{prefix if source == 'VHS_VideoInfo' else ''}{name}{suffix}"
+                                for prefix, suffix in groups
+                                for name in ("fps", "frame_count", "duration", "width", "height")
+                            },
+                        ),
+                    ),
+                    migration=ReplacementMigration(("video_info",)),
+                )
+                for source, groups in (
+                    ("VHS_VideoInfo", (("source_", "\U0001f7e8"), ("loaded_", "\U0001f7e6"))),
+                    ("VHS_VideoInfoSource", (("source_", "\U0001f7e8"),)),
+                    ("VHS_VideoInfoLoaded", (("loaded_", "\U0001f7e6"),)),
+                )
             ),
         )
 
