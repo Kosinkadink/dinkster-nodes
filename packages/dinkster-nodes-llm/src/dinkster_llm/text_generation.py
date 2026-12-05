@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import replace
+from time import monotonic
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -36,6 +39,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     materialize_audio,
     materialize_image,
+    report_progress,
     with_identity_replacement,
 )
 
@@ -230,6 +234,43 @@ class TextGenerate(Node):
         return cls.outputs(generated_text=text, thinking=reasoning)
 
 
+def _generate_with_progress(clip: Any, tokens: Any, max_length: int, **sampling: Any) -> str:
+    stream_generated_tokens = importlib.import_module(
+        "dinkster_inference.text_encoders.token_stream"
+    ).stream_generated_tokens
+    reporting_context = copy_context()
+
+    def decode_and_report(ids: list[int], final: bool = False) -> str:
+        text: str = clip.decode(ids)
+        report_progress(len(ids), max_length, text=text if final else text.rstrip("\ufffd"))
+        return text
+
+    with ThreadPoolExecutor(max_workers=1) as decoder:
+        pending: Future[str] | None = None
+        next_preview = 0.0
+
+        def preview_tokens(ids: list[int]) -> None:
+            nonlocal pending, next_preview
+            now = monotonic()
+            if now < next_preview:
+                return
+            next_preview = now + 0.1
+            if pending is not None:
+                if not pending.done():
+                    return
+                pending.result()
+            # Generation appends to ids while decoding runs in its own context.
+            pending = decoder.submit(reporting_context.run, decode_and_report, ids[:])
+
+        with stream_generated_tokens(preview_tokens):
+            generated_ids = clip.generate(tokens, max_length=max_length, **sampling)
+        if pending is not None:
+            pending.result()
+        return decoder.submit(
+            reporting_context.run, decode_and_report, generated_ids, True
+        ).result()
+
+
 def generate_text(
     clip: Any,
     tokens: Any,
@@ -239,10 +280,11 @@ def generate_text(
     mtp: str,
     state: Any = None,
 ) -> tuple[str, str]:
-    generated_ids = clip.generate(
+    generated_text = _generate_with_progress(
+        clip,
         tokens,
+        max_length,
         do_sample=sampling.key == "on",
-        max_length=max_length,
         temperature=sampling.get("temperature", 1.0),
         top_k=sampling.get("top_k", 50),
         top_p=sampling.get("top_p", 1.0),
@@ -253,7 +295,6 @@ def generate_text(
         mtp={"off": False, "auto": True}.get(mtp, mtp),
         **({"state": state} if state is not None else {}),
     )
-    generated_text = clip.decode(generated_ids)
     reasoning, separator, text = generated_text.partition("</think>")
     if not separator and not reasoning.lstrip().startswith("<think>"):
         if isinstance(tokens, dict):
