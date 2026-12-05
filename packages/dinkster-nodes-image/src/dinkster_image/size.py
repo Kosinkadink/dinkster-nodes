@@ -27,7 +27,6 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
-    ReplacementJoin,
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
@@ -962,8 +961,7 @@ class ImageInfo(Node):
                         ReplacementCase.build(
                             schema.node_type,
                             inputs={"image": MappingSource.copy("image")},
-                            outputs={name: name for name in ("width", "height", "count")},
-                            joins=(ReplacementJoin(input="image", output="image"),),
+                            outputs={name: name for name in ("image", "width", "height", "count")},
                         ),
                     ),
                 ),
