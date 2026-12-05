@@ -292,6 +292,7 @@ class CLIPSave(Node):
                 if importlib.import_module("dinkster_inference.cli_args").args.disable_metadata
                 else {"format": "pt"}
             )
+            metadata.update(clip.tokenizer_metadata)
             _save_tensors(selected, metadata, target_prefix, mount)
         return cls.outputs(clip=clip)
 

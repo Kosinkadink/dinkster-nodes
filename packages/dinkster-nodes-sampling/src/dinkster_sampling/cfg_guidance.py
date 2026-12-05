@@ -189,7 +189,7 @@ class APG(Node):
         def pre_cfg(args: dict[str, Any]) -> Any:
             nonlocal previous_sigma, running_average
             outputs = args["conds_out"]
-            if len(outputs) == 1:
+            if len(outputs) <= 1 or None in args["conds"][:2]:
                 return outputs
             cond, uncond = outputs[:2]
             sigma = args["sigma"][0]
