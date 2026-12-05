@@ -128,8 +128,8 @@ class StringConcatenate(Node):
                     migration=ReplacementMigration(("delimiter",)),
                     source_body=(
                         _text("delimiter", multiline=False, default=" "),
-                        _text("string1", default=""),
-                        _text("string2", default=""),
+                        Input("string1", STRING, required=False, default="", pin_first=True),
+                        Input("string2", STRING, required=False, default="", pin_first=True),
                         Output("STRING", STRING),
                     ),
                     cases=(
