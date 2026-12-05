@@ -20,7 +20,7 @@ from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, validate
 from dinkster_schema import bind_type_variables, build_node_types, build_schemas
-from dinkster_utilities.list_utilities import CreateList, GetItemFromList
+from dinkster_utilities.list_utilities import CreateList, GetItemFromList, ListLength
 from dinkster_utilities.loop_lists import ListElement
 from dinkster_utilities.primitive import PrimitiveInt
 from dinkster_values import is_absent, register_core_types
@@ -101,7 +101,7 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
     async def run() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
-        nodes = (CreateList, GetItemFromList, ListElement, PrimitiveInt)
+        nodes = (CreateList, GetItemFromList, ListElement, ListLength, PrimitiveInt)
         schemas = build_schemas(nodes)
         engine = Engine(
             schemas=schemas,
@@ -141,9 +141,24 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                         "index": 0,
                     },
                 ),
+                "length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": Link("items", "list")}
+                ),
+                "empty_length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": TypedLiteral("list<INT>", [])}
+                ),
+                "one_length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": TypedLiteral("list<INT>", [4])}
+                ),
             }
         )
-        result = await engine.run(graph, ["items", "selected", "linked", "scalar"])
+        result = await engine.run(
+            graph, ["items", "selected", "linked", "scalar", "length", "empty_length", "one_length"]
+        )
+        assert [
+            result.outputs[name]["length"].resolve()
+            for name in ("empty_length", "one_length", "length")
+        ] == [0, 1, 3]
         assert result.outputs["items"]["list"].type_id == "list<INT>"
         assert result.outputs["items"]["list"].resolve() == [5, 7, 13]
         assert result.outputs["selected"]["item"].type_id == "INT"
@@ -178,9 +193,11 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                 "plain": GraphNode(
                     "dinkster.utilities.primitive_int", {"value": TypedLiteral("list<INT>", [2])}
                 ),
+                "not_list": GraphNode("dinkster.utilities.list_length", {"list": 4}),
             }
         )
         assert any(d.severity == "error" for d in validate(rejected, schemas, ["plain"]))
+        assert any(d.severity == "error" for d in validate(rejected, schemas, ["not_list"]))
 
     run_scenario(run())
 

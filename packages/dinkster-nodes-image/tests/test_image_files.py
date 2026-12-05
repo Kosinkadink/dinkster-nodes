@@ -1,0 +1,276 @@
+"""Image file nodes preserve pixels, ordering and mounted export names."""
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import av
+import cv2
+import numpy as np
+import pytest
+import torch
+from dinkster_api.v1 import ExportSnapshot, Members, Record
+from dinkster_assets import MountDef, MountTable
+from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
+from dinkster_protocol import use_export_snapshot
+from dinkster_schema.execution import use_needed_outputs
+from dinkster_schema.reporting import capture_saved_artifacts
+from PIL import Image
+
+
+@pytest.fixture(autouse=True)
+def _invocation_artifacts() -> Iterator[None]:
+    with capture_saved_artifacts():
+        yield
+
+
+def _mount(root: Path, monkeypatch: pytest.MonkeyPatch) -> MountTable:
+    snapshot = root / "mounts.json"
+    table = MountTable(snapshot, index_root=root / "index")
+    table.add(MountDef("images", root, mode="readwrite", kind="media/image"))
+    table.scan("images")
+    table.select_output_mount("images")
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    return table
+
+
+def test_load_image_returns_rgb_and_selected_mask() -> None:
+    rgba = torch.tensor([[[[0.1, 0.6, 0.8, 0.25], [0.9, 0.3, 0.2, 0.75]]]])
+    for channel, expected in (
+        ("alpha", 1 - rgba[..., 3]),
+        ("red", rgba[..., 0]),
+        ("green", rgba[..., 1]),
+        ("blue", rgba[..., 2]),
+    ):
+        result = LoadImage.execute(image=rgba, mask_from=channel)
+        torch.testing.assert_close(result["images"], rgba[..., :3])
+        torch.testing.assert_close(result["mask"], expected)
+
+
+def test_load_images_masks_follow_files_and_batch_fitting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    rgba = np.full((2, 8, 4), (31, 151, 67, 255), dtype=np.uint8)
+    rgba[:, 2:6, 3] = 51
+    Image.fromarray(rgba).save(tmp_path / "b.png")
+    _mount(tmp_path, monkeypatch)
+    listed = LoadImages.execute(place="mounts/images")["load_as"]
+    assert listed["masks"][0].shape == (1, 64, 64)
+    torch.testing.assert_close(listed["masks"][0], torch.zeros((1, 64, 64)))
+    torch.testing.assert_close(listed["masks"][1][0, :, 2:6], torch.full((2, 4), 0.8))
+    batched = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    torch.testing.assert_close(
+        batched["masks"], torch.stack((torch.zeros((2, 4)), torch.full((2, 4), 0.8)))
+    )
+    with use_needed_outputs(("load_as.images",)):
+        unwired = LoadImages.execute(place="mounts/images")["load_as"]
+    assert "masks" not in unwired
+
+
+def test_load_images_reads_current_place_and_applies_folder_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (3, 2), (23, 81, 219)).save(tmp_path / "b.png")
+    Image.new("RGB", (5, 4), (191, 37, 11)).save(tmp_path / "a.png")
+    child = tmp_path / "child"
+    child.mkdir()
+    Image.new("RGB", (2, 7), (61, 149, 7)).save(child / "c.png")
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", start=1, limit=1)
+    assert result["file_names"] == ["b.png"]
+    np.testing.assert_array_equal(
+        result["load_as"]["images"][0][0].numpy() * 255, np.full((2, 3, 3), (23, 81, 219))
+    )
+    recursive = LoadImages.execute(place="mounts/images", include_subfolders=True)
+    assert recursive["file_names"] == ["a.png", "b.png", "c.png"]
+
+
+def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    # The wide picture's outer red columns are cropped, not stretched into the batch.
+    wide = np.full((2, 8, 3), (211, 11, 37), dtype=np.uint8)
+    wide[:, 2:6] = (31, 151, 67)
+    Image.fromarray(wide).save(tmp_path / "b.png")
+    frames = [Image.new("RGB", (4, 2), color) for color in [(19, 41, 101), (167, 59, 13)]]
+    frames[0].save(tmp_path / "c.webp", save_all=True, append_images=frames[1:], lossless=True)
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))
+    images = result["load_as"]["images"]
+    expected = torch.tensor([(17, 83, 209), (31, 151, 67), (19, 41, 101), (167, 59, 13)])
+    torch.testing.assert_close(images * 255, expected[:, None, None, :].expand(4, 2, 4, 3).float())
+    assert result["file_names"] == ["a.png", "b.png", "c.webp"]
+    assert LoadImages.execute(place="mounts/images", start=3)["load_as"]["images"] == []
+    with pytest.raises(ValueError, match="No pictures in this folder"):
+        LoadImages.execute(place="mounts/images", start=3, load_as=Record("batch", {}))
+
+
+def test_load_images_batch_keeps_multi_page_tiff_depth_and_rgb_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bgr = np.array(
+        [[(1000, 17000, 40000), (65535, 32768, 7)], [(512, 64000, 93), (251, 500, 640)]],
+        dtype=np.uint16,
+    )
+    cv2.imwritemulti(str(tmp_path / "a.tiff"), [bgr, bgr[::-1].copy()])
+    gray = [Image.fromarray(np.full((2, 2), value, dtype=np.float32)) for value in (0.125, 1.75)]
+    gray[0].save(tmp_path / "b.tiff", save_all=True, append_images=gray[1:])
+    _mount(tmp_path, monkeypatch)
+    images = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"][
+        "images"
+    ]
+    expected_rgb = torch.from_numpy(bgr[..., ::-1].copy()).float() / 65535
+    torch.testing.assert_close(images[0], expected_rgb)
+    torch.testing.assert_close(images[1], expected_rgb.flip(0))
+    torch.testing.assert_close(images[2], torch.full((2, 2, 3), 0.125))
+    torch.testing.assert_close(images[3], torch.full((2, 2, 3), 1.75))
+
+
+def test_save_image_writes_formats_names_metadata_and_captions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    pixels = torch.tensor([[[[0.2, 0.6, 0.9], [0.8, 0.1, 0.4]]]])
+    for format in ("png", "jpeg", "webp", "avif", "exr"):
+        result = SaveImage.execute(
+            images=pixels,
+            format=Record(format, {}),
+            filename_prefix=format,
+            digits=3,
+            counter="before the name",
+            captions=["a caption"],
+            workflow=False,
+        )
+        assert result["images"] is pixels
+        path = tmp_path / f"001_{format}.{format}"
+        assert path.is_file()
+        assert path.with_suffix(".txt").read_text() == "a caption"
+        if format == "png":
+            with Image.open(path) as saved:
+                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 229], [204, 25, 102]]])
+        if format == "exr":
+            continue
+        with Image.open(path) as saved:
+            assert saved.format == format.upper()
+    SaveImage.execute(
+        images=pixels,
+        format=Record("png", {}),
+        filename_prefix="copy",
+        file_names=["original.webp"],
+        workflow=False,
+    )
+    assert (tmp_path / "original_00001.png").is_file()
+
+
+def test_save_image_writes_automatic1111_settings_text_beside_the_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    pixels = torch.full((1, 2, 3, 3), 0.5)
+    submitted = ExportSnapshot(prompt={"5": {}}, extra_pnginfo={"workflow": {"id": 7}})
+
+    def save(name: str, format: str, **settings: object) -> Path:
+        with use_export_snapshot(submitted):
+            SaveImage.execute(
+                images=pixels, format=Record(format, {}), filename_prefix=name, **settings
+            )
+        return tmp_path / f"{name}_00001.{format}"
+
+    # Prompts are never quoted; no scheduler was found, so its key is left out.
+    png = save(
+        "png",
+        "png",
+        settings_text=True,
+        prompt="a cat, on a mat",
+        negative_prompt="blurry",
+        seed=1234567,
+        steps=23,
+        cfg=6.5,
+        sampler="euler_ancestral",
+    )
+    with Image.open(png) as saved:
+        assert saved.info["workflow"] == '{"id": 7}'
+        assert saved.info["parameters"] == (
+            "a cat, on a mat\nNegative prompt: blurry\n"
+            "Steps: 23, Sampler: euler_ancestral, CFG scale: 6.5, Seed: 1234567, Size: 3x2"
+        )
+    with Image.open(save("off", "png", prompt="a cat", steps=23)) as saved:
+        assert "parameters" not in saved.info and saved.info["workflow"] == '{"id": 7}'
+
+    jpeg = save(
+        "jpeg",
+        "jpeg",
+        settings_text=True,
+        prompt="caf\u00e9",
+        steps=30,
+        cfg=7.0,
+        sampler="dpmpp_2m",
+        scheduler="karras",
+    )
+    with Image.open(jpeg) as saved:
+        exif = saved.getexif()
+        comment = exif.get_ifd(0x8769)[0x9286]
+        assert comment[:8] == b"UNICODE\x00"
+        assert comment[8:].decode("utf-16-be") == (
+            "caf\u00e9\nSteps: 30, Sampler: dpmpp_2m, Schedule type: karras, CFG scale: 7, "
+            "Size: 3x2"
+        )
+        assert exif[0x010F] == 'workflow:{"id": 7}'
+        assert exif[0x0110] == 'prompt:{"5": {}}'
+
+
+def test_save_image_writes_the_chosen_bit_depth_and_color_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    pixels = torch.full((1, 16, 16, 3), 0.5)
+    pixels[..., 0] = 0.3
+
+    def save(name: str, format: str, rows: dict[str, str], **options: object) -> Path:
+        SaveImage.execute(
+            images=pixels,
+            format=Record(format, options),
+            **{f"{format}_{row}": value for row, value in rows.items()},
+            filename_prefix=name,
+            workflow=False,
+            extra=Members([Record("1", {"name": "note", "value": "kept"})]),
+        )
+        return tmp_path / f"{name}_00001.{format}"
+
+    def decoded(path: Path, pixel_format: str) -> tuple[av.VideoFrame, np.ndarray]:
+        with av.open(str(path)) as container:
+            frame = next(container.decode(video=0))
+            return frame, frame.reformat(format=pixel_format).to_ndarray()
+
+    # 0.3 is 19660 in 16 bits and 76 (19532 once widened) in 8 bits.
+    frame, values = decoded(save("deep", "png", {"bit_depth": "16-bit"}), "rgb48le")
+    assert frame.format.name == "rgb48be"
+    assert values[0, 0].tolist() == [19660, 32767, 32767]
+    with Image.open(tmp_path / "deep_00001.png") as saved:
+        assert saved.info["note"] == "kept"
+    assert decoded(save("plain", "png", {}), "rgb24")[0].format.name == "rgb24"
+
+    # ISO/IEC 23091-2 codes: transfer 18 HLG, 16 PQ, 13 sRGB; primaries 9 BT.2020, 1 BT.709.
+    for name, rows, transfer in (
+        ("hlg", {"color_space": "HDR (HLG)"}, 18),
+        ("pq", {"color_space": "HDR (PQ)", "bit_depth": "8-bit"}, 16),
+        ("deep", {"bit_depth": "10-bit"}, 13),
+    ):
+        path = save(f"{name}-avif", "avif", rows, quality=90)
+        with av.open(str(path)) as container:
+            context = container.streams.video[0].codec_context
+            assert context.pix_fmt == "yuv420p10le"
+            assert context.color_trc == transfer
+            assert context.color_primaries == (1 if name == "deep" else 9)
+    with av.open(str(save("sdr-avif", "avif", {}))) as container:
+        assert container.streams.video[0].codec_context.pix_fmt == "yuv420p"
+
+    # The exr holds linear light: sRGB and HLG are converted, linear is kept.
+    for name, rows, red, green in (
+        ("srgb", {}, 0.0732, 0.2140),
+        ("hlg", {"color_space": "HDR (HLG)"}, 0.03, 1 / 12),
+        ("linear", {"color_space": "linear", "bit_depth": "32-bit float"}, 0.3, 0.5),
+    ):
+        _, values = decoded(save(f"{name}-exr", "exr", rows), "gbrpf32le")
+        np.testing.assert_allclose(values[0, 0], [red, green, green], atol=5e-4)

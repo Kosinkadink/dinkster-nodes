@@ -1,4 +1,4 @@
-"""Native video assembly and explicit component extraction."""
+"""Native video assembly and concatenation."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from fractions import Fraction
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ABSENT,
     AUDIO_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
@@ -17,6 +16,7 @@ from dinkster_api.v1 import (
     VIDEO_TYPE,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
@@ -27,12 +27,15 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
+    SlotValue,
+    TypeChoice,
     TypeExpr,
+    Variant,
     assemble_video,
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
-    disassemble_video,
+    materialize_image,
     resolver_from_env,
     save_video_stream,
     video_from_source,
@@ -104,7 +107,17 @@ class CreateVideo(Node):
                         ),
                     ),
                 ),
-                Output("video", _VIDEO),
+                Output(
+                    "video",
+                    _VIDEO,
+                    media_facts={
+                        "width": Formula("width(images)"),
+                        "height": Formula("height(images)"),
+                        "frames": Formula("frames(images)"),
+                        "fps": Formula("fps"),
+                        "duration": Formula("frames(images) / fps"),
+                    },
+                ),
             ),
         )
         return with_identity_replacement(schema, "CreateVideo")
@@ -145,42 +158,50 @@ class CreateVideo(Node):
         return cls.outputs(video=video)
 
 
-class GetVideoComponents(Node):
+class PreviewVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.video.get_video_components",
-            display_name="Get Video Components",
+        return NodeSchema(
+            node_type="dinkster.video.preview_video",
+            display_name="Preview Video",
             category="video",
-            description="Extracts video frames, audio, frame rate, bit depth, and color space.",
-            search_terms=("extract frames", "split video", "video to images", "demux"),
+            search_terms=("preview animation", "pictures as video"),
             body=(
-                Input("video", _VIDEO, tooltip="The video to extract components from."),
-                Output("images", _IMAGE),
-                Output("audio", _AUDIO, optional=True),
-                Output("fps", _FLOAT),
-                Output("bit_depth", _COMBO),
-                Output("color_space", _COMBO),
+                TypeChoice(
+                    "video",
+                    variants=(
+                        Variant("video", _VIDEO),
+                        Variant(
+                            "images",
+                            _IMAGE,
+                            rows=(
+                                Input(
+                                    "fps",
+                                    _FLOAT,
+                                    default=24.0,
+                                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
+                                ),
+                            ),
+                        ),
+                    ),
+                    default="video",
+                ),
+                Output("video", _VIDEO, preview=True),
             ),
+            output_node=True,
         )
-        return with_identity_replacement(schema, "GetVideoComponents")
 
     @classmethod
-    def execute(cls, *, video: object) -> Mapping[str, object]:
-        value = bind_video_value(video, resolver_from_env(), for_audio_extraction=True)
-        components = cast(
-            "Mapping[str, Any]",
-            value["components"]
-            if "components" in value and not value["edits"]
-            else disassemble_video(value),
+    def execute(cls, *, video: SlotValue) -> Mapping[str, object]:
+        value = (
+            CreateVideo.execute(
+                images=materialize_image(video.value),
+                fps=float(cast(float, video.options.get("fps", 24.0))),
+            )["video"]
+            if video.variant == "images"
+            else video.value
         )
-        return cls.outputs(
-            images=components["images"],
-            audio=ABSENT if components["audio"] is None else components["audio"],
-            fps=float(components["fps"]),
-            bit_depth=components["bit_depth"],
-            color_space=components["color_space"],
-        )
+        return cls.outputs(video=value)
 
 
 class ConcatenateVideo(Node):

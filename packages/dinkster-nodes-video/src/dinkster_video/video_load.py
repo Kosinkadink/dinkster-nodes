@@ -1,24 +1,209 @@
-"""Native video input through indexed, invocation-granted assets."""
+"""Load a chosen video with optional demand-aware frame extraction."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
+    AUDIO_TYPE,
+    CORE_FLOAT,
+    CORE_INT,
+    CORE_STRING,
+    IMAGE_TYPE,
+    LATENT_TYPE,
+    MASK_TYPE,
     VIDEO_TYPE,
     AssetRef,
     AssetWidget,
+    Choice,
+    FileReader,
     Input,
     LocalAssetRef,
+    MappingSource,
     Node,
     NodeSchema,
+    NumberWidget,
+    Option,
     Output,
+    OutputRepresents,
+    Record,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     SourceFilenameSpec,
+    StringWidget,
     TypeExpr,
     admit_video_source,
-    with_identity_replacement,
+    coerce_video,
 )
+
+from .video_frames import frame_estimates, frame_outputs, window_outputs, window_rows
+
+
+def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
+    rules: list[ReplacementRule] = []
+    for source in (
+        "VHS_LoadVideo",
+        "VHS_LoadVideoPath",
+        "VHS_LoadVideoFFmpeg",
+        "VHS_LoadVideoFFmpegPath",
+    ):
+        ffmpeg = "FFmpeg" in source
+        path = source.endswith("Path")
+        cases: list[ReplacementCase] = []
+        for trim in (False, True) if ffmpeg else (False,):
+            for encode in (True, False):
+                nodes: dict[str, ReplacementNode] = {}
+                links: list[ReplacementLink] = []
+                inputs: dict[str, MappingSource] = {}
+                variants = {"frames": "off" if trim else "on"}
+                window = "window:" if trim else "frames."
+                variants[window + "fit_to"] = "nothing"
+                if not path:
+                    inputs["file"] = MappingSource.copy("video")
+                if trim:
+                    nodes["trim"] = ReplacementNode.build("dinkster.video.trim_video")
+                    nodes["window"] = ReplacementNode.build("dinkster.video.get_video_frames")
+                    variants.update({"trim:unit": "time", "window:pick": "every-nth"})
+                    inputs["trim:unit.start_time"] = MappingSource.copy("start_time")
+                    links.extend(
+                        (
+                            ReplacementLink("video", "trim:video"),
+                            ReplacementLink("trim:video", "window:video"),
+                        )
+                    )
+                else:
+                    variants["frames.pick"] = "every-nth"
+                for old, new in (
+                    ("force_rate", "fps"),
+                    ("custom_width", "width"),
+                    ("custom_height", "height"),
+                    ("frame_load_cap", "frame_count"),
+                ):
+                    inputs[window + new] = MappingSource.copy(old)
+                if not ffmpeg:
+                    inputs["frames.start_frame"] = MappingSource.copy("skip_first_frames")
+                    inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
+                image = window + "images"
+                if encode:
+                    nodes["encode"] = ReplacementNode.build("dinkster.latent.vae_encode")
+                    inputs["encode:vae"] = MappingSource.copy("vae")
+                    links.append(ReplacementLink(image, "encode:pixels"))
+                    image = "encode:LATENT"
+                conditions: list[ReplacementPredicate] = []
+                if ffmpeg and not trim:
+                    conditions.extend(
+                        (
+                            ReplacementPredicate.value_equals("start_time", 0),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.input_connected("start_time")
+                            ),
+                        )
+                    )
+                if encode:
+                    conditions.append(ReplacementPredicate.input_connected("vae"))
+                warning = "The size and frame count are no longer rounded to suit a model."
+                if path:
+                    warning = "The file must be chosen again. " + warning
+                if ffmpeg:
+                    warning += " The transparency mask was not kept."
+                cases.append(
+                    ReplacementCase.build(
+                        "dinkster.video.load_video",
+                        when=ReplacementPredicate.all_of(*conditions) if conditions else None,
+                        nodes=nodes,
+                        slot_variants=variants,
+                        inputs=inputs,
+                        links=links,
+                        outputs={
+                            image: "IMAGE",
+                            window + "audio": "audio",
+                            ("window:video" if trim else "video"): "video_info",
+                            **({"frames.frame_count": "frame_count"} if not ffmpeg else {}),
+                        },
+                        warning=warning,
+                        discard_inputs=("meta_batch", "video") if path else ("meta_batch",),
+                    )
+                )
+        rules.append(
+            ReplacementRule(
+                from_type=source,
+                cases=tuple(cases),
+                source_body=(
+                    Input("video", TypeExpr.concrete(CORE_STRING), widget=StringWidget()),
+                    Input(
+                        "force_rate",
+                        TypeExpr.concrete(CORE_FLOAT),
+                        default=0.0,
+                        widget=NumberWidget(min=0),
+                    ),
+                    *(
+                        Input(
+                            name, TypeExpr.concrete(CORE_INT), default=0, widget=NumberWidget(min=0)
+                        )
+                        for name in ("custom_width", "custom_height", "frame_load_cap")
+                    ),
+                    *(
+                        (
+                            Input(
+                                "start_time",
+                                TypeExpr.concrete(CORE_FLOAT),
+                                default=0.0,
+                                widget=NumberWidget(min=0),
+                            ),
+                        )
+                        if ffmpeg
+                        else (
+                            Input(
+                                "skip_first_frames",
+                                TypeExpr.concrete(CORE_INT),
+                                default=0,
+                                widget=NumberWidget(min=0),
+                            ),
+                            Input(
+                                "select_every_nth",
+                                TypeExpr.concrete(CORE_INT),
+                                default=1,
+                                widget=NumberWidget(min=1),
+                            ),
+                        )
+                    ),
+                    Input("meta_batch", TypeExpr.variable("manager"), required=False),
+                    Input("vae", TypeExpr.concrete("VAE"), required=False),
+                    Input(
+                        "format",
+                        TypeExpr.concrete(CORE_STRING),
+                        default="AnimateDiff",
+                        widget=StringWidget(),
+                    ),
+                    Output("IMAGE", TypeExpr.union(IMAGE_TYPE, LATENT_TYPE)),
+                    Output("mask", TypeExpr.concrete(MASK_TYPE))
+                    if ffmpeg
+                    else Output("frame_count", TypeExpr.concrete(CORE_INT)),
+                    Output("audio", TypeExpr.concrete(AUDIO_TYPE)),
+                    Output("video_info", TypeExpr.concrete(VIDEO_TYPE)),
+                ),
+                migration=ReplacementMigration(
+                    (
+                        "video",
+                        "force_rate",
+                        "custom_width",
+                        "custom_height",
+                        "frame_load_cap",
+                        *(("start_time",) if ffmpeg else ("skip_first_frames", "select_every_nth")),
+                        "meta_batch",
+                        "vae",
+                        "format",
+                    )
+                ),
+            )
+        )
+    return tuple(rules)
 
 
 class LoadVideo(Node):
@@ -28,21 +213,77 @@ class LoadVideo(Node):
             node_type="dinkster.video.load_video",
             display_name="Load Video",
             category="video",
-            search_terms=("import video", "open video", "video file"),
+            derived=frame_estimates("file", "frames."),
+            search_terms=("video file", "VHS_LoadVideo", "VHS_LoadVideoPath", "LoadVideo"),
             body=(
                 Input(
                     "file",
-                    TypeExpr.concrete(ASSET_TYPE),
+                    TypeExpr.union(ASSET_TYPE, VIDEO_TYPE),
                     widget=AssetWidget(kind="media/video", accept=("video/*",), allow_upload=True),
                     source_filename=SourceFilenameSpec("media/video", "input"),
+                    file_reader=FileReader("dinkster.video.load_video", "file", "video"),
                 ),
-                Output("VIDEO", TypeExpr.concrete(VIDEO_TYPE), preview=True),
+                Choice(
+                    "frames",
+                    default="off",
+                    options=(
+                        Option("off", rows=()),
+                        Option(
+                            "on",
+                            rows=(
+                                *window_rows("file"),
+                                *frame_outputs(),
+                            ),
+                        ),
+                    ),
+                ),
+                Output(
+                    "video",
+                    TypeExpr.concrete(VIDEO_TYPE),
+                    preview=True,
+                    represents=OutputRepresents(input="file", rendition="video"),
+                ),
+            ),
+            replacements=(
+                *_vhs_load_rules(),
+                ReplacementRule(
+                    from_type="LoadVideo",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.video.load_video",
+                            slot_variants={"frames": "off"},
+                            inputs={"file": MappingSource.copy("file")},
+                            outputs={"video": "VIDEO"},
+                        ),
+                    ),
+                ),
             ),
         )
-        return with_identity_replacement(schema, "LoadVideo")
+        return schema
 
     @classmethod
-    def execute(cls, *, file: object) -> Mapping[str, object]:
-        if not isinstance(file, (AssetRef, LocalAssetRef)):
-            raise TypeError("file must be an AssetRef or LocalAssetRef")
-        return cls.outputs(VIDEO=admit_video_source(file))
+    def execute(cls, *, file: object, frames: Record | None = None) -> Mapping[str, object]:
+        if isinstance(file, Mapping):
+            value = coerce_video(cast(Mapping[str, object], file))
+        elif isinstance(file, (AssetRef, LocalAssetRef)):
+            value = admit_video_source(file)
+        else:
+            raise TypeError("file must be an AssetRef or LocalAssetRef, or a VIDEO")
+        if frames is None or frames.key == "off":
+            return cls.outputs(video=value)
+        outputs = window_outputs(
+            value,
+            start_frame=cast(int, frames.get("start_frame", 0)),
+            frame_count=cast(int, frames.get("frame_count", 0)),
+            pick=cast(Record | None, frames.get("pick")),
+            fps=cast(float, frames.get("fps", 0.0)),
+            width=cast(int, frames.get("width", 0)),
+            height=cast(int, frames.get("height", 0)),
+            fit_to=cast(Record | None, frames.get("fit_to")),
+            output_prefix="frames.",
+        )
+        video = outputs.pop("video", None)
+        result: dict[str, object] = {"frames": outputs}
+        if video is not None:
+            result["video"] = video
+        return cls.outputs(**result)

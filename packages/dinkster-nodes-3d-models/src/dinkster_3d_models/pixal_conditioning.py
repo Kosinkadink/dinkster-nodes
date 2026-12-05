@@ -194,7 +194,8 @@ class Pixal3DConditioning(Node):
                 Input(
                     "image",
                     TypeExpr.concrete(IMAGE_TYPE),
-                    tooltip="Preprocessed image from ImageCropToMask (pad_factor=1.1 for Pixal3D).",
+                    tooltip="Preprocessed image from the Crop node set by a mask "
+                    "(grow=1.1 for Pixal3D).",
                 ),
                 Input(
                     "camera_angle_x",
@@ -253,7 +254,7 @@ class Pixal3DMultiViewConditioning(Node):
                     "fov",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=20.0,
-                    widget=NumberWidget(min=1.0, max=170.0, step=0.01, round=False),
+                    widget=NumberWidget(min=1.0, max=170.0, step=0.01),
                     tooltip=(
                         "Horizontal FOV in degrees of the views as framed: 20 for rig renders "
                         "and most multi-view generators, or MoGeGeometryToFOV on one of the "

@@ -123,6 +123,28 @@ class CreateList(Node):
         return cls.outputs(list=items)
 
 
+class ListLength(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.utilities.list_length",
+            display_name="List Length",
+            category="utilities",
+            body=(
+                Input("list", TypeExpr.list_of(_ITEM)),
+                Output("length", TypeExpr.concrete(CORE_INT)),
+            ),
+            search_terms=("count", "size"),
+            input_values=True,
+        )
+
+    @classmethod
+    def execute(cls, *, list: object, input_values: Mapping[str, Value]) -> Mapping[str, object]:
+        children = list_children(input_values["list"])
+        assert children is not None
+        return cls.outputs(length=len(children))
+
+
 class GetItemFromList(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:

@@ -1,9 +1,8 @@
-"""Native ComfyUI resize, batching, and color-transfer nodes."""
+"""Native ComfyUI batching and color-transfer nodes."""
 
 from __future__ import annotations
 
 import importlib
-import math
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
@@ -12,40 +11,26 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
     Choice,
     ComboOption,
     ComboWidget,
-    Group,
     Input,
-    Item,
-    Members,
     Node,
     NodeSchema,
-    Numbered,
     NumberWidget,
     Option,
     Output,
     Record,
     TypeExpr,
-    Use,
     materialize_image,
     report_progress,
     with_identity_replacement,
 )
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_IMAGE_OR_MASK = TypeExpr.union(IMAGE_TYPE, MASK_TYPE)
-_RESIZE_INPUT = TypeExpr.variable("input_type", (IMAGE_TYPE, MASK_TYPE))
 _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
-_MAX_RESOLUTION = 16384
-_SCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "lanczos")
-_CROP_METHODS = ("disabled", "center")
 
 
 def _number(
@@ -77,323 +62,6 @@ def _combo(
         tooltip=doc,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
     )
-
-
-def _image_or_mask(value: Any) -> Any:
-    return materialize_image(value)
-
-
-def _as_channels(value: Any) -> tuple[Any, bool]:
-    is_image = value.ndim == 4
-    return (value.movedim(-1, 1) if is_image else value.unsqueeze(1)), is_image
-
-
-def _from_channels(value: Any, is_image: bool) -> Any:
-    return value.movedim(1, -1) if is_image else value.squeeze(1)
-
-
-def _common_upscale(value: Any, width: int, height: int, method: str, crop: str) -> Any:
-    return importlib.import_module("dinkster_inference.utils").common_upscale(
-        value, width, height, method, crop
-    )
-
-
-def _scale_by(value: Any, multiplier: float, method: str) -> Any:
-    value, is_image = _as_channels(value)
-    result = _common_upscale(
-        value,
-        round(value.shape[-1] * multiplier),
-        round(value.shape[-2] * multiplier),
-        method,
-        "disabled",
-    )
-    return _from_channels(result, is_image)
-
-
-def _scale_dimensions(
-    value: Any, width: int, height: int, method: str, crop: str = "disabled"
-) -> Any:
-    if width == 0 and height == 0:
-        return value
-    value, is_image = _as_channels(value)
-    if width == 0:
-        width = max(1, round(value.shape[-1] * height / value.shape[-2]))
-    elif height == 0:
-        height = max(1, round(value.shape[-2] * width / value.shape[-1]))
-    return _from_channels(_common_upscale(value, width, height, method, crop), is_image)
-
-
-def _scale_edge(value: Any, size: int, method: str, *, longer: bool) -> Any:
-    value, is_image = _as_channels(value)
-    width, height = value.shape[-1], value.shape[-2]
-    if longer and height > width or not longer and height < width:
-        width, height = round(width / height * size), size
-    elif longer and width > height or not longer and width < height:
-        width, height = size, round(height / width * size)
-    else:
-        width = height = size
-    return _from_channels(_common_upscale(value, width, height, method, "disabled"), is_image)
-
-
-def _scale_total_pixels(value: Any, megapixels: float, method: str) -> Any:
-    value, is_image = _as_channels(value)
-    scale = math.sqrt(int(megapixels * 1024.0 * 1024.0) / (value.shape[-1] * value.shape[-2]))
-    result = _common_upscale(
-        value, round(value.shape[-1] * scale), round(value.shape[-2] * scale), method, "disabled"
-    )
-    return _from_channels(result, is_image)
-
-
-def _scale_match_size(value: Any, match: Any, method: str, crop: str) -> Any:
-    value, is_image = _as_channels(value)
-    match, _ = _as_channels(match)
-    return _from_channels(
-        _common_upscale(value, match.shape[-1], match.shape[-2], method, crop), is_image
-    )
-
-
-def _scale_to_multiple(value: Any, multiple: int, method: str) -> Any:
-    if multiple <= 1:
-        return value
-    is_image = value.ndim == 4
-    height, width = value.shape[1:3]
-    target_width, target_height = (width // multiple) * multiple, (height // multiple) * multiple
-    if not target_width or not target_height or (target_width == width and target_height == height):
-        return value
-    scale_width, scale_height = target_width / width, target_height / height
-    if scale_width >= scale_height:
-        scaled_width, scaled_height = (
-            target_width,
-            max(target_height, math.ceil(height * scale_width)),
-        )
-    else:
-        scaled_height, scaled_width = (
-            target_height,
-            max(target_width, math.ceil(width * scale_height)),
-        )
-    channels, _ = _as_channels(value)
-    resized = _from_channels(
-        _common_upscale(channels, scaled_width, scaled_height, method, "disabled"), is_image
-    )
-    x0, y0 = (scaled_width - target_width) // 2, (scaled_height - target_height) // 2
-    if is_image:
-        return resized[:, y0 : y0 + target_height, x0 : x0 + target_width, :]
-    return resized[:, y0 : y0 + target_height, x0 : x0 + target_width]
-
-
-class ResizeImageMaskNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        crop = _combo(
-            "crop",
-            _CROP_METHODS,
-            "center",
-            doc=(
-                "How to handle aspect ratio mismatch: 'disabled' stretches to fit, "
-                "'center' crops to maintain aspect ratio."
-            ),
-        )
-        dimensions = (
-            _number("width", _INT, 512, 0, _MAX_RESOLUTION, 1),
-            _number("height", _INT, 512, 0, _MAX_RESOLUTION, 1),
-            crop,
-        )
-        schema = NodeSchema(
-            node_type="dinkster.image.resize_image_mask_node",
-            display_name="Resize Image/Mask",
-            description="Resize an image or mask using various scaling methods.",
-            category="image/transform",
-            body=(
-                Input("input", _RESIZE_INPUT),
-                Choice(
-                    "resize_type",
-                    options=(
-                        Option("scale dimensions", rows=(Use("width"), Use("height"), Use("crop"))),
-                        Option(
-                            "scale by multiplier",
-                            rows=(_number("multiplier", _FLOAT, 1.0, 0.01, 8.0, 0.01),),
-                        ),
-                        Option(
-                            "scale longer dimension",
-                            rows=(_number("longer_size", _INT, 512, 0, _MAX_RESOLUTION, 1),),
-                        ),
-                        Option(
-                            "scale shorter dimension",
-                            rows=(_number("shorter_size", _INT, 512, 0, _MAX_RESOLUTION, 1),),
-                        ),
-                        Option("scale width", rows=(Use("width"),)),
-                        Option("scale height", rows=(Use("height"),)),
-                        Option(
-                            "scale total pixels",
-                            rows=(_number("megapixels", _FLOAT, 1.0, 0.01, 16.0, 0.01),),
-                        ),
-                        Option("match size", rows=(Input("match", _IMAGE_OR_MASK), Use("crop"))),
-                        Option(
-                            "scale to multiple",
-                            rows=(_number("multiple", _INT, 8, 1, _MAX_RESOLUTION, 1),),
-                        ),
-                    ),
-                    shared=dimensions,
-                    tooltip=(
-                        "Select how to resize: by exact dimensions, scale factor, matching another "
-                        "image, etc."
-                    ),
-                ),
-                _combo(
-                    "scale_method",
-                    _SCALE_METHODS,
-                    "area",
-                    doc=(
-                        "Interpolation algorithm. 'area' is best for downscaling, 'lanczos' "
-                        "for upscaling, 'nearest-exact' for pixel art."
-                    ),
-                ),
-                Output("resized", _RESIZE_INPUT),
-            ),
-        )
-        return with_identity_replacement(schema, "ResizeImageMaskNode")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        input: Any,
-        scale_method: str,
-        resize_type: Record,
-    ) -> Mapping[str, object]:
-        value = _image_or_mask(input)
-        selected = resize_type.key
-        if selected == "scale by multiplier":
-            result = _scale_by(value, cast("float", resize_type["multiplier"]), scale_method)
-        elif selected == "scale dimensions":
-            result = _scale_dimensions(
-                value,
-                cast("int", resize_type["width"]),
-                cast("int", resize_type["height"]),
-                scale_method,
-                cast("str", resize_type["crop"]),
-            )
-        elif selected == "scale longer dimension":
-            result = _scale_edge(
-                value, cast("int", resize_type["longer_size"]), scale_method, longer=True
-            )
-        elif selected == "scale shorter dimension":
-            result = _scale_edge(
-                value, cast("int", resize_type["shorter_size"]), scale_method, longer=False
-            )
-        elif selected == "scale width":
-            result = _scale_dimensions(value, cast("int", resize_type["width"]), 0, scale_method)
-        elif selected == "scale height":
-            result = _scale_dimensions(value, 0, cast("int", resize_type["height"]), scale_method)
-        elif selected == "scale total pixels":
-            result = _scale_total_pixels(
-                value, cast("float", resize_type["megapixels"]), scale_method
-            )
-        elif selected == "match size":
-            result = _scale_match_size(
-                value,
-                _image_or_mask(resize_type["match"]),
-                scale_method,
-                cast("str", resize_type["crop"]),
-            )
-        elif selected == "scale to multiple":
-            result = _scale_to_multiple(value, cast("int", resize_type["multiple"]), scale_method)
-        else:
-            raise ValueError(f"Unsupported resize type: {selected}")
-        return cls.outputs(resized=result)
-
-
-def _batch_images(images: list[Any]) -> Any | None:
-    if not images:
-        return None
-    torch = importlib.import_module("torch")
-    images = [materialize_image(image) for image in images]
-    channels = max(image.shape[-1] for image in images)
-    padded = [
-        torch.nn.functional.pad(image, (0, 1), mode="constant", value=1.0)
-        if image.shape[-1] < channels
-        else image
-        for image in images
-    ]
-    first = padded[0]
-    resized = [
-        _common_upscale(
-            image.movedim(-1, 1), first.shape[2], first.shape[1], "bilinear", "center"
-        ).movedim(1, -1)
-        if image.shape[1:] != first.shape[1:]
-        else image
-        for image in padded
-    ]
-    return torch.cat(resized, dim=0)
-
-
-def _batch_masks(masks: list[Any]) -> Any | None:
-    if not masks:
-        return None
-    torch = importlib.import_module("torch")
-    masks = [_image_or_mask(mask) for mask in masks]
-    first = masks[0]
-    resized = [
-        _common_upscale(
-            mask.unsqueeze(1), first.shape[2], first.shape[1], "bilinear", "center"
-        ).squeeze(1)
-        if mask.shape[1:] != first.shape[1:]
-        else mask
-        for mask in masks
-    ]
-    return torch.cat(resized, dim=0)
-
-
-class BatchImagesNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.batch_images_node",
-            display_name="Batch Images",
-            category="image/batch",
-            body=(
-                Group(
-                    "images",
-                    value=Input("image", _IMAGE),
-                    min_members=1,
-                    max_members=50,
-                    optional_after_minimum=True,
-                    keys=Numbered("image", start=0),
-                ),
-                Output("IMAGE", _IMAGE),
-            ),
-        )
-        return with_identity_replacement(schema, "BatchImagesNode")
-
-    @classmethod
-    def execute(cls, *, images: Members[Item]) -> Mapping[str, object]:
-        return cls.outputs(IMAGE=_batch_images([member.value for member in images]))
-
-
-class BatchMasksNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.batch_masks_node",
-            display_name="Batch Masks",
-            category="image/mask",
-            body=(
-                Group(
-                    "masks",
-                    value=Input("mask", _MASK),
-                    min_members=1,
-                    max_members=50,
-                    optional_after_minimum=True,
-                    keys=Numbered("mask", start=0),
-                ),
-                Output("MASK", _MASK),
-            ),
-        )
-        return with_identity_replacement(schema, "BatchMasksNode")
-
-    @classmethod
-    def execute(cls, *, masks: Members[Item]) -> Mapping[str, object]:
-        return cls.outputs(MASK=_batch_masks([member.value for member in masks]))
 
 
 class ColorTransfer(Node):

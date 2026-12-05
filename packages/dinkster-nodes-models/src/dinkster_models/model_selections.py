@@ -1,21 +1,17 @@
-"""Load VAEs and Diffusers trees selected inside exact-kind grants."""
+"""Load VAEs selected inside exact-kind grants."""
 
 from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    CLIP_TYPE,
     CORE_COMBO,
-    MODEL_TYPE,
     VAE_TYPE,
     AssetRef,
     AssetWidget,
-    Deprecation,
     Input,
     LocalAssetRef,
     Node,
@@ -23,7 +19,6 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
     initialize_inference_process,
-    mount_roots_for_kind,
     resolve_asset_selection,
     with_identity_replacement,
 )
@@ -106,45 +101,3 @@ class VAELoader(Node):
         if path is not None:
             vae.patcher.cached_patcher_init = (sd.load_vae_patcher, (path, metadata, None))
         return cls.outputs(VAE=vae)
-
-
-class DiffusersLoader(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.diffusers_loader",
-                display_name="Load Diffusers Model (DEPRECATED)",
-                category="model/loaders",
-                body=(
-                    Input(
-                        "model_path",
-                        TypeExpr.concrete(CORE_COMBO),
-                        widget=AssetWidget(kind="model/diffusers", selection=True),
-                    ),
-                    Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
-                    Output("CLIP", TypeExpr.concrete(CLIP_TYPE)),
-                    Output("VAE", TypeExpr.concrete(VAE_TYPE)),
-                ),
-                idempotent=False,
-                deprecation=Deprecation("Deprecated in ComfyUI."),
-                search_visibility="deprecated",
-                search_terms=("load diffusers model",),
-            ),
-            "DiffusersLoader",
-        )
-
-    @classmethod
-    def execute(cls, *, model_path: str) -> Mapping[str, object]:
-        path = resolve_asset_selection("model/diffusers", model_path)
-        if not isinstance(path, Path):
-            raise TypeError("Diffusers selection requires a directory subtree")
-        initialize_inference_process()
-        diffusers_load = importlib.import_module("dinkster_inference.diffusers_load")
-        model, clip, vae = diffusers_load.load_diffusers(
-            str(path),
-            output_vae=True,
-            output_clip=True,
-            embedding_directory=[str(root) for root in mount_roots_for_kind("model/embedding")],
-        )
-        return cls.outputs(MODEL=model, CLIP=clip, VAE=vae)

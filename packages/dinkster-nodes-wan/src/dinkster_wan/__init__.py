@@ -1,16 +1,14 @@
 """First-party wan model nodes."""
 
 from dinkster_api.v1 import (
-    SAM3_TRACK_DATA_TYPE,
     TypeRegistry,
     TypeSpec,
     inference_nodes,
     register_inference_types,
+    register_region_type,
 )
-from dinkster_inference_wire.sam3_wire import register_sam3_track_type
 from dinkster_inference_wire.wan_wire import register_wan_type
 
-from .compile import wanBlockSwap
 from .context_windows import WanContextWindowsManual
 from .scail_masks import SCAIL2ColoredMask
 from .wan22_latent import Wan22ImageToVideoLatent
@@ -39,14 +37,10 @@ from .wandancer_video import WanDancerVideo
 
 def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
     register_inference_types(registry)
-    if SAM3_TRACK_DATA_TYPE not in registry:
-        with registry.registering_pack(
-            "dinkster-vision-sam3", (SAM3_TRACK_DATA_TYPE,), allow_bare=True
-        ):
-            register_sam3_track_type(registry)
+    register_region_type(registry)
     return tuple(
         registry.spec(type_id) if type_id in registry else register_wan_type(registry, type_id)
-        for type_id in ("WAN_CAMERA_EMBEDDING", "TRACKS")
+        for type_id in ("WAN_CAMERA_EMBEDDING",)
     )
 
 
@@ -82,7 +76,6 @@ NODES = (
     WanTrackToVideo,
     WanUni3CControlnetApply,
     WanVaceToVideo,
-    wanBlockSwap,
 )
 
 inference_nodes(NODES)

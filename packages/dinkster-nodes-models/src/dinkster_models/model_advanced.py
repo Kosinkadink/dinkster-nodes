@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MODEL_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
     Input,
@@ -61,7 +62,7 @@ def _sigma(name: str, default: float) -> Input:
         name,
         _FLOAT,
         default=default,
-        widget=NumberWidget(min=0.0, max=1000.0, step=0.001, round=False),
+        widget=NumberWidget(min=0.0, max=1000.0, step=0.001),
     )
 
 
@@ -129,6 +130,7 @@ class ModelSamplingDiscrete(Node):
                                 "zsnr",
                                 _BOOLEAN,
                                 default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
                             ),
                         ),
                     ),

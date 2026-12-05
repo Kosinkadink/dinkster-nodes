@@ -31,6 +31,8 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
+from .loop_imports import comfy_loop_import, tensor_loop_import
+
 simple_eval = cast("Callable[..., object]", importlib.import_module("simpleeval").simple_eval)
 
 MAX_EXPONENT = 4000
@@ -73,9 +75,10 @@ class ComfyMathExpression(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_math_expression",
+            node_type="dinkster.utilities.math_expression",
             display_name="Math Expression",
             category="utilities",
+            import_rules=(comfy_loop_import(), tensor_loop_import()),
             mirror=MirrorSpec(
                 kind="expression",
                 # Grammar 2 matches CPython 3.14's compensated float/int sum.
@@ -90,7 +93,7 @@ class ComfyMathExpression(Node):
                 Input(
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
-                    default="a + b",
+                    default="a",
                     widget=StringWidget(
                         multiline=True,
                         completions=TextCompletions(

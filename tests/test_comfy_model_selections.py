@@ -38,7 +38,7 @@ class LoadedVAE:
 def granted_loaders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     roots = {
         kind: tmp_path / kind.replace("/", "-")
-        for kind in ("model/vae", "model/vae-approx", "model/diffusers", "model/embedding")
+        for kind in ("model/vae", "model/vae-approx", "model/embedding")
     }
     for root in roots.values():
         root.mkdir()
@@ -85,7 +85,7 @@ def granted_loaders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_native_selection_schema_roundtrip_and_registration():
-    for node in (loaders.VAELoader, loaders.DiffusersLoader):
+    for node in (loaders.VAELoader,):
         schema = node.schema()
         assert schema_from_wire(schema_to_wire(schema)) == schema
         assert len(schema.inputs) == 1
@@ -99,26 +99,17 @@ def test_native_selection_schema_roundtrip_and_registration():
 
 
 def test_preflight_keeps_source_selection_names_and_reports_missing_options(granted_loaders):
-    roots, _, _, _ = granted_loaders
-    path = roots["model/diffusers"] / "vendor" / "model"
-    path.mkdir(parents=True)
-    (path / "model_index.json").write_text("{}")
     graph = Graph(
         {
             "literal": GraphNode("dinkster.models.vae_loader", {"vae_name": "pixel_space"}),
-            "tree": GraphNode("dinkster.models.diffusers_loader", {"model_path": "vendor/model"}),
             "missing": GraphNode(
                 "dinkster.models.vae_loader", {"vae_name": "not-granted.safetensors"}
             ),
         }
     )
-    schemas = {
-        node.schema().node_type: node.schema()
-        for node in (loaders.VAELoader, loaders.DiffusersLoader)
-    }
+    schemas = {node.schema().node_type: node.schema() for node in (loaders.VAELoader,)}
     bound, missing = bind_model_names(graph, schemas, None)
     assert bound.nodes["literal"].inputs["vae_name"] == TypedLiteral("COMBO", "pixel_space")
-    assert bound.nodes["tree"] == graph.nodes["tree"]
     assert bound.nodes["missing"] == graph.nodes["missing"]
     assert len(missing) == 1
     assert missing[0]["nodeId"] == "missing"
@@ -181,29 +172,3 @@ def test_pair_and_literal_vae_keep_source_scaling_without_single_file_factory(
     assert vae.validated
     assert not hasattr(vae.patcher, "cached_patcher_init")
     assert len(loads) == (0 if name == "pixel_space" else 2)
-
-
-def test_diffusers_consumes_selected_tree_and_exact_embedding_grants(granted_loaders, monkeypatch):
-    roots, _, _, _ = granted_loaders
-    path = roots["model/diffusers"] / "vendor" / "model"
-    path.mkdir(parents=True)
-    (path / "model_index.json").write_text("{}")
-    model, clip, vae = object(), object(), object()
-
-    def load(selected, **kwargs):
-        assert selected == str(path)
-        assert kwargs == {
-            "output_vae": True,
-            "output_clip": True,
-            "embedding_directory": [str(roots["model/embedding"])],
-        }
-        return model, clip, vae
-
-    monkeypatch.setitem(
-        sys.modules, "dinkster_inference.diffusers_load", SimpleNamespace(load_diffusers=load)
-    )
-    assert loaders.DiffusersLoader.execute(model_path="vendor/model") == {
-        "MODEL": model,
-        "CLIP": clip,
-        "VAE": vae,
-    }

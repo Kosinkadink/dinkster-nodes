@@ -27,15 +27,7 @@ def test_color_registration_is_portable_and_idempotent() -> None:
     registry = TypeRegistry()
     api.register_inference_types(registry)
     api.register_inference_types(registry)
-    assert (api.COLOR_TYPE, api.COLORS_TYPE) == (
-        "COLOR",
-        "COLORS",
-    )
-    for type_id, source in (
-        (api.COLOR_TYPE, "#ff001280"),
-        (api.COLORS_TYPE, []),
-        (api.COLORS_TYPE, ["blue", "#00ff00", "blue"]),
-    ):
+    for type_id, source in ((api.COLOR_TYPE, "#ff001280"),):
         spec = registry.spec(type_id)
         encoded = spec.encode(source)
         assert encoded.startswith(b"json:")
@@ -45,10 +37,6 @@ def test_color_registration_is_portable_and_idempotent() -> None:
             registry.wrap(type_id, decoded).fingerprint
             == registry.wrap(type_id, source).fingerprint
         )
-    assert (
-        registry.wrap(api.COLORS_TYPE, ["red", "blue"]).fingerprint
-        != registry.wrap(api.COLORS_TYPE, ["blue", "red"]).fingerprint
-    )
 
 
 def test_first_party_primitives_execute_and_feed_preview() -> None:

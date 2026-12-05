@@ -48,12 +48,11 @@ def test_mapping_values_determine_truth(
     assert ComfyOrNode.execute(values=_members(values)) == {"BOOLEAN": disjunction}
 
 
-@pytest.mark.parametrize("source", ["ComfySwitchNode", "dinkster.utilities.comfy_switch_node"])
 @pytest.mark.parametrize("switch", [False, True])
 @pytest.mark.parametrize("connected", [False, True])
 @pytest.mark.parametrize("cache_enabled", [False, True])
 def test_an_if_else_switch_opens_as_the_switch_and_demands_only_the_selected_arm(
-    source: str, switch: bool, connected: bool, cache_enabled: bool
+    switch: bool, connected: bool, cache_enabled: bool
 ) -> None:
     async def scenario() -> None:
         nodes = [Switch, PrimitiveInt]
@@ -76,7 +75,7 @@ def test_an_if_else_switch_opens_as_the_switch_and_demands_only_the_selected_arm
                 {
                     "unused": GraphNode("dinkster.utilities.primitive_int", {"value": 29}),
                     "selected": GraphNode("dinkster.utilities.primitive_int", {"value": -17}),
-                    "switch": GraphNode(source, inputs),
+                    "switch": GraphNode("ComfySwitchNode", inputs),
                 }
             ),
             schemas,

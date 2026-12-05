@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import numpy as np
 import pytest
 import torch
+from dinkster_api.v1 import Region, RegionItem, Regions
 from dinkster_flux.flux_image_layout import Flux3LayoutPrompt, FluxKontextImageScale
 from PIL import Image
 
@@ -35,16 +35,26 @@ def test_flux_image_scale_preserves_preferred_geometry_and_lanczos_pixels(
 
 def test_flux_layout_preserves_order_quoting_and_original_prompt() -> None:
     prompt = "A cafe  \n"
-    elements = [
-        {"bbox": [1, 2, 3, 4], "desc": "sign", "type": "text", "text": "Cafe"},
-        {"bbox": [5, 6, 7, 8], "desc": "table", "type": "image"},
-    ]
-    original = copy.deepcopy(elements)
-    result = Flux3LayoutPrompt.execute(prompt=prompt, element=elements)["prompt"]
+    regions = Regions(
+        (
+            (
+                RegionItem(Region(2, 1, 2, 2), "sign", properties={"text": "Cafe"}),
+                RegionItem(Region(6, 5, 2, 2), "table"),
+            ),
+            (RegionItem(Region(100, 200, 300, 400), "ignored"),),
+        ),
+        (1000, 1000),
+    )
+    result = Flux3LayoutPrompt.execute(prompt=prompt, regions=regions)["prompt"]
     assert result == (
         'A cafe [{"id": "obj_1", "bbox": [1, 2, 3, 4], "desc": "sign \\"Cafe\\""}, '
         '{"id": "obj_2", "bbox": [5, 6, 7, 8], "desc": "table"}]'
     )
-    assert elements == original
-    assert Flux3LayoutPrompt.execute(prompt=prompt, element={})["prompt"] == prompt
-    assert Flux3LayoutPrompt.execute(prompt=prompt, element=[])["prompt"] == prompt
+    assert (
+        Flux3LayoutPrompt.execute(
+            prompt=prompt, regions=Regions(((), regions.frames[0]), (1000, 1000))
+        )["prompt"]
+        == prompt
+    )
+    with pytest.raises(ValueError, match="Regions need a frame size"):
+        Flux3LayoutPrompt.execute(prompt=prompt, regions=Regions(regions.frames))

@@ -42,4 +42,4 @@ def test_custom_sampling_schema_contracts() -> None:
     assert inputs["noise_seed"].widget == NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF)
     assert inputs["noise_seed"].after_run == "fixed"
     assert inputs["cfg"].default == 8.0
-    assert inputs["cfg"].widget == NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01)
+    assert inputs["cfg"].widget == NumberWidget(min=0.0, max=100.0, step=0.1, precision=2)

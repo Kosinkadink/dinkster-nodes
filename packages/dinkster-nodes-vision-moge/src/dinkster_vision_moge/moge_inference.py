@@ -10,9 +10,10 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
+    GEOMETRY_TYPE,
     IMAGE_TYPE,
-    MOGE_GEOMETRY_TYPE,
     MOGE_MODEL_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -74,6 +75,7 @@ class MoGeInference(Node):
                             "force_projection",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "apply_mask",
@@ -85,6 +87,7 @@ class MoGeInference(Node):
                                 "meshing culls them. Disable to keep the raw predicted geometry "
                                 "everywhere; the mask is still returned separately."
                             ),
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "refine_steps",
@@ -102,7 +105,7 @@ class MoGeInference(Node):
                         ),
                     ),
                 ),
-                Output("moge_geometry", TypeExpr.concrete(MOGE_GEOMETRY_TYPE)),
+                Output("moge_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
             ),
         )
         return with_identity_replacement(schema, "MoGeInference")
@@ -140,4 +143,9 @@ class MoGeInference(Node):
             values = [chunk[field] for chunk in chunks if field in chunk]
             if values:
                 geometry[field] = torch.cat(values, dim=0)
+        if "intrinsics" in geometry:
+            camera = geometry["intrinsics"].clone()
+            camera[:, 0] *= pixels.shape[2]
+            camera[:, 1] *= pixels.shape[1]
+            geometry["intrinsics"] = camera
         return {"moge_geometry": geometry}

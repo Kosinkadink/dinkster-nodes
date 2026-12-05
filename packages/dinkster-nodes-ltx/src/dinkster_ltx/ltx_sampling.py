@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     MODEL_TYPE,
     SIGMAS_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -106,6 +107,7 @@ class LTXVScheduler(Node):
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=True,
                             tooltip="Stretch the sigmas to be in the range [terminal, 1].",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "terminal",

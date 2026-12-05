@@ -30,7 +30,7 @@ class ComfyNotNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_not_node",
+            node_type="dinkster.utilities.not",
             display_name="Not",
             category="utilities/logic",
             description=(
@@ -61,7 +61,7 @@ class ComfyAndNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_and_node",
+            node_type="dinkster.utilities.and",
             display_name="And",
             category="utilities/logic",
             description=(
@@ -92,7 +92,7 @@ class ComfyOrNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_or_node",
+            node_type="dinkster.utilities.or",
             display_name="Or",
             category="utilities/logic",
             description=(

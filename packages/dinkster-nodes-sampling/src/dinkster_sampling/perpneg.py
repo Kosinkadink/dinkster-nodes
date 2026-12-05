@@ -12,7 +12,6 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     GUIDER_TYPE,
     MODEL_TYPE,
-    Deprecation,
     Input,
     Node,
     NodeSchema,
@@ -36,11 +35,10 @@ _GUIDER = TypeExpr.concrete(GUIDER_TYPE)
 _MODEL = TypeExpr.concrete(MODEL_TYPE)
 
 
-def _inference_modules() -> tuple[Any, Any, Any]:
+def _inference_modules() -> tuple[Any, Any]:
     initialize_inference_process()
     return (
         importlib.import_module("dinkster_inference.samplers"),
-        importlib.import_module("dinkster_inference.sampler_helpers"),
         importlib.import_module("dinkster_pack_helpers.conditioning"),
     )
 
@@ -61,67 +59,6 @@ def _perp_neg(
     return noise_pred_empty + cond_scale * (positive - perpendicular * neg_scale)
 
 
-class PerpNeg(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.sampling.perp_neg",
-                display_name="Perp-Neg (DEPRECATED by Perp-Neg Guider)",
-                category="experimental",
-                deprecation=Deprecation(message="Use Perp-Neg Guider instead."),
-                search_visibility="deprecated",
-                body=(
-                    Input("model", _MODEL),
-                    Input("empty_conditioning", _CONDITIONING),
-                    Section(
-                        "advanced",
-                        label="Advanced",
-                        collapsed=True,
-                        rows=(
-                            Input(
-                                "neg_scale",
-                                _FLOAT,
-                                default=1.0,
-                                widget=NumberWidget(min=0.0, max=100.0, step=0.01),
-                            ),
-                        ),
-                    ),
-                    Output("MODEL", _MODEL),
-                ),
-            ),
-            "PerpNeg",
-        )
-
-    @classmethod
-    def execute(
-        cls, *, model: Any, empty_conditioning: Any, neg_scale: float
-    ) -> Mapping[str, object]:
-        _, sampler_helpers, _ = _inference_modules()
-        patched = model.clone()
-        empty_cond = sampler_helpers.convert_cond(empty_conditioning)
-
-        def cfg_function(args: dict[str, Any]) -> Any:
-            samplers, _, _ = _inference_modules()
-            x = args["input"]
-            empty_processed = samplers.encode_model_conds(
-                args["model"].extra_conds, empty_cond, x, x.device, "negative"
-            )
-            (noise_pred_empty,) = samplers.calc_cond_batch(
-                args["model"], [empty_processed], x, args["sigma"], args["model_options"]
-            )
-            return x - _perp_neg(
-                args["cond_denoised"],
-                args["uncond_denoised"],
-                noise_pred_empty,
-                neg_scale,
-                args["cond_scale"],
-            )
-
-        patched.set_model_sampler_cfg_function(cfg_function)
-        return cls.outputs(MODEL=patched)
-
-
 class PerpNegGuider(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -139,7 +76,7 @@ class PerpNegGuider(Node):
                         "cfg",
                         _FLOAT,
                         default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
                     Section(
                         "advanced",
@@ -171,7 +108,7 @@ class PerpNegGuider(Node):
         cfg: float,
         neg_scale: float,
     ) -> Mapping[str, object]:
-        samplers, _, node_helpers = _inference_modules()
+        samplers, node_helpers = _inference_modules()
 
         class GuiderPerpNeg(samplers.CFGGuider):
             def set_conds(self, positive: Any, negative: Any, empty: Any) -> None:

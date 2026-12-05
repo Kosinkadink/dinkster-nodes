@@ -7,7 +7,6 @@ from typing import ClassVar, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
-    CORE_STRING,
     FILE_3D_FBX_TYPE,
     FILE_3D_GLB_TYPE,
     FILE_3D_GLTF_TYPE,
@@ -21,13 +20,10 @@ from dinkster_api.v1 import (
     FILE_3D_STL_TYPE,
     FILE_3D_TYPE,
     FILE_3D_USDZ_TYPE,
-    IMAGE_TYPE,
+    JSON_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
-    LOAD_3D_TYPE,
-    AbsentOutput,
     CustomWidgetDescriptor,
-    Deprecation,
     Editor,
     Input,
     Node,
@@ -39,71 +35,6 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-
-class Preview3D(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.3d.preview3_d",
-            display_name="Preview 3D & Animation (DEPRECATED)",
-            category="3d",
-            description=(
-                "Preview a 3D model file without saving it to the ComfyUI output directory."
-            ),
-            output_node=True,
-            deprecation=Deprecation(
-                "Use Preview 3D (Advanced) instead.", replacement="Preview3DAdvanced"
-            ),
-            search_visibility="deprecated",
-            body=(
-                Input(
-                    "model_file",
-                    TypeExpr.union(
-                        CORE_STRING,
-                        FILE_3D_GLB_TYPE,
-                        FILE_3D_GLTF_TYPE,
-                        FILE_3D_FBX_TYPE,
-                        FILE_3D_OBJ_TYPE,
-                        FILE_3D_STL_TYPE,
-                        FILE_3D_USDZ_TYPE,
-                        FILE_3D_TYPE,
-                    ),
-                    default="",
-                ),
-                Section(
-                    "advanced",
-                    label="Advanced",
-                    collapsed=True,
-                    rows=(
-                        Input(
-                            "camera_info",
-                            TypeExpr.concrete(LOAD3D_CAMERA_TYPE),
-                            required=False,
-                        ),
-                        Input(
-                            "bg_image",
-                            TypeExpr.concrete(IMAGE_TYPE),
-                            required=False,
-                        ),
-                    ),
-                ),
-                Output("model_3d", TypeExpr.concrete(FILE_3D_TYPE), preview=True),
-                Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE), optional=True),
-                Output("bg_image", TypeExpr.concrete(IMAGE_TYPE), optional=True),
-            ),
-        )
-        return with_identity_replacement(schema, "Preview3D")
-
-    @classmethod
-    def execute(
-        cls, *, model_file: object, camera_info: object = None, bg_image: object = None
-    ) -> Mapping[str, object]:
-        return cls.outputs(
-            model_3d=model_file,
-            camera_info=camera_info if camera_info is not None else AbsentOutput("no camera"),
-            bg_image=bg_image if bg_image is not None else AbsentOutput("no background"),
-        )
 
 
 class _Preview3D(Node):
@@ -128,7 +59,7 @@ class _Preview3D(Node):
             body=(
                 Input("model_3d", model_type),
                 Output("model_3d", model_type, preview=True),
-                State("viewport_state", TypeExpr.concrete(LOAD_3D_TYPE)),
+                State("viewport_state", TypeExpr.concrete(JSON_TYPE)),
                 Editor(
                     "viewport",
                     CustomWidgetDescriptor(

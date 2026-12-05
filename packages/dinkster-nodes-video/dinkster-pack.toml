@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-video"
-version = "0.0.9"
+version = "0.0.10"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.video"]
@@ -13,6 +13,9 @@ gpu = true
 [pack.contracts]
 host = "dinkster-pack-host/1"
 api = "dinkster-api/v1"
+
+[pack.dependencies]
+dinkster-image = ">=0.0.1,<1"
 
 [pack.entry]
 nodes = "dinkster_video:NODES"

@@ -35,6 +35,8 @@ def _ports(schema: dict) -> set[tuple[str, str]]:
         for row in rows:
             if row["kind"] in ("input", "output"):
                 found.add((row["kind"], row["id"]))
+            elif row["kind"] == "typeChoice":
+                found.add(("input", row["id"]))
             elif row["kind"] in ("section", "row"):
                 walk(row["rows"])
 

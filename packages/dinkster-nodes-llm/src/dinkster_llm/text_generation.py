@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Input,
@@ -77,7 +78,7 @@ class TextGenerate(Node):
                                     "temperature",
                                     TypeExpr.concrete(CORE_FLOAT),
                                     default=0.7,
-                                    widget=NumberWidget(min=0.01, max=2.0, step=0.000001),
+                                    widget=NumberWidget(min=0.01, max=2.0, step=0.05),
                                 ),
                                 Input(
                                     "top_k",
@@ -128,6 +129,7 @@ class TextGenerate(Node):
                     TypeExpr.concrete(CORE_BOOLEAN),
                     required=False,
                     default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                     tooltip="Operate in thinking mode if the model supports it.",
                 ),
                 Input(
@@ -179,6 +181,7 @@ class TextGenerate(Node):
                             required=False,
                             default=True,
                             tooltip="Use the built in system prompt/template if the model has one.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
                 ),

@@ -9,21 +9,24 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     ARRAY_TYPE,
-    BOUNDING_BOX_TYPE,
     CORE_BOOLEAN,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
     LAYERS_TYPE,
     MASK_TYPE,
+    REGION_TYPE,
+    BooleanWidget,
     Input,
     MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Regions,
     ReplacementCase,
     ReplacementRule,
+    SlotValue,
     TypeExpr,
 )
 
@@ -47,6 +50,8 @@ def _canvas(document: Any) -> tuple[int, int] | None:
 
 
 def _boxes(value: Any, width: int, height: int) -> list[dict[str, Any]]:
+    if isinstance(value, SlotValue):
+        value = value.value
     if value is None:
         return []
     if isinstance(value, str):
@@ -78,12 +83,19 @@ class LayersFromBoundingBoxes(Node):
             node_type="dinkster.image.layers_from_bounding_boxes",
             display_name="Layers From Bounding Boxes",
             category="image",
-            search_terms=("LayersFromBoundingBoxes",),
+            search_terms=(
+                "LayersFromBoundingBoxes",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
+            ),
             description=(
-                "Turn an image batch plus its bounding boxes into a layer stack, one layer per "
-                "frame, each placed by its own box. Use this when a node emits layers as a batch "
-                "- a batch carries a single placement for every frame, so the individual "
-                "positions are otherwise lost."
+                "Turn images and regions into a layer stack, placing each region separately. "
+                "Regions from one picture apply to every image; per-frame regions use their "
+                "matching image. Normalized elements or JSON place one layer per image."
             ),
             body=(
                 Input(
@@ -93,12 +105,13 @@ class LayersFromBoundingBoxes(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.union(BOUNDING_BOX_TYPE, ARRAY_TYPE, CORE_STRING),
+                    TypeExpr.union(REGION_TYPE, ARRAY_TYPE, CORE_STRING),
+                    label="regions",
                     tooltip=(
-                        "Placement boxes, index-aligned with the image batch. Accepts bounding "
-                        "boxes (x, y, width, height), normalized elements (with a 'bbox' - these "
-                        "need canvas_width/canvas_height to resolve to pixels), or a JSON string "
-                        "of either. Frames without a matching box are placed at the origin. "
+                        "Each region places a separate layer at its box and supplies its name. "
+                        "Normalized elements (with a 'bbox') need canvas_width/canvas_height "
+                        "to resolve to pixels. JSON accepts pixel boxes or normalized elements. "
+                        "For elements or JSON, images without a matching box use the origin. "
                         "A box's width/height scales the layer to fit it. metadata.name (or desc) "
                         "and metadata.z_index are used when present, and metadata.content_rect "
                         "(frame-relative) crops the frame to its real content."
@@ -129,6 +142,7 @@ class LayersFromBoundingBoxes(Node):
                         "content at the box position plus the rect offset. Leave on for batches "
                         "whose frames are padded - it keeps only the real content at its true spot."
                     ),
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Input(
                     "canvas_width",
@@ -181,12 +195,36 @@ class LayersFromBoundingBoxes(Node):
         canvas_width: int = 0,
         canvas_height: int = 0,
     ) -> Mapping[str, object]:
-        boxes = _boxes(bboxes, canvas_width, canvas_height)
+        if isinstance(bboxes, SlotValue):
+            bboxes = bboxes.value
+        placements: list[tuple[int, dict[str, Any]]] = []
+        if isinstance(bboxes, Regions):
+            if len(bboxes.frames) not in (0, 1, image.shape[0]):
+                raise ValueError("regions must have one frame or match the image count")
+            for index in range(image.shape[0]):
+                for area in bboxes.frames[index % len(bboxes.frames)] if bboxes.frames else ():
+                    placements.append(
+                        (
+                            index,
+                            {
+                                **area.box.to_record(),
+                                "metadata": {"name": area.label},
+                                "coverage": area.to_mask(image.shape[2], image.shape[1])
+                                if area.mask is not None
+                                else None,
+                            },
+                        )
+                    )
+        else:
+            boxes = _boxes(bboxes, canvas_width, canvas_height)
+            placements = [
+                (index, boxes[index] if index < len(boxes) else {})
+                for index in range(image.shape[0])
+            ]
         previous = cast("dict[str, Any]", layers) if isinstance(layers, dict) else None
         items: list[dict[str, Any]] = list((previous.get("layers") or []) if previous else [])
         base_z = max((_integer(item.get("z_index")) for item in items), default=-1) + 1
-        for index in range(image.shape[0]):
-            box = boxes[index] if index < len(boxes) else {}
+        for position, (index, box) in enumerate(placements):
             meta = box.get("metadata")
             meta = cast("dict[str, Any]", meta) if isinstance(meta, dict) else {}
             frame = image[index : index + 1]
@@ -196,6 +234,11 @@ class LayersFromBoundingBoxes(Node):
                     frame_mask = mask[:1]
                 elif index < mask.shape[0]:
                     frame_mask = mask[index : index + 1]
+            if box.get("coverage") is not None:
+                coverage = box["coverage"][None]
+                if hasattr(image, "new_tensor"):
+                    coverage = image.new_tensor(coverage)
+                frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             x, y = _integer(box.get("x")), _integer(box.get("y"))
             box_width, box_height = _integer(box.get("width")), _integer(box.get("height"))
             cropped = False
@@ -221,7 +264,7 @@ class LayersFromBoundingBoxes(Node):
                 "type": "raster",
                 "x": x,
                 "y": y,
-                "z_index": _integer(meta.get("z_index"), base_z + index),
+                "z_index": _integer(meta.get("z_index"), base_z + position),
             }
             if not cropped:
                 if box_width > 0:

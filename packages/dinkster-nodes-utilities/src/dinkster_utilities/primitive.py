@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from dinkster_api.v1 import (
+    AUDIO_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
@@ -24,12 +25,19 @@ from dinkster_api.v1 import (
     CORE_STRING,
     MOUNT_TYPE,
     Input,
+    JoinReplacementRule,
+    MappingSource,
     MountWidget,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
     OutputKnownValue,
+    ReplacementCase,
+    ReplacementJoin,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
     StringWidget,
     TypeExpr,
@@ -112,7 +120,7 @@ def _number_limits(type_id: str, widget: NumberWidget) -> tuple[Input, ...]:
 class PrimitiveInt(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return _primitive_schema(
+        schema = _primitive_schema(
             "dinkster.utilities.primitive_int",
             "Int",
             Output(CORE_INT, TypeExpr.concrete(CORE_INT)),
@@ -127,12 +135,33 @@ class PrimitiveInt(_Primitive):
             ("integer", "number"),
             ("PrimitiveInt",),
         )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "INTConstant",
+                    migration=ReplacementMigration(("value",)),
+                    source_body=(
+                        Input("value", TypeExpr.concrete(CORE_INT), default=0),
+                        Output("value", TypeExpr.concrete(CORE_INT)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"value": MappingSource.copy("value")},
+                            outputs={CORE_INT: "value"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
 
 class PrimitiveFloat(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return _primitive_schema(
+        schema = _primitive_schema(
             "dinkster.utilities.primitive_float",
             "Float",
             Output(CORE_FLOAT, TypeExpr.concrete(CORE_FLOAT)),
@@ -140,6 +169,28 @@ class PrimitiveFloat(_Primitive):
             _number_limits(CORE_FLOAT, _FLOAT_WIDGET),
             ("number", "decimal"),
             ("PrimitiveFloat",),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "FloatConstant",
+                    migration=ReplacementMigration(("value",)),
+                    source_body=(
+                        Input("value", TypeExpr.concrete(CORE_FLOAT), default=0.0),
+                        Output("value", TypeExpr.concrete(CORE_FLOAT)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"value": MappingSource.copy("value")},
+                            outputs={CORE_FLOAT: "value"},
+                            warning="The value is no longer rounded to six decimal places.",
+                        ),
+                    ),
+                ),
+            ),
         )
 
 
@@ -156,13 +207,58 @@ class PrimitiveString(_Primitive):
             ("string",),
             ("PrimitiveString", "PrimitiveStringMultiline"),
         )
-        return replace(schema, preview_section=False)
+        text_input = Input("string", TypeExpr.concrete(CORE_STRING), default="")
+        copy_text = ReplacementCase.build(
+            schema.node_type,
+            inputs={"value": MappingSource.copy("string")},
+            outputs={CORE_STRING: CORE_STRING},
+        )
+        return replace(
+            schema,
+            preview_section=False,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "StringConstant",
+                    migration=ReplacementMigration(("string",)),
+                    source_body=(text_input, Output(CORE_STRING, TypeExpr.concrete(CORE_STRING))),
+                    cases=(copy_text,),
+                ),
+                ReplacementRule(
+                    "StringConstantMultiline",
+                    migration=ReplacementMigration(("string", "strip_newlines")),
+                    source_body=(
+                        text_input,
+                        Input("strip_newlines", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                        Output(CORE_STRING, TypeExpr.concrete(CORE_STRING)),
+                    ),
+                    cases=(
+                        replace(
+                            copy_text,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("strip_newlines")
+                                ),
+                                ReplacementPredicate.value_equals("strip_newlines", False),
+                            ),
+                        ),
+                        replace(
+                            copy_text,
+                            warning=(
+                                "Line breaks and surrounding spaces are kept "
+                                "instead of being removed."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
 
 class PrimitiveBoolean(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return _primitive_schema(
+        schema = _primitive_schema(
             "dinkster.utilities.primitive_boolean",
             "Boolean",
             Output(CORE_BOOLEAN, TypeExpr.concrete(CORE_BOOLEAN)),
@@ -170,6 +266,27 @@ class PrimitiveBoolean(_Primitive):
             (_limit("default", "default", CORE_BOOLEAN, None),),
             ("bool", "toggle"),
             ("PrimitiveBoolean",),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "BOOLConstant",
+                    migration=ReplacementMigration(("value",)),
+                    source_body=(
+                        Input("value", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                        Output("value", TypeExpr.concrete(CORE_BOOLEAN)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"value": MappingSource.copy("value")},
+                            outputs={CORE_BOOLEAN: "value"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
 
@@ -218,11 +335,26 @@ class Primitive(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         value_type = TypeExpr.variable("value")
-        return _primitive_schema(
-            "dinkster.utilities.primitive",
-            "Primitive",
-            Output("value", value_type, label="value"),
-            Input("value", value_type, label="value"),
-            (_limit("default", "default", value_type, None),),
-            ("value", "constant"),
+        return replace(
+            _primitive_schema(
+                "dinkster.utilities.primitive",
+                "Primitive",
+                Output("value", value_type, label="value"),
+                Input("value", value_type, label="value"),
+                (_limit("default", "default", value_type, None),),
+                ("value", "constant"),
+            ),
+            import_rules=tuple(
+                JoinReplacementRule(
+                    source,
+                    apply="automatic",
+                    joins=(ReplacementJoin(input_id, output_id),),
+                    source_body=(Input(input_id, kind), Output(output_id, kind)),
+                )
+                for source, input_id, output_id, kind in (
+                    ("VHS_Unbatch", "batched", "unbatched", value_type),
+                    ("VHS_AudioToVHSAudio", "audio", "vhs_audio", TypeExpr.concrete(AUDIO_TYPE)),
+                    ("VHS_VHSAudioToAudio", "vhs_audio", "audio", TypeExpr.concrete(AUDIO_TYPE)),
+                )
+            ),
         )

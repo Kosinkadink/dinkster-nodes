@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from io import BytesIO
 
+import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import (
@@ -18,6 +20,7 @@ from dinkster_schema import use_reporter
 from dinkster_utilities.utilities import PreviewAny
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_values.model import PyObjPayload
+from PIL import Image
 
 
 def test_split_and_merge_asymmetric_tiles_preserve_dtype_device_and_pixels() -> None:
@@ -50,6 +53,11 @@ def test_mask_preview_passes_through_mask_and_reports_png() -> None:
     assert result is mask
     assert reports[0][:2] == ("preview", {"mime": "image/png", "width": 2, "height": 2})
     assert reports[0][2] is not None and reports[0][2].startswith(b"\x89PNG\r\n\x1a\n")
+    with use_reporter(lambda name, data, blob: reports.append((name, dict(data), blob))):
+        assert MaskPreview.execute(mask=mask, image=torch.zeros((1, 2, 2, 3)))["mask"] is mask
+    overlay = np.asarray(Image.open(BytesIO(reports[-1][2])))
+    np.testing.assert_allclose(overlay[..., 0], [[0, 128], [64, 32]], atol=1)
+    assert not overlay[..., 1:3].any()
 
 
 @pytest.mark.parametrize(

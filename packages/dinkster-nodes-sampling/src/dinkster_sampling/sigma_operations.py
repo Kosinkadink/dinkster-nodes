@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     MODEL_TYPE,
     SIGMAS_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
     Input,
@@ -146,7 +147,7 @@ class SetFirstSigma(Node):
                         "sigma",
                         _FLOAT,
                         default=136.0,
-                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.001, round=False),
+                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.001),
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
@@ -176,13 +177,13 @@ class ExtendIntermediateSigmas(Node):
                         "start_at_sigma",
                         _FLOAT,
                         default=-1.0,
-                        widget=NumberWidget(min=-1.0, max=20_000.0, step=0.01, round=False),
+                        widget=NumberWidget(min=-1.0, max=20_000.0, step=0.01),
                     ),
                     Input(
                         "end_at_sigma",
                         _FLOAT,
                         default=12.0,
-                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.01, round=False),
+                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.01),
                     ),
                     Input(
                         "spacing",
@@ -244,7 +245,7 @@ class SamplingPercentToSigma(Node):
                         "sampling_percent",
                         _FLOAT,
                         default=0.0,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.0001),
+                        widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
                     Input(
                         "return_actual_sigma",
@@ -255,6 +256,7 @@ class SamplingPercentToSigma(Node):
                             "checks.\n"
                             "This only affects results at 0.0 and 1.0."
                         ),
+                        widget=BooleanWidget(label_on="on", label_off="off"),
                     ),
                     Output("sigma_value", _FLOAT),
                 ),

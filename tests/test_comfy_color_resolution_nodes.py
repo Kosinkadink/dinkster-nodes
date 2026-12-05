@@ -60,8 +60,14 @@ def test_resolution_previews_show_the_size_execute_gives() -> None:
     schema = ResolutionSelector.schema()
     rows = scope(schema.body)
     formula_scope = FormulaScope(
-        names={"aspect_ratio": "choice", "megapixels": "float", "multiple": "int"},
-        inputs=frozenset({"aspect_ratio", "megapixels", "multiple"}),
+        names={
+            "aspect_ratio": "choice",
+            "megapixels": "float",
+            "multiple": "int",
+            "model": "choice",
+            "swap": "bool",
+        },
+        inputs=frozenset({"aspect_ratio", "megapixels", "multiple", "model", "swap"}),
         tables=dict(schema.tables),
         derived={name: formula.text for name, formula in schema.derived.items()},
     )
@@ -89,7 +95,13 @@ def test_resolution_previews_show_the_size_execute_gives() -> None:
             aspect_ratio=ratio, megapixels=megapixels, multiple=multiple
         )
         values = FormulaValues(
-            values={"aspect_ratio": ratio, "megapixels": megapixels, "multiple": multiple}
+            values={
+                "aspect_ratio": ratio,
+                "megapixels": megapixels,
+                "multiple": multiple,
+                "model": "custom",
+                "swap": False,
+            }
         )
         shown = {name: formula.evaluate(values) for name, formula in previews.items()}
         assert shown == size, (ratio, megapixels, multiple)
@@ -98,12 +110,29 @@ def test_resolution_previews_show_the_size_execute_gives() -> None:
     ) == {"width": 512, "height": 512}
     assert {
         name: formula.evaluate(
-            FormulaValues(values={"aspect_ratio": "1:1 (Square)", "megapixels": 1.0, "multiple": 8})
+            FormulaValues(
+                values={
+                    "aspect_ratio": "1:1 (Square)",
+                    "megapixels": 1.0,
+                    "multiple": 8,
+                    "model": "custom",
+                    "swap": False,
+                }
+            )
         )
         for name, formula in previews.items()
     } == {"width": 1024, "height": 1024}
     assert all(
-        formula.evaluate(FormulaValues(values={"aspect_ratio": "1:1 (Square)", "multiple": 8}))
+        formula.evaluate(
+            FormulaValues(
+                values={
+                    "aspect_ratio": "1:1 (Square)",
+                    "multiple": 8,
+                    "model": "custom",
+                    "swap": False,
+                }
+            )
+        )
         is UNKNOWN
         for formula in previews.values()
     )

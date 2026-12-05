@@ -31,7 +31,7 @@ class ComfyNumberConvert(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_number_convert",
+            node_type="dinkster.utilities.convert_number",
             display_name="Convert Number",
             category="utilities",
             mirror_bindings={"held": MirrorBinding("value")},
@@ -97,7 +97,7 @@ class SeedNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.seed_node",
+            node_type="dinkster.utilities.seed",
             display_name="Seed",
             category="utilities",
             preview_section=False,

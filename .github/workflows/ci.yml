@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, feature/node-declaration]
   merge_group:
   workflow_dispatch:
 
@@ -28,6 +28,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - name: Install landed declaration development engine
         if: >-
+          github.head_ref == 'feature/node-declaration' ||
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
@@ -35,6 +36,13 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pyright
       - run: uv run --no-sync pyright --pythonplatform Windows
+      - name: Prepare every pack runtime catalog
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          DINKSTER_ACCELERATOR: cpu
+        run: >-
+          uv run --no-sync pytest -q tests/test_first_party_node_ids.py
+          -k catalogs_prepare_for_runtime --timeout=180
 
   published-inputs:
     name: Verified published sources (unpublished declaration refs skip)
@@ -564,6 +572,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - name: Install landed declaration development engine
         if: >-
+          github.head_ref == 'feature/node-declaration' ||
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
@@ -612,31 +621,37 @@ jobs:
       - run: uv sync --locked --all-packages
       - name: Install landed declaration development engine
         if: >-
+          github.head_ref == 'feature/node-declaration' ||
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
+      - name: Resolve CPU software shader renderer packages
+        id: renderer-metadata
+        run: |
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
+          sudo apt-get --print-uris --download-only --yes --no-install-recommends install \
+            libegl1 libgles2 libvulkan1 mesa-vulkan-drivers > "$RUNNER_TEMP/renderer-packages.txt"
+          cat "$RUNNER_TEMP/renderer-packages.txt"
+          digest=$(sha256sum "$RUNNER_TEMP/renderer-packages.txt" | cut -d ' ' -f 1)
+          echo "cache-key=$ImageOS-$ImageVersion-$RUNNER_ARCH-renderer-apt-v2-$digest" >> "$GITHUB_OUTPUT"
       - name: Restore CPU software shader renderer packages
         id: renderer-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: |
-            ${{ runner.temp }}/renderer-apt-cache/archives
-            ${{ runner.temp }}/renderer-apt-cache/lists
-          key: ${{ runner.os }}-renderer-apt-v1
+          path: ${{ runner.temp }}/renderer-apt-cache/archives
+          key: ${{ steps.renderer-metadata.outputs.cache-key }}
       - name: Install the CPU software shader renderer
         env:
           RENDERER_APT_CACHE: ${{ runner.temp }}/renderer-apt-cache
         run: |
-          mkdir -p "$RENDERER_APT_CACHE/archives/partial" "$RENDERER_APT_CACHE/lists/partial"
-          sudo install -d -o _apt -g root -m 700 "$RENDERER_APT_CACHE/archives/partial" "$RENDERER_APT_CACHE/lists/partial"
+          mkdir -p "$RENDERER_APT_CACHE/archives/partial"
+          sudo install -d -o _apt -g root -m 700 "$RENDERER_APT_CACHE/archives/partial"
           apt_options=(
             -o "Dir::Cache::archives=$RENDERER_APT_CACHE/archives"
-            -o "Dir::State::lists=$RENDERER_APT_CACHE/lists"
+            -o APT::Keep-Downloaded-Packages=true
             -o Acquire::http::Timeout=30
             -o Acquire::https::Timeout=30
-            -o Acquire::Retries=3
           )
-          sudo apt-get "${apt_options[@]}" update
           sudo apt-get "${apt_options[@]}" install -y --no-install-recommends libegl1 libgles2 libvulkan1 mesa-vulkan-drivers
           sudo chown -R "$(id -u):$(id -g)" "$RENDERER_APT_CACHE"
           lvp=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
@@ -658,13 +673,8 @@ jobs:
               if [ "$(((package_index - 1) % 2 + 1))" -ne '${{ matrix.package-group }}' ]; then
                 continue
               fi
-              case_shards=()
-              if [ "$package" = packages/dinkster-nodes-image ]; then
-                case_shards+=(--case-shard-file "$package/tests/test_save_image_torch.py")
-              fi
               uv run --no-sync pytest -q "$package/tests" --timeout=180 \
-                -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/4 \
-                "${case_shards[@]}" || status=$?
+                -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/4 || status=$?
             fi
           done
           exit "$status"
