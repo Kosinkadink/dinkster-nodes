@@ -8,6 +8,8 @@ import av
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
+    Record,
+    disassemble_video,
     effective_video_facts,
     flip_edit,
     iter_video_pixels,
@@ -16,7 +18,13 @@ from dinkster_api.v1 import (
     video_from_source,
 )
 from dinkster_values import apply_media_edits_eager
-from dinkster_video.video_edits import OrientVideo
+from dinkster_video.video_edits import (
+    ChangeVideoRate,
+    OrientVideo,
+    RepeatVideo,
+    ReverseVideo,
+    SelectVideoFrames,
+)
 from dinkster_video.video_info import VideoInfo
 from dinkster_video_runtime.runtime import iter_video_audio
 
@@ -149,3 +157,71 @@ def test_orient_video_order_roundtrip_and_validation() -> None:
         OrientVideo.execute(video=base, rotate="45")
     with pytest.raises(ValueError, match="flip"):
         OrientVideo.execute(video=base, flip="diagonal")
+
+
+@pytest.mark.parametrize(
+    ("operation", "indices", "times_ms", "duration_ms", "has_audio"),
+    [
+        ("preserve", [1, 3], [0, 150], 350, True),
+        ("pack", [1, 3], [0, 40], 80, False),
+        ("reverse", [4, 3, 2, 1, 0], [0, 40, 200, 250, 350], 390, True),
+        (
+            "whole_clip",
+            [0, 1, 2, 3, 4] * 2,
+            [0, 40, 140, 190, 350, 390, 430, 530, 580, 740],
+            780,
+            True,
+        ),
+        (
+            "each_frame",
+            [0, 0, 1, 1, 2, 2, 3, 3, 4, 4],
+            [0, 40, 80, 180, 280, 330, 380, 540, 700, 740],
+            780,
+            False,
+        ),
+        ("resample", [0, 1, 3, 3], [0, 100, 200, 300], 390, True),
+        ("reinterpret", [0, 1, 2, 3, 4], [0, 100, 200, 300, 400], 500, False),
+    ],
+)
+def test_temporal_nodes_keep_selected_pixels_times_and_audio_policy(
+    operation: str, indices: list[int], times_ms: list[int], duration_ms: int, has_audio: bool
+) -> None:
+    encoded, pixels = _vfr_audio_clip()
+    source = video_from_source(encoded)
+    if operation in ("preserve", "pack"):
+        result = SelectVideoFrames.execute(
+            video=source,
+            start=1,
+            end=Record("frame", {"stop": 5}),
+            step=2,
+            timing=Record(operation, {}),
+        )["video"]
+    elif operation == "reverse":
+        result = ReverseVideo.execute(video=source)["video"]
+    elif operation in ("whole_clip", "each_frame"):
+        result = RepeatVideo.execute(video=source, times=2, order=Record(operation, {}))["video"]
+    else:
+        result = ChangeVideoRate.execute(
+            video=source, numerator=30, denominator=3, mode=Record(operation, {})
+        )["video"]
+    decoded = list(iter_video_pixels(result))
+    assert [time for time, _ in decoded] == [Fraction(ms, 1000) for ms in times_ms]
+    np.testing.assert_array_equal(
+        np.stack([frame for _, frame in decoded]), pixels[indices].astype(np.float32) / 255.0
+    )
+    assert disassemble_video(result)["duration"] == duration_ms / 1000
+    assert bool(list(iter_video_audio(result))) is has_audio
+
+
+def test_temporal_nodes_refuse_invalid_bounds_and_rates() -> None:
+    encoded, _ = _vfr_audio_clip()
+    source = video_from_source(encoded)
+    with pytest.raises(ValueError, match="step"):
+        SelectVideoFrames.execute(
+            video=source, start=0, end=Record("rest", {}), step=0, timing=Record("preserve", {})
+        )
+    for denominator in (0, -1, True):
+        with pytest.raises(ValueError, match="denominator"):
+            ChangeVideoRate.execute(
+                video=source, numerator=30, denominator=denominator, mode=Record("resample", {})
+            )
