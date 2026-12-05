@@ -24,6 +24,8 @@ from dinkster_api.v1 import (
     Formula,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
     MappingSource,
     Members,
@@ -127,10 +129,21 @@ class StringFormat(Node):
                         ReplacementCase.build(
                             schema.node_type,
                             inputs={
-                                "values.a": MappingSource.copy("prefix"),
-                                "values.b": MappingSource.copy("input"),
-                                "values.c": MappingSource.copy("suffix"),
                                 "f_string": MappingSource.constant("{a}{b}{c}"),
+                            },
+                            input_families={
+                                "values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            member, inputs={"value": MappingSource.copy(source)}
+                                        )
+                                        for member, source in (
+                                            ("a", "prefix"),
+                                            ("b", "input"),
+                                            ("c", "suffix"),
+                                        )
+                                    )
+                                )
                             },
                             outputs={"STRING": "STRING"},
                             warning=(
