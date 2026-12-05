@@ -106,6 +106,45 @@ def test_quaternion_normalization_ignores_target_and_roll() -> None:
     assert zero["target"] == {"x": 2, "y": -4, "z": 6}
 
 
+@pytest.mark.parametrize("kind", ["orbit", "look_at", "quaternion"])
+def test_camera_frames_first_mesh_in_sphere_diameter_units(kind: str) -> None:
+    import torch
+    from dinkster_api.v1 import TriangleMeshBatch
+
+    mesh = TriangleMeshBatch(
+        vertices=torch.tensor(
+            [[[2.0, -6.0, -5.0], [8.0, 2.0, 19.0], [float("nan"), 0, 0], [900, 800, 700]]]
+        ),
+        faces=torch.empty(1, 0, 3, dtype=torch.int32),
+        vertex_counts=torch.tensor([3]),
+        face_counts=torch.tensor([0]),
+    )
+    mode = dict(
+        mode=kind,
+        yaw=35.0,
+        pitch=20.0,
+        distance=3.0,
+        position_x=1.0,
+        position_y=-2.0,
+        position_z=7.0,
+        quat_x=0.0,
+        quat_y=2.0,
+        quat_z=0.0,
+        quat_w=2.0,
+    )
+    local = _execute(mode)
+    world = _execute(mode, mesh=mesh)
+    for key in ("position", "target"):
+        assert world[key] == pytest.approx(
+            {
+                axis: center + 26 * local[key][axis]
+                for axis, center in zip("xyz", (5, -2, 7), strict=True)
+            },
+            abs=2e-5,
+        )
+    assert world["quaternion"] == pytest.approx(local["quaternion"], abs=1e-6)
+
+
 def test_camera_orbit_and_batch_preserve_order_without_duplicate_turn_endpoint() -> None:
     camera = dict(
         position=dict(x=1.0, y=2.0, z=7.0),
