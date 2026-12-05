@@ -198,8 +198,10 @@ class TextGenerate(Node):
                         ),
                     ),
                 ),
+                Input("model_state", TypeExpr.concrete(MODEL_STATE_TYPE), required=False),
                 Output("generated_text", _STRING),
                 Output("thinking", _STRING, label="thinking"),
+                Output("model_state", TypeExpr.concrete(MODEL_STATE_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "TextGenerate")
@@ -219,19 +221,22 @@ class TextGenerate(Node):
         audio: object = None,
         mtp: str = "auto",
         system_prompt: str = "",
+        model_state: Any = None,
     ) -> Mapping[str, object]:
-        tokens = clip.tokenize(
-            prompt,
-            image=materialize_image(image) if image is not None else None,
-            skip_template=not use_default_template,
-            min_length=1,
+        return TextGenerateV2.execute(
+            clip=clip,
+            prompt=prompt,
+            max_length=max_length,
+            sampling_mode=sampling_mode,
+            image=image,
             thinking=thinking,
-            video=materialize_image(video) if video is not None else None,
-            audio=materialize_audio(audio) if audio is not None else None,
-            system_prompt=system_prompt if use_default_template else "",
+            use_default_template=use_default_template,
+            video=video,
+            audio=audio,
+            mtp=mtp,
+            system_prompt=system_prompt,
+            model_state=model_state,
         )
-        text, reasoning = generate_text(clip, tokens, prompt, max_length, sampling_mode, mtp)
-        return cls.outputs(generated_text=text, thinking=reasoning)
 
 
 def _generate_with_progress(clip: Any, tokens: Any, max_length: int, **sampling: Any) -> str:
@@ -336,11 +341,7 @@ class TextGenerateV2(Node):
                 parent,
                 node_type="dinkster.llm.text_generate_v2",
                 display_name="Generate text with media",
-                body=(
-                    *body,
-                    Input("model_state", TypeExpr.concrete(MODEL_STATE_TYPE), required=False),
-                    Output("model_state", TypeExpr.concrete(MODEL_STATE_TYPE)),
-                ),
+                body=body,
                 replacements=(),
             ),
             "TextGenerateV2",
@@ -362,6 +363,9 @@ class TextGenerateV2(Node):
         mtp: str = "auto",
         system_prompt: str = "",
         model_state: Any = None,
+        image: object = None,
+        video: object = None,
+        audio: object = None,
     ) -> Mapping[str, object]:
         initialize_inference_process()
         state = (
@@ -374,15 +378,15 @@ class TextGenerateV2(Node):
         image_batches = [materialize_image(item.value) for item in images if item.value is not None]
         tokens = clip.tokenize(
             prompt,
-            image=None,
+            image=materialize_image(image) if image is not None else None,
             images=[
                 batch[index : index + 1]
                 for batch in image_batches
                 for index in range(batch.shape[0])
             ],
-            video=None,
+            video=materialize_image(video) if video is not None else None,
             videos=[materialize_image(item.value) for item in videos if item.value is not None],
-            audio=None,
+            audio=materialize_audio(audio) if audio is not None else None,
             audios=[materialize_audio(item.value) for item in audios if item.value is not None],
             skip_template=not use_default_template,
             min_length=1,
