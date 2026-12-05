@@ -388,7 +388,7 @@ def window_outputs(
         bound = bind_video_value(
             value, resolver_from_env(), for_audio_extraction="audio" in requested
         )
-        components = disassemble_video(bound, images="images" in requested)
+        components = disassemble_video(bound, images="images" in requested, deferred=True)
         if "images" in requested:
             result["images"] = components["images"]
         if "audio" in requested:
