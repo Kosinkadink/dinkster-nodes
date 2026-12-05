@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    Note,
     NumberWidget,
     Option,
     Output,
@@ -414,6 +415,7 @@ class SelectVideoFrames(Node):
                         Option(
                             "pack",
                             label="pack frames",
+                            rows=(Note("audio_removed", "Audio is removed."),),
                             info="Shortens the video at its recorded rate. Audio is removed.",
                         ),
                     ),
@@ -494,6 +496,7 @@ class RepeatVideo(Node):
                         Option(
                             "each_frame",
                             label="each frame",
+                            rows=(Note("audio_removed", "Audio is removed."),),
                             info="Holds each frame for the repeat count. Audio is removed.",
                         ),
                     ),
@@ -546,6 +549,7 @@ class ChangeVideoRate(Node):
                         Option(
                             "reinterpret",
                             label="change speed",
+                            rows=(Note("audio_removed", "Audio is removed."),),
                             info="Keeps frame count and changes playback speed. Audio is removed.",
                         ),
                     ),
