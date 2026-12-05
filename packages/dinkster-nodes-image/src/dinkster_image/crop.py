@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     Editor,
     Formula,
     Input,
+    Keep,
     MappingSource,
     Node,
     NodeSchema,
@@ -466,6 +467,17 @@ def _set_by_steps() -> tuple[Step, ...]:
                         f"({value}) if previous(set_by) == '{before}' and set_by == '{after}' "
                         f"else {field}"
                     ),
+                )
+            )
+    for source in ("mask", "region"):
+        for destination, names in (("rectangle", RECTANGLE), ("edges", EDGES)):
+            steps.append(
+                Keep(
+                    tuple(f"set_by.{name}" for name in names),
+                    Formula(f"previous(set_by) == '{source}' and set_by == '{destination}'"),
+                    "a mask has no box to convert."
+                    if source == "mask"
+                    else "region values are not converted to manual coordinates.",
                 )
             )
     return tuple(steps)
