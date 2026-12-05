@@ -1,5 +1,11 @@
 {
   "nodes": {
+    "dinkster.3d.batch_cameras": {
+      "displayName": "Batch cameras"
+    },
+    "dinkster.3d.create_camera_orbit": {
+      "displayName": "Create camera orbit"
+    },
     "dinkster.3d.apply_texture_to_mesh": {
       "displayName": "Apply Texture to Mesh"
     },

@@ -1,5 +1,8 @@
 {
   "nodes": {
+    "dinkster.image.split_image_channels": {
+      "displayName": "Split image channels"
+    },
     "dinkster.image.image_compare": {
       "displayName": "Compare Images"
     },

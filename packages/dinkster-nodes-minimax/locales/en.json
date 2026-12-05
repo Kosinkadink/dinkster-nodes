@@ -1,5 +1,14 @@
 {
   "nodes": {
+    "dinkster.minimax.mini_max_h3_context_windows": {
+      "displayName": "MiniMax H3 context windows"
+    },
+    "dinkster.minimax.mini_max_h3_image_conditioning": {
+      "displayName": "MiniMax H3 image conditioning"
+    },
+    "dinkster.minimax.mini_max_h3_latent_upscale_with_model": {
+      "displayName": "MiniMax H3 latent upscale with model"
+    },
     "dinkster.minimax.ph3_image_conditioning": {
       "displayName": "PH3 image conditioning"
     },
