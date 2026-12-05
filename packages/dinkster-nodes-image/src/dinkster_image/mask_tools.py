@@ -48,6 +48,7 @@ from dinkster_api.v1 import (
     Regions,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
@@ -227,15 +228,52 @@ class AdjustMask(Node):
                 {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
             ),
             ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}),
+            ("RoundMask", {"threshold.level": MappingSource.constant(0.5)}),
         ):
             schema = replacement(
                 schema,
                 core,
                 {"mask": MappingSource.copy("mask"), **mappings},
                 snap="off",
-                threshold="on" if core == "ThresholdMask" else "off",
+                threshold="on" if core in ("ThresholdMask", "RoundMask") else "off",
             )
-        return schema
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "BlockifyMask",
+                    migration=ReplacementMigration(("masks", "block_size", "device")),
+                    source_body=(
+                        Input("masks", MASK),
+                        number("block_size", 32, 8, 512),
+                        combo("device", ("cpu", "gpu")),
+                        Output("mask", MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={"binary": ReplacementNode(schema.node_type)},
+                            slot_variants={
+                                "snap": "on",
+                                "threshold": "off",
+                                "binary:snap": "off",
+                                "binary:threshold": "on",
+                            },
+                            inputs={
+                                "mask": MappingSource.copy("masks"),
+                                "snap.block_size": MappingSource.copy("block_size"),
+                                "binary:threshold.level": MappingSource.constant(0.0),
+                            },
+                            links=(ReplacementLink("mask", "binary:mask"),),
+                            outputs={"binary:mask": "mask"},
+                            discard_inputs=("device",),
+                            warning="Blocks line up with the image corner, not the mask's bounding box.",
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
