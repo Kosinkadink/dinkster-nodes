@@ -26,9 +26,9 @@ from dinkster_api.v1 import (
     Input,
     Item,
     Members,
-    Named,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
     Option,
     Output,
@@ -330,7 +330,8 @@ class TextGenerateV2(Node):
                 media[row.id][0],
                 value=replace(row, id=row.id, required=False),
                 min_members=0,
-                keys=Named(tuple(f"{row.id}{i}" for i in range(1, media[row.id][1] + 1))),
+                max_members=media[row.id][1],
+                keys=Numbered(row.id, start=1),
             )
             if isinstance(row, Input) and row.id in media
             else row

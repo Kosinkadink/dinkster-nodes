@@ -252,6 +252,7 @@ class ModelMergeKrea2(ModelMergeBlocks):
 class ModelMergeMOSSImage(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_moss_image"
     SOURCE = "ModelMergeMOSSImage"
+    DISPLAY_NAME = "Merge MOSS image models"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "video_embedder.",
@@ -269,6 +270,7 @@ class ModelMergeMOSSImage(ModelMergeBlocks):
 class ModelMergeMiniMaxH3(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_minimax_h3"
     SOURCE = "ModelMergeMiniMaxH3"
+    DISPLAY_NAME = "Merge MiniMax H3 models"
     CATEGORY = _CATEGORY
     DESCRIPTION = (
         "Merge two compatible MiniMax H3 models by component. "

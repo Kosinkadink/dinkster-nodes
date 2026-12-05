@@ -1,5 +1,8 @@
 {
   "nodes": {
+    "dinkster.minimax.ph3_image_conditioning": {
+      "displayName": "PH3 image conditioning"
+    },
     "dinkster.minimax.empty_mini_max_h3_latent_av": {
       "displayName": "Empty MiniMax H3 AV Latent"
     },
