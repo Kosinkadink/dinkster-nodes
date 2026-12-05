@@ -179,8 +179,8 @@ class StringFormat(Node):
                             ),
                             outputs={"STRING": "STRING"},
                             warning=(
-                                "Lists are written in brackets; inputs that are not "
-                                "text-like are turned into text."
+                                "Lists are written with their brackets, and values "
+                                "that are not text are turned into text."
                             ),
                         )
                         for prefix, suffix in (
