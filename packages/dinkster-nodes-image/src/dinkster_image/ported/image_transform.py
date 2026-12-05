@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    MASK_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
@@ -170,7 +171,40 @@ class ImageStitch(Node):
             ),
             "ImageStitch",
         )
-        rules: list[ReplacementRule] = []
+        rules: list[ReplacementRule] = [
+            ReplacementRule(
+                "ImageConcanate",
+                migration=ReplacementMigration(
+                    ("image1", "image2", "direction", "match_image_size")
+                ),
+                source_body=(
+                    Input("image1", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                    Input("image2", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),
+                    _combo("direction", ("right", "down", "left", "up"), default="right"),
+                    Input(
+                        "match_image_size",
+                        _BOOLEAN,
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
+                    Output("output", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                ),
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={
+                            "image1": MappingSource.copy("image1"),
+                            "image2": MappingSource.copy("image2"),
+                            "direction": MappingSource.copy("direction"),
+                            "match_image_size": MappingSource.copy("match_image_size"),
+                            "spacing_color": MappingSource.constant("black"),
+                        },
+                        outputs={"IMAGE": "output"},
+                        warning="Masks cannot be stitched. Convert them to images first.",
+                    ),
+                ),
+            )
+        ]
         for size in (2, 3):
             nodes: dict[str, ReplacementNode] = {}
             inputs: dict[str, MappingSource] = {}
