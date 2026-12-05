@@ -228,19 +228,34 @@ class AdjustMask(Node):
                 {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
             ),
             ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}),
-            ("RoundMask", {"threshold.level": MappingSource.constant(0.5)}),
         ):
             schema = replacement(
                 schema,
                 core,
                 {"mask": MappingSource.copy("mask"), **mappings},
                 snap="off",
-                threshold="on" if core in ("ThresholdMask", "RoundMask") else "off",
+                threshold="on" if core == "ThresholdMask" else "off",
             )
         return replace(
             schema,
             replacements=(
                 *schema.replacements,
+                ReplacementRule(
+                    "RoundMask",
+                    migration=ReplacementMigration(("mask",)),
+                    source_body=(Input("mask", MASK), Output("MASK", MASK)),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"threshold": "on", "snap": "off"},
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "threshold.level": MappingSource.constant(0.5),
+                            },
+                            outputs={"mask": "MASK"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "BlockifyMask",
                     migration=ReplacementMigration(("masks", "block_size", "device")),
@@ -268,7 +283,9 @@ class AdjustMask(Node):
                             links=(ReplacementLink("mask", "binary:mask"),),
                             outputs={"binary:mask": "mask"},
                             discard_inputs=("device",),
-                            warning="Blocks line up with the image corner, not the mask's bounding box.",
+                            warning=(
+                                "Blocks line up with the image corner, not the mask's bounding box."
+                            ),
                         ),
                     ),
                 ),
