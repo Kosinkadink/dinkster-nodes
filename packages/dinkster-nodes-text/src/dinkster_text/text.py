@@ -183,7 +183,12 @@ class StringFormat(Node):
                                 "text-like are turned into text."
                             ),
                         )
-                        for prefix, suffix in ((True, True), (True, False), (False, True), (False, False))
+                        for prefix, suffix in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
                     ),
                 ),
             ),
