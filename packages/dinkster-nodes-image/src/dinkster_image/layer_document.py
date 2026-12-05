@@ -14,10 +14,12 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     REGION_TYPE,
     ImageDocument,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    RegionItem,
+    Regions,
     StringWidget,
     TypeExpr,
     apply_commands,
@@ -104,15 +106,13 @@ class FlattenLayers(Node):
             editor_role="layers-flatten",
             display_name="Flatten Layers",
             category="image/compositor",
-            inputs=(
-                InputSpec("layers", LAYERS),
-                InputSpec(
+            body=(
+                Input("layers", LAYERS),
+                Input(
                     "selector", STRING, required=False, default="composite", widget=StringWidget()
                 ),
-            ),
-            outputs=(
-                OutputSpec("image", IMAGE, preview=True),
-                OutputSpec(
+                Output("image", IMAGE, preview=True),
+                Output(
                     "transparency_mask", MASK, mask_polarity="transparency", mask_semantic="alpha"
                 ),
             ),
@@ -136,11 +136,11 @@ class EditLayers(Node):
                 "Apply remove, reorder, group, layer, mask, transform, "
                 "add_mask or remove_mask commands."
             ),
-            inputs=(
-                InputSpec("layers", LAYERS),
-                InputSpec("commands", STRING, widget=StringWidget(multiline=True)),
+            body=(
+                Input("layers", LAYERS),
+                Input("commands", STRING, widget=StringWidget(multiline=True)),
+                Output("layers", LAYERS),
             ),
-            outputs=(OutputSpec("layers", LAYERS),),
         )
 
     @classmethod
@@ -160,16 +160,16 @@ class SplitLayers(Node):
             node_type="dinkster.layers.split",
             display_name="Split Layers",
             category="image/compositor",
-            inputs=(InputSpec("layers", LAYERS),),
-            outputs=(
-                OutputSpec("images", TypeExpr.list_of(IMAGE)),
-                OutputSpec(
+            body=(
+                Input("layers", LAYERS),
+                Output("images", TypeExpr.list_of(IMAGE)),
+                Output(
                     "masks",
                     TypeExpr.list_of(MASK),
                     mask_polarity="transparency",
                     mask_semantic="alpha",
                 ),
-                OutputSpec("regions", TypeExpr.list_of(TypeExpr.concrete(REGION_TYPE))),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
         )
 
@@ -178,7 +178,7 @@ class SplitLayers(Node):
         document = migrate_layers(layers)
         images: list[np.ndarray] = []
         masks: list[np.ndarray] = []
-        regions: list[Region] = []
+        regions: list[RegionItem] = []
         record = document.to_record()
 
         def raster_ids(ids: list[str]) -> Iterator[str]:
@@ -193,8 +193,16 @@ class SplitLayers(Node):
             image, mask = flatten(document, f"layer:{identifier}")
             images.append(image)
             masks.append(mask)
-            regions.append(Region(0, 0, record["canvas"]["width"], record["canvas"]["height"]))
-        return cls.outputs(images=images, masks=masks, regions=regions)
+            regions.append(
+                RegionItem(Region(0, 0, record["canvas"]["width"], record["canvas"]["height"]))
+            )
+        return cls.outputs(
+            images=images,
+            masks=masks,
+            regions=Regions(
+                (tuple(regions),), (record["canvas"]["height"], record["canvas"]["width"])
+            ),
+        )
 
 
 LAYER_DOCUMENT_NODES: tuple[type[Node], ...] = (FlattenLayers, EditLayers, SplitLayers)

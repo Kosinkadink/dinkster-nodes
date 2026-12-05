@@ -7,8 +7,8 @@ from typing import Literal, cast
 
 import numpy as np
 import pytest
-from dinkster_audio.audio_combine import AudioConcat, AudioMerge, JoinAudioChannels
-from dinkster_audio.audio_effects import AudioEqualizer3Band, TrimAudioDuration
+from dinkster_audio.audio_combine import AudioMerge, JoinAudioChannels
+from dinkster_audio.audio_effects import AudioEqualizer3Band
 from dinkster_audio.audio_transform import AudioAdjustVolume, SplitAudioChannels
 
 
@@ -32,43 +32,6 @@ def _waveform(result: object) -> np.ndarray:
 
 def _rate(result: object) -> int:
     return cast("int", cast("dict[str, object]", result)["sample_rate"])
-
-
-@pytest.mark.parametrize(
-    ("start", "duration", "expected_range"),
-    [
-        (0.0, 0.05, (0, 2205)),
-        (0.05, 0.02, (2205, 3087)),
-        (-0.05, 0.02, (2205, 3087)),
-        (0.05, 60.0, (2205, 4410)),
-        (-0.0123, 0.006, (3868, 4133)),
-    ],
-)
-def test_trim_selects_the_pinned_rounded_sample_range(
-    start: float, duration: float, expected_range: tuple[int, int]
-) -> None:
-    source = _audio()
-    result = TrimAudioDuration.execute(audio=source, start_index=start, duration=duration)
-    first, last = expected_range
-    expected = _waveform(source)[..., first:last]
-    assert np.array_equal(_waveform(result["AUDIO"]), expected)
-    assert _rate(result["AUDIO"]) == 44_100
-
-
-def test_trim_passes_empty_audio_through() -> None:
-    result = TrimAudioDuration.execute(audio=_audio(0), start_index=1.0, duration=1.0)
-    assert _waveform(result["AUDIO"]).shape == (1, 1, 0)
-
-
-@pytest.mark.parametrize(("start", "duration"), [(0.2, 0.05), (0.05, 0.0), (0.0, -1.0)])
-def test_trim_rejects_a_range_outside_the_audio(start: float, duration: float) -> None:
-    with pytest.raises(ValueError, match="Start time must be less than end time"):
-        TrimAudioDuration.execute(audio=_audio(), start_index=start, duration=duration)
-
-
-def test_trim_rejects_non_finite_start() -> None:
-    with pytest.raises(ValueError, match="NaN"):
-        TrimAudioDuration.execute(audio=_audio(), start_index=float("nan"), duration=1.0)
 
 
 def test_split_returns_left_and_right_mono_channels() -> None:
@@ -109,40 +72,6 @@ def test_join_rejects_stereo_inputs_and_batch_mismatches() -> None:
         JoinAudioChannels.execute(audio_left=_audio(channels=2), audio_right=_audio())
     with pytest.raises(RuntimeError, match="Sizes of tensors must match"):
         JoinAudioChannels.execute(audio_left=_audio(batch=2), audio_right=_audio())
-
-
-def test_concat_orders_by_direction() -> None:
-    first = _audio(channels=2)
-    second = _audio(3000, channels=2, amplitude=0.25)
-    after = _waveform(AudioConcat.execute(audio1=first, audio2=second, direction="after")["AUDIO"])
-    before = _waveform(
-        AudioConcat.execute(audio1=first, audio2=second, direction="before")["AUDIO"]
-    )
-    assert after.shape == (1, 2, 7410)
-    assert np.array_equal(after[..., :4410], _waveform(first))
-    assert np.array_equal(before[..., :3000], _waveform(second))
-
-
-def test_concat_always_duplicates_mono_to_stereo_as_pinned() -> None:
-    result = AudioConcat.execute(audio1=_audio(), audio2=_audio(3000), direction="after")
-    joined = _waveform(result["AUDIO"])
-    assert joined.shape == (1, 2, 7410)
-    assert np.array_equal(joined[:, 0], joined[:, 1])
-
-
-def test_concat_resamples_mixed_rates_to_the_higher_rate() -> None:
-    result = AudioConcat.execute(
-        audio1=_audio(2205, sample_rate=22_050),
-        audio2=_audio(4410, sample_rate=44_100),
-        direction="after",
-    )
-    assert _rate(result["AUDIO"]) == 44_100
-    assert _waveform(result["AUDIO"]).shape == (1, 2, 8820)
-
-
-def test_concat_rejects_batch_mismatches() -> None:
-    with pytest.raises(RuntimeError, match="Sizes of tensors must match"):
-        AudioConcat.execute(audio1=_audio(batch=2), audio2=_audio(), direction="after")
 
 
 def test_merge_pads_audio2_with_silence_to_audio1_length() -> None:

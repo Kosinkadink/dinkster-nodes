@@ -3,19 +3,30 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from functools import wraps
-from typing import Literal, ParamSpec, TypeVar, cast
+from typing import Any, Literal, ParamSpec, TypeVar, cast
 
 import numpy as np
 from dinkster_api.v1 import (
     CORE_COMBO,
     IMAGE_WORKING_SET_LIMIT_BYTES,
+    Choice,
     ComboWidget,
-    InputSpec,
+    EditedMedia,
+    Input,
     NumberWidget,
+    Record,
     SlotValue,
     TypeExpr,
+    Use,
+    append_media_edits,
+    edited_image_from_array,
+    edited_mask_from_array,
+    is_edited_image,
+    is_edited_mask,
+    is_edited_media,
     parse_color,
 )
 from PIL import Image
@@ -53,24 +64,26 @@ def combo_input(
     options: tuple[str, ...],
     default: str,
     *,
-    advanced: bool = False,
     display_name: str = "",
     hidden: bool = False,
-) -> InputSpec:
-    return InputSpec(
+) -> Input:
+    return Input(
         id,
         COMBO,
         required=False,
         default=default,
         widget=ComboWidget(options=options),
-        advanced=advanced,
-        display_name=display_name,
+        label=display_name,
         hidden=hidden,
     )
 
 
 def materialized_inputs(function: Callable[P, R]) -> Callable[P, R]:
-    """Let an explicit execute signature consume materialized dynamic paths."""
+    """Let an explicit execute signature take each chosen option's rows by their own ids.
+
+    A choice becomes its chosen key under the choice's id, and the option's rows
+    (and the choices inside it) follow under their own ids; a type choice becomes
+    its value and its rows."""
 
     @wraps(function)
     def wrapped(*args: object, **inputs: object) -> R:
@@ -79,16 +92,19 @@ def materialized_inputs(function: Callable[P, R]) -> Callable[P, R]:
         def add(input_id: str, value: object) -> None:
             if input_id in projected:
                 raise ValueError(f"dynamic inputs project duplicate id {input_id!r}")
-            projected[input_id] = value
-
-        for path, value in inputs.items():
-            input_id = path.rsplit(".", 1)[-1]
-            if isinstance(value, SlotValue):
-                add(input_id, value.value)
+            if isinstance(value, Record):
+                projected[input_id] = value.key
+                for row, row_value in value.items():
+                    add(row, row_value)
+            elif isinstance(value, SlotValue):
+                projected[input_id] = value.value
                 for option, option_value in value.options.items():
                     add(option, option_value)
             else:
-                add(input_id, value)
+                projected[input_id] = value
+
+        for input_id, value in inputs.items():
+            add(input_id, value)
         return cast("Callable[..., R]", function)(*args, **projected)
 
     return cast("Callable[P, R]", wrapped)
@@ -102,17 +118,17 @@ def number_input(
     minimum: int | float | None = None,
     maximum: int | float | None = None,
     step: int | float | None = None,
-    advanced: bool = False,
     hidden: bool = False,
-) -> InputSpec:
-    return InputSpec(
+    seed: bool = False,
+) -> Input:
+    return Input(
         id,
         type_expr,
         required=False,
         default=default,
         widget=NumberWidget(min=minimum, max=maximum, step=step),
-        advanced=advanced,
         hidden=hidden,
+        seed=seed,
     )
 
 
@@ -383,7 +399,56 @@ def color_from_int(value: int) -> np.ndarray:
     )
 
 
+def is_non_cpu_tensor(value: object) -> bool:
+    """True when a live tensor lives on a non-CPU device (keep eager GPU semantics)."""
+    device = getattr(value, "device", None)
+    return device is not None and getattr(device, "type", "cpu") != "cpu"
+
+
+def media_dimensions(value: object, *, is_mask: bool | None = None) -> tuple[int, int, int, bool]:
+    """Return ``(batch, height, width, is_mask)`` without materializing recorded edits."""
+    if is_edited_image(value):
+        shape = cast(Any, value).shape
+        return int(shape[0]), int(shape[1]), int(shape[2]), False
+    if is_edited_mask(value):
+        shape = cast(Any, value).shape
+        return int(shape[0]), int(shape[1]), int(shape[2]), True
+    shape = tuple(int(dim) for dim in cast(Any, value).shape)
+    mask = is_mask if is_mask is not None else len(shape) in (2, 3)
+    if mask:
+        if len(shape) == 2:
+            return 1, shape[0], shape[1], True
+        return shape[0], shape[1], shape[2], True
+    if len(shape) == 3:
+        return 1, shape[0], shape[1], False
+    return shape[0], shape[1], shape[2], False
+
+
+def record_media_edits(
+    value: object,
+    edits: Sequence[Mapping[str, object]],
+    *,
+    is_mask: bool | None = None,
+) -> EditedMedia:
+    """Attach canonical edits onto an EditedMedia or wrap a CPU dense array/tensor."""
+    if is_edited_media(value):
+        media = cast(EditedMedia, value)
+        return append_media_edits(media, edits) if edits else media
+    shape = tuple(int(dim) for dim in cast(Any, value).shape)
+    mask = is_mask if is_mask is not None else len(shape) in (2, 3)
+    if mask:
+        return edited_mask_from_array(value, edits=edits)
+    return edited_image_from_array(value, edits=edits)
+
+
+def with_shared(choice: Choice, pool: Mapping[str, Input | Choice]) -> Choice:
+    """``choice`` with the pool rows its options name with ``Use`` as its shared rows."""
+    named = {row.id for option in choice.options for row in option.rows if isinstance(row, Use)}
+    return replace(choice, shared=tuple(row for key, row in pool.items() if key in named))
+
+
 __all__ = [
+    "with_shared",
     "INTERPOLATION_OPTIONS",
     "MAX_DIMENSION",
     "Interpolation",
@@ -393,12 +458,15 @@ __all__ = [
     "combo_input",
     "image_array",
     "indexed_family_values",
+    "is_non_cpu_tensor",
     "linear_ramp",
     "mask_array",
     "materialized_inputs",
+    "media_dimensions",
     "number_input",
     "parse_color",
     "radial_ramp",
+    "record_media_edits",
     "resize_array",
     "resize_to_fill",
     "validate_canvas",

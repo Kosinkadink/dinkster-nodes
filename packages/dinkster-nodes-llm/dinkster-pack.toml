@@ -1,9 +1,10 @@
 [pack]
 name = "dinkster-llm"
-version = "0.0.7"
-engine = ">=0.0.3,<0.1"
+version = "0.0.8"
+engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.llm"]
+type-namespaces = ["MODEL_STATE"]
 requires = ["torch"]
 
 [pack.sandbox]

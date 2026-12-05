@@ -7,10 +7,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     MASK_TYPE,
-    MODEL_TYPE,
-    TRACKS_TYPE,
     VAE_TYPE,
-    WAN_CAMERA_EMBEDDING_TYPE,
     NumberWidget,
     TypeExpr,
     schema_from_wire,
@@ -19,6 +16,8 @@ from dinkster_api.v1 import (
 from dinkster_schema import claim_covers
 from dinkster_wan import NODES
 from dinkster_workers import load_manifest
+
+from tests.body_rows import advanced_ids
 
 
 def test_wan_image_schemas_and_cold_native_discovery() -> None:
@@ -195,14 +194,15 @@ def test_track_schema_preserves_required_image_and_string_tracks() -> None:
         "height",
         "length",
         "batch_size",
-        "temperature",
-        "topk",
         "start_image",
         "clip_vision_output",
+        "temperature",
+        "topk",
     ]
-    assert [i.default for i in schema.inputs[3:10]] == ["[]", 832, 480, 81, 1, 220.0, 2]
+    assert [i.default for i in schema.inputs[3:8]] == ["[]", 832, 480, 81, 1]
+    assert [i.default for i in schema.inputs[10:]] == [220.0, 2]
     assert [i.id for i in schema.inputs if not i.required] == ["clip_vision_output"]
-    assert schema.inputs[8].advanced and schema.inputs[9].advanced
+    assert advanced_ids(schema.body) == ("temperature", "topk")
     assert [o.id for o in schema.outputs] == ["positive", "negative", "latent"]
     assert schema_from_wire(schema_to_wire(schema)) == schema
 
@@ -262,47 +262,3 @@ def test_animation_schemas_preserve_interleaved_inputs_and_cache_options() -> No
     assert [i.id for i in cache.inputs] == ["model", "device", "dtype"]
     assert [i.default for i in cache.inputs[1:]] == ["cpu", "default"]
     assert schema_from_wire(schema_to_wire(cache)) == cache
-
-
-def test_advanced_wan_native_outputs_use_canonical_portable_types() -> None:
-    conditioning = (
-        ("positive", CONDITIONING_TYPE),
-        ("negative", CONDITIONING_TYPE),
-        ("latent", LATENT_TYPE),
-    )
-    cases = {
-        "dinkster.wan.wan_camera_embedding": (
-            ("camera_embedding", WAN_CAMERA_EMBEDDING_TYPE),
-            ("width", CORE_INT),
-            ("height", CORE_INT),
-            ("length", CORE_INT),
-        ),
-        "dinkster.wan.wan_camera_image_to_video": conditioning,
-        "dinkster.wan.wan_move_tracks_from_coords": (
-            ("TRACKS", TRACKS_TYPE),
-            ("track_length", CORE_INT),
-        ),
-        "dinkster.wan.generate_tracks": (("TRACKS", TRACKS_TYPE), ("track_length", CORE_INT)),
-        "dinkster.wan.wan_move_concat_track": (("TRACKS", TRACKS_TYPE),),
-        "dinkster.wan.wan_move_track_to_video": conditioning,
-        "dinkster.wan.wan_move_visualize_tracks": (("IMAGE", IMAGE_TYPE),),
-        "dinkster.wan.wan_sound_image_to_video": conditioning,
-        "dinkster.wan.wan_sound_image_to_video_extend": conditioning,
-        "dinkster.wan.wan_hu_mo_image_to_video": conditioning,
-        "dinkster.wan.wan_infinite_talk_to_video": (
-            ("model", MODEL_TYPE),
-            *conditioning,
-            ("trim_image", CORE_INT),
-        ),
-        "dinkster.wan.scail2_colored_mask": (
-            ("pose_video_mask", IMAGE_TYPE),
-            ("reference_image_mask", IMAGE_TYPE),
-        ),
-    }
-    schemas = {node.schema().node_type: node.schema() for node in NODES}
-    for name, outputs in cases.items():
-        schema = schemas[name]
-        assert [(output.id, output.type) for output in schema.outputs] == [
-            (name, TypeExpr.concrete(type_id)) for name, type_id in outputs
-        ]
-        assert schema_from_wire(schema_to_wire(schema)) == schema

@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import importlib
+import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
     MESH_TYPE,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputSpec,
+    BooleanWidget,
+    Choice,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
+    Section,
     TypeExpr,
+    Use,
     initialize_inference_process,
     materialize_mesh,
     report_progress,
@@ -41,120 +46,126 @@ class RemeshMesh(Node):
                 "self-intersecting topology; run before Decimate Mesh to hit an exact face count. "
                 "Output stays welded."
             ),
-            inputs=(
-                InputSpec("mesh", TypeExpr.concrete(MESH_TYPE)),
-                InputSpec(
+            body=(
+                Input("mesh", TypeExpr.concrete(MESH_TYPE)),
+                Input(
                     "resolution",
                     TypeExpr.concrete(CORE_INT),
                     default=512,
                     widget=NumberWidget(min=32, max=2048),
                 ),
-                InputSpec(
-                    "band",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=1.0,
-                    widget=NumberWidget(min=0.5, max=4.0, step=0.1),
-                    advanced=True,
-                ),
-                InputSpec(
-                    "project_back",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.0,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.05),
-                    advanced=True,
-                ),
-                InputSpec(
-                    "fix_poles", TypeExpr.concrete(CORE_BOOLEAN), default=False, advanced=True
-                ),
-                InputSpec(
-                    "smooth_iters",
-                    TypeExpr.concrete(CORE_INT),
-                    default=0,
-                    widget=NumberWidget(min=0, max=20),
-                ),
-                InputSpec(
-                    "drop_small_components",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.01,
-                    widget=NumberWidget(min=0.0, max=0.5, step=0.005),
-                    advanced=True,
-                ),
-                InputSpec(
-                    "precluster_max_verts",
-                    TypeExpr.concrete(CORE_INT),
-                    default=20_000_000,
-                    widget=NumberWidget(min=0, max=100_000_000),
-                    advanced=True,
-                ),
-            ),
-            combos=(
-                DynamicComboSpec(
+                Choice(
                     "sign_mode",
-                    (
-                        DynamicComboOption(
+                    options=(
+                        Option(
                             "udf",
-                            (
-                                InputSpec(
-                                    "qef",
-                                    TypeExpr.concrete(CORE_BOOLEAN),
-                                    default=False,
-                                    advanced=True,
-                                ),
-                                InputSpec(
-                                    "drop_inverted_components",
-                                    TypeExpr.concrete(CORE_BOOLEAN),
-                                    default=False,
-                                    advanced=True,
-                                ),
-                                InputSpec(
-                                    "drop_enclosed_components",
-                                    TypeExpr.concrete(CORE_BOOLEAN),
-                                    default=False,
-                                    advanced=True,
+                            rows=(
+                                Section(
+                                    "advanced",
+                                    label="Advanced",
+                                    collapsed=True,
+                                    rows=(
+                                        Use("qef"),
+                                        Input(
+                                            "drop_inverted_components",
+                                            TypeExpr.concrete(CORE_BOOLEAN),
+                                            default=False,
+                                            widget=BooleanWidget(label_on="on", label_off="off"),
+                                        ),
+                                        Input(
+                                            "drop_enclosed_components",
+                                            TypeExpr.concrete(CORE_BOOLEAN),
+                                            default=False,
+                                            widget=BooleanWidget(label_on="on", label_off="off"),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
-                        DynamicComboOption(
+                        Option(
                             "sdf",
-                            (
-                                InputSpec("qef", TypeExpr.concrete(CORE_BOOLEAN), default=True),
-                                InputSpec(
-                                    "manifold", TypeExpr.concrete(CORE_BOOLEAN), default=False
+                            rows=(
+                                Use("qef", default=True),
+                                Input(
+                                    "manifold",
+                                    TypeExpr.concrete(CORE_BOOLEAN),
+                                    default=False,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
                                 ),
                             ),
                         ),
-                        DynamicComboOption(
+                        Option(
                             "solid",
-                            (
-                                InputSpec(
+                            rows=(
+                                Input(
                                     "fill",
                                     TypeExpr.concrete(CORE_FLOAT),
                                     default=20.0,
                                     widget=NumberWidget(min=0.0, max=1000.0, step=1.0),
                                 ),
-                                InputSpec(
-                                    "qef",
-                                    TypeExpr.concrete(CORE_BOOLEAN),
-                                    default=False,
-                                    advanced=True,
+                                Section(
+                                    "advanced",
+                                    label="Advanced",
+                                    collapsed=True,
+                                    rows=(Use("qef"),),
                                 ),
                             ),
                         ),
                     ),
+                    shared=(
+                        Input(
+                            "qef",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
                 ),
+                Input(
+                    "smooth_iters",
+                    TypeExpr.concrete(CORE_INT),
+                    default=0,
+                    widget=NumberWidget(min=0, max=20),
+                ),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "band",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=0.5, max=4.0, step=0.1),
+                        ),
+                        Input(
+                            "project_back",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.05),
+                        ),
+                        Input(
+                            "fix_poles",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "drop_small_components",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.01,
+                            widget=NumberWidget(min=0.0, max=0.5, step=0.005),
+                        ),
+                        Input(
+                            "precluster_max_verts",
+                            TypeExpr.concrete(CORE_INT),
+                            default=20_000_000,
+                            widget=NumberWidget(min=0, max=100_000_000),
+                        ),
+                    ),
+                ),
+                Output("mesh", TypeExpr.concrete(MESH_TYPE)),
             ),
-            input_order=(
-                "mesh",
-                "resolution",
-                "sign_mode",
-                "band",
-                "project_back",
-                "fix_poles",
-                "smooth_iters",
-                "drop_small_components",
-                "precluster_max_verts",
-            ),
-            outputs=(OutputSpec("mesh", TypeExpr.concrete(MESH_TYPE)),),
         )
         return with_identity_replacement(schema, "RemeshMesh")
 
@@ -164,14 +175,13 @@ class RemeshMesh(Node):
         *,
         mesh: object,
         resolution: int,
-        sign_mode: str,
+        sign_mode: Record,
         band: float,
         project_back: float,
         fix_poles: bool,
         smooth_iters: int,
         drop_small_components: float,
         precluster_max_verts: int,
-        **inputs: Any,
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
@@ -198,33 +208,60 @@ class RemeshMesh(Node):
             original_device = v.device
             vv, ff = v.to(device).float(), f.to(device=device, dtype=torch.int64)
             cc = c.to(device).float() if c is not None else None
+            bad = ~(vv.abs() < 1e38).all(dim=1)
+            if bad.any():
+                ff = ff[~bad[ff].any(dim=1)]
+            used = torch.zeros(vv.shape[0], dtype=torch.bool, device=device)
+            used[ff.reshape(-1)] = True
+            vv, ff, cc = (
+                vv[used],
+                (used.cumsum(0) - 1)[ff],
+                cc[used] if cc is not None else None,
+            )
             if precluster_max_verts > 0 and vv.shape[0] > precluster_max_verts:
                 vv, ff, cc = qem_cluster_decimate(
                     vv, ff, target_verts=precluster_max_verts, colors=cc
                 )
+            if ff.numel() == 0:
+                return (
+                    vv[:0].to(original_device),
+                    ff[:0].to(device=original_device, dtype=torch.int32),
+                    cc[:0].to(original_device) if cc is not None else None,
+                )
+            scale = (resolution + 3.0 * band) / resolution
+            center = torch.zeros(3, dtype=vv.dtype, device=device)
+            lo, hi = vv.min(dim=0)[0], vv.max(dim=0)[0]
+            extent = float((hi - lo).max())
+            reach = float(torch.max(-lo, hi).max())
+            fit = extent > 0 and (reach > 0.51 or extent < 0.5)
+            mesh_center = 0.5 * (lo + hi)
+            cell = scale / resolution
+            span = (resolution - 2 * (math.ceil(band) + 1)) * cell
+            if fit:
+                vv = (vv - mesh_center) / extent * span
+                # Keep flat surfaces off corner planes so the field has crossings.
+                center = center + ((resolution / 2 - 0.25) % 1) * cell
             rv, rf, rc = remesh_narrow_band_dc(
                 vv,
                 ff,
                 resolution=resolution,
                 band=band,
                 project_back=project_back,
-                qef=bool(inputs.get("sign_mode.qef", sign_mode == "sdf")),
-                sign_mode=sign_mode,
-                manifold=bool(inputs.get("sign_mode.manifold", False)),
-                fill=float(inputs.get("sign_mode.fill", 20.0)),
+                qef=bool(sign_mode.get("qef", sign_mode.key == "sdf")),
+                sign_mode=sign_mode.key,
+                manifold=bool(sign_mode.get("manifold", False)),
+                fill=float(cast("float", sign_mode.get("fill", 20.0))),
                 fix_poles=fix_poles,
                 smooth_iters=smooth_iters,
                 drop_small_components=drop_small_components,
-                drop_inverted_components=bool(
-                    inputs.get("sign_mode.drop_inverted_components", False)
-                ),
-                drop_enclosed_components=bool(
-                    inputs.get("sign_mode.drop_enclosed_components", False)
-                ),
-                scale=(resolution + 3.0 * band) / resolution,
-                center=torch.zeros(3, dtype=vv.dtype, device=device),
+                drop_inverted_components=bool(sign_mode.get("drop_inverted_components", False)),
+                drop_enclosed_components=bool(sign_mode.get("drop_enclosed_components", False)),
+                scale=scale,
+                center=center,
                 colors=cc,
             )
+            if fit:
+                rv = rv / span * extent + mesh_center
             counts[1] += int(rf.shape[0])
             return (
                 rv.to(original_device),

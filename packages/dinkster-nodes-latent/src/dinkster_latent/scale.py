@@ -1,0 +1,38 @@
+"""Pixel and picture-frame dimensions carried by image and video latents."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+
+def latent_scale(
+    latent: Mapping[str, Any], vae: Any = None, *, pixels: bool = False
+) -> tuple[int | None, int | None]:
+    samples = latent.get("samples")
+    frames = samples.shape[-3] if samples is not None and samples.ndim == 5 else 1
+    picture_frames = None
+    if vae is not None:
+        spatial = int(vae.spacial_compression_decode())
+        if samples is not None and samples.ndim == 5:
+            picture_frames = int(vae.upscale_ratio[0](frames))
+        else:
+            picture_frames = 1
+    else:
+        spatial = latent.get("downscale_ratio_spacial")
+        if samples is not None and samples.ndim == 4:
+            picture_frames = 1
+        elif latent.get("frame_count_latent") == frames:
+            picture_frames = latent.get("picture_frames")
+    if pixels and spatial is None:
+        raise ValueError("Connect a VAE to use pixel dimensions; this latent has no pixel scale.")
+    return spatial, picture_frames
+
+
+def encoded_latent(samples: Any, vae: Any) -> dict[str, Any]:
+    spatial, picture_frames = latent_scale({"samples": samples}, vae)
+    result = {"samples": samples, "downscale_ratio_spacial": spatial}
+    if samples.ndim == 5:
+        result["picture_frames"] = picture_frames
+        result["frame_count_latent"] = samples.shape[-3]
+    return result

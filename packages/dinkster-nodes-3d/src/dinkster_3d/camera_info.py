@@ -5,23 +5,27 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CAMERA_INFO_STATE_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     LOAD3D_CAMERA_TYPE,
+    MESH_TYPE,
+    Choice,
     ComboWidget,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
+    Section,
     TypeExpr,
+    Use,
     initialize_inference_process,
+    materialize_mesh,
     with_identity_replacement,
 )
 
@@ -34,15 +38,13 @@ def _number(
     step: float,
     *,
     doc: str = "",
-    advanced: bool = False,
-) -> InputSpec:
-    return InputSpec(
+) -> Input:
+    return Input(
         name,
         TypeExpr.concrete(CORE_FLOAT),
         default=default,
         widget=NumberWidget(min=minimum, max=maximum, step=step),
-        doc=doc,
-        advanced=advanced,
+        tooltip=doc,
     )
 
 
@@ -73,29 +75,46 @@ def matrix_quaternion(torch: Any, matrix: Any) -> Any:
 
 def _camera_info(
     torch: Any,
-    mode: Mapping[str, Any],
+    mode: Record,
     target: list[float],
     roll: float,
     fov: float,
     zoom: float,
     camera_type: str,
     device: Any,
+    mesh: Any = None,
 ) -> dict[str, object]:
-    kind = mode["mode"]
+    kind = mode.key
     if kind == "orbit":
-        yaw, pitch = math.radians(mode["yaw"]), math.radians(mode["pitch"])
+        yaw, pitch = (
+            math.radians(cast("float", mode["yaw"])),
+            math.radians(cast("float", mode["pitch"])),
+        )
         cy, sy, cp, sp = math.cos(yaw), math.sin(yaw), math.cos(pitch), math.sin(pitch)
-        distance = mode["distance"]
+        distance = cast("float", mode["distance"])
         position = [
             target[0] + distance * cp * sy,
             target[1] + distance * sp,
             target[2] + distance * cp * cy,
         ]
     else:
-        position = [mode["position_x"], mode["position_y"], mode["position_z"]]
+        position = [cast("float", mode[f"position_{axis}"]) for axis in "xyz"]
+    center, size = None, 1.0
+    if mesh is not None:
+        vertices = mesh.vertices[0]
+        if mesh.vertex_counts is not None:
+            vertices = vertices[: int(mesh.vertex_counts[0])]
+        vertices = vertices.float()
+        vertices = vertices[torch.isfinite(vertices).all(-1)]
+        bounds_center = (vertices.amin(0) + vertices.amax(0)) * 0.5
+        size = max(2.0 * float((vertices - bounds_center).norm(dim=-1).amax()), 1e-6)
+        center = bounds_center.tolist()
+        if kind != "quaternion":
+            position = [c + size * x for c, x in zip(center, position, strict=True)]
+            target = [c + size * x for c, x in zip(center, target, strict=True)]
     pos = torch.as_tensor(position, dtype=torch.float32, device=device)
     if kind == "quaternion":
-        qx, qy, qz, qw = (float(mode[f"quat_{axis}"]) for axis in "xyzw")
+        qx, qy, qz, qw = (float(cast("float", mode[f"quat_{axis}"])) for axis in "xyzw")
         quaternion = torch.tensor([qw, qx, qy, qz], dtype=torch.float32, device=device)
         quaternion = quaternion / quaternion.norm().clamp_min(1e-8)
         q = quaternion / quaternion.norm(dim=-1, keepdim=True).clamp_min(1e-12)
@@ -141,7 +160,7 @@ def _camera_info(
                 ],
                 dim=-1,
             )
-    return {
+    camera: dict[str, Any] = {
         "position": {axis: float(pos[index]) for index, axis in enumerate("xyz")},
         "target": {axis: float(tgt[index]) for index, axis in enumerate("xyz")},
         "quaternion": {axis: float(quaternion[index]) for index, axis in enumerate("wxyz")},
@@ -150,6 +169,12 @@ def _camera_info(
         "cameraType": str(camera_type),
         "zoom": float(zoom),
     }
+    if kind == "quaternion" and center is not None:
+        for key in ("position", "target"):
+            camera[key] = {
+                axis: center[index] + size * camera[key][axis] for index, axis in enumerate("xyz")
+            }
+    return camera
 
 
 class CreateCameraInfo(Node):
@@ -177,13 +202,13 @@ class CreateCameraInfo(Node):
                 "target; 'look_at' places the camera at world position. Coordinates are the "
                 "viewer's world space (right-handed,Y-up)."
             ),
-            combos=(
-                DynamicComboSpec(
+            body=(
+                Choice(
                     "mode",
-                    (
-                        DynamicComboOption(
+                    options=(
+                        Option(
                             "orbit",
-                            (
+                            rows=(
                                 _number("yaw", 35.0, -360.0, 360.0, 1.0),
                                 _number("pitch", 30.0, -89.0, 89.0, 1.0),
                                 _number(
@@ -196,11 +221,16 @@ class CreateCameraInfo(Node):
                                 ),
                             ),
                         ),
-                        DynamicComboOption("look_at", position_inputs),
-                        DynamicComboOption(
+                        Option(
+                            "look_at",
+                            rows=(Use("position_x"), Use("position_y"), Use("position_z")),
+                        ),
+                        Option(
                             "quaternion",
-                            (
-                                *position_inputs,
+                            rows=(
+                                Use("position_x"),
+                                Use("position_y"),
+                                Use("position_z"),
                                 _number("quat_x", 0.0, -1.0, 1.0, 0.001),
                                 _number("quat_y", 0.0, -1.0, 1.0, 0.001),
                                 _number("quat_z", 0.0, -1.0, 1.0, 0.001),
@@ -218,28 +248,12 @@ class CreateCameraInfo(Node):
                             ),
                         ),
                     ),
-                    doc=(
+                    shared=position_inputs,
+                    tooltip=(
                         "How to define the camera: orbit angles, an explicit position, "
                         "or a position + quaternion."
                     ),
                 ),
-            ),
-            inputs=(
-                _number(
-                    "target_x",
-                    0.0,
-                    -1000.0,
-                    1000.0,
-                    0.01,
-                    advanced=True,
-                    doc=(
-                        "Look-at point (orbit pivot / aim). In orbit mode, move it to "
-                        "pan/translate the whole camera. Ignored in quaternion mode. "
-                        "Defaults to the origin."
-                    ),
-                ),
-                _number("target_y", 0.0, -1000.0, 1000.0, 0.01, advanced=True),
-                _number("target_z", 0.0, -1000.0, 1000.0, 0.01, advanced=True),
                 _number(
                     "roll", 0.0, -180.0, 180.0, 1.0, doc="Camera roll about the view axis, degrees."
                 ),
@@ -255,37 +269,56 @@ class CreateCameraInfo(Node):
                         ">1 zooms in without moving the camera."
                     ),
                 ),
-                InputSpec(
+                Input(
                     "camera_type",
                     TypeExpr.concrete(CORE_COMBO),
                     widget=ComboWidget(("perspective", "orthographic")),
-                    doc=(
+                    tooltip=(
                         "Projection used by Render Splat: perspective (foreshortening) "
                         "or orthographic (parallel)."
                     ),
                 ),
-                InputSpec(
-                    "camera_info_state",
-                    TypeExpr.concrete(CAMERA_INFO_STATE_TYPE),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        _number(
+                            "target_x",
+                            0.0,
+                            -1000.0,
+                            1000.0,
+                            0.01,
+                            doc=(
+                                "Look-at point (orbit pivot / aim). In orbit mode, move it to "
+                                "pan/translate the whole camera. Ignored in quaternion mode. "
+                                "Defaults to the origin."
+                            ),
+                        ),
+                        _number(
+                            "target_y",
+                            0.0,
+                            -1000.0,
+                            1000.0,
+                            0.01,
+                        ),
+                        _number(
+                            "target_z",
+                            0.0,
+                            -1000.0,
+                            1000.0,
+                            0.01,
+                        ),
+                    ),
+                ),
+                Input(
+                    "mesh",
+                    TypeExpr.concrete(MESH_TYPE),
                     required=False,
-                    socketless=True,
+                    tooltip="Frame the first mesh from its center in bounding-sphere "
+                    "diameter units.",
                 ),
-            ),
-            input_order=(
-                "mode",
-                "target_x",
-                "target_y",
-                "target_z",
-                "roll",
-                "fov",
-                "zoom",
-                "camera_type",
-                "camera_info_state",
-            ),
-            outputs=(
-                OutputSpec(
-                    "camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE), display_name="camera_info"
-                ),
+                Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "CreateCameraInfo")
@@ -294,7 +327,7 @@ class CreateCameraInfo(Node):
     def execute(
         cls,
         *,
-        mode: str | Mapping[str, Any],
+        mode: Record,
         target_x: float,
         target_y: float,
         target_z: float,
@@ -302,26 +335,20 @@ class CreateCameraInfo(Node):
         fov: float,
         zoom: float = 1.0,
         camera_type: str = "perspective",
-        camera_info_state: object = None,
-        **values: Any,
+        mesh: object = None,
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        if isinstance(mode, str):
-            mode = {
-                "mode": mode,
-                **{key.removeprefix("mode."): value for key, value in values.items()},
-            }
-        return cls.outputs(
-            camera_info=_camera_info(
-                torch,
-                mode,
-                [target_x, target_y, target_z],
-                roll,
-                fov,
-                zoom,
-                camera_type,
-                management.get_torch_device(),
-            )
+        camera = _camera_info(
+            torch,
+            mode,
+            [target_x, target_y, target_z],
+            roll,
+            fov,
+            zoom,
+            camera_type,
+            management.get_torch_device(),
+            materialize_mesh(mesh) if mesh is not None else None,
         )
+        return cls.outputs(camera_info=camera)

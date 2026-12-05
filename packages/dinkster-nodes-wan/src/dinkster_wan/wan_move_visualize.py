@@ -8,22 +8,25 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
-    TRACKS_TYPE,
-    InputSpec,
+    POINTS_TYPE,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Section,
     TypeExpr,
+    coerce_points,
     initialize_inference_process,
     materialize_image,
-    materialize_latent,
     with_identity_replacement,
 )
 
+from .wan_move_tracks import points_tensors
+
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
-_TRACKS = TypeExpr.concrete(TRACKS_TYPE)
+_POINTS = TypeExpr.concrete(POINTS_TYPE)
 
 
 def _draw(
@@ -54,7 +57,11 @@ def _draw(
             draw.ellipse(
                 (x - circle_size, y - circle_size, x + circle_size, y + circle_size), fill=color
             )
-            points = paths[max(time - line_resolution, 0) : time + 1, track][::-1]
+            start = max(time - line_resolution, 0)
+            hidden = numpy.flatnonzero(~visible[start : time + 1, track])
+            if hidden.size:
+                start += int(hidden[-1]) + 1
+            points = paths[start : time + 1, track][::-1]
             if len(points) > 1:
                 polylines.append((points, color[:3]))
         layer = numpy.array(overlay)
@@ -99,37 +106,42 @@ class WanMoveVisualizeTracks(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_move_visualize_tracks",
             category="model/conditioning/wan/move",
-            inputs=(
-                InputSpec("images", _IMAGE),
-                InputSpec("tracks", _TRACKS, required=False),
-                InputSpec(
+            body=(
+                Input("images", _IMAGE),
+                Input("tracks", _POINTS, required=False, label="points"),
+                Input(
                     "line_resolution",
                     TypeExpr.concrete(CORE_INT),
                     default=24,
                     widget=NumberWidget(min=1, max=1024),
                 ),
-                InputSpec(
-                    "circle_size",
-                    TypeExpr.concrete(CORE_INT),
-                    default=12,
-                    widget=NumberWidget(min=1, max=128),
-                    advanced=True,
-                ),
-                InputSpec(
+                Input(
                     "opacity",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.75,
                     widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                 ),
-                InputSpec(
-                    "line_width",
-                    TypeExpr.concrete(CORE_INT),
-                    default=16,
-                    widget=NumberWidget(min=1, max=128),
-                    advanced=True,
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "circle_size",
+                            TypeExpr.concrete(CORE_INT),
+                            default=12,
+                            widget=NumberWidget(min=1, max=128),
+                        ),
+                        Input(
+                            "line_width",
+                            TypeExpr.concrete(CORE_INT),
+                            default=16,
+                            widget=NumberWidget(min=1, max=128),
+                        ),
+                    ),
                 ),
+                Output("IMAGE", _IMAGE),
             ),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
         )
         return with_identity_replacement(schema, "WanMoveVisualizeTracks")
 
@@ -150,13 +162,19 @@ class WanMoveVisualizeTracks(Node):
             return cls.outputs(IMAGE=image)
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        values = materialize_latent(tracks)
-        if image.shape[0] != values["track_path"].shape[0]:
-            image = image.repeat(values["track_path"].shape[0] // image.shape[0], 1, 1, 1)
+        value = coerce_points(tracks)
+        length = max(image.shape[0], len(value.frames))
+        if image.shape[0] == 1:
+            image = image.repeat(length, 1, 1, 1)
+        elif image.shape[0] != length:
+            raise ValueError("images must have one frame or match the points frame count")
+        path, visibility = points_tensors(
+            value, width=image.shape[2], height=image.shape[1], length=length, torch=torch
+        )
         frames = _draw(
             image * 255.0,
-            values["track_path"],
-            values["track_visibility"],
+            path,
+            visibility,
             line_resolution,
             circle_size,
             opacity,

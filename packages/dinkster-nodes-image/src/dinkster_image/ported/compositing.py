@@ -13,10 +13,10 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
@@ -172,19 +172,20 @@ class PorterDuffImageComposite(Node):
                 "layer blend",
                 "transparency blend",
             ),
-            inputs=(
-                InputSpec("source", _IMAGE),
-                InputSpec("source_alpha", _MASK),
-                InputSpec("destination", _IMAGE),
-                InputSpec("destination_alpha", _MASK),
-                InputSpec(
+            body=(
+                Input("source", _IMAGE),
+                Input("source_alpha", _MASK),
+                Input("destination", _IMAGE),
+                Input("destination_alpha", _MASK),
+                Input(
                     "mode",
                     _COMBO,
                     default=PorterDuffMode.DST.name,
                     widget=ComboWidget(tuple(ComboOption(mode.name) for mode in PorterDuffMode)),
                 ),
+                Output("IMAGE", _IMAGE),
+                Output("MASK", _MASK),
             ),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
         )
         return with_identity_replacement(schema, "PorterDuffImageComposite")
 
@@ -273,8 +274,7 @@ class SplitImageWithAlpha(Node):
             display_name="Split Image with Alpha",
             category="image/compositing",
             search_terms=("extract alpha", "separate transparency", "remove alpha"),
-            inputs=(InputSpec("image", _IMAGE),),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
+            body=(Input("image", _IMAGE), Output("IMAGE", _IMAGE), Output("MASK", _MASK)),
         )
         return with_identity_replacement(schema, "SplitImageWithAlpha")
 
@@ -289,6 +289,43 @@ class SplitImageWithAlpha(Node):
         return cls.outputs(IMAGE=torch.stack(images), MASK=1.0 - torch.stack(alphas))
 
 
+class SplitImageChannels(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return with_identity_replacement(
+            NodeSchema(
+                node_type="dinkster.image.split_image_channels",
+                display_name="Split image channels",
+                category="image/compositing",
+                description="Splits an image into red, green, and blue images and an alpha mask.",
+                search_terms=("grayscale", "extract channels", "RGB channels"),
+                body=(
+                    Input("image", _IMAGE),
+                    Output("red", _IMAGE),
+                    Output("green", _IMAGE),
+                    Output("blue", _IMAGE),
+                    Output("alpha", _MASK),
+                ),
+            ),
+            "SplitImageChannels",
+        )
+
+    @classmethod
+    def execute(cls, *, image: Any) -> Mapping[str, object]:
+        torch = importlib.import_module("torch")
+        image = materialize_image(image)
+        if image.shape[-1] == 1:
+            image = image.expand(*image.shape[:-1], 3)
+        alpha = 1.0 - image[..., 3] if image.shape[-1] > 3 else torch.zeros_like(image[..., 0])
+        shape = (*image.shape[:-1], 3)
+        return cls.outputs(
+            red=image[..., 0:1].expand(shape),
+            green=image[..., 1:2].expand(shape),
+            blue=image[..., 2:3].expand(shape),
+            alpha=alpha,
+        )
+
+
 class JoinImageWithAlpha(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -297,8 +334,11 @@ class JoinImageWithAlpha(Node):
             display_name="Join Image with Alpha",
             category="image/compositing",
             search_terms=("add transparency", "apply alpha", "composite alpha", "RGBA"),
-            inputs=(InputSpec("image", _IMAGE), InputSpec("alpha", _MASK)),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
+            body=(
+                Input("image", _IMAGE),
+                Input("alpha", _MASK),
+                Output("IMAGE", _IMAGE),
+            ),
         )
         return with_identity_replacement(schema, "JoinImageWithAlpha")
 

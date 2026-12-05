@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
 from dinkster_image.ported.compositing import (
     JoinImageWithAlpha,
     PorterDuffImageComposite,
+    SplitImageChannels,
     SplitImageWithAlpha,
 )
 
@@ -41,3 +42,24 @@ def test_compositing_materializes_decoded_masks() -> None:
     )
     joined = JoinImageWithAlpha.execute(image=split["IMAGE"], alpha=source_alpha)["IMAGE"]
     torch.testing.assert_close(joined[..., 3], torch.full((1, 2, 3), 0.25))
+
+
+def test_channel_split_outputs_grayscale_rgb_images_and_inverted_alpha() -> None:
+    image = np.array([[[[0.2, 0.7, 0.4, 0.3], [0.8, 0.1, 0.9, 1.0]]]], dtype=np.float32)
+    split = SplitImageChannels.execute(image=image)
+    for key, values in (
+        ("red", [0.2, 0.8]),
+        ("green", [0.7, 0.1]),
+        ("blue", [0.4, 0.9]),
+    ):
+        expected = torch.tensor([[[[v, v, v] for v in values]]])
+        torch.testing.assert_close(split[key], expected)
+    torch.testing.assert_close(split["alpha"], torch.tensor([[[0.7, 0.0]]]))
+
+    rgb = SplitImageChannels.execute(image=image[..., :3])
+    torch.testing.assert_close(rgb["alpha"], torch.zeros((1, 1, 2)))
+    grayscale = SplitImageChannels.execute(image=torch.tensor([[[[0.6], [0.3]]]]))
+    expected_gray = torch.tensor([[[[0.6, 0.6, 0.6], [0.3, 0.3, 0.3]]]])
+    for key in ("red", "green", "blue"):
+        torch.testing.assert_close(grayscale[key], expected_gray)
+    torch.testing.assert_close(grayscale["alpha"], torch.zeros((1, 1, 2)))

@@ -1,0 +1,1011 @@
+"""Mask creation, adjustment, measurement and image selection."""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any, cast
+
+import numpy as np
+from dinkster_api.v1 import (
+    COLOR_TYPE,
+    CORE_BOOLEAN,
+    CORE_COMBO,
+    CORE_FLOAT,
+    CORE_INT,
+    CORE_STRING,
+    CURVE_TYPE,
+    IMAGE_TYPE,
+    MASK_TYPE,
+    POINTS_TYPE,
+    REGION_TYPE,
+    BooleanWidget,
+    Choice,
+    ColorWidget,
+    ComboWidget,
+    Curve,
+    CurveWidget,
+    CustomWidgetDescriptor,
+    Editor,
+    Formula,
+    Group,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    Item,
+    MappingSource,
+    Members,
+    Node,
+    NodeSchema,
+    Numbered,
+    NumberWidget,
+    Option,
+    Output,
+    Record,
+    Region,
+    RegionItem,
+    Regions,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
+    Row,
+    Section,
+    TypeExpr,
+    Use,
+    coerce_points,
+    materialize_image,
+)
+from PIL import Image, ImageDraw, ImageFont
+
+IMAGE = TypeExpr.concrete(IMAGE_TYPE)
+MASK = TypeExpr.concrete(MASK_TYPE)
+INT = TypeExpr.concrete(CORE_INT)
+FLOAT = TypeExpr.concrete(CORE_FLOAT)
+BOOL = TypeExpr.concrete(CORE_BOOLEAN)
+STRING = TypeExpr.concrete(CORE_STRING)
+POINTS = TypeExpr.concrete(POINTS_TYPE)
+cv2: Any = importlib.import_module("cv2")
+
+
+def number(name: str, default: float | int, minimum: float = 0, maximum: float = 16384) -> Input:
+    return Input(
+        name,
+        INT if isinstance(default, int) else FLOAT,
+        default=default,
+        widget=NumberWidget(min=minimum, max=maximum, step=1 if isinstance(default, int) else 0.01),
+    )
+
+
+def combo(name: str, values: tuple[str, ...]) -> Input:
+    return Input(
+        name, TypeExpr.concrete(CORE_COMBO), default=values[0], widget=ComboWidget(options=values)
+    )
+
+
+def array(value: Any) -> np.ndarray:
+    value = materialize_image(value)
+    if hasattr(value, "detach"):
+        value = value.detach().cpu().numpy()
+    return np.asarray(value, dtype=np.float32)
+
+
+def replacement(
+    schema: NodeSchema,
+    core: str,
+    inputs: dict[str, MappingSource],
+    output: str = "MASK",
+    **choices: str,
+) -> NodeSchema:
+    rule = ReplacementRule(
+        core,
+        cases=(
+            ReplacementCase.build(
+                schema.node_type,
+                inputs=inputs,
+                outputs={schema.outputs[0].id: output},
+                slot_variants=choices,
+            ),
+        ),
+    )
+    return replace(
+        schema, replacements=(*schema.replacements, rule), search_terms=(*schema.search_terms, core)
+    )
+
+
+def grow_mask(mask: Any, grow: int, tapered: bool = True) -> Any:
+    if not grow:
+        return mask.copy()
+    kernel = cv2.getStructuringElement(cv2.MORPH_CROSS if tapered else cv2.MORPH_RECT, (3, 3))
+    operation = cv2.dilate if grow > 0 else cv2.erode
+    return np.stack(
+        [
+            operation(frame, kernel, iterations=abs(grow), borderType=cv2.BORDER_REFLECT)
+            for frame in mask
+        ]
+    )
+
+
+def feather_mask(mask: Any, left: int = 0, top: int = 0, right: int = 0, bottom: int = 0) -> Any:
+    result = mask.copy()
+    h, w = result.shape[-2:]
+    for amount, axis, reverse in (
+        (left, 2, False),
+        (right, 2, True),
+        (top, 1, False),
+        (bottom, 1, True),
+    ):
+        length = w if axis == 2 else h
+        amount = min(amount, length)
+        ramp = np.ones(length, dtype=np.float32)
+        if amount:
+            ramp[:amount] = np.arange(1, amount + 1) / amount
+        if reverse:
+            ramp = ramp[::-1]
+        result *= ramp[None, None, :] if axis == 2 else ramp[None, :, None]
+    return result
+
+
+class AdjustMask(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.adjust_mask",
+            display_name="Adjust Mask",
+            category="image/mask",
+            search_terms=("Grow Mask", "Feather Mask", "Threshold Mask"),
+            body=(
+                Input("mask", MASK),
+                number("grow", 0, -16384),
+                Input(
+                    "tapered_corners",
+                    BOOL,
+                    label="tapered corners",
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                number("blur", 0.0, 0, 256),
+                Input(
+                    "invert",
+                    BOOL,
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Section(
+                    "feather",
+                    label="Feather",
+                    collapsed=True,
+                    rows=tuple(number(side, 0) for side in ("left", "top", "right", "bottom")),
+                ),
+                Section(
+                    "cleanup",
+                    label="Clean up",
+                    collapsed=True,
+                    rows=(
+                        Choice(
+                            "threshold",
+                            default="off",
+                            options=(
+                                Option("off"),
+                                Option("on", rows=(number("level", 0.5, 0, 1),)),
+                            ),
+                        ),
+                        Input(
+                            "fill_holes",
+                            BOOL,
+                            label="fill holes",
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        number("remove_specks", 0),
+                        Choice(
+                            "snap",
+                            label="snap to blocks",
+                            default="off",
+                            options=(
+                                Option("off"),
+                                Option("on", rows=(number("block_size", 8, 1, 512),)),
+                            ),
+                        ),
+                    ),
+                ),
+                Output("mask", MASK),
+            ),
+        )
+        for core, mappings in (
+            (
+                "GrowMask",
+                {
+                    "grow": MappingSource.copy("expand"),
+                    "tapered_corners": MappingSource.copy("tapered_corners"),
+                },
+            ),
+            (
+                "FeatherMask",
+                {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
+            ),
+            ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}),
+        ):
+            schema = replacement(
+                schema,
+                core,
+                {"mask": MappingSource.copy("mask"), **mappings},
+                snap="off",
+                threshold="on" if core == "ThresholdMask" else "off",
+            )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "RoundMask",
+                    migration=ReplacementMigration(("mask",)),
+                    source_body=(Input("mask", MASK), Output("MASK", MASK)),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"threshold": "on", "snap": "off"},
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "threshold.level": MappingSource.constant(0.5),
+                            },
+                            outputs={"mask": "MASK"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "BlockifyMask",
+                    migration=ReplacementMigration(("masks", "block_size", "device")),
+                    source_body=(
+                        Input("masks", MASK),
+                        number("block_size", 32, 8, 512),
+                        combo("device", ("cpu", "gpu")),
+                        Output("mask", MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={"binary": ReplacementNode(schema.node_type)},
+                            slot_variants={
+                                "snap": "on",
+                                "threshold": "off",
+                                "binary:snap": "off",
+                                "binary:threshold": "on",
+                            },
+                            inputs={
+                                "mask": MappingSource.copy("masks"),
+                                "snap.block_size": MappingSource.copy("block_size"),
+                                "binary:threshold.level": MappingSource.constant(0.0),
+                            },
+                            links=(ReplacementLink("mask", "binary:mask"),),
+                            outputs={"binary:mask": "mask"},
+                            discard_inputs=("device",),
+                            warning=(
+                                "Blocks line up with the image corner, not the mask's bounding box."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        mask: Any,
+        grow: int = 0,
+        blur: float = 0,
+        invert: bool = False,
+        left: int = 0,
+        top: int = 0,
+        right: int = 0,
+        bottom: int = 0,
+        threshold: Record | None = None,
+        fill_holes: bool = False,
+        remove_specks: int = 0,
+        tapered_corners: bool = True,
+        snap: Record | None = None,
+    ) -> Mapping[str, object]:
+        result: Any = grow_mask(array(mask), grow, tapered_corners)
+        if blur > 0:
+            result = np.stack([cv2.GaussianBlur(frame, (0, 0), blur) for frame in result])
+        if invert:
+            result = 1 - result
+        result = feather_mask(result, left, top, right, bottom)
+        if threshold is not None and threshold.key == "on":
+            result = (result > float(cast(float, threshold["level"]))).astype(np.float32)
+        if fill_holes or remove_specks:
+            from scipy import ndimage
+
+            for index, frame in enumerate(result):
+                selected = frame > 0
+                if fill_holes:
+                    selected = ndimage.binary_fill_holes(selected)
+                    frame[selected & (frame == 0)] = 1
+                if remove_specks:
+                    labels, _ = ndimage.label(selected)
+                    sizes = np.bincount(labels.ravel())
+                    frame[(labels > 0) & (sizes[labels] < remove_specks)] = 0
+                result[index] = frame
+        if snap is not None and snap.key == "on":
+            size = cast(int, snap["block_size"])
+            h, w = result.shape[-2:]
+            for y in range(0, h, size):
+                for x in range(0, w, size):
+                    block = result[:, y : y + size, x : x + size]
+                    block[:] = block.mean(axis=(1, 2), keepdims=True)
+        return cls.outputs(mask=np.clip(result, 0, 1))
+
+
+class CreateMask(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        # x and y say where the shape sits until points are wired to "position".
+        placed = Formula("not linked(position)")
+        bounds = (
+            Input(
+                "position",
+                POINTS,
+                required=False,
+                tooltip="Points to follow, one for each frame: the shape's origin sits on each.",
+            ),
+            *(
+                replace(
+                    number(key, default, -16384 if key in ("x", "y") else 1),
+                    **({"visible": placed} if key in ("x", "y") else {}),
+                )
+                for key, default in (
+                    ("x", 256),
+                    ("y", 256),
+                    ("shape_width", 256),
+                    ("shape_height", 256),
+                )
+            ),
+            replace(
+                combo("origin", ("center", "top left")),
+                tooltip="Which point of the shape sits at x and y.",
+            ),
+        )
+        ends = tuple(
+            Row(rows=(number(f"{end}_x", x, -16384), number(f"{end}_y", 256, -16384)))
+            for end, x in (("start", 512), ("end", 0))
+        )
+        # Only a known outer list supplies the frame count through levels.
+        from_wires = (
+            "linked(shape.points) or linked(shape.position) or "
+            "(known(linked_list(level.values)) and linked_list(level.values))"
+        )
+        picture = Editor(
+            "picture",
+            CustomWidgetDescriptor(
+                "SHAPE",
+                {"unfolded": True},
+                reads={
+                    "image": "size.image",
+                    "frame_width": "size.width",
+                    "frame_height": "size.height",
+                    "value": "shape.value",
+                    "origin": "shape.origin",
+                    "position": "shape.position",
+                    "frames": "frames",
+                    "grow": "grow_per_frame",
+                    "level": "level.curve",
+                    "values": "level.values",
+                },
+                writes={
+                    **{key: f"shape.{key}" for key in ("x", "y", "shape_width", "shape_height")},
+                    "points": "shape.points",
+                    **{key: f"shape.{key}" for key in ("start_x", "start_y", "end_x", "end_y")},
+                },
+            ),
+        )
+        schema = NodeSchema(
+            "dinkster.image.create_mask",
+            display_name="Create Mask",
+            category="image/mask",
+            body=(
+                Choice(
+                    "size",
+                    default="typed",
+                    options=(
+                        Option("typed", rows=(number("width", 512, 1), number("height", 512, 1))),
+                        Option("image", rows=(Input("image", IMAGE),)),
+                    ),
+                ),
+                picture,
+                Choice(
+                    "shape",
+                    default="solid",
+                    shared=bounds,
+                    options=(
+                        Option("solid", rows=(number("value", 1.0, 0, 1),)),
+                        Option("rectangle", rows=tuple(Use(row.id) for row in bounds)),
+                        Option("ellipse", rows=tuple(Use(row.id) for row in bounds)),
+                        Option(
+                            "polygon",
+                            rows=(
+                                Input(
+                                    "points",
+                                    POINTS,
+                                    default=DEFAULT_POLYGON,
+                                    tooltip="The corners, in order; points for each frame move it.",
+                                ),
+                            ),
+                        ),
+                        Option("gradient", rows=ends),
+                        Option(
+                            "text",
+                            rows=(
+                                Input("text", STRING, default="Mask"),
+                                number("font_size", 64, 1, 1024),
+                                Use("x"),
+                                Use("y"),
+                            ),
+                        ),
+                    ),
+                ),
+                Section(
+                    "time",
+                    label="Over time",
+                    collapsed=True,
+                    rows=(
+                        replace(
+                            number("frames", 1, 1, 4096), visible=Formula(f"not ({from_wires})")
+                        ),
+                        Input(
+                            "frames_from_wires",
+                            BOOL,
+                            default=False,
+                            hidden=True,
+                            pin=False,
+                            automatic=Formula(from_wires),
+                        ),
+                        number("grow_per_frame", 0, -16384),
+                        Choice(
+                            "level",
+                            default="curve",
+                            options=(
+                                Option(
+                                    "curve",
+                                    rows=(
+                                        Input(
+                                            "curve",
+                                            TypeExpr.concrete(CURVE_TYPE),
+                                            default={
+                                                "points": [
+                                                    {"position": 0.0, "value": 1.0},
+                                                    {"position": 1.0, "value": 1.0},
+                                                ],
+                                                "interpolation": "linear",
+                                            },
+                                            widget=CurveWidget(),
+                                        ),
+                                    ),
+                                ),
+                                Option(
+                                    "values",
+                                    rows=(
+                                        Input(
+                                            "values",
+                                            FLOAT,
+                                            accepts_list=True,
+                                            required=False,
+                                            pin_first=True,
+                                            tooltip="Each frame's level, or one level for all.",
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                Output("mask", MASK),
+            ),
+        )
+        return replacement(
+            schema,
+            "SolidMask",
+            {
+                "size.width": MappingSource.copy("width"),
+                "size.height": MappingSource.copy("height"),
+                "shape.value": MappingSource.copy("value"),
+            },
+            size="typed",
+            shape="solid",
+            level="curve",
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        size: Record,
+        shape: Record,
+        frames: int = 1,
+        frames_from_wires: bool = False,
+        grow_per_frame: int = 0,
+        level: Record | None = None,
+    ) -> Mapping[str, object]:
+        dimensions = dict[str, Any](size)
+        fields = dict[str, Any](shape)
+        if size.key == "image":
+            h, w = array(dimensions["image"]).shape[1:3]
+        else:
+            w, h = int(dimensions["width"]), int(dimensions["height"])
+        values = _levels(level)
+        counts: dict[str, int] = {}
+        polygons: list[list[tuple[float, float]]] = []
+        path: list[tuple[float, float] | None] = []
+        if shape.key == "polygon":
+            points = coerce_points(fields["points"]).scaled(w, h)
+            polygons = [[(p.x, p.y) for p in frame if p.visible] for frame in points.frames]
+            # Typed points are one steady polygon; wired ones give the frame count.
+            if len(polygons) > 1 or frames_from_wires:
+                counts["points"] = len(polygons)
+        elif shape.key in ("rectangle", "ellipse") and fields.get("position") is not None:
+            path = _path(coerce_points(fields["position"]).scaled(w, h))
+            counts["position"] = len(path)
+        if isinstance(values, list):
+            counts["values"] = len(values)
+        if len(set(counts.values())) > 1:
+            raise ValueError(
+                "the wired inputs give different numbers of frames: "
+                + ", ".join(f"{name} {count}" for name, count in counts.items())
+            )
+        if frames_from_wires or "values" in counts:
+            frames = next(iter(counts.values()), 1)
+        result: list[Any] = []
+        for index in range(frames):
+            if shape.key == "polygon":
+                at: tuple[float, float] | None = None
+                frame = polygons[min(index, len(polygons) - 1)]
+            else:
+                at = path[index % len(path)] if path else None
+                frame = []
+            mask = _shape_mask(shape.key, fields, w, h, polygon=frame, at=at)
+            value = grow_mask(mask, grow_per_frame * index)[0]
+            if isinstance(values, list):
+                value = value * values[index % len(values)]
+            elif isinstance(values, Curve):
+                position = index / max(1, frames - 1)
+                value = value * values.evaluate(
+                    values.start * (1 - position) + values.end * position
+                )
+            elif values is not None:
+                value = value * values
+            result.append(value)
+        return cls.outputs(mask=np.clip(np.stack(result), 0, 1))
+
+
+DEFAULT_POLYGON = {
+    "width": 512,
+    "height": 512,
+    "frames": [
+        [
+            {"x": 0.0, "y": 0.0, "visible": True},
+            {"x": 256.0, "y": 0.0, "visible": True},
+            {"x": 128.0, "y": 256.0, "visible": True},
+        ]
+    ],
+}
+
+
+def _levels(level: Record | None) -> Curve | float | list[float] | None:
+    """The curve, the one level, or the level of each frame."""
+    if level is None:
+        return None
+    chosen = dict[str, Any](level)
+    if level.key == "curve":
+        return cast(Curve | None, chosen.get("curve"))
+    supplied = chosen.get("values")
+    if isinstance(supplied, (list, tuple)):
+        return [float(item) for item in cast("list[Any]", supplied)]
+    return None if supplied is None else float(supplied)
+
+
+def _path(points: Any) -> list[tuple[float, float] | None]:
+    """One position for each frame: each frame's first visible point, or, for
+    a single frame, each of its points in turn. A frame with none is empty."""
+    if len(points.frames) == 1:
+        return [(p.x, p.y) if p.visible else None for p in points.frames[0]] or [None]
+    return [next(((p.x, p.y) for p in frame if p.visible), None) for frame in points.frames]
+
+
+def _shape_mask(
+    key: str,
+    fields: Mapping[str, Any],
+    w: int,
+    h: int,
+    *,
+    polygon: list[tuple[float, float]],
+    at: tuple[float, float] | None,
+) -> np.ndarray:
+    canvas = Image.new("F", (w, h), 0)
+    draw = ImageDraw.Draw(canvas)
+    if key == "solid":
+        draw.rectangle((0, 0, w, h), fill=float(fields["value"]))
+    elif key in ("rectangle", "ellipse"):
+        width, height = int(fields["shape_width"]), int(fields["shape_height"])
+        if at is None and fields.get("position") is not None:
+            return np.zeros((1, h, w), dtype=np.float32)
+        x, y = (round(at[0]), round(at[1])) if at else (int(fields["x"]), int(fields["y"]))
+        if fields.get("origin", "center") == "center":
+            x, y = x - width // 2, y - height // 2
+        box = (x, y, x + width - 1, y + height - 1)
+        (draw.rectangle if key == "rectangle" else draw.ellipse)(box, fill=1)
+    elif key == "polygon":
+        # A frame with fewer than three visible points has no area.
+        if len(polygon) >= 3:
+            draw.polygon(polygon, fill=1)
+    elif key == "text":
+        draw.text(
+            (int(fields["x"]), int(fields["y"])),
+            str(fields["text"]),
+            fill=1,
+            font=ImageFont.load_default(int(fields["font_size"])),
+        )
+    elif key == "gradient":
+        # Full at the start, empty at the end, held beyond either end.
+        start = np.array([float(fields["start_x"]), float(fields["start_y"])])
+        step = np.array([float(fields["end_x"]), float(fields["end_y"])]) - start
+        y, x = np.mgrid[:h, :w]
+        along = (x - start[0]) * step[0] + (y - start[1]) * step[1]
+        span = float(step @ step)
+        canvas = Image.fromarray(
+            (1 - np.clip(along / span, 0, 1) if span else np.ones((h, w))).astype("f")
+        )
+    return np.asarray(canvas, dtype=np.float32)[None]
+
+
+class MaskFromImage(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.mask_from_image",
+            display_name="Mask from Image",
+            category="image/mask",
+            body=(
+                Input("image", IMAGE),
+                Choice(
+                    "source",
+                    label="from",
+                    default="channel",
+                    options=(
+                        Option(
+                            "channel", rows=(combo("channel", ("red", "green", "blue", "alpha")),)
+                        ),
+                        Option("brightness"),
+                        Option(
+                            "color",
+                            rows=(
+                                Input(
+                                    "color",
+                                    TypeExpr.concrete(COLOR_TYPE),
+                                    default="#000000",
+                                    widget=ColorWidget(),
+                                ),
+                                number("tolerance", 0.0, 0, 1),
+                            ),
+                        ),
+                        Option(
+                            "hue range",
+                            rows=(number("start", 0.0, 0, 360), number("end", 360.0, 0, 360)),
+                        ),
+                        Option("difference", rows=(Input("second", IMAGE),)),
+                    ),
+                ),
+                Output("mask", MASK),
+            ),
+        )
+        schema = replacement(
+            schema,
+            "ImageToMask",
+            {"image": MappingSource.copy("image"), "source.channel": MappingSource.copy("channel")},
+            source="channel",
+        )
+        return replacement(
+            schema,
+            "ImageColorToMask",
+            {"image": MappingSource.copy("image"), "source.color": MappingSource.copy("color")},
+            source="color",
+        )
+
+    @classmethod
+    def execute(cls, *, image: Any, source: Record) -> Mapping[str, object]:
+        selected = source
+        fields = dict[str, Any](source)
+        pixels = array(image)
+        rgb = pixels[..., :3]
+        if selected.key == "channel":
+            channel = ("red", "green", "blue", "alpha").index(str(selected["channel"]))
+            mask = pixels[..., channel] if channel < pixels.shape[-1] else np.ones(pixels.shape[:3])
+        elif selected.key == "brightness":
+            mask = rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+        elif selected.key == "color":
+            value = fields["color"]
+            color = int(value.lstrip("#"), 16) if isinstance(value, str) else int(value)
+            target = np.array([(color >> shift) & 255 for shift in (16, 8, 0)])
+            distance = np.max(np.abs(np.rint(np.clip(rgb, 0, 1) * 255) - target), axis=-1)
+            mask = (distance <= float(fields["tolerance"]) * 255).astype(np.float32)
+        elif selected.key == "hue range":
+            hue = np.stack([cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)[..., 0] for frame in rgb])
+            start, end = float(fields["start"]), float(fields["end"])
+            mask = (
+                (hue >= start) & (hue <= end) if start <= end else (hue >= start) | (hue <= end)
+            ).astype(np.float32)
+        elif selected.key == "difference":
+            second = array(selected["second"])
+            second = np.stack(
+                [cv2.resize(frame[..., :3], (rgb.shape[2], rgb.shape[1])) for frame in second]
+            )
+            if len(second) not in (1, len(rgb)):
+                raise ValueError("second image must have one frame or match the image count")
+            mask = np.mean(np.abs(rgb - second), axis=-1)
+        else:
+            raise ValueError("unknown mask source")
+        return cls.outputs(mask=np.clip(mask, 0, 1).astype(np.float32))
+
+
+class CombineMasks(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        schema = NodeSchema(
+            "dinkster.image.combine_masks",
+            display_name="Combine Masks",
+            category="image/mask",
+            body=(
+                Group(
+                    "masks",
+                    value=Input("mask", MASK),
+                    keys=Numbered("mask", start=0),
+                    min_members=2,
+                    optional_after_minimum=True,
+                ),
+                combo("operation", ("add", "subtract", "intersect", "difference")),
+                Section(
+                    "placement",
+                    label="Placement",
+                    collapsed=True,
+                    rows=(number("x", 0, -16384), number("y", 0, -16384)),
+                ),
+                Output("mask", MASK),
+            ),
+        )
+        cases: list[ReplacementCase] = []
+        for operation, target in (
+            ("and", "intersect"),
+            ("or", "add"),
+            ("xor", "difference"),
+            ("multiply", "intersect"),
+            ("subtract", "subtract"),
+            ("add", "add"),
+        ):
+            binary = operation in ("and", "or", "xor")
+            if binary:
+                # Round only the overlap: the core operation preserves soft coverage outside it.
+                cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.value_equals("operation", operation),
+                        nodes={
+                            "destination": ReplacementNode("dinkster.image.adjust_mask"),
+                            "source": ReplacementNode("dinkster.image.adjust_mask"),
+                            "x": ReplacementNode("dinkster.utilities.primitive_int"),
+                            "y": ReplacementNode("dinkster.utilities.primitive_int"),
+                            "first": ReplacementNode("dinkster.image.adjust_mask"),
+                            "second": ReplacementNode("dinkster.image.adjust_mask"),
+                            "size": ReplacementNode("dinkster.image.mask_info"),
+                            "ones": ReplacementNode("dinkster.image.create_mask"),
+                            "binary": ReplacementNode(schema.node_type),
+                            "destination_size": ReplacementNode("dinkster.image.mask_info"),
+                            "zeros": ReplacementNode("dinkster.image.create_mask"),
+                            "overlap": ReplacementNode(schema.node_type),
+                            "isolate": ReplacementNode(schema.node_type),
+                            "clear": ReplacementNode(schema.node_type),
+                        },
+                        slot_variants={
+                            "destination:threshold": "off",
+                            "destination:snap": "off",
+                            "source:threshold": "off",
+                            "source:snap": "off",
+                            "first:threshold": "on",
+                            "first:snap": "off",
+                            "second:threshold": "on",
+                            "second:snap": "off",
+                            "ones:size": "typed",
+                            "ones:shape": "solid",
+                            "ones:level": "curve",
+                            "zeros:size": "typed",
+                            "zeros:shape": "solid",
+                            "zeros:level": "curve",
+                        },
+                        inputs={
+                            "operation": MappingSource.constant("add"),
+                            "binary:operation": MappingSource.constant(target),
+                            "clear:operation": MappingSource.constant("subtract"),
+                            "destination:mask": MappingSource.copy("destination"),
+                            "source:mask": MappingSource.copy("source"),
+                            "x:value": MappingSource.copy("x"),
+                            "y:value": MappingSource.copy("y"),
+                            "first:threshold.level": MappingSource.constant(0.5),
+                            "second:threshold.level": MappingSource.constant(0.5),
+                            "ones:shape.value": MappingSource.constant(1.0),
+                            "zeros:shape.value": MappingSource.constant(0.0),
+                            "overlap:operation": MappingSource.constant("add"),
+                            "isolate:operation": MappingSource.constant("intersect"),
+                        },
+                        input_families={
+                            f"{prefix}masks": InputFamilyMapping.from_members(
+                                *(
+                                    InputFamilyMember.build(
+                                        f"mask{i}",
+                                        inputs={},
+                                    )
+                                    for i in range(2)
+                                )
+                            )
+                            for prefix in ("", "binary:", "clear:", "overlap:", "isolate:")
+                        },
+                        links=(
+                            ReplacementLink("destination:mask", "first:mask"),
+                            ReplacementLink("destination:mask", "clear:masks.mask0"),
+                            ReplacementLink("destination:mask", "destination_size:mask"),
+                            ReplacementLink("source:mask", "second:mask"),
+                            ReplacementLink("source:mask", "size:mask"),
+                            *(
+                                ReplacementLink(f"{axis}:INT", f"{prefix}{axis}")
+                                for prefix in ("binary:", "clear:", "overlap:")
+                                for axis in ("x", "y")
+                            ),
+                            ReplacementLink("size:width", "ones:size.width"),
+                            ReplacementLink("size:height", "ones:size.height"),
+                            ReplacementLink("destination_size:width", "zeros:size.width"),
+                            ReplacementLink("destination_size:height", "zeros:size.height"),
+                            ReplacementLink("zeros:mask", "overlap:masks.mask0"),
+                            ReplacementLink("ones:mask", "overlap:masks.mask1"),
+                            ReplacementLink("first:mask", "binary:masks.mask0"),
+                            ReplacementLink("second:mask", "binary:masks.mask1"),
+                            ReplacementLink("binary:mask", "isolate:masks.mask0"),
+                            ReplacementLink("overlap:mask", "isolate:masks.mask1"),
+                            ReplacementLink("ones:mask", "clear:masks.mask1"),
+                            ReplacementLink("clear:mask", "masks.mask0"),
+                            ReplacementLink("isolate:mask", "masks.mask1"),
+                        ),
+                        outputs={"mask": "MASK"},
+                    )
+                )
+                continue
+            cases.append(
+                ReplacementCase.build(
+                    schema.node_type,
+                    when=None
+                    if operation == "add"
+                    else ReplacementPredicate.value_equals("operation", operation),
+                    inputs={
+                        "operation": MappingSource.constant(target),
+                        "x": MappingSource.copy("x"),
+                        "y": MappingSource.copy("y"),
+                    },
+                    input_families={
+                        "masks": InputFamilyMapping.from_members(
+                            InputFamilyMember.build(
+                                "mask0",
+                                inputs={"mask": MappingSource.copy("destination")},
+                            ),
+                            InputFamilyMember.build(
+                                "mask1",
+                                inputs={"mask": MappingSource.copy("source")},
+                            ),
+                        )
+                    },
+                    outputs={"mask": "MASK"},
+                )
+            )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    "MaskComposite",
+                    cases=tuple(cases),
+                    source_body=(
+                        Input("destination", MASK),
+                        Input("source", MASK),
+                        number("x", 0),
+                        number("y", 0),
+                        combo("operation", ("multiply", "add", "subtract", "and", "or", "xor")),
+                        Output("MASK", MASK),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, masks: Members[Item], operation: str = "add", x: int = 0, y: int = 0
+    ) -> Mapping[str, object]:
+        values = [array(item.value) for item in masks]
+        result = values[0].copy()
+        for value in values[1:]:
+            batch = max(len(result), len(value))
+            if len(result) not in (1, batch) or len(value) not in (1, batch):
+                raise ValueError("mask counts must match or be one")
+            result = np.broadcast_to(result, (batch, *result.shape[1:])).copy()
+            left, top = max(0, x), max(0, y)
+            right, bottom = (
+                min(result.shape[2], x + value.shape[2]),
+                min(result.shape[1], y + value.shape[1]),
+            )
+            if right <= left or bottom <= top:
+                continue
+            destination = result[:, top:bottom, left:right]
+            value = value[:, top - y : bottom - y, left - x : right - x]
+            if operation == "add":
+                combined = destination + value
+            elif operation == "subtract":
+                combined = destination - value
+            elif operation == "intersect":
+                combined = destination * value
+            elif operation == "difference":
+                combined = np.abs(destination - value)
+            else:
+                raise ValueError("unknown mask operation")
+            result[:, top:bottom, left:right] = np.clip(combined, 0, 1)
+        return cls.outputs(mask=result)
+
+
+class MaskInfo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            "dinkster.image.mask_info",
+            display_name="Mask Info",
+            category="image/mask",
+            body=(
+                Input("mask", MASK),
+                Output("area", TypeExpr.list_of(INT)),
+                Output("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
+                Output("empty", TypeExpr.list_of(BOOL)),
+                Output("width", INT),
+                Output("height", INT),
+                Output("count", INT),
+                Output("average", TypeExpr.list_of(FLOAT)),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, mask: Any) -> Mapping[str, object]:
+        masks = array(mask)
+        boxes: list[tuple[RegionItem, ...]] = []
+        areas: list[int] = []
+        averages: list[float] = []
+        for frame in masks:
+            y, x = np.nonzero(frame > 0)
+            areas.append(int(len(x)))
+            averages.append(float(frame.mean()))
+            box = (
+                Region(
+                    x=int(x.min()),
+                    y=int(y.min()),
+                    width=int(x.max() - x.min() + 1),
+                    height=int(y.max() - y.min() + 1),
+                )
+                if len(x)
+                else Region(x=0, y=0, width=0, height=0)
+            )
+            boxes.append((RegionItem(box, mask=frame),))
+        return cls.outputs(
+            area=areas,
+            region=Regions(tuple(boxes), (masks.shape[1], masks.shape[2])),
+            empty=[area == 0 for area in areas],
+            width=masks.shape[2],
+            height=masks.shape[1],
+            count=len(masks),
+            average=averages,
+        )
+
+
+NODES = (AdjustMask, CreateMask, MaskFromImage, CombineMasks, MaskInfo)

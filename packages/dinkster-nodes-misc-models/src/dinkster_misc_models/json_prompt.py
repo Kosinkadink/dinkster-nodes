@@ -1,4 +1,4 @@
-"""Structured Ideogram prompts using native array and color inputs."""
+"""Structured Ideogram prompts using regions and color inputs."""
 
 from __future__ import annotations
 
@@ -6,20 +6,22 @@ from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ARRAY_TYPE,
-    COLORS_TYPE,
+    COLOR_TYPE,
     CORE_STRING,
-    DICT_TYPE,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputSpec,
+    JSON_TYPE,
+    REGION_TYPE,
+    Choice,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
+    Regions,
     StringWidget,
     TypeExpr,
-    with_identity_replacement,
 )
+from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
 
 _STRING = TypeExpr.concrete(CORE_STRING)
 
@@ -32,29 +34,23 @@ class BuildJsonPromptIdeogram(Node):
             display_name="Build JSON Prompt (Ideogram)",
             category="text",
             description="Build a JSON prompt for the Ideogram 4 model.",
-            inputs=(
-                InputSpec("element", TypeExpr.concrete(ARRAY_TYPE)),
-                InputSpec(
+            body=(
+                Input("regions", TypeExpr.concrete(REGION_TYPE)),
+                Input(
                     "high_level_description",
                     _STRING,
                     default="",
                     widget=StringWidget(multiline=True),
                 ),
-                InputSpec("background", _STRING, default="", widget=StringWidget(multiline=True)),
-                InputSpec("aesthetics", _STRING, default="", widget=StringWidget(multiline=False)),
-                InputSpec("lighting", _STRING, default="", widget=StringWidget(multiline=False)),
-                InputSpec("medium", _STRING, default="", widget=StringWidget(multiline=False)),
-                InputSpec("color_palette", TypeExpr.concrete(COLORS_TYPE), default=[]),
-            ),
-            combos=(
-                DynamicComboSpec(
+                Input("background", _STRING, default="", widget=StringWidget(multiline=True)),
+                Choice(
                     "style",
-                    (
-                        DynamicComboOption("none"),
-                        DynamicComboOption(
+                    options=(
+                        Option("none"),
+                        Option(
                             "photo",
-                            (
-                                InputSpec(
+                            rows=(
+                                Input(
                                     "photo",
                                     _STRING,
                                     default="",
@@ -62,10 +58,10 @@ class BuildJsonPromptIdeogram(Node):
                                 ),
                             ),
                         ),
-                        DynamicComboOption(
+                        Option(
                             "art_style",
-                            (
-                                InputSpec(
+                            rows=(
+                                Input(
                                     "art_style",
                                     _STRING,
                                     default="",
@@ -75,34 +71,27 @@ class BuildJsonPromptIdeogram(Node):
                         ),
                     ),
                 ),
+                Input("aesthetics", _STRING, default="", widget=StringWidget(multiline=False)),
+                Input("lighting", _STRING, default="", widget=StringWidget(multiline=False)),
+                Input("medium", _STRING, default="", widget=StringWidget(multiline=False)),
+                Input("color_palette", TypeExpr.list_of(TypeExpr.concrete(COLOR_TYPE)), default=[]),
+                Output("prompt", TypeExpr.concrete(JSON_TYPE), label="prompt"),
             ),
-            input_order=(
-                "element",
-                "high_level_description",
-                "background",
-                "style",
-                "aesthetics",
-                "lighting",
-                "medium",
-                "color_palette",
-            ),
-            outputs=(OutputSpec("prompt", TypeExpr.concrete(DICT_TYPE), display_name="prompt"),),
         )
-        return with_identity_replacement(schema, "BuildJsonPromptIdeogram")
+        return with_layout_prompt_replacement(schema, "BuildJsonPromptIdeogram")
 
     @classmethod
     def execute(
         cls,
         *,
-        element: Any,
-        style: str,
+        regions: Regions,
+        style: Record,
         high_level_description: str = "",
         background: str = "",
         aesthetics: str = "",
         lighting: str = "",
         medium: str = "",
         color_palette: Any = None,
-        **inputs: Any,
     ) -> Mapping[str, object]:
         colors: Any = color_palette or []
         if isinstance(colors, dict):
@@ -115,19 +104,19 @@ class BuildJsonPromptIdeogram(Node):
         caption: dict[str, Any] = {}
         if high_level_description.strip():
             caption["high_level_description"] = high_level_description
-        if style != "none":
+        if style.key != "none":
             description: dict[str, Any] = {"aesthetics": aesthetics, "lighting": lighting}
-            if style == "photo":
-                description["photo"] = inputs.get("style.photo", "")
+            if style.key == "photo":
+                description["photo"] = style.get("photo", "")
                 description["medium"] = medium
             else:
                 description["medium"] = medium
-                description["art_style"] = inputs.get("style.art_style", "")
+                description["art_style"] = style.get("art_style", "")
             if palette:
                 description["color_palette"] = palette
             caption["style_description"] = description
         caption["compositional_deconstruction"] = {
             "background": background,
-            "elements": element if isinstance(element, list) else [],
+            "elements": layout_elements(regions),
         }
         return cls.outputs(prompt=caption)

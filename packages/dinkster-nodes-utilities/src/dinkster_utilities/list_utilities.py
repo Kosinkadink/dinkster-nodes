@@ -3,23 +3,39 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import cast
 
 from dinkster_api.v1 import (
     CORE_INT,
-    InputFamilySpec,
-    InputSpec,
+    CORE_STRING,
+    IMAGE_TYPE,
+    Formula,
+    Group,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    Item,
+    MappingSource,
+    Members,
+    MirrorBinding,
     Node,
     NodeSchema,
-    OutputSpec,
+    Numbered,
+    Output,
+    OutputListCount,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     TypeExpr,
     Value,
     list_children,
+    member_id,
     with_identity_replacement,
 )
 
 _ITEM = TypeExpr.wildcard()
-_ITEMS = TypeExpr.list_of(_ITEM)
+_JOINED = TypeExpr.variable("T")
 
 
 def _execution_items(value: Value) -> tuple[Value, ...]:
@@ -31,36 +47,137 @@ def _execution_items(value: Value) -> tuple[Value, ...]:
 
 
 class CreateList(Node):
+    """Join values and lists of one type into one flat list.
+
+    A single value adds one item; a list adds its items in order. ComfyUI's
+    CreateList joins the same way, so its family names are kept and it imports
+    as this node.
+    """
+
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.utilities.create_list",
             display_name="Create List",
             category="utilities",
-            input_families=(
-                InputFamilySpec(
+            mirror_bindings={"held": MirrorBinding("inputs", shape="list", members=True)},
+            body=(
+                Group(
                     "inputs",
-                    (InputSpec("input", _ITEM),),
+                    value=Input("input", _JOINED, accepts_list=True),
                     min_members=1,
-                    max_members=10,
-                    member_prefix="input",
                     optional_after_minimum=True,
+                    keys=Numbered("input", start=0),
+                ),
+                Output(
+                    "list",
+                    TypeExpr.list_of(_JOINED),
+                    mirror=Formula("held"),
+                    list_count=OutputListCount(input="input", group="inputs"),
                 ),
             ),
-            outputs=(OutputSpec("list", _ITEMS),),
-            search_terms=("Image Iterator", "Text Iterator", "Iterator"),
+            search_terms=(
+                "Image Iterator",
+                "Text Iterator",
+                "Iterator",
+                "flatten",
+                "combine",
+                "merge",
+                "concat",
+            ),
             input_values=True,
         )
-        return with_identity_replacement(schema, "CreateList")
+        schema = with_identity_replacement(schema, "CreateList")
+        string = TypeExpr.concrete(CORE_STRING)
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ImageTensorList",
+                    migration=ReplacementMigration(("image1", "image2")),
+                    source_body=(
+                        Input("image1", TypeExpr.concrete(IMAGE_TYPE), accepts_list=True),
+                        Input("image2", TypeExpr.concrete(IMAGE_TYPE), accepts_list=True),
+                        Output("IMAGE", TypeExpr.list_of(TypeExpr.concrete(IMAGE_TYPE))),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            input_families={
+                                "inputs": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            f"input{index}",
+                                            inputs={"input": MappingSource.link(name)},
+                                        )
+                                        for index, name in enumerate(("image1", "image2"))
+                                    )
+                                ),
+                            },
+                            outputs={"list": "IMAGE"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "AppendStringsToList",
+                    migration=ReplacementMigration(("string1", "string2")),
+                    source_body=(
+                        Input("string1", string, accepts_list=True, pin_first=True),
+                        Input("string2", string, accepts_list=True, pin_first=True),
+                        Output("STRING", TypeExpr.list_of(string)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            input_families={
+                                "inputs": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            f"input{index}",
+                                            inputs={"input": MappingSource.link(name)},
+                                        )
+                                        for index, name in enumerate(("string1", "string2"))
+                                    )
+                                ),
+                            },
+                            outputs={"list": "STRING"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
-        cls, *, inputs: Mapping[str, object], input_values: Mapping[str, Value]
+        cls, *, inputs: Members[Item], input_values: Mapping[str, Value]
     ) -> Mapping[str, object]:
         items: list[Value] = []
-        for name in inputs:
-            items.extend(_execution_items(input_values[f"inputs.{name}"]))
+        for member in inputs:
+            items.extend(_execution_items(input_values[member_id("inputs", member.key)]))
         return cls.outputs(list=items)
+
+
+class ListLength(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.utilities.list_length",
+            display_name="List Length",
+            category="utilities",
+            body=(
+                Input("list", TypeExpr.list_of(_ITEM)),
+                Output("length", TypeExpr.concrete(CORE_INT)),
+            ),
+            search_terms=("count", "size"),
+            input_values=True,
+        )
+
+    @classmethod
+    def execute(cls, *, list: object, input_values: Mapping[str, Value]) -> Mapping[str, object]:
+        children = list_children(input_values["list"])
+        assert children is not None
+        return cls.outputs(length=len(children))
 
 
 class GetItemFromList(Node):
@@ -70,16 +187,30 @@ class GetItemFromList(Node):
             node_type="dinkster.utilities.get_item_from_list",
             display_name="Get Item From List",
             category="utilities",
-            inputs=(
-                InputSpec("list", _ITEM),
-                InputSpec(
+            mirror_bindings={
+                "held_list": MirrorBinding("list", shape="list"),
+                "held_scalar": MirrorBinding("list"),
+                "held_index": MirrorBinding("index"),
+                "held_indexes": MirrorBinding("index", shape="list"),
+            },
+            body=(
+                Input("list", _ITEM),
+                Input(
                     "index",
                     TypeExpr.concrete(CORE_INT),
                     default=0,
                     accepts_list=True,
                 ),
+                Output(
+                    "item",
+                    _ITEM,
+                    label="*",
+                    mirror=Formula(
+                        "(held_list if known(held_list) else [held_scalar])"
+                        "[held_index if known(held_index) else held_indexes[0]]"
+                    ),
+                ),
             ),
-            outputs=(OutputSpec("item", _ITEM, display_name="*"),),
             input_values=True,
         )
         return with_identity_replacement(schema, "GetItemFromList")

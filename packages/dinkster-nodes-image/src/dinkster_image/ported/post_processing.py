@@ -1,29 +1,26 @@
-"""Native ComfyUI resize, batching, and color-transfer nodes."""
+"""Native ComfyUI batching and color-transfer nodes."""
 
 from __future__ import annotations
 
 import importlib
-import math
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
+    Choice,
     ComboOption,
     ComboWidget,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputFamilySpec,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
     TypeExpr,
     materialize_image,
     report_progress,
@@ -31,16 +28,9 @@ from dinkster_api.v1 import (
 )
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_IMAGE_OR_MASK = TypeExpr.union(IMAGE_TYPE, MASK_TYPE)
-_RESIZE_INPUT = TypeExpr.variable("input_type", (IMAGE_TYPE, MASK_TYPE))
 _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
-_MAX_RESOLUTION = 16384
-_SCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "lanczos")
-_CROP_METHODS = ("disabled", "center")
 
 
 def _number(
@@ -52,352 +42,26 @@ def _number(
     step: float | int | None = None,
     *,
     doc: str = "",
-) -> InputSpec:
-    return InputSpec(
+) -> Input:
+    return Input(
         name,
         value_type,
         default=default,
-        doc=doc,
+        tooltip=doc,
         widget=NumberWidget(min=minimum, max=maximum, step=step),
     )
 
 
 def _combo(
     name: str, options: tuple[str, ...], default: str | None = None, *, doc: str = ""
-) -> InputSpec:
-    return InputSpec(
+) -> Input:
+    return Input(
         name,
         _COMBO,
         default=default,
-        doc=doc,
+        tooltip=doc,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
     )
-
-
-def _combo_values(
-    combo_id: str, selected: str | Mapping[str, Any], values: Mapping[str, Any]
-) -> Mapping[str, Any]:
-    if isinstance(selected, Mapping):
-        return selected
-    prefix = f"{combo_id}."
-    return {
-        combo_id: selected,
-        **{input_id.removeprefix(prefix): value for input_id, value in values.items()},
-    }
-
-
-def _image_or_mask(value: Any) -> Any:
-    return materialize_image(value)
-
-
-def _as_channels(value: Any) -> tuple[Any, bool]:
-    is_image = value.ndim == 4
-    return (value.movedim(-1, 1) if is_image else value.unsqueeze(1)), is_image
-
-
-def _from_channels(value: Any, is_image: bool) -> Any:
-    return value.movedim(1, -1) if is_image else value.squeeze(1)
-
-
-def _common_upscale(value: Any, width: int, height: int, method: str, crop: str) -> Any:
-    return importlib.import_module("dinkster_inference.utils").common_upscale(
-        value, width, height, method, crop
-    )
-
-
-def _scale_by(value: Any, multiplier: float, method: str) -> Any:
-    value, is_image = _as_channels(value)
-    result = _common_upscale(
-        value,
-        round(value.shape[-1] * multiplier),
-        round(value.shape[-2] * multiplier),
-        method,
-        "disabled",
-    )
-    return _from_channels(result, is_image)
-
-
-def _scale_dimensions(
-    value: Any, width: int, height: int, method: str, crop: str = "disabled"
-) -> Any:
-    if width == 0 and height == 0:
-        return value
-    value, is_image = _as_channels(value)
-    if width == 0:
-        width = max(1, round(value.shape[-1] * height / value.shape[-2]))
-    elif height == 0:
-        height = max(1, round(value.shape[-2] * width / value.shape[-1]))
-    return _from_channels(_common_upscale(value, width, height, method, crop), is_image)
-
-
-def _scale_edge(value: Any, size: int, method: str, *, longer: bool) -> Any:
-    value, is_image = _as_channels(value)
-    width, height = value.shape[-1], value.shape[-2]
-    if longer and height > width or not longer and height < width:
-        width, height = round(width / height * size), size
-    elif longer and width > height or not longer and width < height:
-        width, height = size, round(height / width * size)
-    else:
-        width = height = size
-    return _from_channels(_common_upscale(value, width, height, method, "disabled"), is_image)
-
-
-def _scale_total_pixels(value: Any, megapixels: float, method: str) -> Any:
-    value, is_image = _as_channels(value)
-    scale = math.sqrt(int(megapixels * 1024.0 * 1024.0) / (value.shape[-1] * value.shape[-2]))
-    result = _common_upscale(
-        value, round(value.shape[-1] * scale), round(value.shape[-2] * scale), method, "disabled"
-    )
-    return _from_channels(result, is_image)
-
-
-def _scale_match_size(value: Any, match: Any, method: str, crop: str) -> Any:
-    value, is_image = _as_channels(value)
-    match, _ = _as_channels(match)
-    return _from_channels(
-        _common_upscale(value, match.shape[-1], match.shape[-2], method, crop), is_image
-    )
-
-
-def _scale_to_multiple(value: Any, multiple: int, method: str) -> Any:
-    if multiple <= 1:
-        return value
-    is_image = value.ndim == 4
-    height, width = value.shape[1:3]
-    target_width, target_height = (width // multiple) * multiple, (height // multiple) * multiple
-    if not target_width or not target_height or (target_width == width and target_height == height):
-        return value
-    scale_width, scale_height = target_width / width, target_height / height
-    if scale_width >= scale_height:
-        scaled_width, scaled_height = (
-            target_width,
-            max(target_height, math.ceil(height * scale_width)),
-        )
-    else:
-        scaled_height, scaled_width = (
-            target_height,
-            max(target_width, math.ceil(width * scale_height)),
-        )
-    channels, _ = _as_channels(value)
-    resized = _from_channels(
-        _common_upscale(channels, scaled_width, scaled_height, method, "disabled"), is_image
-    )
-    x0, y0 = (scaled_width - target_width) // 2, (scaled_height - target_height) // 2
-    if is_image:
-        return resized[:, y0 : y0 + target_height, x0 : x0 + target_width, :]
-    return resized[:, y0 : y0 + target_height, x0 : x0 + target_width]
-
-
-class ResizeImageMaskNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        crop = _combo(
-            "crop",
-            _CROP_METHODS,
-            "center",
-            doc=(
-                "How to handle aspect ratio mismatch: 'disabled' stretches to fit, "
-                "'center' crops to maintain aspect ratio."
-            ),
-        )
-        dimensions = (
-            _number("width", _INT, 512, 0, _MAX_RESOLUTION, 1),
-            _number("height", _INT, 512, 0, _MAX_RESOLUTION, 1),
-            crop,
-        )
-        schema = NodeSchema(
-            node_type="dinkster.image.resize_image_mask_node",
-            display_name="Resize Image/Mask",
-            description="Resize an image or mask using various scaling methods.",
-            category="image/transform",
-            inputs=(
-                InputSpec("input", _RESIZE_INPUT),
-                _combo(
-                    "scale_method",
-                    _SCALE_METHODS,
-                    "area",
-                    doc=(
-                        "Interpolation algorithm. 'area' is best for downscaling, 'lanczos' "
-                        "for upscaling, 'nearest-exact' for pixel art."
-                    ),
-                ),
-            ),
-            combos=(
-                DynamicComboSpec(
-                    "resize_type",
-                    (
-                        DynamicComboOption("scale dimensions", dimensions),
-                        DynamicComboOption(
-                            "scale by multiplier",
-                            (_number("multiplier", _FLOAT, 1.0, 0.01, 8.0, 0.01),),
-                        ),
-                        DynamicComboOption(
-                            "scale longer dimension",
-                            (_number("longer_size", _INT, 512, 0, _MAX_RESOLUTION, 1),),
-                        ),
-                        DynamicComboOption(
-                            "scale shorter dimension",
-                            (_number("shorter_size", _INT, 512, 0, _MAX_RESOLUTION, 1),),
-                        ),
-                        DynamicComboOption(
-                            "scale width", (_number("width", _INT, 512, 0, _MAX_RESOLUTION, 1),)
-                        ),
-                        DynamicComboOption(
-                            "scale height",
-                            (_number("height", _INT, 512, 0, _MAX_RESOLUTION, 1),),
-                        ),
-                        DynamicComboOption(
-                            "scale total pixels",
-                            (_number("megapixels", _FLOAT, 1.0, 0.01, 16.0, 0.01),),
-                        ),
-                        DynamicComboOption(
-                            "match size", (InputSpec("match", _IMAGE_OR_MASK), crop)
-                        ),
-                        DynamicComboOption(
-                            "scale to multiple",
-                            (_number("multiple", _INT, 8, 1, _MAX_RESOLUTION, 1),),
-                        ),
-                    ),
-                    doc=(
-                        "Select how to resize: by exact dimensions, scale factor, matching another "
-                        "image, etc."
-                    ),
-                ),
-            ),
-            outputs=(OutputSpec("resized", _RESIZE_INPUT),),
-            input_order=("input", "resize_type", "scale_method"),
-        )
-        return with_identity_replacement(schema, "ResizeImageMaskNode")
-
-    @classmethod
-    def execute(
-        cls, *, input: Any, scale_method: str, resize_type: str | Mapping[str, Any], **values: Any
-    ) -> Mapping[str, object]:
-        value = _image_or_mask(input)
-        resize_type = _combo_values("resize_type", resize_type, values)
-        selected = resize_type["resize_type"]
-        if selected == "scale by multiplier":
-            result = _scale_by(value, resize_type["multiplier"], scale_method)
-        elif selected == "scale dimensions":
-            result = _scale_dimensions(
-                value,
-                resize_type["width"],
-                resize_type["height"],
-                scale_method,
-                resize_type["crop"],
-            )
-        elif selected == "scale longer dimension":
-            result = _scale_edge(value, resize_type["longer_size"], scale_method, longer=True)
-        elif selected == "scale shorter dimension":
-            result = _scale_edge(value, resize_type["shorter_size"], scale_method, longer=False)
-        elif selected == "scale width":
-            result = _scale_dimensions(value, resize_type["width"], 0, scale_method)
-        elif selected == "scale height":
-            result = _scale_dimensions(value, 0, resize_type["height"], scale_method)
-        elif selected == "scale total pixels":
-            result = _scale_total_pixels(value, resize_type["megapixels"], scale_method)
-        elif selected == "match size":
-            result = _scale_match_size(
-                value, _image_or_mask(resize_type["match"]), scale_method, resize_type["crop"]
-            )
-        elif selected == "scale to multiple":
-            result = _scale_to_multiple(value, resize_type["multiple"], scale_method)
-        else:
-            raise ValueError(f"Unsupported resize type: {selected}")
-        return cls.outputs(resized=result)
-
-
-def _batch_images(images: list[Any]) -> Any | None:
-    if not images:
-        return None
-    torch = importlib.import_module("torch")
-    images = [materialize_image(image) for image in images]
-    channels = max(image.shape[-1] for image in images)
-    padded = [
-        torch.nn.functional.pad(image, (0, 1), mode="constant", value=1.0)
-        if image.shape[-1] < channels
-        else image
-        for image in images
-    ]
-    first = padded[0]
-    resized = [
-        _common_upscale(
-            image.movedim(-1, 1), first.shape[2], first.shape[1], "bilinear", "center"
-        ).movedim(1, -1)
-        if image.shape[1:] != first.shape[1:]
-        else image
-        for image in padded
-    ]
-    return torch.cat(resized, dim=0)
-
-
-def _batch_masks(masks: list[Any]) -> Any | None:
-    if not masks:
-        return None
-    torch = importlib.import_module("torch")
-    masks = [_image_or_mask(mask) for mask in masks]
-    first = masks[0]
-    resized = [
-        _common_upscale(
-            mask.unsqueeze(1), first.shape[2], first.shape[1], "bilinear", "center"
-        ).squeeze(1)
-        if mask.shape[1:] != first.shape[1:]
-        else mask
-        for mask in masks
-    ]
-    return torch.cat(resized, dim=0)
-
-
-class BatchImagesNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.batch_images_node",
-            display_name="Batch Images",
-            category="image/batch",
-            input_families=(
-                InputFamilySpec(
-                    "images",
-                    (InputSpec("image", _IMAGE),),
-                    1,
-                    50,
-                    member_prefix="image",
-                    optional_after_minimum=True,
-                ),
-            ),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
-        )
-        return with_identity_replacement(schema, "BatchImagesNode")
-
-    @classmethod
-    def execute(cls, *, images: Mapping[str, Any]) -> Mapping[str, object]:
-        return cls.outputs(IMAGE=_batch_images(list(images.values())))
-
-
-class BatchMasksNode(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.batch_masks_node",
-            display_name="Batch Masks",
-            category="image/mask",
-            input_families=(
-                InputFamilySpec(
-                    "masks",
-                    (InputSpec("mask", _MASK),),
-                    1,
-                    50,
-                    member_prefix="mask",
-                    optional_after_minimum=True,
-                ),
-            ),
-            outputs=(OutputSpec("MASK", _MASK),),
-        )
-        return with_identity_replacement(schema, "BatchMasksNode")
-
-    @classmethod
-    def execute(cls, *, masks: Mapping[str, Any]) -> Mapping[str, object]:
-        return cls.outputs(MASK=_batch_masks(list(masks.values())))
 
 
 class ColorTransfer(Node):
@@ -408,23 +72,28 @@ class ColorTransfer(Node):
             display_name="Transfer Color",
             description="Match the colors of one image to another using various algorithms.",
             category="image/filters",
-            inputs=(
-                InputSpec("image_target", _IMAGE, doc="Image(s) to apply the color transform to."),
-                InputSpec("image_ref", _IMAGE, doc="Reference image(s) to match colors to."),
-                _combo("method", ("reinhard_lab", "mkl_lab", "histogram"), "reinhard_lab"),
-                _number("strength", _FLOAT, 1.0, 0.0, 10.0, 0.01),
-            ),
-            combos=(
-                DynamicComboSpec(
-                    "source_stats",
-                    (
-                        DynamicComboOption("per_frame"),
-                        DynamicComboOption("uniform"),
-                        DynamicComboOption(
-                            "target_frame", (_number("target_index", _INT, 0, 0, 10000),)
-                        ),
-                    ),
+            body=(
+                Input("image_target", _IMAGE, tooltip="Image(s) to apply the color transform to."),
+                Input("image_ref", _IMAGE, tooltip="Reference image(s) to match colors to."),
+                _combo(
+                    "method",
+                    ("reinhard_lab", "mkl_lab", "histogram", "wavelet"),
+                    "reinhard_lab",
                     doc=(
+                        "reinhard_lab: match Lab mean and spread. mkl_lab: match Lab covariance. "
+                        "histogram: match RGB histograms. wavelet: take low frequencies from "
+                        "the reference, keeping fine detail. Needs the same picture as "
+                        "reference (e.g. the input before upscaling) and ignores source_stats."
+                    ),
+                ),
+                Choice(
+                    "source_stats",
+                    options=(
+                        Option("per_frame"),
+                        Option("uniform"),
+                        Option("target_frame", rows=(_number("target_index", _INT, 0, 0, 10000),)),
+                    ),
+                    tooltip=(
                         "per_frame: each frame matched to image_ref individually. uniform: pool "
                         "stats across all source frames as baseline, match to image_ref. "
                         "target_frame: use one chosen frame as the source baseline for the "
@@ -432,9 +101,9 @@ class ColorTransfer(Node):
                         "relative differences)"
                     ),
                 ),
+                _number("strength", _FLOAT, 1.0, 0.0, 10.0, 0.01),
+                Output("image", _IMAGE),
             ),
-            outputs=(OutputSpec("image", _IMAGE),),
-            input_order=("image_target", "image_ref", "method", "source_stats", "strength"),
         )
         return with_identity_replacement(schema, "ColorTransfer")
 
@@ -607,9 +276,8 @@ class ColorTransfer(Node):
         image_target: Any,
         image_ref: Any,
         method: str,
-        source_stats: str | Mapping[str, Any],
+        source_stats: Record,
         strength: float = 1.0,
-        **values: Any,
     ) -> Mapping[str, object]:
         target = materialize_image(image_target)
         if strength == 0 or image_ref is None:
@@ -623,13 +291,26 @@ class ColorTransfer(Node):
             management.intermediate_device(),
             management.intermediate_dtype(),
         )
+        output = torch.empty(target.shape, device=output_device, dtype=output_dtype)
+        output[..., 3:] = target[..., 3:]
+        target, reference = target[..., :3], reference[..., :3]
         frames, height, width, channels = target.shape
-        output = torch.empty(
-            frames, height, width, channels, device=output_device, dtype=output_dtype
-        )
-        source_stats = _combo_values("source_stats", source_stats, values)
-        stats, target_index = source_stats["source_stats"], source_stats.get("target_index", 0)
-        if method == "histogram":
+        stats, target_index = source_stats.key, cast("int", source_stats.get("target_index", 0))
+        if method == "wavelet":
+            reconstruct = importlib.import_module(
+                "dinkster_inference.ldm.seedvr.color_fix"
+            ).wavelet_reconstruction
+            for index in range(frames):
+                source = target[index : index + 1].to(device, dtype=torch.float32).movedim(-1, 1)
+                ref_index = min(index, reference.shape[0] - 1)
+                ref = reference[ref_index : ref_index + 1].to(device, dtype=torch.float32)
+                matched = reconstruct(source, ref.movedim(-1, 1))
+                result = matched if strength == 1.0 else torch.lerp(source, matched, strength)
+                output[index, ..., :3] = (
+                    result[0].movedim(0, -1).clamp_(0, 1).to(output_device, output_dtype)
+                )
+                report_progress(index + 1, frames)
+        elif method == "histogram":
             uniform = cls._histogram_transform(target, reference, device, stats, target_index)
             for index in range(frames):
                 source = target[index].to(device, dtype=torch.float32).permute(2, 0, 1)
@@ -646,7 +327,7 @@ class ColorTransfer(Node):
                 matched = lut.gather(1, (flat * 255).long().clamp(0, 255)).view(
                     channels, height, width
                 )
-                output[index] = (
+                output[index, ..., :3] = (
                     (matched if strength == 1.0 else torch.lerp(source, matched, strength))
                     .permute(1, 2, 0)
                     .clamp_(0, 1)
@@ -667,7 +348,7 @@ class ColorTransfer(Node):
                         torch.lerp(source, corrected.view(1, channels, height, width), strength)
                     )
                 )
-                output[index] = (
+                output[index, ..., :3] = (
                     result.squeeze(0)
                     .permute(1, 2, 0)
                     .clamp_(0, 1)

@@ -13,11 +13,12 @@ from dinkster_api.v1 import (
     CORE_STRING,
     LATENT_TYPE,
     VAE_TYPE,
-    InputSpec,
+    BooleanWidget,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
@@ -33,7 +34,7 @@ from .ltx_guides import (
     conditioning_get_any_value,
     get_keyframe_idxs,
 )
-from .ltx_video_conditioning import get_noise_mask
+from .ltx_video_conditioning import get_noise_mask, video_vae_downscale_factors
 
 
 def parse_frame_index_list(
@@ -123,31 +124,29 @@ class LTXVAddGeneratedKeyframes(Node):
             display_name="LTXV Add Generated Keyframes",
             category="model/conditioning/ltxv",
             search_terms=("detailing", "dfr", "generated keyframes"),
-            inputs=(
-                InputSpec("positive", conditioning),
-                InputSpec("negative", conditioning),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec("latent", latent),
-                InputSpec(
+            body=(
+                Input("positive", conditioning),
+                Input("negative", conditioning),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input("latent", latent),
+                Input(
                     "interval_frames",
                     TypeExpr.concrete(CORE_INT),
                     required=False,
                     default=24,
                     widget=NumberWidget(min=1, max=1024),
                 ),
-                InputSpec("keyframes", latent, required=False),
-                InputSpec(
+                Input("keyframes", latent, required=False),
+                Input(
                     "frame_indices",
                     TypeExpr.concrete(CORE_STRING),
                     required=False,
                     default="",
                     widget=StringWidget(multiline=False),
                 ),
-            ),
-            outputs=(
-                OutputSpec("positive", conditioning),
-                OutputSpec("negative", conditioning),
-                OutputSpec("latent", latent),
+                Output("positive", conditioning),
+                Output("negative", conditioning),
+                Output("latent", latent),
             ),
         )
         return with_identity_replacement(schema, "LTXVAddGeneratedKeyframes")
@@ -194,7 +193,7 @@ class LTXVAddGeneratedKeyframes(Node):
                     "keyframes would not be contiguous with the existing block. "
                     "Add all the keyframes before any guides."
                 )
-        scales = vae.downscale_index_formula
+        scales = video_vae_downscale_factors(vae)
         temporal_scale = scales[0]
         keyframe_idxs, guide_frames = get_keyframe_idxs(positive, samples.shape)
         target_frames = samples.shape[2] - guide_frames
@@ -423,30 +422,28 @@ class LTXVGeneratedKeyframesToGuides(Node):
             display_name="LTXV Generated Keyframes to Guides",
             category="model/conditioning/ltxv",
             search_terms=("detailing", "dfr", "keyframe guides"),
-            inputs=(
-                InputSpec("positive", conditioning),
-                InputSpec("negative", conditioning),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec("latent", latent),
-                InputSpec("keyframes", latent),
-                InputSpec(
+            body=(
+                Input("positive", conditioning),
+                Input("negative", conditioning),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input("latent", latent),
+                Input("keyframes", latent),
+                Input(
                     "strength",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=1.0,
                     widget=NumberWidget(min=0.0, max=10.0, step=0.01),
                 ),
-                InputSpec(
+                Input(
                     "override_frame_indices",
                     TypeExpr.concrete(CORE_STRING),
                     required=False,
                     default="",
                     widget=StringWidget(multiline=False),
                 ),
-            ),
-            outputs=(
-                OutputSpec("positive", conditioning),
-                OutputSpec("negative", conditioning),
-                OutputSpec("latent", latent),
+                Output("positive", conditioning),
+                Output("negative", conditioning),
+                Output("latent", latent),
             ),
         )
         return with_identity_replacement(schema, "LTXVGeneratedKeyframesToGuides")
@@ -514,6 +511,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 height,
                 width,
             )
+        scales = video_vae_downscale_factors(vae)
         resize = keyframe_samples.shape[3:] != samples.shape[3:]
         guides = cls.decode_single_frames(vae, keyframe_samples) if resize else keyframe_samples
         if guides.shape[0] != len(indices):
@@ -521,9 +519,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 f"Got {guides.shape[0]} keyframes for {len(indices)} recorded positions."
             )
         _, guide_frames = get_keyframe_idxs(positive, samples.shape)
-        num_pixel_frames = (samples.shape[2] - guide_frames - 1) * vae.downscale_index_formula[
-            0
-        ] + 1
+        num_pixel_frames = (samples.shape[2] - guide_frames - 1) * scales[0] + 1
         if override_frame_indices and str(override_frame_indices).strip():
             indices = parse_frame_index_list(
                 override_frame_indices,
@@ -564,7 +560,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                     guides[index : index + 1],
                     int(frame_idx),
                     strength,
-                    vae.downscale_index_formula,
+                    scales,
                 )
                 source = {**source, "samples": extended, "noise_mask": mask}
         return cls.outputs(positive=positive, negative=negative, latent=source)
@@ -579,21 +575,20 @@ class LTXVSeparateGeneratedKeyframes(Node):
             display_name="LTXV Separate Generated Keyframes",
             category="model/conditioning/ltxv",
             search_terms=("detailing", "dfr", "peel keyframes"),
-            inputs=(
-                InputSpec("positive", conditioning),
-                InputSpec("negative", conditioning),
-                InputSpec("latent", latent),
-                InputSpec(
+            body=(
+                Input("positive", conditioning),
+                Input("negative", conditioning),
+                Input("latent", latent),
+                Input(
                     "keyframes_to_batch",
                     TypeExpr.concrete(CORE_BOOLEAN),
                     default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
-            ),
-            outputs=(
-                OutputSpec("positive", conditioning),
-                OutputSpec("negative", conditioning),
-                OutputSpec("latent", latent),
-                OutputSpec("keyframes", latent),
+                Output("positive", conditioning),
+                Output("negative", conditioning),
+                Output("latent", latent),
+                Output("keyframes", latent),
             ),
         )
         return with_identity_replacement(schema, "LTXVSeparateGeneratedKeyframes")

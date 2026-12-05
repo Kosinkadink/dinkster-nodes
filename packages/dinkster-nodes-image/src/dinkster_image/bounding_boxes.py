@@ -10,20 +10,37 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ARRAY_TYPE,
-    BOUNDING_BOX_TYPE,
-    BOUNDING_BOXES_TYPE,
+    CORE_BOOLEAN,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
-    InputSpec,
+    JSON_TYPE,
+    REGION_TYPE,
+    BooleanWidget,
+    Choice,
+    CustomWidgetDescriptor,
+    Editor,
+    Formula,
+    Input,
     MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
+    Region,
+    RegionItem,
+    Regions,
     ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
     ReplacementRule,
+    SlotValue,
+    State,
     TypeExpr,
+    coerce_regions,
+    materialize_image,
 )
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
@@ -117,8 +134,8 @@ def render_preview(
         fill = (0, 0, 0, 255) if 0.299 * r + 0.587 * g + 0.114 * b > 140 else (255,) * 4
         draw.text((x1 + 3, y1 + 1), tag, fill=fill, font=tag_font)
         body = region.get("desc", "") or ""
-        if region.get("type") == "text" and region.get("text"):
-            body = '"{}"{}'.format(region["text"], " \u2014 " + body if body else "")
+        if region.get("text"):
+            body = '"{}"{}'.format(region["text"], " - " + body if body else "")
         if body and x2 - x1 > 8:
             ty = y1 + font_size + 5
             for line in _wrap(draw, body, font, x2 - x1 - 8):
@@ -154,13 +171,42 @@ def fractions_to_pixels(box: dict[str, Any], width: int, height: int) -> dict[st
     }
 
 
-def fractions_to_bbox_frame(boxes: list[Any], width: int, height: int) -> list[Any]:
-    pixels = [
-        fractions_to_pixels(cast("dict[str, Any]", box), width, height)
-        for box in boxes
-        if isinstance(box, dict)
-    ]
-    return [pixels] if pixels else []
+def fractions_to_bbox_frame(
+    boxes: list[Any], width: int, height: int, source: object = None
+) -> Regions:
+    if isinstance(source, SlotValue):
+        source = source.value
+    originals = source.frames[0] if isinstance(source, Regions) and source.frames else ()
+    pixels: list[RegionItem] = []
+    for box in boxes:
+        if not isinstance(box, dict):
+            continue
+        box = cast("dict[str, Any]", box)
+        properties = dict(box.get("properties") or {})
+        if box.get("text") or isinstance(properties.get("text"), str):
+            properties["text"] = box.get("text", "")
+        colors = properties.get("colors")
+        if box.get("palette") or (
+            isinstance(colors, (list, tuple))
+            and all(isinstance(color, str) for color in cast("list[Any]", colors))
+        ):
+            properties["colors"] = box.get("palette", [])[:5]
+        region = Region(**fractions_to_pixels(box, width, height))
+        index = box.get("region_index")
+        original = (
+            originals[index]
+            if type(index) is int and 0 <= index < len(originals)
+            else RegionItem(region)
+        )
+        pixels.append(
+            original.with_changes(
+                box=region,
+                label=box.get("desc") or None,
+                properties=properties,
+                **({"mask": None} if original.box != region else {}),
+            )
+        )
+    return Regions((tuple(pixels),), (height, width))
 
 
 def boxes_to_regions(boxes: object, width: int, height: int) -> list[dict[str, Any]]:
@@ -176,10 +222,12 @@ def boxes_to_regions(boxes: object, width: int, height: int) -> list[dict[str, A
         regions.append(
             {
                 **pixels_to_fractions(box, width, height),
-                "type": meta.get("type", "obj"),
+                "type": "text" if meta.get("text") else "obj",
                 "text": meta.get("text", ""),
                 "desc": meta.get("desc", ""),
                 "palette": meta.get("palette", []),
+                "properties": meta.get("properties", {}),
+                "region_index": meta.get("region_index"),
             }
         )
     return regions
@@ -187,16 +235,21 @@ def boxes_to_regions(boxes: object, width: int, height: int) -> list[dict[str, A
 
 def normalize_incoming_boxes(bboxes: object) -> list[dict[str, Any]]:
     frame: list[Any]
-    if isinstance(bboxes, dict):
+    if isinstance(bboxes, Region):
+        frame = [bboxes]
+    elif isinstance(bboxes, dict):
         frame = [cast("dict[str, Any]", bboxes)]
     elif not isinstance(bboxes, list) or not bboxes:
         frame = []
-    elif isinstance(bboxes[0], dict):
+    elif isinstance(bboxes[0], (dict, Region)):
         frame = cast("list[Any]", bboxes)
     else:
         frame = cast("list[Any]", bboxes[0]) if isinstance(bboxes[0], list) else []
     boxes: list[dict[str, Any]] = []
     for box in frame:
+        if isinstance(box, Region):
+            boxes.append(box.to_record())
+            continue
         if not isinstance(box, dict):
             continue
         box = cast("dict[str, Any]", box)
@@ -221,7 +274,6 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
             ymin, xmin, ymax, xmax = (float(value) / 1000.0 for value in cast("list[Any]", bbox))
         except (TypeError, ValueError):
             raise ValueError("bboxes element 'bbox' must contain four numbers") from None
-        kind = "text" if element.get("type") == "text" else "obj"
         boxes.append(
             {
                 "x": round(min(xmin, xmax) * width),
@@ -229,8 +281,7 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
                 "width": round(abs(xmax - xmin) * width),
                 "height": round(abs(ymax - ymin) * height),
                 "metadata": {
-                    "type": kind,
-                    "text": element.get("text", "") if kind == "text" else "",
+                    "text": element.get("text", ""),
                     "desc": element.get("desc", ""),
                     "palette": element.get("color_palette", []) or [],
                 },
@@ -240,8 +291,39 @@ def elements_to_boxes(elements: list[Any], width: int, height: int) -> list[dict
 
 
 def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]:
+    if isinstance(data, SlotValue):
+        data = data.value
+    if isinstance(data, Regions):
+        return [
+            {
+                **item.box.to_record(),
+                "metadata": {
+                    "desc": item.label or "",
+                    "text": item.properties.get("text", "")
+                    if isinstance(item.properties.get("text", ""), str)
+                    else "",
+                    "palette": list(cast("tuple[Any, ...]", item.properties["colors"]))
+                    if isinstance(item.properties.get("colors"), tuple)
+                    and all(
+                        isinstance(color, str)
+                        for color in cast("tuple[Any, ...]", item.properties["colors"])
+                    )
+                    else [],
+                    "properties": {
+                        name: list(cast("tuple[Any, ...]", value))
+                        if isinstance(value, tuple)
+                        else value
+                        for name, value in item.properties.items()
+                    },
+                    "region_index": index,
+                },
+            }
+            for index, item in enumerate(data.frames[0] if data.frames else ())
+        ]
     if data is None:
         return []
+    if isinstance(data, Region):
+        return [data.to_record()]
     if isinstance(data, str):
         text = data.strip()
         if not text:
@@ -269,7 +351,7 @@ def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]
         return []
     data = cast("list[Any]", data)
     first: Any = data[0]
-    if isinstance(first, list):
+    if isinstance(first, (list, Region)):
         return normalize_incoming_boxes(data)
     if isinstance(first, dict):
         first = cast("dict[str, Any]", first)
@@ -286,121 +368,170 @@ def boxes_from_input(data: Any, width: int, height: int) -> list[dict[str, Any]]
     )
 
 
-def build_elements(regions: list[Any]) -> list[dict[str, Any]]:
-    elements: list[dict[str, Any]] = []
-    for region in regions:
-        if not isinstance(region, dict):
-            continue
-        region = cast("dict[str, Any]", region)
-        kind = "text" if region.get("type") == "text" else "obj"
-        x, y = region.get("x", 0.0), region.get("y", 0.0)
-        w, h = region.get("w", 0.0), region.get("h", 0.0)
-        ymin, xmin, ymax, xmax = (
-            max(0, min(1000, round(value * 1000))) for value in (y, x, y + h, x + w)
-        )
-        element: dict[str, Any] = {
-            "type": kind,
-            "bbox": [min(ymin, ymax), min(xmin, xmax), max(ymin, ymax), max(xmin, xmax)],
-        }
-        if kind == "text":
-            element["text"] = region.get("text", "")
-        element["desc"] = region.get("desc", "")
-        colors = region.get("palette", [])
-        if isinstance(colors, dict):
-            colors = cast("dict[str, Any]", colors).values()
-        palette = [color.upper() for color in colors if isinstance(color, str) and color]
-        if palette:
-            element["color_palette"] = palette[:5]
-        elements.append(element)
-    return elements
-
-
 class CreateBoundingBoxes(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
+        source_schema = NodeSchema(
             node_type="dinkster.image.create_bounding_boxes",
             display_name="Create Bounding Boxes",
             category="utilities",
             description=(
-                "Draw bounding boxes in a canvas. Outputs Ideogram prompt elements, "
-                "pixel-space bounding boxes, and a preview image."
+                "Draw bounding boxes in a canvas. Outputs pixel-space regions and a preview image."
             ),
-            search_terms=("CreateBoundingBoxes",),
+            search_terms=(
+                "CreateBoundingBoxes",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "regions",
+                "segs",
+            ),
             output_node=True,
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "background",
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
-                    doc="Optional image used as background in the canvas and preview.",
+                    tooltip="Optional image used as background in the canvas and preview.",
                 ),
-                InputSpec(
+                Input(
                     "bboxes",
-                    TypeExpr.union(BOUNDING_BOX_TYPE, ARRAY_TYPE, CORE_STRING),
+                    TypeExpr.union(REGION_TYPE, ARRAY_TYPE, CORE_STRING),
+                    label="regions",
                     required=False,
-                    force_input=True,
-                    doc=(
+                    pin_first=True,
+                    tooltip=(
                         "Bounding boxes, elements, or a JSON string to initialize the canvas. "
                         "A new upstream value initializes the canvas; edits made on the canvas "
                         "take priority and are kept until the upstream value changes again."
                     ),
                 ),
-                InputSpec(
+                Input(
                     "width",
                     TypeExpr.concrete(CORE_INT),
                     default=1024,
                     widget=NumberWidget(min=64, max=16_384, step=16),
-                    doc="Width of the canvas and the pixel grid for the bounding boxes.",
+                    tooltip="Width of the canvas and the pixel grid for the bounding boxes.",
                 ),
-                InputSpec(
+                Input(
                     "height",
                     TypeExpr.concrete(CORE_INT),
                     default=1024,
                     widget=NumberWidget(min=64, max=16_384, step=16),
-                    doc="Height of the canvas and the pixel grid for the bounding boxes.",
+                    tooltip="Height of the canvas and the pixel grid for the bounding boxes.",
                 ),
-                InputSpec(
+                Input(
                     "editor_state",
-                    TypeExpr.concrete(BOUNDING_BOXES_TYPE),
+                    TypeExpr.concrete(ARRAY_TYPE),
                     default=[],
-                    doc=(
-                        "Draw bounding boxes and set each box type, text, description, color "
+                    tooltip=(
+                        "Draw bounding boxes and set each box text, description, color "
                         "palette. Start with background element first and foreground last."
                     ),
                 ),
-                InputSpec(
-                    "last_incoming",
-                    TypeExpr.concrete(BOUNDING_BOXES_TYPE),
-                    required=False,
-                    default=[],
-                    socketless=True,
-                    doc=(
-                        "Internal state managed by the canvas: the upstream bboxes value that "
-                        "last initialized it. Leave empty to re-initialize the canvas from "
-                        "the bboxes input on the next run."
-                    ),
+                State("last_incoming", TypeExpr.concrete(ARRAY_TYPE), default=[]),
+                Output("preview", TypeExpr.concrete(IMAGE_TYPE), label="preview"),
+                Output(
+                    "regions",
+                    TypeExpr.concrete(REGION_TYPE),
                 ),
             ),
-            outputs=(
-                OutputSpec("preview", TypeExpr.concrete(IMAGE_TYPE), display_name="preview"),
-                OutputSpec("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE), display_name="bboxes"),
-                OutputSpec("elements", TypeExpr.concrete(ARRAY_TYPE), display_name="elements"),
+        )
+        schema = replace(
+            source_schema,
+            body=(
+                source_schema.body[1],
+                Input(
+                    "keep_current_boxes",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    visible=Formula("linked(bboxes)"),
+                    pin=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Choice(
+                    "size",
+                    default="typed",
+                    options=(
+                        Option("typed", rows=source_schema.body[2:4]),
+                        Option("image", rows=(Input("image", TypeExpr.concrete(IMAGE_TYPE)),)),
+                    ),
+                ),
+                State("editor_state", TypeExpr.concrete(JSON_TYPE), default=None),
+                State("last_incoming", TypeExpr.concrete(JSON_TYPE), default=None),
+                State("follow_run", TypeExpr.concrete(CORE_STRING), default="", part_of_run=False),
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "REGIONS",
+                        {"unfolded": True},
+                        reads={
+                            "incoming": "bboxes",
+                            "keep": "keep_current_boxes",
+                            "image": "size.image",
+                            "frame_width": "size.width",
+                            "frame_height": "size.height",
+                        },
+                        writes={
+                            "regions": "editor_state",
+                            "last_incoming": "last_incoming",
+                            "follow_run": "follow_run",
+                        },
+                    ),
+                ),
+                *source_schema.body[6:],
             ),
         )
         return replace(
             schema,
-            replacements=(
+            version=source_schema.version + 1,
+            replacements=tuple(
                 ReplacementRule(
-                    from_type="CreateBoundingBoxes",
-                    cases=(
+                    from_type=source_type,
+                    migration=ReplacementMigration(("background", "width", "height"))
+                    if source_type == schema.node_type
+                    else None,
+                    source_body=tuple(
+                        replace(row, id="bboxes")
+                        if source_type == "CreateBoundingBoxes"
+                        and isinstance(row, Output)
+                        and row.id == "regions"
+                        else row
+                        for row in source_schema.body
+                    ),
+                    cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
-                            outputs={spec.id: spec.id for spec in schema.outputs},
-                        ),
+                            when=ReplacementPredicate.input_connected("background")
+                            if image
+                            else None,
+                            slot_variants={"size": "image" if image else "typed"},
+                            inputs={
+                                "bboxes": MappingSource.copy("bboxes"),
+                                "editor_state": MappingSource.copy("editor_state"),
+                                "last_incoming": MappingSource.copy("last_incoming"),
+                                **(
+                                    {"size.image": MappingSource.copy("background")}
+                                    if image
+                                    else {
+                                        f"size.{key}": MappingSource.copy(key)
+                                        for key in ("width", "height")
+                                    }
+                                ),
+                            },
+                            outputs={
+                                "preview": "preview",
+                                "regions": "bboxes"
+                                if source_type == "CreateBoundingBoxes"
+                                else "regions",
+                            },
+                        )
+                        for image in (True, False)
                     ),
-                ),
+                )
+                for source_type in ("CreateBoundingBoxes", schema.node_type)
             ),
         )
 
@@ -408,27 +539,48 @@ class CreateBoundingBoxes(Node):
     def execute(
         cls,
         *,
-        width: int,
-        height: int,
+        size: Record,
         editor_state: Any = None,
         last_incoming: Any = None,
-        background: Any = None,
+        keep_current_boxes: bool = False,
         bboxes: Any = None,
     ) -> Mapping[str, object]:
-        incoming = boxes_from_input(bboxes, width, height)
-        applied = cast("list[Any]", last_incoming) if isinstance(last_incoming, list) else []
-        upstream_changed = bool(incoming) and incoming != applied
-        source = incoming if upstream_changed else (editor_state or [])
-        regions = boxes_to_regions(source, width, height)
         bg = None
-        if background is not None:
-            if hasattr(background, "detach"):
-                array = background[0].detach().cpu().numpy()
-            else:
-                array = np.asarray(background)[0]
+        if size.key == "image":
+            background = materialize_image(size["image"])
+            array = (
+                background[0].detach().cpu().numpy()
+                if hasattr(background, "detach")
+                else np.asarray(background)[0]
+            )
+            height, width = array.shape[:2]
             bg = Image.fromarray((array * 255).clip(0, 255).astype(np.uint8))
+        else:
+            width, height = cast(int, size["width"]), cast(int, size["height"])
+
+        def read(value: object, original: object = None) -> Regions:
+            if isinstance(value, SlotValue):
+                value = value.value
+            if isinstance(value, Regions) or isinstance(value, dict) and "frames" in value:
+                result = coerce_regions(cast("Regions | dict[str, object]", value))
+                return Regions((result.frames[0] if result.frames else (),), (height, width))
+            boxes = boxes_from_input(value, width, height)
+            return fractions_to_bbox_frame(
+                boxes_to_regions(boxes, width, height),
+                width,
+                height,
+                original if original is not None else cast(object, value),
+            )
+
+        incoming = read(bboxes)
+        edited = read(editor_state, bboxes)
+        applied = read(last_incoming, bboxes) if last_incoming is not None else None
+        upstream_changed = bboxes is not None and (
+            applied is None or incoming.to_record() != applied.to_record()
+        )
+        result = incoming if upstream_changed and not keep_current_boxes else edited
+        regions = boxes_to_regions(boxes_from_input(result, width, height), width, height)
         return {
             "preview": render_preview(regions, width, height, bg),
-            "bboxes": fractions_to_bbox_frame(regions, width, height),
-            "elements": build_elements(regions),
+            "regions": result,
         }

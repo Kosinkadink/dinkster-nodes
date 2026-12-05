@@ -6,22 +6,41 @@ import json
 import re
 import string
 from collections.abc import Mapping
+from dataclasses import replace
+from decimal import Decimal
 from typing import cast
 
 from dinkster_api.v1 import (
     ARRAY_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
+    CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
     DICT_TYPE,
+    JSON_TYPE,
+    BooleanWidget,
     ComboWidget,
-    InputFamilySpec,
-    InputSpec,
+    Formula,
+    Group,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    Item,
+    MappingSource,
+    Members,
+    Named,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
     StringWidget,
     TypeExpr,
     with_identity_replacement,
@@ -32,18 +51,27 @@ INT = TypeExpr.concrete(CORE_INT)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 COMBO = TypeExpr.concrete(CORE_COMBO)
 
-
-def _text(name: str, *, multiline: bool = True, default: str | None = None) -> InputSpec:
-    return InputSpec(name, STRING, default=default, widget=StringWidget(multiline=multiline))
-
-
-def _combo(name: str, options: tuple[str, ...]) -> InputSpec:
-    return InputSpec(name, COMBO, widget=ComboWidget(options=options))
+_ASCII_CHARACTERS = {chr(code): True for code in range(128)}
+_ASCII_WHITESPACE = " \t\n\r\v\f\x1c\x1d\x1e\x1f"
 
 
-def _regex_inputs(*, optional: bool = False) -> tuple[InputSpec, ...]:
+def _text(name: str, *, multiline: bool = True, default: str | None = None) -> Input:
+    return Input(name, STRING, default=default, widget=StringWidget(multiline=multiline))
+
+
+def _combo(name: str, options: tuple[str, ...]) -> Input:
+    return Input(name, COMBO, widget=ComboWidget(options=options))
+
+
+def _regex_inputs(*, optional: bool = False) -> tuple[Input, ...]:
     return tuple(
-        InputSpec(name, BOOLEAN, required=not optional, default=default, advanced=True)
+        Input(
+            name,
+            BOOLEAN,
+            required=not optional,
+            default=default,
+            widget=BooleanWidget(label_on="on", label_off="off"),
+        )
         for name, default in (("case_insensitive", True), ("multiline", False), ("dotall", False))
     )
 
@@ -63,23 +91,112 @@ class StringFormat(Node):
             node_type="dinkster.text.string_format",
             display_name="Format Text",
             category="text",
-            inputs=(_text("f_string", default="{a}"),),
-            input_order=("values", "f_string"),
-            input_families=(
-                InputFamilySpec(
+            body=(
+                Group(
                     "values",
-                    (InputSpec("value", TypeExpr.wildcard(), required=False),),
+                    value=Input("value", TypeExpr.wildcard(), required=False),
                     min_members=0,
-                    member_names=tuple(string.ascii_lowercase),
+                    keys=Named(tuple(string.ascii_lowercase)),
+                ),
+                _text("f_string", default="{a}"),
+                Output("STRING", STRING),
+            ),
+        )
+        schema = with_identity_replacement(schema, "StringFormat")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SomethingToString",
+                    migration=ReplacementMigration(("prefix", "suffix")),
+                    source_body=(
+                        Input("input", TypeExpr.wildcard()),
+                        *(
+                            Input(
+                                name,
+                                STRING,
+                                required=False,
+                                default="",
+                                widget=StringWidget(multiline=False),
+                            )
+                            for name in ("prefix", "suffix")
+                        ),
+                        Output("STRING", STRING),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    ReplacementPredicate.input_connected(name)
+                                    if wired
+                                    else ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(name)
+                                    )
+                                    for name, wired in (("prefix", prefix), ("suffix", suffix))
+                                )
+                            )
+                            if prefix or suffix
+                            else None,
+                            inputs={
+                                "f_string": MappingSource.constant("{a}{b}{c}"),
+                                **{
+                                    f"{name}:value": MappingSource.from_value(name)
+                                    for name, wired in (("prefix", prefix), ("suffix", suffix))
+                                    if not wired
+                                },
+                            },
+                            nodes={
+                                name: ReplacementNode.build("dinkster.utilities.primitive_string")
+                                for name, wired in (("prefix", prefix), ("suffix", suffix))
+                                if not wired
+                            },
+                            input_families={
+                                "values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            member,
+                                            inputs={"value": MappingSource.link(name)}
+                                            if wired
+                                            else {},
+                                        )
+                                        for member, name, wired in (
+                                            ("a", "prefix", prefix),
+                                            ("b", "input", True),
+                                            ("c", "suffix", suffix),
+                                        )
+                                    )
+                                )
+                            },
+                            links=tuple(
+                                ReplacementLink(f"{name}:STRING", f"values.{member}")
+                                for member, name, wired in (
+                                    ("a", "prefix", prefix),
+                                    ("c", "suffix", suffix),
+                                )
+                                if not wired
+                            ),
+                            outputs={"STRING": "STRING"},
+                            warning=(
+                                "Lists are written with their brackets, and values "
+                                "that are not text are turned into text."
+                            ),
+                        )
+                        for prefix, suffix in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
                 ),
             ),
-            outputs=(OutputSpec("STRING", STRING),),
         )
-        return with_identity_replacement(schema, "StringFormat")
 
     @classmethod
-    def execute(cls, *, values: Mapping[str, object], f_string: str) -> Mapping[str, object]:
-        return cls.outputs(STRING=f_string.format(**values))
+    def execute(cls, *, values: Members[Item], f_string: str) -> Mapping[str, object]:
+        return cls.outputs(STRING=f_string.format(**values.as_dict()))
 
 
 class StringConcatenate(Node):
@@ -89,14 +206,41 @@ class StringConcatenate(Node):
             node_type="dinkster.text.string_concatenate",
             display_name="Concatenate Text",
             category="text",
-            inputs=(
+            body=(
                 _text("string_a"),
                 _text("string_b"),
                 _text("delimiter", multiline=False, default=""),
+                Output("STRING", STRING, mirror=Formula("string_a + delimiter + string_b")),
             ),
-            outputs=(OutputSpec("STRING", STRING),),
         )
-        return with_identity_replacement(schema, "StringConcatenate")
+        schema = with_identity_replacement(schema, "StringConcatenate")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "JoinStrings",
+                    migration=ReplacementMigration(("delimiter",)),
+                    source_body=(
+                        _text("delimiter", multiline=False, default=" "),
+                        Input("string1", STRING, required=False, default="", pin_first=True),
+                        Input("string2", STRING, required=False, default="", pin_first=True),
+                        Output("STRING", STRING),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "string_a": MappingSource.copy("string1"),
+                                "string_b": MappingSource.copy("string2"),
+                                "delimiter": MappingSource.copy("delimiter"),
+                            },
+                            outputs={"STRING": "STRING"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, string_a: str, string_b: str, delimiter: str) -> Mapping[str, object]:
@@ -110,8 +254,23 @@ class StringSubstring(Node):
             node_type="dinkster.text.string_substring",
             display_name="Substring",
             category="text",
-            inputs=(_text("string"), InputSpec("start", INT), InputSpec("end", INT)),
-            outputs=(OutputSpec("STRING", STRING),),
+            derived={
+                "slice_start": Formula("max(0, len(string) + start) if start < 0 else start"),
+                "slice_end": Formula("max(0, len(string) + end) if end < 0 else end"),
+            },
+            body=(
+                _text("string"),
+                Input("start", INT),
+                Input("end", INT),
+                Output(
+                    "STRING",
+                    STRING,
+                    mirror=Formula(
+                        "join('', [string[offset] for offset in range(len(string))"
+                        " if slice_start <= offset < slice_end])"
+                    ),
+                ),
+            ),
         )
         return with_identity_replacement(schema, "StringSubstring")
 
@@ -127,8 +286,10 @@ class StringLength(Node):
             node_type="dinkster.text.string_length",
             display_name="Text Length",
             category="text",
-            inputs=(_text("string"),),
-            outputs=(OutputSpec("length", INT),),
+            body=(
+                _text("string"),
+                Output("length", INT, mirror=Formula("len(string)")),
+            ),
         )
         return with_identity_replacement(schema, "StringLength")
 
@@ -144,11 +305,35 @@ class CaseConverter(Node):
             node_type="dinkster.text.case_converter",
             display_name="Convert Text Case",
             category="text",
-            inputs=(
+            tables={"ascii_characters": _ASCII_CHARACTERS},
+            derived={
+                "ascii_text": Formula(
+                    "all([string[offset] in ascii_characters for offset in range(len(string))])"
+                ),
+                "first_upper": Formula(
+                    "join('', [upper(string[offset]) if offset == 0 else lower(string[offset])"
+                    " for offset in range(len(string))])"
+                ),
+                "title_text": Formula(
+                    "join('', [upper(string[offset]) if offset == 0 or string[offset - 1]"
+                    f" not in '{string.ascii_letters}' else lower(string[offset])"
+                    " for offset in range(len(string))])"
+                ),
+            },
+            body=(
                 _text("string"),
                 _combo("mode", ("UPPERCASE", "lowercase", "Capitalize", "Title Case")),
+                Output(
+                    "STRING",
+                    STRING,
+                    mirror=Formula(
+                        "(upper(string) if mode == 'UPPERCASE' else lower(string)"
+                        " if mode == 'lowercase' else first_upper if mode == 'Capitalize'"
+                        " else title_text if mode == 'Title Case' else string)"
+                        " if ascii_text else 1 / 0"
+                    ),
+                ),
             ),
-            outputs=(OutputSpec("STRING", STRING),),
         )
         return with_identity_replacement(schema, "CaseConverter")
 
@@ -174,8 +359,39 @@ class StringTrim(Node):
             node_type="dinkster.text.string_trim",
             display_name="Trim Text",
             category="text",
-            inputs=(_text("string"), _combo("mode", ("Both", "Left", "Right"))),
-            outputs=(OutputSpec("STRING", STRING),),
+            tables={
+                "ascii_characters": _ASCII_CHARACTERS,
+                "whitespace": {character: True for character in _ASCII_WHITESPACE},
+            },
+            derived={
+                "ascii_text": Formula(
+                    "all([string[offset] in ascii_characters for offset in range(len(string))])"
+                ),
+                "spaces": Formula(
+                    "[string[offset] in whitespace for offset in range(len(string))]"
+                ),
+                "first_text": Formula(
+                    "position(spaces, False) if not all(spaces) else len(string)"
+                ),
+                "last_text": Formula(
+                    "len(string) - position([spaces[len(string) - offset - 1]"
+                    " for offset in range(len(string))], False) if not all(spaces) else 0"
+                ),
+            },
+            body=(
+                _text("string"),
+                _combo("mode", ("Both", "Left", "Right")),
+                Output(
+                    "STRING",
+                    STRING,
+                    mirror=Formula(
+                        "join('', [string[offset] for offset in range(len(string))"
+                        " if (mode not in ['Both', 'Left'] or offset >= first_text)"
+                        " and (mode not in ['Both', 'Right'] or offset < last_text)])"
+                        " if ascii_text else 1 / 0"
+                    ),
+                ),
+            ),
         )
         return with_identity_replacement(schema, "StringTrim")
 
@@ -199,8 +415,12 @@ class StringReplace(Node):
             node_type="dinkster.text.string_replace",
             display_name="Replace Text",
             category="text",
-            inputs=(_text("string"), _text("find"), _text("replace")),
-            outputs=(OutputSpec("STRING", STRING),),
+            body=(
+                _text("string"),
+                _text("find"),
+                _text("replace"),
+                Output("STRING", STRING, mirror=Formula("replace(string, find, replace)")),
+            ),
         )
         return with_identity_replacement(schema, "StringReplace")
 
@@ -216,12 +436,40 @@ class StringContains(Node):
             node_type="dinkster.text.string_contains",
             display_name="Contains Text",
             category="text",
-            inputs=(
+            tables={"ascii_characters": _ASCII_CHARACTERS},
+            derived={
+                "ascii_text": Formula(
+                    "all([string[offset] in ascii_characters for offset in range(len(string))])"
+                    " and all([substring[offset] in ascii_characters"
+                    " for offset in range(len(substring))])"
+                ),
+            },
+            body=(
                 _text("string"),
                 _text("substring"),
-                InputSpec("case_sensitive", BOOLEAN, default=True, advanced=True),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "case_sensitive",
+                            BOOLEAN,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
+                ),
+                Output(
+                    "contains",
+                    BOOLEAN,
+                    mirror=Formula(
+                        "substring in string if case_sensitive"
+                        " else lower(substring) in lower(string)"
+                        " if ascii_text else 1 / 0"
+                    ),
+                ),
             ),
-            outputs=(OutputSpec("contains", BOOLEAN),),
         )
         return with_identity_replacement(schema, "StringContains")
 
@@ -239,13 +487,44 @@ class StringCompare(Node):
             node_type="dinkster.text.string_compare",
             display_name="Compare Text",
             category="text",
-            inputs=(
+            tables={"ascii_characters": _ASCII_CHARACTERS},
+            derived={
+                "ascii_text": Formula(
+                    "all([string_a[offset] in ascii_characters for offset in range(len(string_a))])"
+                    " and all([string_b[offset] in ascii_characters"
+                    " for offset in range(len(string_b))])"
+                ),
+                "left_text": Formula("string_a if case_sensitive else lower(string_a)"),
+                "right_text": Formula("string_b if case_sensitive else lower(string_b)"),
+            },
+            body=(
                 _text("string_a"),
                 _text("string_b"),
                 _combo("mode", ("Starts With", "Ends With", "Equal")),
-                InputSpec("case_sensitive", BOOLEAN, default=True, advanced=True),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "case_sensitive",
+                            BOOLEAN,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
+                ),
+                Output(
+                    "BOOLEAN",
+                    BOOLEAN,
+                    mirror=Formula(
+                        "(left_text == right_text if mode == 'Equal'"
+                        " else startswith(left_text, right_text) if mode == 'Starts With'"
+                        " else endswith(left_text, right_text) if mode == 'Ends With' else 1 / 0)"
+                        " if case_sensitive or ascii_text else 1 / 0"
+                    ),
+                ),
             ),
-            outputs=(OutputSpec("BOOLEAN", BOOLEAN),),
         )
         return with_identity_replacement(schema, "StringCompare")
 
@@ -277,8 +556,12 @@ class RegexMatch(Node):
             node_type="dinkster.text.regex_match",
             display_name="Match Text",
             category="text",
-            inputs=(_text("string"), _text("regex_pattern"), *_regex_inputs()),
-            outputs=(OutputSpec("matches", BOOLEAN),),
+            body=(
+                _text("string"),
+                _text("regex_pattern"),
+                Section("advanced", label="Advanced", collapsed=True, rows=(*_regex_inputs(),)),
+                Output("matches", BOOLEAN),
+            ),
         )
         return with_identity_replacement(schema, "RegexMatch")
 
@@ -313,20 +596,26 @@ class RegexExtract(Node):
             node_type="dinkster.text.regex_extract",
             display_name="Extract Text",
             category="text",
-            inputs=(
+            body=(
                 _text("string"),
                 _text("regex_pattern"),
                 _combo("mode", ("First Match", "All Matches", "First Group", "All Groups")),
-                *_regex_inputs(),
-                InputSpec(
-                    "group_index",
-                    INT,
-                    default=1,
-                    advanced=True,
-                    widget=NumberWidget(min=0, max=100),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        *_regex_inputs(),
+                        Input(
+                            "group_index",
+                            INT,
+                            default=1,
+                            widget=NumberWidget(min=0, max=100),
+                        ),
+                    ),
                 ),
+                Output("STRING", STRING),
             ),
-            outputs=(OutputSpec("STRING", STRING),),
         )
         return with_identity_replacement(schema, "RegexExtract")
 
@@ -375,21 +664,27 @@ class RegexReplace(Node):
             node_type="dinkster.text.regex_replace",
             display_name="Replace Text (Regex)",
             category="text",
-            inputs=(
+            body=(
                 _text("string"),
                 _text("regex_pattern"),
                 _text("replace"),
-                *_regex_inputs(optional=True),
-                InputSpec(
-                    "count",
-                    INT,
-                    required=False,
-                    default=0,
-                    advanced=True,
-                    widget=NumberWidget(min=0, max=100),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        *_regex_inputs(optional=True),
+                        Input(
+                            "count",
+                            INT,
+                            required=False,
+                            default=0,
+                            widget=NumberWidget(min=0, max=100),
+                        ),
+                    ),
                 ),
+                Output("STRING", STRING),
             ),
-            outputs=(OutputSpec("STRING", STRING),),
         )
         return with_identity_replacement(schema, "RegexReplace")
 
@@ -423,8 +718,11 @@ class JsonExtractString(Node):
             node_type="dinkster.text.json_extract_string",
             display_name="Extract Text from JSON",
             category="text",
-            inputs=(_text("json_string"), _text("key", multiline=False)),
-            outputs=(OutputSpec("STRING", STRING),),
+            body=(
+                _text("json_string"),
+                _text("key", multiline=False),
+                Output("STRING", STRING),
+            ),
         )
         return with_identity_replacement(schema, "JsonExtractString")
 
@@ -441,44 +739,62 @@ class JsonExtractString(Node):
         return cls.outputs(STRING="")
 
 
-class ConvertDictionaryToString(Node):
+class ConvertToText(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.text.convert_dictionary_to_string",
-            display_name="Convert Dictionary to String",
+        node_type = "dinkster.text.convert_to_text"
+        return NodeSchema(
+            node_type=node_type,
+            display_name="Convert to Text",
             category="text",
-            inputs=(
-                InputSpec("dictionary", TypeExpr.concrete(DICT_TYPE)),
-                InputSpec("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
+            body=(
+                Input(
+                    "value",
+                    TypeExpr.union(CORE_STRING, CORE_INT, CORE_FLOAT, CORE_BOOLEAN, JSON_TYPE),
+                    accepts_list=True,
+                ),
+                Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
+                Output("text", STRING),
             ),
-            outputs=(OutputSpec("STRING", STRING),),
-        )
-        return with_identity_replacement(schema, "ConvertDictionaryToString")
-
-    @classmethod
-    def execute(cls, *, dictionary: dict[str, object], indent: int = 2) -> Mapping[str, object]:
-        return cls.outputs(STRING=json.dumps(dictionary, ensure_ascii=False, indent=indent or None))
-
-
-class ConvertArrayToString(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.text.convert_array_to_string",
-            display_name="Convert Array to String",
-            category="text",
-            inputs=(
-                InputSpec("array", TypeExpr.concrete(ARRAY_TYPE)),
-                InputSpec("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
+            replacements=tuple(
+                ReplacementRule(
+                    from_type=source,
+                    source_body=(
+                        Input(name, TypeExpr.concrete(type_id)),
+                        Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
+                        Output("STRING", STRING),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            node_type,
+                            inputs={
+                                "value": MappingSource.copy(name),
+                                "indent": MappingSource.copy("indent"),
+                            },
+                            outputs={"text": "STRING"},
+                        ),
+                    ),
+                )
+                for source, name, type_id in (
+                    ("ConvertDictionaryToString", "dictionary", DICT_TYPE),
+                    ("ConvertArrayToString", "array", ARRAY_TYPE),
+                )
             ),
-            outputs=(OutputSpec("STRING", STRING),),
         )
-        return with_identity_replacement(schema, "ConvertArrayToString")
 
     @classmethod
-    def execute(cls, *, array: list[object], indent: int = 2) -> Mapping[str, object]:
-        return cls.outputs(STRING=json.dumps(array, ensure_ascii=False, indent=indent or None))
+    def execute(cls, *, value: object, indent: int = 2) -> Mapping[str, object]:
+        if isinstance(value, str):
+            text = value
+        elif isinstance(value, bool):
+            text = "on" if value else "off"
+        elif isinstance(value, int):
+            text = str(value)
+        elif isinstance(value, float):
+            text = format(Decimal(str(value)), "f")
+        else:
+            text = json.dumps(value, ensure_ascii=False, indent=indent or None)
+        return cls.outputs(text=text)
 
 
 TEXT_NODES = (
@@ -495,6 +811,5 @@ TEXT_NODES = (
     RegexExtract,
     RegexReplace,
     JsonExtractString,
-    ConvertDictionaryToString,
-    ConvertArrayToString,
+    ConvertToText,
 )

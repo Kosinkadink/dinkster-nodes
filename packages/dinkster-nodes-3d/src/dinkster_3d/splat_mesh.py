@@ -7,18 +7,20 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from dinkster_api.v1 import (
+    CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
     MESH_TYPE,
     SPLAT_TYPE,
-    InputSpec,
+    Input,
     MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     ReplacementCase,
     ReplacementRule,
+    Section,
     TypeExpr,
     initialize_inference_process,
     materialize_splat,
@@ -33,7 +35,7 @@ class SplatToMesh(Node):
             node_type="dinkster.3d.splat_to_mesh",
             display_name="Extract Mesh from Splat",
             category="3d/splat",
-            description="Extract a coloured mesh from a gaussian splat.",
+            description="Extract a colored mesh from a gaussian splat.",
             search_terms=(
                 "SplatToMesh",
                 "splat to mesh",
@@ -41,55 +43,72 @@ class SplatToMesh(Node):
                 "splat surface",
                 "mesh splat",
             ),
-            inputs=(
-                InputSpec("splat", TypeExpr.concrete(SPLAT_TYPE)),
-                InputSpec(
+            body=(
+                Input("splat", TypeExpr.concrete(SPLAT_TYPE)),
+                Input(
                     "resolution",
                     TypeExpr.concrete(CORE_INT),
-                    default=384,
+                    default=512,
                     widget=NumberWidget(min=64, max=768, step=16),
                 ),
-                InputSpec(
+                Input(
                     "kernel",
                     TypeExpr.concrete(CORE_INT),
                     default=5,
                     widget=NumberWidget(min=1, max=8),
                 ),
-                InputSpec(
-                    "smooth",
-                    TypeExpr.concrete(CORE_INT),
-                    default=0,
-                    advanced=True,
-                    widget=NumberWidget(min=0, max=60),
-                ),
-                InputSpec(
+                Input(
                     "level",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.4,
                     widget=NumberWidget(min=0.0, max=2.0, step=0.01),
                 ),
-                InputSpec(
-                    "min_component",
-                    TypeExpr.concrete(CORE_INT),
-                    default=500,
-                    advanced=True,
-                    widget=NumberWidget(min=0, max=100000, step=50),
-                ),
-                InputSpec(
-                    "min_opacity",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.02,
-                    advanced=True,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                ),
-                InputSpec(
+                Input(
                     "color_sharpen",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=2.0,
                     widget=NumberWidget(min=1.0, max=8.0, step=0.5),
                 ),
+                Input(
+                    "solid",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=True,
+                    tooltip="Fill inside the splat orientation for a single closed surface.",
+                ),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "smooth",
+                            TypeExpr.concrete(CORE_INT),
+                            default=3,
+                            widget=NumberWidget(min=0, max=60),
+                        ),
+                        Input(
+                            "min_component",
+                            TypeExpr.concrete(CORE_INT),
+                            default=500,
+                            widget=NumberWidget(min=0, max=100000, step=50),
+                        ),
+                        Input(
+                            "min_opacity",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.02,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        ),
+                        Input(
+                            "fill",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=20.0,
+                            widget=NumberWidget(min=0.0, max=1000.0, step=1.0),
+                            tooltip="Solid mode: lower values close larger openings.",
+                        ),
+                    ),
+                ),
+                Output("mesh", TypeExpr.concrete(MESH_TYPE), label="mesh"),
             ),
-            outputs=(OutputSpec("mesh", TypeExpr.concrete(MESH_TYPE), display_name="mesh"),),
         )
         return replace(
             schema,
@@ -112,13 +131,15 @@ class SplatToMesh(Node):
         cls,
         *,
         splat: object,
-        resolution: int = 384,
+        resolution: int = 512,
         kernel: int = 5,
-        smooth: int = 0,
+        smooth: int = 3,
         level: float = 0.4,
         min_component: int = 500,
         min_opacity: float = 0.02,
         color_sharpen: float = 2.0,
+        solid: bool = True,
+        fill: float = 20.0,
     ) -> Mapping[str, object]:
         initialize_inference_process()
         value = materialize_splat(splat)
@@ -132,6 +153,8 @@ class SplatToMesh(Node):
             min_component,
             min_opacity,
             color_sharpen,
+            solid,
+            fill,
             report_progress,
         )
         return cls.outputs(mesh=mesh)

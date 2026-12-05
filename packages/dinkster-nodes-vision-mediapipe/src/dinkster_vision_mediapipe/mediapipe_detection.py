@@ -4,32 +4,38 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    BOUNDING_BOX_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     FACE_DETECTION_MODEL_TYPE,
-    FACE_LANDMARKS_TYPE,
     IMAGE_TYPE,
+    POSE_TYPE,
+    REGION_TYPE,
     AssetRef,
     AssetWidget,
     ComboWidget,
-    InputSpec,
+    Input,
     LocalAssetRef,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Region,
+    RegionItem,
+    Regions,
+    Section,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.pose import Pose, PoseKeypoint, PoseSkeleton
 
 _SEARCH = (
     "face",
@@ -197,18 +203,16 @@ class LoadMediaPipeFaceLandmarker(Node):
             display_name="Load Face Detection Model (MediaPipe)",
             category="model/loaders",
             search_terms=_SEARCH,
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
                     widget=AssetWidget(
                         accept=("application/octet-stream",), kind="model/detection"
                     ),
-                    doc="Face detection model from models/detection/.",
+                    tooltip="Face detection model from models/detection/.",
                 ),
-            ),
-            outputs=(
-                OutputSpec("FACE_DETECTION_MODEL", TypeExpr.concrete(FACE_DETECTION_MODEL_TYPE)),
+                Output("FACE_DETECTION_MODEL", TypeExpr.concrete(FACE_DETECTION_MODEL_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "LoadMediaPipeFaceLandmarker")
@@ -232,48 +236,72 @@ class MediaPipeFaceLandmarker(Node):
             "dinkster.vision.mediapipe.media_pipe_face_landmarker",
             display_name="Detect Face Landmarks (MediaPipe)",
             category="image/detection",
-            search_terms=_SEARCH,
+            search_terms=(*_SEARCH, "box", "bbox", "bounding box", "detection", "region", "segs"),
             description="Detects facial landmarks using MediaPipe model.",
-            inputs=(
-                InputSpec("face_detection_model", TypeExpr.concrete(FACE_DETECTION_MODEL_TYPE)),
-                InputSpec("image", TypeExpr.concrete(IMAGE_TYPE)),
-                InputSpec(
+            body=(
+                Input("face_detection_model", TypeExpr.concrete(FACE_DETECTION_MODEL_TYPE)),
+                Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                Input(
                     "detector_variant",
                     TypeExpr.concrete(CORE_COMBO),
                     default="short",
                     widget=ComboWidget(("short", "full", "both")),
                 ),
-                InputSpec(
+                Input(
                     "num_faces",
                     TypeExpr.concrete(CORE_INT),
                     default=1,
                     widget=NumberWidget(min=0, max=16, step=1),
                 ),
-                InputSpec(
-                    "min_confidence",
-                    TypeExpr.concrete(CORE_FLOAT),
-                    default=0.5,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                    advanced=True,
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "min_confidence",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.5,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        ),
+                        Input(
+                            "missing_frame_fallback",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="empty",
+                            widget=ComboWidget(("empty", "previous", "interpolate")),
+                        ),
+                    ),
                 ),
-                InputSpec(
-                    "missing_frame_fallback",
-                    TypeExpr.concrete(CORE_COMBO),
-                    default="empty",
-                    widget=ComboWidget(("empty", "previous", "interpolate")),
-                    advanced=True,
-                ),
-            ),
-            outputs=(
-                OutputSpec(
+                Output(
                     "face_landmarks",
-                    TypeExpr.concrete(FACE_LANDMARKS_TYPE),
-                    display_name="face_landmarks",
+                    TypeExpr.list_of(TypeExpr.concrete(POSE_TYPE)),
+                    label="pose",
                 ),
-                OutputSpec("bboxes", TypeExpr.concrete(BOUNDING_BOX_TYPE)),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
         )
-        return with_identity_replacement(schema, "MediaPipeFaceLandmarker")
+        declared = with_identity_replacement(schema, "MediaPipeFaceLandmarker")
+        rule = declared.replacements[0]
+        return replace(
+            declared,
+            replacements=(
+                replace(
+                    rule,
+                    source_body=tuple(
+                        replace(row, id="bboxes")
+                        if isinstance(row, Output) and row.id == "regions"
+                        else row
+                        for row in schema.body
+                    ),
+                    cases=(
+                        replace(
+                            rule.cases[0],
+                            outputs=(("face_landmarks", "face_landmarks"), ("regions", "bboxes")),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -319,30 +347,47 @@ class MediaPipeFaceLandmarker(Node):
         else:
             frames = run(detector_variant)
         _fill_missing_frames(frames, missing_frame_fallback)
-        bboxes: list[list[dict[str, Any]]] = []
+        sets = tuple(
+            (name, tuple(sorted((int(a), int(b)) for a, b in edges)))
+            for name, edges in face_detection_model.connection_sets.items()
+        )
+        edges = tuple(sorted({edge for _, members in sets for edge in members}))
+        poses = [
+            Pose(
+                width,
+                height,
+                tuple(
+                    PoseSkeleton(
+                        "face",
+                        "mediapipe_face",
+                        subject,
+                        False,
+                        tuple(PoseKeypoint(float(x), float(y)) for x, y in face["landmarks_xy"]),
+                        edges,
+                        sets,
+                    )
+                    for subject, face in enumerate(frame)
+                ),
+            )
+            for frame in frames
+        ]
+        region_frames: list[tuple[RegionItem, ...]] = []
         for frame in frames:
-            boxes: list[dict[str, Any]] = []
+            areas: list[RegionItem] = []
             for face in frame:
                 face["transformation_matrix"] = geometry.transformation_matrix_from_detection(
                     face, width, height, face_detection_model.canonical_data
                 )
                 x1, y1, x2, y2 = (float(v) for v in face["bbox_xyxy"])
-                boxes.append(
-                    {
-                        "x": x1,
-                        "y": y1,
-                        "width": x2 - x1,
-                        "height": y2 - y1,
-                        "label": "face",
-                        "score": float(face["score"]),
-                    }
+                areas.append(
+                    RegionItem(
+                        Region(x1, y1, x2 - x1, y2 - y1),
+                        label="face",
+                        score=float(face["score"]),
+                    )
                 )
-            bboxes.append(boxes)
+            region_frames.append(tuple(areas))
         return cls.outputs(
-            face_landmarks={
-                "frames": frames,
-                "image_size": (height, width),
-                "connection_sets": face_detection_model.connection_sets,
-            },
-            bboxes=bboxes,
+            face_landmarks=poses,
+            regions=Regions(tuple(region_frames), (height, width)),
         )

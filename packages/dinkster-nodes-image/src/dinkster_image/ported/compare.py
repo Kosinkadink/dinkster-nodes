@@ -8,12 +8,12 @@ import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
     IMAGE_TYPE,
-    IMAGECOMPARE_TYPE,
     CustomWidgetDescriptor,
-    InputSpec,
+    Editor,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     copy_media_semantics,
     report_preview,
@@ -48,21 +48,19 @@ class NativeImageCompare(Node):
             node_type="dinkster.image.image_compare",
             display_name="Compare Images",
             category="image",
-            inputs=(
-                *(
-                    InputSpec(name, IMAGE, required=False, default=None)
-                    for name in ("image_a", "image_b")
+            body=(
+                Input("image_a", IMAGE, required=False, default=None),
+                Output("image_a", IMAGE, optional=True),
+                Input("image_b", IMAGE, required=False, default=None),
+                Output("image_b", IMAGE, optional=True),
+                Editor(
+                    "comparison",
+                    CustomWidgetDescriptor(
+                        "IMAGECOMPARE",
+                        params={"unfolded": True, "preview": True, "fromInputs": True},
+                        reads={"image_a": "image_a", "image_b": "image_b"},
+                    ),
                 ),
-                InputSpec(
-                    "compare_view",
-                    TypeExpr.concrete(IMAGECOMPARE_TYPE),
-                    default=None,
-                    socketless=True,
-                    widget=CustomWidgetDescriptor("IMAGECOMPARE"),
-                ),
-            ),
-            outputs=tuple(
-                OutputSpec(name, IMAGE, optional=True) for name in ("image_a", "image_b")
             ),
             output_node=True,
             emits_previews=True,
@@ -71,9 +69,7 @@ class NativeImageCompare(Node):
         return with_identity_replacement(schema, "ImageCompare")
 
     @classmethod
-    def execute(
-        cls, *, image_a: object = None, image_b: object = None, compare_view: object = None
-    ) -> Mapping[str, object]:
+    def execute(cls, *, image_a: object = None, image_b: object = None) -> Mapping[str, object]:
         images = _compare_images(image_a=image_a, image_b=image_b)
         for name, value in images.items():
             if value is ABSENT:

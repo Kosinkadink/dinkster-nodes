@@ -13,12 +13,15 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
-    InputSpec,
+    Formula,
+    Input,
+    MirrorBinding,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
+    Value,
     report_progress,
     with_identity_replacement,
 )
@@ -28,20 +31,31 @@ class ComfyNumberConvert(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_number_convert",
+            node_type="dinkster.utilities.convert_number",
             display_name="Convert Number",
             category="utilities",
-            inputs=(
-                InputSpec(
+            mirror_bindings={"held": MirrorBinding("value")},
+            derived={
+                "numeric_value": Formula("float(held)"),
+                "text_value": Formula("number(strip(held))"),
+            },
+            body=(
+                Input(
                     "value",
                     TypeExpr.union(CORE_INT, CORE_FLOAT, CORE_STRING, CORE_BOOLEAN),
-                    display_name="value",
-                    force_input=True,
+                    label="value",
+                    pin_first=True,
                 ),
-            ),
-            outputs=(
-                OutputSpec("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
-                OutputSpec("INT", TypeExpr.concrete(CORE_INT)),
+                Output(
+                    "FLOAT",
+                    TypeExpr.concrete(CORE_FLOAT),
+                    mirror=Formula("numeric_value if known(numeric_value) else float(text_value)"),
+                ),
+                Output(
+                    "INT",
+                    TypeExpr.concrete(CORE_INT),
+                    mirror=Formula("int(held) if known(numeric_value) else int(text_value)"),
+                ),
             ),
         )
         return with_identity_replacement(schema, "ComfyNumberConvert")
@@ -83,17 +97,21 @@ class SeedNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.seed_node",
+            node_type="dinkster.utilities.seed",
             display_name="Seed",
             category="utilities",
-            inputs=(
-                InputSpec(
+            preview_section=False,
+            mirror_bindings={"held": MirrorBinding("seed")},
+            body=(
+                Input(
                     "seed",
                     TypeExpr.concrete(CORE_INT),
-                    widget=NumberWidget(min=0, max=sys.maxsize, control_after_generate="fixed"),
+                    widget=NumberWidget(min=0, max=sys.maxsize),
+                    after_run="fixed",
+                    seed=True,
                 ),
+                Output("seed", TypeExpr.concrete(CORE_INT), mirror=Formula("held")),
             ),
-            outputs=(OutputSpec("seed", TypeExpr.concrete(CORE_INT)),),
         )
         return with_identity_replacement(schema, "SeedNode")
 
@@ -111,12 +129,26 @@ class PreviewAny(Node):
             display_name="Preview as Text",
             category="utilities",
             description="Preview any input value as text.",
-            inputs=(InputSpec("source", source_type),),
-            outputs=(
-                OutputSpec("STRING", TypeExpr.concrete(CORE_STRING), preview=True),
-                OutputSpec("source", source_type),
+            mirror_bindings={
+                "held": MirrorBinding("source"),
+                "held_list": MirrorBinding("source", shape="list"),
+            },
+            body=(
+                Output(
+                    "STRING",
+                    TypeExpr.concrete(CORE_STRING),
+                    preview=True,
+                    mirror=Formula("'None' if held == None else str(held)"),
+                ),
+                Input("source", source_type),
+                Output(
+                    "source",
+                    source_type,
+                    mirror=Formula("held if known(held) else held_list"),
+                ),
             ),
             output_node=True,
+            input_values=True,
             search_terms=(
                 "preview",
                 "preview text",
@@ -130,7 +162,14 @@ class PreviewAny(Node):
         return with_identity_replacement(schema, "PreviewAny")
 
     @classmethod
-    def execute(cls, *, source: object = None) -> Mapping[str, object]:
+    def execute(cls, *, input_values: Mapping[str, Value]) -> Mapping[str, object]:
+        envelope = input_values["source"]
+        try:
+            source = envelope.resolve()
+        except Exception:
+            value = f"This input cannot be displayed as text ({envelope.type_id})."
+            report_progress(1, 1, text=value)
+            return cls.outputs(STRING=value, source=envelope)
         torch = importlib.import_module("torch")
         torch.set_printoptions(edgeitems=6)
         value = "None"
@@ -148,4 +187,4 @@ class PreviewAny(Node):
                     value = "source exists, but could not be serialized."
         torch.set_printoptions()
         report_progress(1, 1, text=value)
-        return cls.outputs(STRING=value, source=source)
+        return cls.outputs(STRING=value, source=envelope)

@@ -12,6 +12,7 @@ from .flux_image_layout import Flux3LayoutPrompt, FluxKontextImageScale
 from .image_control_patches import USOStyleReference
 from .latent_model_specific import EmptyFlux2LatentImage
 from .sigma_schedulers import Flux2Scheduler
+from .ultratex import UltraTexConditioning
 
 NODES = (
     FluxKVCache,
@@ -24,6 +25,7 @@ NODES = (
     USOStyleReference,
     EmptyFlux2LatentImage,
     Flux2Scheduler,
+    UltraTexConditioning,
 )
 
 __all__ = ["NODES", "register_types"]

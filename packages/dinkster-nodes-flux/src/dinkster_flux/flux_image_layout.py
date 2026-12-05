@@ -5,24 +5,23 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Mapping
-from typing import cast
 
 from dinkster_api.v1 import (
-    ARRAY_TYPE,
     CORE_STRING,
     IMAGE_TYPE,
-    InputSpec,
+    REGION_TYPE,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    Regions,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
-
-_ARRAY = TypeExpr.concrete(ARRAY_TYPE)
+from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -56,8 +55,10 @@ class FluxKontextImageScale(Node):
             node_type="dinkster.flux.flux_kontext_image_scale",
             category="model/conditioning/flux",
             description="This node resizes the image to one that is more optimal for flux kontext.",
-            inputs=(InputSpec("image", _IMAGE),),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
+            body=(
+                Input("image", _IMAGE),
+                Output("IMAGE", _IMAGE),
+            ),
         )
         return with_identity_replacement(schema, "FluxKontextImageScale")
 
@@ -89,32 +90,30 @@ class Flux3LayoutPrompt(Node):
                 "Appends the boxes from Create Bounding Boxes to a FLUX 3 Image prompt as its "
                 "layout table."
             ),
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "prompt",
                     _STRING,
                     widget=StringWidget(multiline=True, dynamic_prompts=True),
-                    doc="The prompt text. Cite box N as <obj_N> to tie words to it.",
+                    tooltip="The prompt text. Cite box N as <obj_N> to tie words to it.",
                 ),
-                InputSpec(
-                    "element",
-                    _ARRAY,
-                    doc=(
-                        "Prompt elements from the node Create Bounding Boxes. Colour palettes are "
-                        "not used, describe colours in the description."
+                Input(
+                    "regions",
+                    TypeExpr.concrete(REGION_TYPE),
+                    tooltip=(
+                        "Regions in their first-frame order. Color palettes are not used; "
+                        "describe colors in the label."
                     ),
                 ),
+                Output("prompt", _STRING, label="prompt"),
             ),
-            outputs=(OutputSpec("prompt", _STRING, display_name="prompt"),),
         )
-        return with_identity_replacement(schema, "Flux3LayoutPrompt")
+        return with_layout_prompt_replacement(schema, "Flux3LayoutPrompt")
 
     @classmethod
-    def execute(cls, *, prompt: str, element: object) -> Mapping[str, object]:
-        if not isinstance(element, list):
-            return cls.outputs(prompt=prompt)
+    def execute(cls, *, prompt: str, regions: Regions) -> Mapping[str, object]:
         rows: list[dict[str, object]] = []
-        for index, item in enumerate(cast("list[Mapping[str, object]]", element)):
+        for index, item in enumerate(layout_elements(regions)):
             description = item.get("desc", "")
             if item.get("type") == "text" and item.get("text"):
                 description = f'{description} "{item["text"]}"'.strip()

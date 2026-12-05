@@ -9,14 +9,14 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import Node, NodeSchema, OutputSpec, TypeExpr, register_media_types
+from dinkster_api.v1 import Node, NodeSchema, Output, Regions, TypeExpr, register_media_types
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine, ExecutionRuntime
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_image.compositor import AddLayer, CreateLayeredImage, LayersFromBoundingBoxes
 from dinkster_image.layer_document import EditLayers, FlattenLayers, SplitLayers
 from dinkster_image.layer_io import LoadLayers, SaveLayers
-from dinkster_image.types import Region, register_image_types
+from dinkster_image.types import register_image_types
 from dinkster_image_document.compat import from_comfy_layers, register_comfy_layers
 from dinkster_image_document.document import (
     ImageDocument,
@@ -34,7 +34,7 @@ from dinkster_image_document.format import (
     canonical_json,
 )
 from dinkster_image_document.interchange import load_document
-from dinkster_protocol import InvocationResult, SavedArtifact
+from dinkster_protocol import SavedArtifact
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_values import (
     TypeRegistry,
@@ -44,7 +44,7 @@ from dinkster_values import (
     register_core_types,
 )
 from dinkster_workers import InProcessWorker
-from dinkster_workers.boundary import ValueCodec, decode_result_outputs, encode_result
+from dinkster_workers.boundary import ValueCodec
 from dinkster_workers.saved_artifacts import SavedArtifactAuthority
 from PIL import Image
 
@@ -272,9 +272,9 @@ class LayerNodeSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="test.layer-node-source",
-            outputs=(
-                OutputSpec("image", TypeExpr.concrete("IMAGE")),
-                OutputSpec(
+            body=(
+                Output("image", TypeExpr.concrete("IMAGE")),
+                Output(
                     "mask",
                     TypeExpr.concrete("MASK"),
                     mask_polarity="transparency",
@@ -331,36 +331,6 @@ def execute_graph_node(node: type[Node], inputs: dict[str, object]) -> dict[str,
     return run_scenario(run())
 
 
-def test_split_layer_integer_regions_survive_the_worker_boundary() -> None:
-    registry = TypeRegistry()
-    register_core_types(registry)
-    register_image_types(registry)
-    direct = cast("list[Region]", SplitLayers.execute(layers=document())["regions"])
-    assert [region.to_record() for region in direct] == [{"x": 0, "y": 0, "width": 2, "height": 1}]
-    assert all(
-        type(coordinate) is int
-        for coordinate in (direct[0].x, direct[0].y, direct[0].width, direct[0].height)
-    )
-
-    value = registry.wrap("list<REGION>", direct)
-    header, blobs, segments = encode_result(
-        ValueCodec(registry, use_shm=False, accept_shm=False),
-        InvocationResult(outputs={"regions": value}),
-        "invocation",
-        0.0,
-    )
-    assert not segments
-    outputs, _ = decode_result_outputs(
-        ValueCodec(registry, use_shm=False, accept_shm=False), header, blobs, []
-    )
-    decoded = cast("list[Region]", outputs["regions"].resolve())
-    assert [region.to_record() for region in decoded] == [{"x": 0, "y": 0, "width": 2, "height": 1}]
-    assert all(
-        type(coordinate) is int
-        for coordinate in (decoded[0].x, decoded[0].y, decoded[0].width, decoded[0].height)
-    )
-
-
 def test_node_build_edit_split_selectors_and_api_flatten_match() -> None:
     source = np.array([[[[1, 0, 0], [0, 1, 0]]]], dtype=np.float32)
     expected_value = AddLayer.execute(image=source)["layers"]
@@ -402,14 +372,14 @@ def test_node_build_edit_split_selectors_and_api_flatten_match() -> None:
             SplitLayers, {"layers": TypedLiteral("dinkster.layers", split_value.to_record())}
         ),
     )
-    assert len(split["images"]) == len(split["masks"]) == len(split["regions"]) == 2
+    assert len(split["images"]) == len(split["masks"]) == len(split["regions"].frames[0]) == 2
     for name in ("images", "masks"):
         for actual, expected in zip(split[name], expected_split[name], strict=True):
             np.testing.assert_array_equal(actual, expected)
     assert split["regions"] == expected_split["regions"]
     np.testing.assert_array_equal(split["images"][0], result["image"])
     np.testing.assert_array_equal(split["masks"][0], result["transparency_mask"])
-    assert split["regions"][0].width == 2
+    assert cast(Regions, split["regions"]).frames[0][0].box.width == 2
 
 
 def test_edit_layers_node_exposes_structural_and_layer_commands() -> None:
