@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -1697,7 +1697,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-utilities"
-version = "0.0.20"
+version = "0.0.21"
 source = { editable = "packages/dinkster-nodes-utilities" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1803,6 +1803,7 @@ source = { editable = "packages/dinkster-nodes-vision-mediapipe" }
 dependencies = [
     { name = "dinkster-api" },
     { name = "dinkster-inference" },
+    { name = "dinkster-pack-helpers" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
@@ -1813,6 +1814,7 @@ dependencies = [
 requires-dist = [
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" },
     { name = "dinkster-inference" },
+    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pillow", specifier = ">=10" },
     { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },

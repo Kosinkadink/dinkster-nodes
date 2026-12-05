@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
     Input,
@@ -132,7 +133,12 @@ class ImageStitch(Node):
                 (
                     Input("image1", _IMAGE),
                     _combo("direction", ("right", "down", "left", "up"), default="right"),
-                    Input("match_image_size", _BOOLEAN, default=True),
+                    Input(
+                        "match_image_size",
+                        _BOOLEAN,
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
                     Input("image2", _IMAGE, required=False),
                     Section(
                         "advanced",

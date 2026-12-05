@@ -17,7 +17,7 @@ requires = [
     "dinkster-inference",
     "dinkster-pack-helpers>=0.0.2,<1",
 ]
-namespaces = ["dinkster.image"]
+namespaces = ["dinkster.image", "dinkster.pose"]
 
 [pack.sandbox]
 writable-mounts = true

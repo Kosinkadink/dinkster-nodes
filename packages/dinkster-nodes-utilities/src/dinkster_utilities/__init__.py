@@ -31,13 +31,6 @@ from .logic import (
     CustomCombo,
 )
 from .loop_lists import ListElement, MakeList
-from .loops import (
-    EndLoop,
-    LoopIteration,
-    LoopProgress,
-    LoopResult,
-    StartLoop,
-)
 from .math import (
     ComfyMathExpression,
 )
@@ -72,11 +65,6 @@ NODES = (
     ComfyAndNode,
     ComfyOrNode,
     CustomCombo,
-    StartLoop,
-    LoopIteration,
-    LoopProgress,
-    LoopResult,
-    EndLoop,
     ComfyMathExpression,
     PrimitiveString,
     PrimitiveInt,

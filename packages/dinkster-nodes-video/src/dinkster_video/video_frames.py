@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    Set,
     TypeExpr,
     Use,
     bind_video_value,
@@ -49,6 +50,73 @@ _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 
+# Size multiple, frame step and frame extra; also sent to the before-run picture.
+FIT_RULES = {
+    "nothing": (1, 1, 0),
+    "AnimateDiff": (8, 1, 0),
+    "Mochi": (16, 6, 1),
+    "LTXV": (32, 8, 1),
+    "Hunyuan": (16, 4, 1),
+    "Cosmos": (16, 8, 1),
+    "Wan": (8, 4, 1),
+    "MiniMax H3": (32, 17, 5),
+}
+
+
+def fit_rows() -> tuple[Choice, ...]:
+    rows = (
+        Input(
+            "size_multiple",
+            _INT,
+            default=8,
+            label="size multiple",
+            widget=NumberWidget(min=1, step=1),
+            tooltip="Round width and height to the nearest multiple of this number, halves up.",
+        ),
+        Input(
+            "frame_step",
+            _INT,
+            default=4,
+            label="frame step",
+            widget=NumberWidget(min=1, step=1),
+            on_edit=(Set("frame_extra", Formula("min(frame_extra, frame_step - 1)")),),
+            tooltip="Keep a frame count that is a multiple of this number plus frame extra.",
+        ),
+        Input(
+            "frame_extra",
+            _INT,
+            default=1,
+            label="frame extra",
+            widget=NumberWidget(min=0, max=Formula("frame_step - 1"), step=1),
+            tooltip="Add this number to a multiple of frame step to get the kept frame count.",
+        ),
+    )
+    return (
+        Choice(
+            "fit_to",
+            label="fit to",
+            default="nothing",
+            tooltip="Rounds size to the nearest multiple (halves up) and cuts frames from the end.",
+            options=(
+                *(
+                    Option(
+                        name,
+                        info=(
+                            "Size and frame count are left as they are."
+                            if name == "nothing"
+                            else f"Size to a multiple of {multiple}."
+                            + (f" Frames: {step}n + {extra}." if step > 1 else "")
+                        ),
+                    )
+                    for name, (multiple, step, extra) in FIT_RULES.items()
+                ),
+                Option(
+                    "custom", rows=rows, info="Set the size multiple and the frame rule yourself."
+                ),
+            ),
+        ),
+    )
+
 
 def warn_estimated_timing(facts: Mapping[str, object]) -> None:
     if facts["frame_count_kind"] == "estimated":
@@ -59,7 +127,7 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(source: str) -> tuple[Section, Editor]:
+def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
     return (
         Section(
             "window",
@@ -78,6 +146,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _INT,
                     default=0,
                     label="frame count",
+                    automatic_fallback_safe=True,
                     automatic=Formula(
                         f"ceil(max(0, ceil(frames({source}) * "
                         f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
@@ -117,6 +186,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _FLOAT,
                     default=0.0,
                     automatic=Formula(f"fps({source})"),
+                    automatic_fallback_safe=True,
                     widget=NumberWidget(min=0.0, max=1000.0, step=0.01),
                 ),
                 Input(
@@ -124,6 +194,7 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _INT,
                     default=0,
                     automatic=Formula(f"width({source})"),
+                    automatic_fallback_safe=True,
                     widget=NumberWidget(min=0, max=16384, step=2),
                 ),
                 Input(
@@ -131,14 +202,17 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                     _INT,
                     default=0,
                     automatic=Formula(f"height({source})"),
+                    automatic_fallback_safe=True,
                     widget=NumberWidget(min=0, max=16384, step=2),
                 ),
             ),
         ),
+        *fit_rows(),
         Editor(
             "picture",
             CustomWidgetDescriptor(
                 "VIDEO_FRAMES",
+                params={"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}},
                 reads={
                     "video": source,
                     **{
@@ -153,6 +227,10 @@ def window_rows(source: str) -> tuple[Section, Editor]:
                             "fps",
                             "width",
                             "height",
+                            "fit_to",
+                            "fit_to.size_multiple",
+                            "fit_to.frame_step",
+                            "fit_to.frame_extra",
                         )
                     },
                 },
@@ -161,12 +239,50 @@ def window_rows(source: str) -> tuple[Section, Editor]:
     )
 
 
+def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
+    remaining = (
+        f"max(0, ceil(frames({source}) * "
+        f"({prefix}fps if {prefix}fps > 0 else fps({source})) / fps({source})) "
+        f"- {prefix}start_frame)"
+    )
+    selected = (
+        f"min(ceil(available_frames / {prefix}pick.nth), {prefix}frame_count) "
+        f"if {prefix}pick == 'every-nth' and {prefix}frame_count > 0 else "
+        f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
+        f"min(available_frames, {prefix}pick.count, {prefix}frame_count) "
+        f"if {prefix}frame_count > 0 else "
+        f"min(available_frames, {prefix}pick.count)"
+    )
+    step, extra = f"{prefix}fit_to.frame_step", f"{prefix}fit_to.frame_extra"
+    for name, (_, rule_step, rule_extra) in reversed(FIT_RULES.items()):
+        step = f"({rule_step} if {prefix}fit_to == '{name}' else {step})"
+        extra = f"({rule_extra} if {prefix}fit_to == '{name}' else {extra})"
+    return {
+        "available_frames": Formula(remaining),
+        "selected_frames": Formula(selected),
+        "fit_step": Formula(step),
+        "fit_extra": Formula(extra),
+        "fitted_frame_count": Formula(
+            "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
+        ),
+    }
+
+
 def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
     return (
         Output("images", TypeExpr.concrete(IMAGE_TYPE), visible=visible),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True, visible=visible),
         Output("fps", _FLOAT, visible=visible),
-        Output("frame_count", _INT, label="frame count", visible=visible),
+        Output(
+            "frame_count",
+            _INT,
+            label=Formula(
+                "'frame count: ' + str(fitted_frame_count) "
+                "if known(fitted_frame_count) and fitted_frame_count > 0 else 'frame count'"
+            ),
+            visible=visible,
+            mirror=Formula("fitted_frame_count"),
+        ),
     )
 
 
@@ -179,6 +295,7 @@ def window_outputs(
     fps: float = 0.0,
     width: int = 0,
     height: int = 0,
+    fit_to: Record | None = None,
     output_prefix: str = "",
 ) -> dict[str, object]:
     value = coerce_video(video)
@@ -223,6 +340,41 @@ def window_outputs(
                 }
             },
         )
+    fit_key = fit_to.key if fit_to is not None else "nothing"
+    if fit_key == "custom":
+        assert fit_to is not None
+        multiple = cast(int, fit_to.get("size_multiple", 8))
+        step = cast(int, fit_to.get("frame_step", 4))
+        extra = cast(int, fit_to.get("frame_extra", 1))
+        if multiple < 1 or step < 1 or not 0 <= extra < step:
+            raise ValueError(
+                "The custom fit rule needs positive multiples and a valid frame extra."
+            )
+    else:
+        multiple, step, extra = FIT_RULES[fit_key]
+    if fit_key != "nothing":
+        facts = effective_video_facts(value)
+        count = cast(int, facts["frame_count"])
+        kept = count - (count - extra) % step
+        if kept < max(1, extra):
+            raise ValueError("The video has too few frames for this rule.")
+        if kept != count:
+            value = edit_video(value, {"frames": {"frame_count": kept}})
+        out_width = int(cast(int, facts["width"]) / multiple + 0.5) * multiple
+        out_height = int(cast(int, facts["height"]) / multiple + 0.5) * multiple
+        if (out_width, out_height) != (facts["width"], facts["height"]):
+            value = edit_video(
+                value,
+                {
+                    "scale": {
+                        "width": out_width,
+                        "height": out_height,
+                        "fit": "stretch",
+                        "interpolation": "bilinear",
+                    }
+                },
+            )
+        facts = effective_video_facts(value)
     needed = needed_outputs()
     requested = (
         {"video", "images", "audio", "fps", "frame_count"}
@@ -262,6 +414,7 @@ class GetVideoFrames(Node):
             node_type="dinkster.video.get_video_frames",
             display_name="Get Video Frames",
             category="video",
+            derived=frame_estimates("video"),
             search_terms=("video to images", "GetVideoComponents", "SampleVideoFrame"),
             body=(
                 Input("video", _VIDEO),
@@ -276,7 +429,7 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
-                            slot_variants={"pick": "every-nth"},
+                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
                             inputs={"video": MappingSource.copy("video")},
                             links=(ReplacementLink("video", "info:video"),),
                             outputs={
@@ -293,7 +446,7 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             when=ReplacementPredicate.value_equals("strategy", "head"),
-                            slot_variants={"pick": "every-nth"},
+                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "frame_count": MappingSource.copy("num_frames"),
@@ -309,7 +462,12 @@ class GetVideoFrames(Node):
                                 )
                                 if wired
                                 else ReplacementPredicate.value_equals("strategy", "tail"),
-                                slot_variants={"pick": "every-nth", "window:pick": "every-nth"},
+                                slot_variants={
+                                    "pick": "every-nth",
+                                    "fit_to": "nothing",
+                                    "window:pick": "every-nth",
+                                    "window:fit_to": "nothing",
+                                },
                                 nodes={
                                     "window": ReplacementNode.build(
                                         "dinkster.video.get_video_frames"
@@ -367,7 +525,12 @@ class GetVideoFrames(Node):
                                 when=ReplacementPredicate.value_equals("strategy", "random")
                                 if strategy == "random"
                                 else None,
-                                slot_variants={"pick": "every-nth", "window:pick": strategy},
+                                slot_variants={
+                                    "pick": "every-nth",
+                                    "fit_to": "nothing",
+                                    "window:pick": strategy,
+                                    "window:fit_to": "nothing",
+                                },
                                 nodes={
                                     "window": ReplacementNode.build(
                                         "dinkster.video.get_video_frames"
@@ -411,6 +574,7 @@ class GetVideoFrames(Node):
         fps: float = 0.0,
         width: int = 0,
         height: int = 0,
+        fit_to: Record | None = None,
     ) -> Mapping[str, object]:
         return cls.outputs(
             **window_outputs(
@@ -421,5 +585,6 @@ class GetVideoFrames(Node):
                 fps=fps,
                 width=width,
                 height=height,
+                fit_to=fit_to,
             )
         )

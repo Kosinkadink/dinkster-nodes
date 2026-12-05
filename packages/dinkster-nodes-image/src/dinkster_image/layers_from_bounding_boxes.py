@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     LAYERS_TYPE,
     MASK_TYPE,
     REGION_TYPE,
+    BooleanWidget,
     Input,
     MappingSource,
     Node,
@@ -141,6 +142,7 @@ class LayersFromBoundingBoxes(Node):
                         "content at the box position plus the rect offset. Leave on for batches "
                         "whose frames are padded - it keeps only the real content at its true spot."
                     ),
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Input(
                     "canvas_width",

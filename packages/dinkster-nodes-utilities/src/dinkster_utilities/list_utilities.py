@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     Numbered,
     Output,
+    OutputListCount,
     TypeExpr,
     Value,
     list_children,
@@ -59,7 +60,12 @@ class CreateList(Node):
                     optional_after_minimum=True,
                     keys=Numbered("input", start=0),
                 ),
-                Output("list", TypeExpr.list_of(_JOINED), mirror=Formula("held")),
+                Output(
+                    "list",
+                    TypeExpr.list_of(_JOINED),
+                    mirror=Formula("held"),
+                    list_count=OutputListCount(input="input", group="inputs"),
+                ),
             ),
             search_terms=(
                 "Image Iterator",

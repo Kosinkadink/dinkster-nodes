@@ -39,21 +39,6 @@
     "dinkster.utilities.custom_combo": {
       "displayName": "Custom Combo"
     },
-    "dinkster.utilities.start_loop": {
-      "displayName": "Start Loop"
-    },
-    "dinkster.utilities.loop_iteration": {
-      "displayName": "Loop Iteration"
-    },
-    "dinkster.utilities.loop_progress": {
-      "displayName": "Loop Progress"
-    },
-    "dinkster.utilities.loop_result": {
-      "displayName": "Loop Result"
-    },
-    "dinkster.utilities.end_loop": {
-      "displayName": "End Loop"
-    },
     "dinkster.utilities.math_expression": {
       "displayName": "Math Expression"
     },
@@ -134,21 +119,6 @@
     ],
     "dinkster.utilities.custom_combo": [
       "CustomCombo"
-    ],
-    "dinkster.utilities.start_loop": [
-      "StartLoop"
-    ],
-    "dinkster.utilities.loop_iteration": [
-      "LoopIteration"
-    ],
-    "dinkster.utilities.loop_progress": [
-      "LoopProgress"
-    ],
-    "dinkster.utilities.loop_result": [
-      "LoopResult"
-    ],
-    "dinkster.utilities.end_loop": [
-      "EndLoop"
     ],
     "dinkster.utilities.math_expression": [
       "ComfyMathExpression"
