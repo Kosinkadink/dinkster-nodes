@@ -848,25 +848,29 @@ class Transform(Node):
         y: int = 0,
         scale: float = 1,
     ) -> Mapping[str, object]:
-        if (
-            x == 0
-            and y == 0
-            and scale == 1
-            and math.isfinite(rotate)
-            and rotate % 90 == 0
-            and not is_non_cpu_tensor(input)
-        ):
+        if x == 0 and y == 0 and scale == 1 and math.isfinite(rotate) and rotate % 90 == 0:
             _, _, _, mask = media_dimensions(input)
-            edits: list[dict[str, object]] = []
             flip_h = flip in ("horizontal", "both")
             flip_v = flip in ("vertical", "both")
-            if flip_h or flip_v:
-                edits.append(flip_edit(horizontal=flip_h, vertical=flip_v))
             turns = (round(rotate) // 90) % 4
+            if not is_non_cpu_tensor(input):
+                edits: list[dict[str, object]] = []
+                if flip_h or flip_v:
+                    edits.append(flip_edit(horizontal=flip_h, vertical=flip_v))
+                if turns:
+                    edits.append(rotate_90_edit(turns))
+                output = record_media_edits(input, edits, is_mask=mask) if edits else input
+                return cls.outputs(output=output)
+            import torch
+
+            result = input
+            if flip_v:
+                result = torch.flip(result, dims=(1,))
+            if flip_h:
+                result = torch.flip(result, dims=(2,))
             if turns:
-                edits.append(rotate_90_edit(turns))
-            output = record_media_edits(input, edits, is_mask=mask) if edits else input
-            return cls.outputs(output=output)
+                result = torch.rot90(result, k=-turns, dims=(1, 2))
+            return cls.outputs(output=result)
 
         import numpy as np
         import torch

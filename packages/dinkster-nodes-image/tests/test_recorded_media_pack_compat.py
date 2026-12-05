@@ -294,3 +294,36 @@ def test_mask_alignment_soft_values_and_categorical_semantics() -> None:
     assert is_edited_mask(nearest)
     assert mask_array_meta(nearest)["interpretation"] == "categorical"
     assert set(np.unique(materialize_media(nearest)).tolist()) <= {0.0, 1.0}
+
+
+def test_transform_pure_flip_quarter_turn_exact_float32_cpu_and_gpu() -> None:
+    # Asymmetric non-square image with float32 values that 8-bit rounding would alter.
+    raw = np.linspace(0.0012345, 0.9876543, 2 * 5 * 7 * 3, dtype=np.float32).reshape(2, 5, 7, 3)
+    raw[0, 0, 0, :] = np.array([0.25, 0.1234567, 0.6180339], dtype=np.float32)
+    raw[1, -1, -1, :] = np.array([0.3333333, 0.7777777, 0.001953125], dtype=np.float32)
+    cpu_tensor = torch.from_numpy(raw.copy())
+    has_cuda = torch.cuda.is_available()
+    gpu_tensor = cpu_tensor.to("cuda") if has_cuda else None
+
+    for flip in ("none", "horizontal", "vertical", "both"):
+        for rotate in (0, 90, 180, 270, -90):
+            cpu_out = Transform.execute(input=cpu_tensor, flip=flip, rotate=rotate)["output"]
+            if flip != "none" or rotate % 360 != 0:
+                assert is_edited_image(cpu_out)
+            cpu_pixels = materialize_image(cpu_out)
+
+            ref = cpu_tensor
+            if flip in ("vertical", "both"):
+                ref = torch.flip(ref, dims=(1,))
+            if flip in ("horizontal", "both"):
+                ref = torch.flip(ref, dims=(2,))
+            turns = (rotate // 90) % 4
+            if turns:
+                ref = torch.rot90(ref, k=-turns, dims=(1, 2))
+            assert torch.equal(cpu_pixels, ref)
+
+            if gpu_tensor is not None:
+                gpu_out = Transform.execute(input=gpu_tensor, flip=flip, rotate=rotate)["output"]
+                assert isinstance(gpu_out, torch.Tensor)
+                assert gpu_out.device.type == "cuda"
+                assert torch.equal(gpu_out.cpu(), cpu_pixels)
