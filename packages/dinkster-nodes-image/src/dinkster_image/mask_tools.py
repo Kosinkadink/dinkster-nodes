@@ -48,6 +48,7 @@ from dinkster_api.v1 import (
     Regions,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
@@ -97,10 +98,13 @@ def replacement(
     core: str,
     inputs: dict[str, MappingSource],
     output: str = "MASK",
+    *,
+    historical_inputs: tuple[str, ...] = (),
     **choices: str,
 ) -> NodeSchema:
     rule = ReplacementRule(
         core,
+        migration=ReplacementMigration(historical_inputs) if historical_inputs else None,
         cases=(
             ReplacementCase.build(
                 schema.node_type,
@@ -459,6 +463,7 @@ class CreateMask(Node):
                 "size.height": MappingSource.copy("height"),
                 "shape.value": MappingSource.copy("value"),
             },
+            historical_inputs=("value", "width", "height"),
             size="typed",
             shape="solid",
             level="curve",
