@@ -11,11 +11,13 @@ from typing import cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     VIDEO_TYPE,
     BooleanWidget,
     Choice,
+    ComboWidget,
     CustomWidgetDescriptor,
     Editor,
     Formula,
@@ -47,6 +49,15 @@ _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
+_COMBO = TypeExpr.concrete(CORE_COMBO)
+
+_ROTATE_TURNS = {"0": 0, "90": 1, "180": 2, "270": 3}
+_FLIP_AXES = {
+    "none": (False, False),
+    "horizontal": (True, False),
+    "vertical": (False, True),
+    "both": (True, True),
+}
 
 
 def _trim_video(
@@ -293,4 +304,64 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
     return replace(schema, replacements=rules)
 
 
-__all__ = ["TrimVideo"]
+class OrientVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.orient_video",
+            display_name="Orient Video",
+            category="video",
+            description=(
+                "Flip or quarter-turn a video without re-encoding or changing its timing and audio."
+            ),
+            search_terms=(
+                "flip video",
+                "rotate video",
+                "orient video",
+                "mirror video",
+                "quarter turn",
+                "transpose video",
+            ),
+            body=(
+                Input("video", _VIDEO),
+                Input(
+                    "rotate",
+                    _COMBO,
+                    default="0",
+                    widget=ComboWidget(("0", "90", "180", "270")),
+                    tooltip="Clockwise quarter turn in degrees.",
+                ),
+                Input(
+                    "flip",
+                    _COMBO,
+                    default="none",
+                    widget=ComboWidget(("none", "horizontal", "vertical", "both")),
+                    tooltip="Mirror the video horizontally, vertically, or both before rotation.",
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        video: object,
+        rotate: str = "0",
+        flip: str = "none",
+    ) -> Mapping[str, object]:
+        if rotate not in _ROTATE_TURNS:
+            raise ValueError(f"rotate must be one of 0, 90, 180, 270; got {rotate!r}")
+        if flip not in _FLIP_AXES:
+            raise ValueError(f"flip must be one of none, horizontal, vertical, both; got {flip!r}")
+        value = bind_video_value(video, resolver_from_env())
+        horizontal, vertical = _FLIP_AXES[flip]
+        if horizontal or vertical:
+            value = edit_video(value, {"flip": {"horizontal": horizontal, "vertical": vertical}})
+        clockwise = _ROTATE_TURNS[rotate]
+        if clockwise:
+            value = edit_video(value, {"rotate_90": {"clockwise": clockwise}})
+        return cls.outputs(video=value)
+
+
+__all__ = ["OrientVideo", "TrimVideo"]

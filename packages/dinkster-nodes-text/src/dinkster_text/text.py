@@ -6,6 +6,7 @@ import json
 import re
 import string
 from collections.abc import Mapping
+from dataclasses import replace
 from decimal import Decimal
 from typing import cast
 
@@ -23,6 +24,8 @@ from dinkster_api.v1 import (
     Formula,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
     MappingSource,
     Members,
@@ -32,6 +35,10 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     StringWidget,
@@ -95,7 +102,97 @@ class StringFormat(Node):
                 Output("STRING", STRING),
             ),
         )
-        return with_identity_replacement(schema, "StringFormat")
+        schema = with_identity_replacement(schema, "StringFormat")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SomethingToString",
+                    migration=ReplacementMigration(("prefix", "suffix")),
+                    source_body=(
+                        Input("input", TypeExpr.wildcard()),
+                        *(
+                            Input(
+                                name,
+                                STRING,
+                                required=False,
+                                default="",
+                                widget=StringWidget(multiline=False),
+                            )
+                            for name in ("prefix", "suffix")
+                        ),
+                        Output("STRING", STRING),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    ReplacementPredicate.input_connected(name)
+                                    if wired
+                                    else ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(name)
+                                    )
+                                    for name, wired in (("prefix", prefix), ("suffix", suffix))
+                                )
+                            )
+                            if prefix or suffix
+                            else None,
+                            inputs={
+                                "f_string": MappingSource.constant("{a}{b}{c}"),
+                                **{
+                                    f"{name}:value": MappingSource.from_value(name)
+                                    for name, wired in (("prefix", prefix), ("suffix", suffix))
+                                    if not wired
+                                },
+                            },
+                            nodes={
+                                name: ReplacementNode.build("dinkster.utilities.primitive_string")
+                                for name, wired in (("prefix", prefix), ("suffix", suffix))
+                                if not wired
+                            },
+                            input_families={
+                                "values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            member,
+                                            inputs={"value": MappingSource.link(name)}
+                                            if wired
+                                            else {},
+                                        )
+                                        for member, name, wired in (
+                                            ("a", "prefix", prefix),
+                                            ("b", "input", True),
+                                            ("c", "suffix", suffix),
+                                        )
+                                    )
+                                )
+                            },
+                            links=tuple(
+                                ReplacementLink(f"{name}:STRING", f"values.{member}")
+                                for member, name, wired in (
+                                    ("a", "prefix", prefix),
+                                    ("c", "suffix", suffix),
+                                )
+                                if not wired
+                            ),
+                            outputs={"STRING": "STRING"},
+                            warning=(
+                                "Lists are written with their brackets, and values "
+                                "that are not text are turned into text."
+                            ),
+                        )
+                        for prefix, suffix in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, values: Members[Item], f_string: str) -> Mapping[str, object]:
@@ -116,7 +213,34 @@ class StringConcatenate(Node):
                 Output("STRING", STRING, mirror=Formula("string_a + delimiter + string_b")),
             ),
         )
-        return with_identity_replacement(schema, "StringConcatenate")
+        schema = with_identity_replacement(schema, "StringConcatenate")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "JoinStrings",
+                    migration=ReplacementMigration(("delimiter",)),
+                    source_body=(
+                        _text("delimiter", multiline=False, default=" "),
+                        Input("string1", STRING, required=False, default="", pin_first=True),
+                        Input("string2", STRING, required=False, default="", pin_first=True),
+                        Output("STRING", STRING),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "string_a": MappingSource.copy("string1"),
+                                "string_b": MappingSource.copy("string2"),
+                                "delimiter": MappingSource.copy("delimiter"),
+                            },
+                            outputs={"STRING": "STRING"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, string_a: str, string_b: str, delimiter: str) -> Mapping[str, object]:

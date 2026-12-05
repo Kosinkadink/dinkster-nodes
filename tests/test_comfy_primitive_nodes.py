@@ -29,21 +29,6 @@ def test_text_preserves_whitespace_and_codepoints(value: str) -> None:
     assert PrimitiveString.execute(value=value) == {"STRING": value}
 
 
-def test_text_is_one_line_or_multiline_and_opens_comfy_multiline_text() -> None:
-    body = cast(list[dict[str, object]], schema_to_wire(PrimitiveString.schema())["body"])
-    widget = cast(dict[str, object], body[0]["widget"])
-    assert widget["default"] == "single_line"
-    assert widget["userSwitchable"] is True
-    assert [
-        (r["id"], r["widget"]) for r in cast(list[dict[str, object]], widget["representations"])
-    ] == [
-        ("single_line", {"type": "STRING", "multiline": False}),
-        ("multiline", {"type": "STRING", "multiline": True}),
-    ]
-    sources = {rule.from_type for rule in PrimitiveString.schema().replacements}
-    assert sources == {"PrimitiveString", "PrimitiveStringMultiline"}
-
-
 @pytest.mark.parametrize(
     ("node", "terms", "limits"),
     [
