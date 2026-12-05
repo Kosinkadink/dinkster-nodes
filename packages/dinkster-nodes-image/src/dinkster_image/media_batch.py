@@ -367,6 +367,31 @@ class PickFromBatch(Node):
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
             replacements=(
                 ReplacementRule(
+                    "GetImagesFromBatchIndexed",
+                    cases=(
+                        ReplacementCase.build(
+                            target,
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "pick.indexes": MappingSource.copy("indexes"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images", "indexes")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input(
+                            "indexes",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 1, 2",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
                     "ImageFromBatch",
                     (
                         ReplacementCase.build(
@@ -657,6 +682,22 @@ class EditBatch(Node):
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
+                ReplacementRule(
+                    "ReverseImageBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "reverse"},
+                            inputs={"batch": MappingSource.copy("images")},
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images",)),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
                 ReplacementRule(
                     "RepeatImageBatch",
                     (
