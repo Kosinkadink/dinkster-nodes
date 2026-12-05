@@ -35,6 +35,7 @@ from dinkster_api.v1 import (
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
+    is_edited_media,
     materialize_image,
     resolver_from_env,
     save_video_stream,
@@ -59,7 +60,12 @@ class CreateVideo(Node):
             description="Create a video from images.",
             search_terms=("images to video",),
             body=(
-                Input("images", _IMAGE, tooltip="The images to create a video from."),
+                Input(
+                    "images",
+                    _IMAGE,
+                    accepts_edits=True,
+                    tooltip="The images to create a video from.",
+                ),
                 Input(
                     "fps",
                     _FLOAT,
@@ -146,11 +152,14 @@ class CreateVideo(Node):
         codec: str = "none",
         chroma_subsampling: str = "auto",
     ) -> Mapping[str, object]:
-        np = importlib.import_module("numpy")
-        pixels = copy_media_semantics(
-            images,
-            np.asarray(images.detach().cpu().numpy() if hasattr(images, "detach") else images),
-        )
+        if is_edited_media(images):
+            pixels: object = images
+        else:
+            np = importlib.import_module("numpy")
+            pixels = copy_media_semantics(
+                images,
+                np.asarray(images.detach().cpu().numpy() if hasattr(images, "detach") else images),
+            )
         if bit_depth == "auto":
             bit_depth = 10 if color_space in ("HDR", "HDR PQ") else 8
         video = assemble_video(
@@ -192,6 +201,7 @@ class PreviewVideo(Node):
                         Variant(
                             "images",
                             _IMAGE,
+                            accepts_edits=True,
                             rows=(
                                 Input(
                                     "fps",
@@ -213,7 +223,9 @@ class PreviewVideo(Node):
     def execute(cls, *, video: SlotValue) -> Mapping[str, object]:
         value = (
             CreateVideo.execute(
-                images=materialize_image(video.value),
+                images=video.value
+                if is_edited_media(video.value)
+                else materialize_image(video.value),
                 fps=float(cast(float, video.options.get("fps", 24.0))),
             )["video"]
             if video.variant == "images"

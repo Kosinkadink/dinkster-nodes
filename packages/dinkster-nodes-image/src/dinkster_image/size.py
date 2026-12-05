@@ -950,6 +950,22 @@ class ImageInfo(Node):
             schema,
             replacements=(
                 ReplacementRule(
+                    "GetImageSizeAndCount",
+                    migration=ReplacementMigration(("image",)),
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        *(Output(name, INT) for name in ("width", "height", "count")),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"image": MappingSource.copy("image")},
+                            outputs={name: name for name in ("image", "width", "height", "count")},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
                     from_type="GetImageSize",
                     migration=ReplacementMigration(("image",)),
                     cases=(
