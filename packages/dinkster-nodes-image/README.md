@@ -122,3 +122,7 @@ parity corpus is
 
 `dinkster-pack.toml` is the public composition boundary. `IMAGE_NODES`
 and `register_image_types` are host wiring, not stable Python APIs for other packs.
+
+## Upstream compatibility
+
+- `ImageSharpen`: Update the existing native replacement; do not register a duplicate node. Update the existing native schema and execute method in packages/dinkster-nodes-image/src/dinkster_image/ported/image_filters.py; preserve its node ID and replacement mapping. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/8c0b9b2e2c908dc4c708eae46b65b08ee90a9d6a/comfy_extras/nodes_post_processing.py).
