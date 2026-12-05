@@ -14,6 +14,9 @@ from dinkster_api.v1 import (
     TypeRegistry,
     assemble_video,
     disassemble_video,
+    is_edited_image,
+    is_edited_mask,
+    materialize_image,
     save_video_stream,
     video_from_source,
 )
@@ -33,7 +36,9 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         {"unit": "percent", "left": 10.0, "top": 25.0, "right": 20.0, "bottom": 0.0, "box": None},
     )
     result = Crop.execute(input=SlotValue("image", image), set_by=edges, multiple_of=4)
-    assert torch.equal(result["result_kind"]["result"], image[:, 3:7, 2:6])
+    cropped = result["result_kind"]["result"]
+    assert is_edited_image(cropped)
+    assert torch.equal(materialize_image(cropped), image[:, 3:7, 2:6])
     assert result["regions"] == Regions(((RegionItem(Region(2, 3, 4, 4)),),) * 2, (8, 10))
 
     # A box that follows each frame of a mask keeps one size and moves.
@@ -78,8 +83,9 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         if area == "each_one":
             crops = result["result_kind"]["result"]
             assert len(crops) == 2
-            assert torch.equal(crops[0], image[:, 0:5, 0:3])
-            assert torch.equal(crops[1], image[:, 3:7, 5:10])
+            assert is_edited_image(crops[0]) and is_edited_image(crops[1])
+            assert torch.equal(materialize_image(crops[0]), image[:, 0:5, 0:3])
+            assert torch.equal(materialize_image(crops[1]), image[:, 3:7, 5:10])
             assert result["regions"] == Regions(
                 (
                     (
@@ -103,7 +109,10 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
                 (8, 10),
             )
         else:
-            assert torch.equal(result["result_kind"]["result"], image[:, 0:7, 0:10])
+            assert is_edited_image(result["result_kind"]["result"])
+            assert torch.equal(
+                materialize_image(result["result_kind"]["result"]), image[:, 0:7, 0:10]
+            )
             assert result["regions"] == Regions(((RegionItem(Region(0, 0, 10, 7)),),) * 2, (8, 10))
 
         settings = Record(
@@ -146,6 +155,7 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     )
     video = video_from_source(encoded.getvalue())
     result = Crop.execute(input=SlotValue("video", video), set_by=steady, multiple_of=1)
+    assert is_edited_mask(result["set_by"]["mask"])
     assert result["regions"] == Regions(((RegionItem(Region(0, 0, 4, 2)),),) * 2, (8, 10))
     assert np.asarray(disassemble_video(result["result_kind"]["result"])["images"]).shape == (
         2,
@@ -153,7 +163,7 @@ def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
         4,
         3,
     )
-    assert torch.equal(result["set_by"]["mask"], video_mask[:, 0:2, 0:4])
+    assert torch.equal(materialize_image(result["set_by"]["mask"]), video_mask[:, 0:2, 0:4])
 
     # A live Matroska header has no count. Each decoded frame still needs its
     # own crop footprint, rather than silently describing only the first.

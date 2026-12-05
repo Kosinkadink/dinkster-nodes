@@ -36,11 +36,19 @@ from dinkster_api.v1 import (
     TypeExpr,
     Use,
     ValueTransform,
+    crop_edit,
     flatten,
+    flip_edit,
     from_comfy_layers,
+    is_edited_media,
     materialize_image,
+    open_media_window,
+    resize_edit,
+    rotate_90_edit,
 )
 from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+
+from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
 MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 MASK = TypeExpr.concrete(MASK_TYPE)
@@ -182,7 +190,7 @@ class Resize(Node):
                 "Resize Image/Mask",
             ),
             body=(
-                Input("input", MEDIA),
+                Input("input", MEDIA, accepts_edits=True),
                 Choice(
                     "to",
                     options=(
@@ -211,7 +219,14 @@ class Resize(Node):
                         Option("scale", rows=(number("scale", 1.0, 0.01),)),
                         Option("megapixels", rows=(number("megapixels", 1.0, 0.001),)),
                         Option(
-                            "match", rows=(Input("match", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),)
+                            "match",
+                            rows=(
+                                Input(
+                                    "match",
+                                    TypeExpr.union(IMAGE_TYPE, MASK_TYPE),
+                                    accepts_edits=True,
+                                ),
+                            ),
                         ),
                     ),
                     default="size",
@@ -462,8 +477,7 @@ class Resize(Node):
     ) -> Mapping[str, object]:
         import torch
 
-        value, mask = tensor(input)
-        _, height, width, _ = value.shape
+        _, height, width, mask = media_dimensions(input)
         target_width, target_height = width, height
         fit = "stretch"
         if to.key == "size":
@@ -476,8 +490,7 @@ class Resize(Node):
                 target_height = round(height * target_width / width)
             fit = to["fit"].key
         elif to.key == "match":
-            match = materialize_image(to["match"])
-            target_height, target_width = match.shape[1:3]
+            _, target_height, target_width, _ = media_dimensions(to["match"])
         else:
             factor = (
                 float(to["scale"])
@@ -495,6 +508,43 @@ class Resize(Node):
             or (only_when == "bigger" and width * height > target_width * target_height)
             or (only_when == "smaller" and width * height < target_width * target_height)
         )
+        if fit != "pad" and not is_non_cpu_tensor(input):
+            if not allowed:
+                return cls.outputs(output=input)
+            out_width, out_height = target_width, target_height
+            if fit != "stretch":
+                factor = (max if fit == "fill and crop" else min)(
+                    target_width / width, target_height / height
+                )
+                out_width, out_height = (
+                    max(1, round(width * factor)),
+                    max(1, round(height * factor)),
+                )
+                if fit == "fit inside":
+                    out_width = max(multiple, round(out_width / multiple) * multiple)
+                    out_height = max(multiple, round(out_height / multiple) * multiple)
+            edits: list[dict[str, object]] = []
+            if (out_width, out_height) != (width, height):
+                antialias = method in ("bilinear", "bicubic")
+                align_corners = False if antialias else None
+                edits.append(
+                    resize_edit(
+                        out_width,
+                        out_height,
+                        method=method,
+                        kernel="torch",
+                        antialias=antialias,
+                        align_corners=align_corners,
+                        fit="stretch",
+                    )
+                )
+            if fit == "fill and crop" and (out_width, out_height) != (target_width, target_height):
+                left, top = (out_width - target_width) // 2, (out_height - target_height) // 2
+                edits.append(crop_edit(left, top, target_width, target_height))
+            output = record_media_edits(input, edits, is_mask=mask) if edits else input
+            return cls.outputs(output=output)
+
+        value, mask = tensor(input)
         added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
         if allowed:
             out_width, out_height = target_width, target_height
@@ -727,7 +777,7 @@ class Transform(Node):
             category="image/size",
             search_terms=("image", "mask", "video", "Rotate Image", "Flip Image"),
             body=(
-                Input("input", MEDIA),
+                Input("input", MEDIA, accepts_edits=True),
                 number("rotate", 0.0, -360),
                 combo("flip", ("none", "horizontal", "vertical", "both"), "none"),
                 number("x", 0, -65536),
@@ -798,6 +848,26 @@ class Transform(Node):
         y: int = 0,
         scale: float = 1,
     ) -> Mapping[str, object]:
+        if (
+            x == 0
+            and y == 0
+            and scale == 1
+            and math.isfinite(rotate)
+            and rotate % 90 == 0
+            and not is_non_cpu_tensor(input)
+        ):
+            _, _, _, mask = media_dimensions(input)
+            edits: list[dict[str, object]] = []
+            flip_h = flip in ("horizontal", "both")
+            flip_v = flip in ("vertical", "both")
+            if flip_h or flip_v:
+                edits.append(flip_edit(horizontal=flip_h, vertical=flip_v))
+            turns = (round(rotate) // 90) % 4
+            if turns:
+                edits.append(rotate_90_edit(turns))
+            output = record_media_edits(input, edits, is_mask=mask) if edits else input
+            return cls.outputs(output=output)
+
         import numpy as np
         import torch
 
@@ -866,7 +936,7 @@ class ImageInfo(Node):
             category="image/size",
             search_terms=("Get Image Size", "dimensions", "resolution"),
             body=(
-                Input("image", MEDIA),
+                Input("image", MEDIA, accepts_edits=True),
                 *(Output(name, INT) for name in ("width", "height", "count")),
                 *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
                 Output("image", MEDIA),
@@ -908,6 +978,26 @@ class ImageInfo(Node):
 
     @classmethod
     def execute(cls, *, image: Any) -> Mapping[str, object]:
+        if is_edited_media(image):
+            import numpy as np
+
+            count, height, width, _ = media_dimensions(image)
+            total = 0.0
+            elements = 0
+            with open_media_window(image) as reader:
+                for chunk in reader.iter_chunks(normalize=True):
+                    total += float(chunk.astype(np.float64, copy=False).sum())
+                    elements += int(chunk.size)
+            average = total / elements if elements else 0.0
+            return cls.outputs(
+                image=image,
+                width=width,
+                height=height,
+                count=count,
+                ratio=width / height,
+                megapixels=width * height / 1_000_000,
+                average=average,
+            )
         value, _ = tensor(image)
         count, height, width = value.shape[:3]
         return cls.outputs(

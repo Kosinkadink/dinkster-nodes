@@ -1,7 +1,7 @@
 """Observable size operations on asymmetric image and mask inputs."""
 
 import torch
-from dinkster_api.v1 import Record
+from dinkster_api.v1 import Record, is_edited_media, materialize_image
 from dinkster_image.size import ImageInfo, Pad, Resize, Transform
 
 
@@ -28,9 +28,10 @@ def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
             multiple=3,
             method="nearest-exact",
         )["output"]
+        assert is_edited_media(inside)
         expected_inside = source.repeat_interleave(4, 2)
         expected_inside = expected_inside[:, torch.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1])]
-        torch.testing.assert_close(inside, expected_inside)
+        torch.testing.assert_close(materialize_image(inside), expected_inside)
 
 
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:
@@ -53,32 +54,30 @@ def test_transform_keeps_kind_and_rotates_non_square_batches() -> None:
         [[[0.0, 0.25, 1.0], [0.5, 0.75, 0.0]], [[1.0, 0.5, 0.0], [0.25, 0.0, 0.75]]]
     )
     result = Transform.execute(input=source, flip="horizontal")["output"]
-    # Add Layer's canonical rendition is an 8-bit raster, including mask planes.
-    expected = (
-        torch.tensor(
-            [[[255, 64, 0], [0, 191, 128]], [[0, 128, 255], [191, 0, 64]]],
-            dtype=torch.float32,
-        )
-        / 255
+    assert is_edited_media(result)
+    expected = torch.tensor(
+        [[[1.0, 0.25, 0.0], [0.0, 0.75, 0.5]], [[0.0, 0.5, 1.0], [0.75, 0.0, 0.25]]],
+        dtype=torch.float32,
     )
-    torch.testing.assert_close(result, expected, atol=0, rtol=0)
+    torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
     rotated = Transform.execute(input=source, rotate=90)["output"]
+    assert is_edited_media(rotated)
     torch.testing.assert_close(
-        rotated,
+        materialize_image(rotated),
         torch.tensor(
-            [[[128, 0], [191, 64], [0, 255]], [[64, 255], [0, 128], [191, 0]]],
+            [[[0.5, 0.0], [0.75, 0.25], [0.0, 1.0]], [[0.25, 1.0], [0.0, 0.5], [0.75, 0.0]]],
             dtype=torch.float32,
-        )
-        / 255,
+        ),
         atol=0,
         rtol=0,
     )
     rgba = torch.ones((2, 2, 3, 4))
     rgba[1, ..., 3] = 0.5
     transformed = Transform.execute(input=rgba, rotate=90)["output"]
+    assert is_edited_media(transformed)
     expected_rgba = torch.ones((2, 3, 2, 4))
-    expected_rgba[1, ..., 3] = 128 / 255
-    torch.testing.assert_close(transformed, expected_rgba, atol=0, rtol=0)
+    expected_rgba[1, ..., 3] = 0.5
+    torch.testing.assert_close(materialize_image(transformed), expected_rgba, atol=0, rtol=0)
 
 
 def test_image_info_reports_dimensions_and_pixel_statistics() -> None:
