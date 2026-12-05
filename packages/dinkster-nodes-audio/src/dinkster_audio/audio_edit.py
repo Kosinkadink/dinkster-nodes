@@ -263,13 +263,15 @@ class JoinAudio(Node):
                         Input(
                             "direction",
                             TypeExpr.concrete(CORE_COMBO),
-                            default="right",
-                            widget=ComboWidget(options=("right", "left")),
+                            default="right" if source == "AudioConcatenate" else "after",
+                            widget=ComboWidget(
+                                options=("right", "left")
+                                if source == "AudioConcatenate"
+                                else ("after", "before")
+                            ),
                         ),
                         Output("AUDIO", _AUDIO),
-                    )
-                    if source == "AudioConcatenate"
-                    else (),
+                    ),
                     cases=tuple(cases),
                 )
             )
