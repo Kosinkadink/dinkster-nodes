@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from dinkster_api.v1 import (
+    ABSENT,
     CORE_INT,
     Formula,
     Group,
@@ -18,6 +19,8 @@ from dinkster_api.v1 import (
     Numbered,
     Output,
     OutputListCount,
+    Rule,
+    Set,
     TypeExpr,
     Value,
     list_children,
@@ -27,6 +30,36 @@ from dinkster_api.v1 import (
 
 _ITEM = TypeExpr.wildcard()
 _JOINED = TypeExpr.variable("T")
+
+ITEM_SELECTION_RULES = (
+    Rule(
+        Formula("list_count(list) != 0"),
+        "The list is empty. This node gives nothing.",
+        severity="warning",
+    ),
+    Rule(
+        Formula(
+            "list_count(list) == 0 or "
+            "(first_index if known(first_index) else index) < list_count(list)"
+        ),
+        "The index is outside the list.",
+        fix=(Set("index", Formula("list_count(list) - 1")),),
+        fix_label="Use the last item",
+        automatic_fix="itemOutsideList",
+        severity="warning",
+    ),
+    Rule(
+        Formula(
+            "list_count(list) == 0 or "
+            "(first_index if known(first_index) else index) >= -list_count(list)"
+        ),
+        "The index is outside the list.",
+        fix=(Set("index", 0),),
+        fix_label="Use the first item",
+        automatic_fix="itemOutsideList",
+        severity="warning",
+    ),
+)
 
 
 def _execution_items(value: Value) -> tuple[Value, ...]:
@@ -119,6 +152,7 @@ class GetItemFromList(Node):
             node_type="dinkster.utilities.get_item_from_list",
             display_name="Get Item From List",
             category="utilities",
+            derived={"first_index": Formula("index[0]")},
             mirror_bindings={
                 "held_list": MirrorBinding("list", shape="list"),
                 "held_scalar": MirrorBinding("list"),
@@ -137,12 +171,14 @@ class GetItemFromList(Node):
                     "item",
                     _ITEM,
                     label="*",
+                    optional=True,
                     mirror=Formula(
                         "(held_list if known(held_list) else [held_scalar])"
                         "[held_index if known(held_index) else held_indexes[0]]"
                     ),
                 ),
             ),
+            validate=ITEM_SELECTION_RULES,
             input_values=True,
         )
         return with_identity_replacement(schema, "GetItemFromList")
@@ -151,8 +187,10 @@ class GetItemFromList(Node):
     def execute(
         cls, *, list: object, index: object, input_values: Mapping[str, Value]
     ) -> Mapping[str, object]:
+        children = _execution_items(input_values["list"])
+        if not children:
+            return cls.outputs(item=ABSENT)
         selected_index = _execution_items(input_values["index"])[0]
         if selected_index.type_id != CORE_INT:
             raise TypeError("index requires an INT or a list of INT values")
-        children = _execution_items(input_values["list"])
         return cls.outputs(item=children[cast("int", selected_index.resolve())])

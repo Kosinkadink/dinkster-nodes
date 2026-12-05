@@ -1,0 +1,20 @@
+{
+  "nodes": {
+    "dinkster.utilities.list_element": {
+      "messages": {
+        "The list is empty. This node gives nothing.": "列表为空。此节点不输出任何值。",
+        "The index is outside the list.": "索引超出列表范围。",
+        "Use the last item": "使用最后一项",
+        "Use the first item": "使用第一项"
+      }
+    },
+    "dinkster.utilities.get_item_from_list": {
+      "messages": {
+        "The list is empty. This node gives nothing.": "列表为空。此节点不输出任何值。",
+        "The index is outside the list.": "索引超出列表范围。",
+        "Use the last item": "使用最后一项",
+        "Use the first item": "使用第一项"
+      }
+    }
+  }
+}

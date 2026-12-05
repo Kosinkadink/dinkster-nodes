@@ -4,7 +4,13 @@
       "displayName": "Create Nested List"
     },
     "dinkster.utilities.list_element": {
-      "displayName": "List Element"
+      "displayName": "List Element",
+      "messages": {
+        "The list is empty. This node gives nothing.": "The list is empty. This node gives nothing.",
+        "The index is outside the list.": "The index is outside the list.",
+        "Use the last item": "Use the last item",
+        "Use the first item": "Use the first item"
+      }
     },
     "dinkster.utilities.color_to_rgb_int": {
       "displayName": "Color Picker"
@@ -22,7 +28,13 @@
       "displayName": "Create List"
     },
     "dinkster.utilities.get_item_from_list": {
-      "displayName": "Get Item From List"
+      "displayName": "Get Item From List",
+      "messages": {
+        "The list is empty. This node gives nothing.": "The list is empty. This node gives nothing.",
+        "The index is outside the list.": "The index is outside the list.",
+        "Use the last item": "Use the last item",
+        "Use the first item": "Use the first item"
+      }
     },
     "dinkster.utilities.list_length": {
       "displayName": "List Length"

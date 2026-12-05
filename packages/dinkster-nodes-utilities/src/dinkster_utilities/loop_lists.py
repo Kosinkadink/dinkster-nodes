@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
+    ABSENT,
     CORE_INT,
     Formula,
     Group,
@@ -16,6 +17,8 @@ from dinkster_api.v1 import (
     Value,
     list_children,
 )
+
+from .list_utilities import ITEM_SELECTION_RULES
 
 INT = TypeExpr.concrete(CORE_INT)
 T = TypeExpr.variable("T")
@@ -54,6 +57,7 @@ class ListElement(Node):
             node_type="dinkster.utilities.list_element",
             display_name="List Element",
             category="list",
+            derived={"first_index": Formula("index[0]")},
             mirror_bindings={
                 "held_list": MirrorBinding("list", shape="list"),
                 "held_index": MirrorBinding("index"),
@@ -63,6 +67,7 @@ class ListElement(Node):
                 Input("index", INT, default=0),
                 Output("item", T, optional=True, mirror=Formula("held_list[held_index]")),
             ),
+            validate=ITEM_SELECTION_RULES,
             input_values=True,
         )
 
@@ -70,6 +75,8 @@ class ListElement(Node):
     def execute(cls, *, index: int, input_values: Mapping[str, Value]) -> Mapping[str, object]:
         children = list_children(input_values["list"])
         assert children is not None
+        if not children:
+            return cls.outputs(item=ABSENT)
         try:
             item = children[index]
         except IndexError:

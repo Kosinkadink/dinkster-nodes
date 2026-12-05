@@ -8,6 +8,7 @@ from dinkster_api.v1 import (
     Input,
     Item,
     Members,
+    NodeSchema,
     Numbered,
     Output,
     TypeExpr,
@@ -20,8 +21,9 @@ from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, validate
 from dinkster_schema import bind_type_variables, build_node_types, build_schemas
 from dinkster_utilities.list_utilities import CreateList, GetItemFromList, ListLength
+from dinkster_utilities.loop_lists import ListElement
 from dinkster_utilities.primitive import PrimitiveInt
-from dinkster_values import register_core_types
+from dinkster_values import is_absent, register_core_types
 from dinkster_workers import InProcessWorker
 
 from tests.async_scenarios import run_scenario
@@ -99,7 +101,7 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
     async def run() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
-        nodes = (CreateList, GetItemFromList, ListLength, PrimitiveInt)
+        nodes = (CreateList, GetItemFromList, ListElement, ListLength, PrimitiveInt)
         schemas = build_schemas(nodes)
         engine = Engine(
             schemas=schemas,
@@ -163,6 +165,29 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
         assert result.outputs["selected"]["item"].resolve() == 13
         assert result.outputs["linked"]["item"].resolve() == 7
         assert result.outputs["scalar"]["item"].resolve() == "singleton"
+        for node_type in (GetItemFromList.schema().node_type, ListElement.schema().node_type):
+            for index in (0, 7, -5):
+                empty = Graph(
+                    {
+                        "selected": GraphNode(
+                            node_type,
+                            {"list": TypedLiteral("list<INT>", []), "index": index},
+                        ),
+                        "consumer": GraphNode(
+                            "dinkster.utilities.primitive_int",
+                            {"value": Link("selected", "item")},
+                        ),
+                        "independent": GraphNode(
+                            "dinkster.utilities.primitive_int", {"value": 203}
+                        ),
+                    }
+                )
+                for _ in range(2):
+                    empty_result = await engine.run(empty, ["selected", "consumer", "independent"])
+                    assert is_absent(empty_result.outputs["selected"]["item"])
+                    assert empty_result.skipped == ("consumer",)
+                    assert empty_result.outputs["independent"]["INT"].resolve() == 203
+                    assert empty.nodes["selected"].inputs["index"] == index
         rejected = Graph(
             nodes={
                 "plain": GraphNode(
@@ -182,3 +207,50 @@ def test_whole_list_admission_binds_the_declared_element_type() -> None:
         [Input("item", TypeExpr.variable("T"), accepts_list=True)],
         {"item": "list<INT>"},
     ) == {"T": TypeExpr.concrete("INT")}
+
+
+def test_item_selection_warns_only_for_known_empty_lists_and_outside_indices() -> None:
+    items = TypeExpr.list_of(TypeExpr.concrete("INT"))
+    for node in (GetItemFromList, ListElement):
+        schemas = {
+            node.schema().node_type: node.schema(),
+            "known": NodeSchema("known", body=(Output("items", items, list_count=4),)),
+            "unknown": NodeSchema("unknown", body=(Output("items", items),)),
+        }
+        cases = (
+            (TypedLiteral("list<INT>", []), 0, "The list is empty. This node gives nothing."),
+            (TypedLiteral("list<INT>", []), 7, "The list is empty. This node gives nothing."),
+            (TypedLiteral("list<INT>", []), -5, "The list is empty. This node gives nothing."),
+            (Link("source", "items"), 4, "The index is outside the list."),
+            (Link("source", "items"), -5, "The index is outside the list."),
+            (Link("source", "items"), 3, None),
+            (Link("source", "items"), -4, None),
+            (Link("source", "items"), -1, None),
+        )
+        for source, scalar_index, message in cases:
+            indices: tuple[int | TypedLiteral, ...] = (scalar_index,)
+            if node is GetItemFromList:
+                indices += (TypedLiteral("list<INT>", [scalar_index, 7]),)
+            for index in indices:
+                graph = Graph(
+                    {
+                        "source": GraphNode("known"),
+                        "selected": GraphNode(
+                            node.schema().node_type, {"list": source, "index": index}
+                        ),
+                    }
+                )
+                diagnostics = [
+                    d
+                    for d in validate(graph, schemas, ["selected"])
+                    if d.code != "typed-literal-on-concrete"
+                ]
+                assert [(d.severity, d.message.split(": ", 1)[-1]) for d in diagnostics] == (
+                    [("warning", message)] if message is not None else []
+                )
+                if isinstance(source, Link):
+                    unknown = Graph({**graph.nodes, "source": GraphNode("unknown")})
+                    assert not any(
+                        d.code != "typed-literal-on-concrete"
+                        for d in validate(unknown, schemas, ["selected"])
+                    )
