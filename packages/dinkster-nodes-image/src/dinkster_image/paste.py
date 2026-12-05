@@ -189,6 +189,16 @@ class CompositeImages(Node):
                 ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
                 ReplacementRule(
                     "ImageBlend",
+                    source_body=(
+                        Input("image1", IMAGE),
+                        Input("image2", IMAGE),
+                        number("blend_factor", 0.5, 0, 1),
+                        combo(
+                            "blend_mode",
+                            ("normal", "multiply", "screen", "overlay", "soft_light", "difference"),
+                        ),
+                        Output("IMAGE", IMAGE),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,

@@ -69,6 +69,9 @@ class _TinyModel(torch.nn.Module):
     def get_dtype(self) -> torch.dtype:
         return torch.float32
 
+    def get_writable_model(self, *_args: object) -> None:
+        return None
+
     def memory_required(self, *_args: object, **_kwargs: object) -> int:
         return 0
 

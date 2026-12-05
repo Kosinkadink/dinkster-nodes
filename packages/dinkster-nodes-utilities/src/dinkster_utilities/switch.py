@@ -19,10 +19,13 @@ from dinkster_api.v1 import (
     Numbered,
     Output,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     SelectorSpec,
+    StringWidget,
     TypeExpr,
 )
 
@@ -104,6 +107,46 @@ class Switch(Node):
                     "ComfySwitchNode",
                     _if_else_cases(),
                     migration=ReplacementMigration(("switch", "on_false", "on_true")),
+                ),
+                ReplacementRule(
+                    "BranchNode",
+                    (
+                        ReplacementCase.build(
+                            "dinkster.utilities.switch",
+                            nodes={
+                                "selection": ReplacementNode.build(
+                                    "dinkster.utilities.primitive_string"
+                                ),
+                            },
+                            inputs={
+                                "selection:value": MappingSource.copy("branch"),
+                                "names": MappingSource.copy("branch_names"),
+                            },
+                            input_families={
+                                "branch": InputFamilyMapping.copy(
+                                    "autogrow",
+                                    inputs={"branch": MappingSource.copy("branch")},
+                                    source_template=("branch",),
+                                    member_ids="targetPositions",
+                                ),
+                            },
+                            links=(ReplacementLink("selection:STRING", "pick"),),
+                            outputs={"value": "output"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("branch", "branch_names", "autogrow")),
+                    source_body=(
+                        Group(
+                            "autogrow",
+                            value=Input("branch", value_type, required=False, lazy=True),
+                            keys=Numbered("branch", start=0),
+                            min_members=1,
+                            max_members=32,
+                        ),
+                        Input("branch", TypeExpr.concrete(CORE_STRING), widget=StringWidget()),
+                        Input("branch_names", TypeExpr.concrete("ARRAY")),
+                        Output("output", value_type),
+                    ),
                 ),
                 ReplacementRule(
                     "LazySwitchKJ",

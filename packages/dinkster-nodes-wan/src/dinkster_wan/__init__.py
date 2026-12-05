@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
 from dinkster_inference_wire.wan_wire import register_wan_type
 
 from .context_windows import WanContextWindowsManual
+from .relay_vsr import RelayVSRConditioning, VSRDecode
 from .scail_masks import SCAIL2ColoredMask
 from .wan22_latent import Wan22ImageToVideoLatent
 from .wan_animate import WanAnimate2Cache, WanAnimate2ToVideo, WanAnimateToVideo
@@ -46,7 +47,9 @@ def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
 
 NODES = (
     GenerateTracks,
+    RelayVSRConditioning,
     SCAIL2ColoredMask,
+    VSRDecode,
     Wan22FunControlToVideo,
     Wan22ImageToVideoLatent,
     WanAnimate2Cache,

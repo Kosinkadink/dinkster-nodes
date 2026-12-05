@@ -1,5 +1,11 @@
 {
   "nodes": {
+    "dinkster.3d.batch_cameras": {
+      "displayName": "Batch cameras"
+    },
+    "dinkster.3d.create_camera_orbit": {
+      "displayName": "Create camera orbit"
+    },
     "dinkster.3d.apply_texture_to_mesh": {
       "displayName": "Apply Texture to Mesh"
     },
@@ -8,6 +14,9 @@
     },
     "dinkster.3d.bake_normal_map_from_mesh": {
       "displayName": "Bake Normal Map from Mesh"
+    },
+    "dinkster.3d.bake_texture_from_views": {
+      "displayName": "Bake texture from views"
     },
     "dinkster.3d.bake_texture_from_voxel": {
       "displayName": "Bake Texture From Voxel"

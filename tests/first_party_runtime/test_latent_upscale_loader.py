@@ -14,6 +14,8 @@ from dinkster_api.v1 import (
     LATENT_UPSCALE_MODEL_TYPE,
     AssetRef,
     Input,
+    LatentStream,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -21,6 +23,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
 )
 from dinkster_assets import digest_file
+from dinkster_minimax.latent_upscale import MiniMaxH3LatentUpscaleWithModel
 from dinkster_models.latent_upscale_loader import LatentUpscaleModelLoader
 from safetensors.torch import save_file
 
@@ -107,6 +110,60 @@ def test_real_safetensors_checkpoints_load_the_expected_pinned_models(
     assert actual.keys() == expected.keys()
     for key in expected:
         torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+
+
+def test_minimax_checkpoint_upscales_only_video_and_preserves_latent_metadata(
+    tmp_path: Path,
+) -> None:
+    initialize_inference_process()
+    from dinkster_inference import ops
+    from dinkster_inference.ldm.minimax.latent_upscaler import MiniMaxH3LatentUpscaler
+    from dinkster_inference.ldm.minimax.vae import LATENTS_MEAN, LATENTS_STD
+
+    source = MiniMaxH3LatentUpscaler(
+        channels=32,
+        in_blocks=1,
+        out_blocks=1,
+        temporal_kernel=3,
+        dtype=torch.float32,
+        operations=ops.disable_weight_init,
+    )
+    state = {key: torch.zeros_like(value) for key, value in source.state_dict().items()}
+    state["conv_out.bias"] = torch.arange(24, dtype=torch.float32) / 24
+    checkpoint = tmp_path / "minimax.safetensors"
+    save_file(state, checkpoint)
+    loaded = LatentUpscaleModelLoader.execute(model_name=_asset(checkpoint))["LATENT_UPSCALE_MODEL"]
+    video = torch.linspace(-1, 1, 24 * 2 * 2 * 3).reshape(1, 24, 2, 2, 3)
+    audio = torch.arange(32 * 2 * 8, dtype=torch.float32).reshape(1, 32, 2, 8)
+    streams = MultiStreamLatent((LatentStream("audio", audio), LatentStream("video", video)))
+    samples = {"samples": streams, "noise_mask": torch.ones_like(video), "batch_index": [7]}
+    result = MiniMaxH3LatentUpscaleWithModel.execute(
+        model=loaded,
+        samples=samples,
+        width=80,
+        height=64,
+    )["LATENT"]
+    expected = (
+        (torch.tensor(LATENTS_MEAN) + state["conv_out.bias"] * torch.tensor(LATENTS_STD))
+        .reshape(1, 24, 1, 1, 1)
+        .expand(1, 24, 2, 4, 5)
+    )
+    torch.testing.assert_close(result["samples"].by_role("video"), expected)
+    torch.testing.assert_close(result["samples"].by_role("audio"), audio, rtol=0, atol=0)
+    assert result["samples"].roles == ("audio", "video")
+    assert result["batch_index"] == [7]
+    assert "noise_mask" not in result
+    assert "noise_mask" in samples
+    torch.testing.assert_close(streams.by_role("video"), video, rtol=0, atol=0)
+    assert (
+        MiniMaxH3LatentUpscaleWithModel.execute(
+            model=loaded,
+            samples=samples,
+            width=48,
+            height=32,
+        )["LATENT"]
+        is samples
+    )
 
 
 class LatentUpscaleConsumer(Node):

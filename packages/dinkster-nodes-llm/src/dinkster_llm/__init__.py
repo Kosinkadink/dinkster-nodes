@@ -1,10 +1,36 @@
-from dinkster_api.v1 import inference_nodes
-from dinkster_api.v1 import register_inference_types as register_types
+from dinkster_api.v1 import (
+    MOUNT_TYPE,
+    TypeRegistry,
+    comfy_resident_meta,
+    default_pool,
+    inference_nodes,
+    register_inference_types,
+    register_mount_type,
+    register_region_type,
+    register_resident_type,
+)
 
-from .text_generation import TextGenerate
+from .model_state import MODEL_STATE_TYPE, OpenModelState, SaveModelState
+from .text_generation import TextGenerate, TextGenerateV2
+from .wevisone import WeVisOneDetect
 
-NODES = (TextGenerate,)
+NODES = (TextGenerate, TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState)
 
 __all__ = ["NODES", "register_types"]
+
+
+def register_types(registry: TypeRegistry) -> None:
+    if MOUNT_TYPE not in registry:
+        register_mount_type(registry)
+    register_inference_types(registry)
+    register_region_type(registry)
+    if MODEL_STATE_TYPE not in registry:
+        register_resident_type(
+            registry,
+            MODEL_STATE_TYPE,
+            table=default_pool(),
+            meta=comfy_resident_meta,
+        )
+
 
 inference_nodes(NODES)

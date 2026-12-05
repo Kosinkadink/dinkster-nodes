@@ -34,7 +34,7 @@ from .ltx_guides import (
     conditioning_get_any_value,
     get_keyframe_idxs,
 )
-from .ltx_video_conditioning import get_noise_mask
+from .ltx_video_conditioning import get_noise_mask, video_vae_downscale_factors
 
 
 def parse_frame_index_list(
@@ -193,7 +193,7 @@ class LTXVAddGeneratedKeyframes(Node):
                     "keyframes would not be contiguous with the existing block. "
                     "Add all the keyframes before any guides."
                 )
-        scales = vae.downscale_index_formula
+        scales = video_vae_downscale_factors(vae)
         temporal_scale = scales[0]
         keyframe_idxs, guide_frames = get_keyframe_idxs(positive, samples.shape)
         target_frames = samples.shape[2] - guide_frames
@@ -511,6 +511,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 height,
                 width,
             )
+        scales = video_vae_downscale_factors(vae)
         resize = keyframe_samples.shape[3:] != samples.shape[3:]
         guides = cls.decode_single_frames(vae, keyframe_samples) if resize else keyframe_samples
         if guides.shape[0] != len(indices):
@@ -518,9 +519,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 f"Got {guides.shape[0]} keyframes for {len(indices)} recorded positions."
             )
         _, guide_frames = get_keyframe_idxs(positive, samples.shape)
-        num_pixel_frames = (samples.shape[2] - guide_frames - 1) * vae.downscale_index_formula[
-            0
-        ] + 1
+        num_pixel_frames = (samples.shape[2] - guide_frames - 1) * scales[0] + 1
         if override_frame_indices and str(override_frame_indices).strip():
             indices = parse_frame_index_list(
                 override_frame_indices,
@@ -561,7 +560,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                     guides[index : index + 1],
                     int(frame_idx),
                     strength,
-                    vae.downscale_index_formula,
+                    scales,
                 )
                 source = {**source, "samples": extended, "noise_mask": mask}
         return cls.outputs(positive=positive, negative=negative, latent=source)

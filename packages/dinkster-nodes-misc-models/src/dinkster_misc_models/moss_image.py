@@ -244,12 +244,17 @@ class TextEncodeMOSSImageEdit(Node):
             description=(
                 "Encodes an edit instruction with reference images for a MOSS-Image edit LoRA, "
                 "use it for the negative prompt too. The references are used at the size they "
-                "come in, scale them first."
+                "come in, scale them first. Without a VAE, the images only go to the text encoder."
             ),
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
                 Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
-                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input(
+                    "vae",
+                    TypeExpr.concrete(VAE_TYPE),
+                    required=False,
+                    tooltip="Encodes the images as reference latents for the edit LoRA.",
+                ),
                 Input(
                     "edit_format",
                     TypeExpr.concrete(CORE_COMBO),
@@ -263,6 +268,17 @@ class TextEncodeMOSSImageEdit(Node):
                     optional_after_minimum=True,
                     keys=Numbered("image_", start=0),
                 ),
+                Input(
+                    "image_strength",
+                    TypeExpr.concrete(CORE_FLOAT),
+                    default=1.0,
+                    widget=NumberWidget(min=0.0, max=100.0, step=0.05),
+                    tooltip=(
+                        "Scales how much the model attends to the images the text encoder sees "
+                        "(ai-toolkit formats, or no VAE): 0 ignores them, 1 is unchanged, "
+                        "above 1 emphasizes them."
+                    ),
+                ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
         )
@@ -274,14 +290,15 @@ class TextEncodeMOSSImageEdit(Node):
         *,
         clip: Any,
         prompt: str,
-        vae: Any,
         edit_format: str,
         images: Members[Item],
+        vae: Any = None,
+        image_strength: float = 1.0,
     ) -> Mapping[str, object]:
         method, vision = _EDIT_FORMATS[edit_format]
         pixels = [materialize_image(member.value) for member in images if member.value is not None]
         vl: list[Any] = []
-        if vision:
+        if (vision or vae is None) and image_strength > 0:
             initialize_inference_process()
             utils = importlib.import_module("dinkster_inference.utils")
             for image in pixels:
@@ -302,7 +319,24 @@ class TextEncodeMOSSImageEdit(Node):
                 )
                 + prompt
             )
-        conditioning = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=vl))
+        tokens = clip.tokenize(prompt, images=vl)
+        conditioning = clip.encode_from_tokens_scheduled(tokens)
+        if vl and image_strength != 1.0:
+            torch = importlib.import_module("torch")
+            qwen_vl = importlib.import_module("dinkster_inference.text_encoders.qwen_vl")
+            weight = math.log(image_strength)
+            bias: list[float] = []
+            for token in next(iter(tokens.values()))[0]:
+                if isinstance(token[0], dict):
+                    _, grid = qwen_vl.process_qwen2vl_images(token[0]["data"], patch_size=16)
+                    bias.extend([weight] * (int(grid[0, 1] * grid[0, 2]) // 4))
+                else:
+                    bias.append(0.0)
+            conditioning = conditioning_set_values(
+                conditioning, {"context_attention_bias": torch.tensor([bias])}
+            )
+        if vae is None:
+            return cls.outputs(CONDITIONING=conditioning)
         refs = [vae.encode(image[:, :, :, :3]) for image in pixels]
         return cls.outputs(
             CONDITIONING=conditioning_set_values(

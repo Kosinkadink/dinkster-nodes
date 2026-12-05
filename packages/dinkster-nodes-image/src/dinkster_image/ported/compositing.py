@@ -289,6 +289,43 @@ class SplitImageWithAlpha(Node):
         return cls.outputs(IMAGE=torch.stack(images), MASK=1.0 - torch.stack(alphas))
 
 
+class SplitImageChannels(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return with_identity_replacement(
+            NodeSchema(
+                node_type="dinkster.image.split_image_channels",
+                display_name="Split image channels",
+                category="image/compositing",
+                description="Splits an image into red, green, and blue images and an alpha mask.",
+                search_terms=("grayscale", "extract channels", "RGB channels"),
+                body=(
+                    Input("image", _IMAGE),
+                    Output("red", _IMAGE),
+                    Output("green", _IMAGE),
+                    Output("blue", _IMAGE),
+                    Output("alpha", _MASK),
+                ),
+            ),
+            "SplitImageChannels",
+        )
+
+    @classmethod
+    def execute(cls, *, image: Any) -> Mapping[str, object]:
+        torch = importlib.import_module("torch")
+        image = materialize_image(image)
+        if image.shape[-1] == 1:
+            image = image.expand(*image.shape[:-1], 3)
+        alpha = 1.0 - image[..., 3] if image.shape[-1] > 3 else torch.zeros_like(image[..., 0])
+        shape = (*image.shape[:-1], 3)
+        return cls.outputs(
+            red=image[..., 0:1].expand(shape),
+            green=image[..., 1:2].expand(shape),
+            blue=image[..., 2:3].expand(shape),
+            alpha=alpha,
+        )
+
+
 class JoinImageWithAlpha(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:

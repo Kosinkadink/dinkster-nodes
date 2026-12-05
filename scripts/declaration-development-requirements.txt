@@ -1,5 +1,6 @@
-# Development only: landed feature/node-declaration, not published engine inputs.
-dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@0389d51d3dbb2e5790d956492cfc80b20c3fb706
-dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@0389d51d3dbb2e5790d956492cfc80b20c3fb706#subdirectory=packages/dinkster-api
-dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@0389d51d3dbb2e5790d956492cfc80b20c3fb706#subdirectory=packages/dinkster-engine
-dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@0389d51d3dbb2e5790d956492cfc80b20c3fb706#subdirectory=packages/dinkster-supervisor
+# Development only: landed engine and inference sources, not published inputs.
+dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@89d7960185993573f31cc62bfd961f1599e4e78f
+dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@89d7960185993573f31cc62bfd961f1599e4e78f#subdirectory=packages/dinkster-api
+dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@89d7960185993573f31cc62bfd961f1599e4e78f#subdirectory=packages/dinkster-engine
+dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@89d7960185993573f31cc62bfd961f1599e4e78f#subdirectory=packages/dinkster-supervisor
+dinkster-inference @ git+https://github.com/Kosinkadink/dinkster-inference.git@50330c56c8231f59ce787c95b120c4932fad4dba
