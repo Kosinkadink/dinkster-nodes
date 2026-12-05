@@ -51,6 +51,7 @@ from dinkster_api.v1 import (
     assemble_video,
     bind_video_value,
     coerce_video,
+    crop_edit,
     disassemble_video,
     edit_video,
     effective_video_facts,
@@ -58,6 +59,8 @@ from dinkster_api.v1 import (
     materialize_image,
     resolver_from_env,
 )
+
+from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
@@ -268,6 +271,21 @@ def _cut(frames: Any, boxes: Sequence[Box]) -> Any:
     return torch.cat(parts)
 
 
+def _cut_media(value: Any, boxes: Sequence[Box], *, is_mask: bool) -> Any:
+    """Record a single steady crop edit on CPU IMAGE/MASK; materialize dynamic per-frame crops."""
+    if len(boxes) == 1 and not is_non_cpu_tensor(value):
+        left, top, right, bottom = boxes[0]
+        return record_media_edits(
+            value,
+            (crop_edit(left, top, right - left, bottom - top),),
+            is_mask=is_mask,
+        )
+    frames = materialize_image(value)
+    if is_mask:
+        frames = frames.reshape((-1, frames.shape[-2], frames.shape[-1]))
+    return _cut(frames, boxes)
+
+
 def _sized_crop(value: Any, kind: str, size: Record) -> Any:
     if size.key == "as_cropped":
         return value
@@ -276,7 +294,7 @@ def _sized_crop(value: Any, kind: str, size: Record) -> Any:
     from .size import resize
 
     parts = disassemble_video(coerce_video(value)) if kind == "video" else None
-    pixels = torch.as_tensor(parts["images"] if parts else value)
+    pixels = torch.as_tensor(parts["images"]) if parts else materialize_image(value)
     if kind == "mask":
         pixels = pixels.unsqueeze(-1)
     width, height = int(cast(int, size["width"])), int(cast(int, size["height"]))
@@ -369,7 +387,11 @@ def _crop_regions(
             boxes = [fit_box(_union(boxes), width, height, multiple)]
         if kind == "video" and len(boxes) == 1:
             boxes = [_even_video_box(boxes[0], width, height)]
-        crop = _crop_video(value, boxes) if kind == "video" else _cut(value, boxes)
+        crop = (
+            _crop_video(value, boxes)
+            if kind == "video"
+            else _cut_media(value, boxes, is_mask=(kind == "mask"))
+        )
         crops.append(_sized_crop(crop, kind, size))
         for index, source in enumerate(sources):
             box = _region(boxes[min(index, len(boxes) - 1)])
@@ -514,6 +536,7 @@ class Crop(Node):
                         Variant("video", _VIDEO),
                     ),
                     type_variable="T",
+                    accepts_edits=True,
                 ),
                 Editor(
                     "picture",
@@ -585,7 +608,12 @@ class Crop(Node):
                         Option(
                             "mask",
                             rows=(
-                                Input("mask", _MASK, tooltip="The crop keeps the box around it."),
+                                Input(
+                                    "mask",
+                                    _MASK,
+                                    tooltip="The crop keeps the box around it.",
+                                    accepts_edits=True,
+                                ),
                                 Use("padding"),
                                 Input(
                                     "grow",
@@ -713,11 +741,7 @@ class Crop(Node):
                 else sum(1 for _ in iter_video_pixels(value))
             )
         else:
-            value = materialize_image(value)
-            if kind == "mask":
-                value = value.reshape((-1, value.shape[-2], value.shape[-1]))
-            width, height = int(value.shape[2]), int(value.shape[1])
-            frame_count = int(value.shape[0])
+            frame_count, height, width, _ = media_dimensions(value, is_mask=(kind == "mask"))
         mask_out: object = ABSENT
         if set_by.key == "region":
             return _crop_regions(cls, value, kind, set_by, width, height, frame_count, multiple_of)
@@ -778,11 +802,11 @@ class Crop(Node):
         if kind == "video" and len(boxes) == 1:
             boxes = [_even_video_box(boxes[0], width, height)]
         if set_by.key == "mask":
-            mask_out = _cut(materialize_image(set_by["mask"]).reshape((-1, height, width)), boxes)
+            mask_out = _cut_media(set_by["mask"], boxes, is_mask=True)
         if kind == "video":
             result = _crop_video(value, boxes)
         else:
-            result = _cut(value, boxes)
+            result = _cut_media(value, boxes, is_mask=(kind == "mask"))
         return cls.outputs(
             result_kind={"result": result},
             regions=Regions(

@@ -2,7 +2,7 @@
 
 import pytest
 import torch
-from dinkster_api.v1 import Item, Members, Record
+from dinkster_api.v1 import Item, Members, Record, is_edited_media, materialize_image
 from dinkster_image.media_batch import Batch, EditBatch, PickFromBatch
 from dinkster_inference.cli_args import args
 
@@ -40,7 +40,11 @@ def test_pick_selects_frames_in_requested_order_for_both_kinds() -> None:
             ("indexes", {"indexes": ":99:2"}, [1, 5, 9]),
         ):
             result = PickFromBatch.execute(batch=source, pick=Record(key, fields))["batch"]
-            torch.testing.assert_close(result.flatten(), torch.tensor(expected, dtype=source.dtype))
+            if key in ("range", "every nth"):
+                assert is_edited_media(result)
+            torch.testing.assert_close(
+                materialize_image(result).flatten(), torch.tensor(expected, dtype=source.dtype)
+            )
         with pytest.raises(ValueError, match="outside the batch"):
             PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "5"}))
         with pytest.raises(ValueError, match="pick.indexes.*outside the batch"):
@@ -104,7 +108,11 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
             ("drop empty masks", {"mask": mask}, [4]),
         ):
             result = EditBatch.execute(batch=source, do=Record(key, fields))["batch"]
-            torch.testing.assert_close(result.flatten(), torch.tensor(expected, dtype=source.dtype))
+            if key in ("reverse", "repeat"):
+                assert is_edited_media(result)
+            torch.testing.assert_close(
+                materialize_image(result).flatten(), torch.tensor(expected, dtype=source.dtype)
+            )
         state = torch.random.get_rng_state()
         shuffled = EditBatch.execute(batch=source, do=Record("shuffle", {"seed": 17}))["batch"]
         replay = EditBatch.execute(batch=source, do=Record("shuffle", {"seed": 17}))["batch"]
