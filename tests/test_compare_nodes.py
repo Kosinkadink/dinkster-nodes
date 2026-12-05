@@ -1641,7 +1641,32 @@ def test_census_rejects_ambiguous_sources_but_allows_two_sources_for_one_target(
     del registry["nodes"][other]
     schema["replacements"][0]["cases"][0]["to"] = other
     assert compare_registry(reference, registry)["registry_errors"] == [
-        f"{target}: replacement must target its declaring node"
+        f"{target}: replacement requires registered targets and supported cases"
+    ]
+    registry["nodes"][other] = {**schema, "nodeType": other, "replacements": []}
+    assert compare_registry(reference, registry)["registry_errors"] == [
+        f"{target}: graph import requires recorded source bodies"
+    ]
+    rule = schema["replacements"][0]
+    rule["sourceBody"] = []
+    rule["cases"].append({"unsupported": "This mode needs manual repair."})
+    result = compare_registry(reference, registry)
+    assert not result["registry_errors"]
+    assert result["counts"] == {"differs": 1, "identical": 1, "Dinkster-only": 1}
+    assert result["rows"][0]["differences"] == "graph import only; not a registered native node"
+    assert result["import_coverage"]["Original"] == {
+        "kind": "graph",
+        "declaring_node": target,
+        "targets": [other],
+        "supported_cases": 1,
+        "unsupported_cases": ["This mode needs manual repair."],
+        "warnings": [],
+    }
+    rule["cases"][0]["nodes"] = {"helper": {"type": "dinkster.image.missing"}}
+    result = compare_registry(reference, registry)
+    assert result["rows"][0]["status"] == "absent"
+    assert result["registry_errors"] == [
+        f"{target}: replacement requires registered targets and supported cases"
     ]
 
 
@@ -1765,10 +1790,7 @@ def test_image_core_classes_keep_their_native_pack_ownership(name: str) -> None:
     assert result["registry_errors"] == [f"core class id {node_type!r} is claimed by pack None"]
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["ComfySwitchNode", "StartLoop", "EndLoop", "LoopIteration", "LoopProgress", "LoopResult"],
-)
+@pytest.mark.parametrize("name", ["ComfySwitchNode", "StartLoop", "EndLoop"])
 def test_engine_nodes_are_compared_despite_historical_exclusion_metadata(name: str) -> None:
     from tools.compare_nodes import compare_registry
 

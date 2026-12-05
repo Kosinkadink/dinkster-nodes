@@ -18,6 +18,7 @@
     "dinkster-minimax",
     "dinkster-misc-models",
     "dinkster-models",
+    "dinkster-nvidia-rtx",
     "dinkster-qwen",
     "dinkster-sampling",
     "dinkster-sd",
@@ -48,6 +49,25 @@
     {
       "reason": "training-origin node",
       "files": ["comfy_extras/nodes_train.py", "comfy_extras/nodes_dataset.py"],
+      "mustBeAbsent": true
+    },
+    {
+      "reason": "retired incompatible node requiring manual repair",
+      "classNames": [
+        "ControlNetApply",
+        "CheckpointLoader",
+        "DiffusersLoader",
+        "PerpNeg",
+        "Preview3D",
+        "wanBlockSwap"
+      ],
+      "source": "https://github.com/Kosinkadink/comfy-vibe-station/issues/1964#issuecomment-7351701666",
+      "mustBeAbsent": true
+    },
+    {
+      "reason": "upstream internal loop-expansion helper, not a user node",
+      "classNames": ["LoopIteration", "LoopProgress", "LoopResult"],
+      "source": "comfy_extras/nodes_loop.py at d57b9d0ab8a695304490d90afdad026af1cabfe1",
       "mustBeAbsent": true
     }
   ]
