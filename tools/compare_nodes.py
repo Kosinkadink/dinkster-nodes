@@ -326,6 +326,11 @@ def _native_inputs(
                     "control_after_generate": "afterRun",
                     "forceInput": "pinFirst",
                 }.get(key, key)
+                if wire_key not in widget and wire_key not in item:
+                    wire_key = {
+                        "control_after_generate": "controlAfterGenerate",
+                        "forceInput": "forceInput",
+                    }.get(key, wire_key)
                 if wire_key in widget:
                     value = widget[wire_key]
                     # Schema wire encodes integers outside JS's safe range as decimal strings.

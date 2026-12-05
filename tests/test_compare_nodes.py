@@ -20,6 +20,50 @@ def _no_differences(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize("observed", [True, False])
+def test_census_reads_seed_and_pin_metadata_in_published_and_current_wires(
+    legacy: bool, observed: bool
+) -> None:
+    from tools.compare_nodes import compare_registry
+
+    reference = {
+        "nodes": [
+            {
+                "class_name": "Example",
+                "input_types": {
+                    "required": {
+                        "seed": ["INT", {"control_after_generate": "fixed", "forceInput": True}]
+                    }
+                },
+                "return_types": [],
+            }
+        ]
+    }
+    row = {
+        "id": "seed",
+        "type": {"kind": "concrete", "types": ["INT"]},
+        "required": True,
+        "forceInput" if legacy else "pinFirst": observed,
+        "widget": {
+            "type": "NUMBER",
+            "controlAfterGenerate" if legacy else "afterRun": "fixed" if observed else "randomize",
+        },
+    }
+    schema = {
+        "nodeType": "Example",
+        "schemaVersion": 1 if legacy else 2,
+        **(
+            {"interface": [{"role": "input", **row}]}
+            if legacy
+            else {"body": [{"kind": "input", **row}]}
+        ),
+    }
+    result = compare_registry(reference, {"nodes": {"Example": schema}})
+    assert result["passed"] is observed
+    assert result["counts"] == {"identical" if observed else "differs": 1}
+
+
 def _pack_registry(source: str, schema: dict[str, Any]) -> dict[str, Any]:
     from dinkster_schema import schema_to_wire
     from dinkster_workers import load_manifest

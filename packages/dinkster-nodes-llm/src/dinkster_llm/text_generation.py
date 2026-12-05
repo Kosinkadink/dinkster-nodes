@@ -148,7 +148,7 @@ class TextGenerate(Node):
                 Input(
                     "mtp",
                     TypeExpr.concrete(CORE_COMBO),
-                    label="Predict multiple tokens",
+                    label="predict multiple tokens",
                     required=False,
                     default="auto",
                     widget=ComboWidget(
