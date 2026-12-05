@@ -1,5 +1,6 @@
 {
   "nodes": {
+    "dinkster.video.deflicker": {"displayName": "Video deflicker"},
     "dinkster.video.concatenate_video": {"displayName": "Concatenate Video"},
     "dinkster.video.create_video": {"displayName": "Create Video"},
     "dinkster.video.frame_interpolate": {"displayName": "Run Frame Interpolation Model"},

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import torch
-from dinkster_api.v1 import Item, Members
+from dinkster_api.v1 import Item, Members, Record
 from dinkster_hidream.hidream_patches import (
     HiDreamO1ReferenceImages,
 )
+from dinkster_hidream.sensenova import SenseNovaConditioning
 
 
 def test_reference_position_order_append_and_shallow_identity() -> None:
@@ -35,3 +36,19 @@ def test_reference_position_order_append_and_shallow_identity() -> None:
     for empty in ({}, {"images": Members()}):
         unchanged = HiDreamO1ReferenceImages.execute(positive=positive, negative=negative, **empty)
         assert unchanged["positive"] is positive and unchanged["negative"] is negative
+
+
+def test_completed_interleave_needs_neither_encoder_nor_sampler_output() -> None:
+    positive = [[torch.tensor([3.0]), {"sensenova_interleave_finished": True}]]
+    negative = [[torch.tensor([-7.0]), {"prompt_type": "negative"}]]
+    for history in (positive, []):
+        result = SenseNovaConditioning.execute(
+            conditioning=history,
+            negative=negative,
+            task=Record("interleave", {"thinking": True}),
+            max_tokens=73,
+        )
+        assert result["conditioning"] is history
+        assert result["negative"] is negative
+        assert result["generated_text"] == ""
+        assert result["image_requested"] is False

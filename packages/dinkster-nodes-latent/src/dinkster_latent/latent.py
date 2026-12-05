@@ -439,6 +439,13 @@ class PickFromLatentBatch(Node):
                     migration=ReplacementMigration(
                         ("latents", "select_every_nth", "skip_first_latents")
                     ),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("select_every_nth", 1, 1, 2**53 - 1),
+                        _integer("skip_first_latents", 0, 0, 2**53 - 1),
+                        Output("LATENT", _LATENT),
+                        Output("count", TypeExpr.concrete(CORE_INT)),
+                    ),
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,

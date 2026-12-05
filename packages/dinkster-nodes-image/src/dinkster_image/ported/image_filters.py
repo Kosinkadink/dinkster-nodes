@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    MASK_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -89,15 +90,18 @@ def _gaussian_kernel(kernel_size: int, sigma: float, *, device: Any, dtype: Any)
 class ImageBlur(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        media = TypeExpr.variable("input_type", (IMAGE_TYPE, MASK_TYPE))
         return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_blur",
-                "Blur Image",
-                "image/filters",
-                (
-                    Input("image", _IMAGE),
+            NodeSchema(
+                node_type="dinkster.image.image_blur",
+                display_name="Blur image or mask",
+                category="image/filters",
+                search_terms=("blur mask",),
+                body=(
+                    Input("image", media, label="image or mask"),
                     _number("blur_radius", _INT, 1, 1, 31, 1),
                     _number("sigma", _FLOAT, 1.0, 0.1, 10.0, 0.1),
+                    Output("IMAGE", media, label="blurred"),
                 ),
             ),
             "ImageBlur",
@@ -110,17 +114,19 @@ class ImageBlur(Node):
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
         image = materialize_image(image).to(management.get_torch_device())
-        channels = image.shape[-1]
+        is_image = image.ndim == 4
+        tensor_image = image.movedim(-1, 1) if is_image else image.unsqueeze(1)
+        channels = tensor_image.shape[1]
         kernel_size = blur_radius * 2 + 1
         kernel = _gaussian_kernel(kernel_size, sigma, device=image.device, dtype=image.dtype)
         kernel = kernel.repeat(channels, 1, 1).unsqueeze(1)
-        tensor_image = image.movedim(-1, 1)
         padded = torch.nn.functional.pad(
             tensor_image, (blur_radius, blur_radius, blur_radius, blur_radius), "reflect"
         )
         output = torch.nn.functional.conv2d(
             padded, kernel, padding=kernel_size // 2, groups=channels
-        )[:, :, blur_radius:-blur_radius, blur_radius:-blur_radius].movedim(1, -1)
+        )[:, :, blur_radius:-blur_radius, blur_radius:-blur_radius]
+        output = output.movedim(1, -1) if is_image else output.squeeze(1)
         return cls.outputs(IMAGE=output.to(management.intermediate_device()))
 
 
