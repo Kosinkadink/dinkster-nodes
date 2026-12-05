@@ -252,7 +252,7 @@ class ConcatenateVideo(Node):
                             "codec",
                             _COMBO,
                             default="auto",
-                            widget=ComboWidget(options=("auto", "h264", "av1")),
+                            widget=ComboWidget(options=("auto", "h264", "av1", "prores")),
                         ),
                         Input(
                             "complete_audio",
