@@ -177,6 +177,57 @@ class SaveVideo(Node):
             ),
             ReplacementRule(
                 from_type="SaveVideo",
+                source_body=(
+                    Input("video", _VIDEO),
+                    Input("filename_prefix", _STRING, default="video/ComfyUI"),
+                    Choice(
+                        "format",
+                        options=(
+                            Option("auto", rows=(Use("codec"),)),
+                            Option("mp4", rows=(Use("codec", only=("auto", "h264", "av1")),)),
+                            Option("mkv", rows=(Use("codec"),)),
+                            Option("webm", rows=(Use("codec", only=("auto", "av1")),)),
+                            Option("mov", rows=(Use("codec", only=("prores",)),)),
+                        ),
+                        shared=(
+                            Choice(
+                                "codec",
+                                options=(
+                                    Option("auto"),
+                                    Option("h264", rows=(Use("encoding"),)),
+                                    Option(
+                                        "av1",
+                                        rows=(
+                                            Use(
+                                                "encoding",
+                                                inside=(
+                                                    Use(
+                                                        "crf",
+                                                        default=24.0,
+                                                        widget=NumberWidget(min=0, max=63, step=1),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                    Option("prores"),
+                                ),
+                                shared=(
+                                    Choice(
+                                        "encoding",
+                                        required=False,
+                                        options=(
+                                            Option("auto"),
+                                            Option("re-encode", rows=quality(18.0, 51.0)),
+                                        ),
+                                        shared=(Input("crf", _FLOAT, default=18.0),),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    Output("video", _VIDEO),
+                ),
                 cases=(
                     *(
                         ReplacementCase.build(
