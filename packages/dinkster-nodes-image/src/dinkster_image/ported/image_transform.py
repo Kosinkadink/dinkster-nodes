@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -153,6 +154,7 @@ class ImageStitch(Node):
                         label="Advanced",
                         collapsed=True,
                         rows=(
+                            _combo("method", RESIZE_METHODS, default="lanczos"),
                             _integer(
                                 "spacing_width",
                                 0,
@@ -197,6 +199,7 @@ class ImageStitch(Node):
                             "image2": MappingSource.copy("image2"),
                             "direction": MappingSource.copy("direction"),
                             "match_image_size": MappingSource.copy("match_image_size"),
+                            "method": MappingSource.constant("bicubic"),
                             "spacing_color": MappingSource.constant("black"),
                         },
                         outputs={"IMAGE": "output"},
@@ -270,6 +273,7 @@ class ImageStitch(Node):
         match_image_size: bool,
         spacing_width: int,
         spacing_color: str,
+        method: str = "lanczos",
         image2: Any = None,
     ) -> Mapping[str, object]:
         if image2 is None:
@@ -297,7 +301,7 @@ class ImageStitch(Node):
             else:
                 target_width, target_height = width1, int(width1 / aspect_ratio)
             image2 = utils.common_upscale(
-                image2.movedim(-1, 1), target_width, target_height, "lanczos", "disabled"
+                image2.movedim(-1, 1), target_width, target_height, method, "disabled"
             ).movedim(1, -1)
         colors: dict[str, float | tuple[float, float, float]] = {
             "white": 1.0,
