@@ -112,13 +112,7 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     assert path.read_bytes() == original
 
     extracted = LoadVideo.execute(file=selected, frames=Record("on", {"start_frame": 1}))
-    from dinkster_api.v1 import EditedImage, materialize_media
-
-    assert isinstance(extracted["frames"]["images"], EditedImage)
-    assert extracted["frames"]["images"].source_kind == "video"
-    np.testing.assert_array_equal(
-        materialize_media(extracted["frames"]["images"], normalize=False), expected[1:]
-    )
+    np.testing.assert_array_equal(extracted["frames"]["images"], expected[1:])
     np.testing.assert_array_equal(disassemble_video(extracted["video"])["images"], expected[1:])
     with use_needed_outputs(("video", "frames.fps", "frames.frame_count")):
         metadata = LoadVideo.execute(file=selected, frames=Record("on", {"frame_count": 1}))
