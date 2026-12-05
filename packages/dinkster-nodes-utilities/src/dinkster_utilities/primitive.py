@@ -186,10 +186,7 @@ class PrimitiveFloat(_Primitive):
                             schema.node_type,
                             inputs={"value": MappingSource.copy("value")},
                             outputs={CORE_FLOAT: "value"},
-                            warning=(
-                                "Values keep all saved decimal places "
-                                "instead of being rounded to six."
-                            ),
+                            warning="The value is no longer rounded to six decimal places.",
                         ),
                     ),
                 ),
