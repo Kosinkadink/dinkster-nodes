@@ -148,6 +148,7 @@ class TextGenerate(Node):
                 Input(
                     "mtp",
                     TypeExpr.concrete(CORE_COMBO),
+                    label="Predict multiple tokens",
                     required=False,
                     default="auto",
                     widget=ComboWidget(
@@ -165,11 +166,10 @@ class TextGenerate(Node):
                         )
                     ),
                     tooltip=(
-                        "Speculative decoding with the checkpoint's multi-token-prediction head. "
-                        "No effect without MTP weights. auto adapts the draft depth and breadth "
-                        "to observed token matches and execution cost; 2-5 pins a constant draft "
-                        "depth; tree modes pin both breadth and depth. Sampled output stays "
-                        "correctly distributed but differs from non-MTP output for the same seed."
+                        "Drafts and checks several tokens at once; auto adjusts how many, "
+                        "while numbered and tree modes fix the draft size. "
+                        "Has no effect without multi-token-prediction weights, and may change "
+                        "the text produced with the same seed."
                     ),
                 ),
                 Input(
@@ -328,6 +328,7 @@ class TextGenerateV2(Node):
         body = tuple(
             Group(
                 media[row.id][0],
+                label="Audio" if row.id == "audio" else "",
                 value=replace(row, id=row.id, required=False),
                 min_members=0,
                 max_members=media[row.id][1],

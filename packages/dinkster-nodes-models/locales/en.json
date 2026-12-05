@@ -1,5 +1,8 @@
 {
   "nodes": {
+    "dinkster.models.vae_compute_dtype": {
+      "displayName": "VAE calculation format"
+    },
     "dinkster.models.model_merge_moss_image": {
       "displayName": "Merge MOSS image models"
     },

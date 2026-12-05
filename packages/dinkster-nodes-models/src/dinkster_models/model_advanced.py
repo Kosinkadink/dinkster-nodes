@@ -593,11 +593,11 @@ class VAEComputeDtype(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.vae_compute_dtype",
-                display_name="VAE compute dtype",
+                display_name="VAE calculation format",
                 category="advanced/debug",
                 description=(
-                    "Sets the compute dtype for VAE encoding and decoding "
-                    "without affecting other branches."
+                    "Chooses the number format used to encode and decode images with this VAE. "
+                    "Creates a copy, leaving other branches unchanged."
                 ),
                 search_terms=("vae precision", "vae fp32", "vae fp16", "vae bf16"),
                 body=(
@@ -610,9 +610,10 @@ class VAEComputeDtype(Node):
                             Input(
                                 "dtype",
                                 _COMBO,
+                                label="format",
                                 default="default",
                                 widget=ComboWidget(("default", "fp32", "fp16", "bf16")),
-                                tooltip="Default keeps the input VAE's compute dtype.",
+                                tooltip="Default keeps the input VAE's number format.",
                             ),
                         ),
                     ),
