@@ -97,7 +97,51 @@ class StringFormat(Node):
                 Output("STRING", STRING),
             ),
         )
-        return with_identity_replacement(schema, "StringFormat")
+        schema = with_identity_replacement(schema, "StringFormat")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SomethingToString",
+                    migration=ReplacementMigration(("prefix", "suffix")),
+                    source_body=(
+                        Input("input", TypeExpr.wildcard()),
+                        Input(
+                            "prefix",
+                            STRING,
+                            required=False,
+                            default="",
+                            widget=StringWidget(multiline=False),
+                        ),
+                        Input(
+                            "suffix",
+                            STRING,
+                            required=False,
+                            default="",
+                            widget=StringWidget(multiline=False),
+                        ),
+                        Output("STRING", STRING),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "values.a": MappingSource.copy("prefix"),
+                                "values.b": MappingSource.copy("input"),
+                                "values.c": MappingSource.copy("suffix"),
+                                "f_string": MappingSource.constant("{a}{b}{c}"),
+                            },
+                            outputs={"STRING": "STRING"},
+                            warning=(
+                                "Lists are written in brackets; inputs that are not "
+                                "text-like are turned into text."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, values: Members[Item], f_string: str) -> Mapping[str, object]:
