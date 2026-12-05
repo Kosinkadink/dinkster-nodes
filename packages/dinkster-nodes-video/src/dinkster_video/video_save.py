@@ -57,6 +57,7 @@ from dinkster_api.v1 import (
     current_export_snapshot,
     disassemble_video,
     effective_video_facts,
+    is_edited_media,
     materialize_image,
     resolver_from_env,
     save_video_stream,
@@ -318,6 +319,7 @@ class SaveVideo(Node):
                         Variant(
                             "images",
                             TypeExpr.concrete(IMAGE_TYPE),
+                            accepts_edits=True,
                             rows=(
                                 Input(
                                     "audio",
@@ -539,12 +541,19 @@ class SaveVideo(Node):
             attach_saved_artifact(ref.to_wire())
             return cls.outputs(result=video.value)
         if video.variant == "images":
-            images = materialize_image(video.value)
-            value = assemble_video(
-                copy_media_semantics(images, np.asarray(images.detach().cpu().numpy())),
-                fps=Fraction(str(video.options.get("fps", 24.0))),
-                audio=video.options.get("audio"),
-            )
+            if is_edited_media(video.value):
+                value = assemble_video(
+                    video.value,
+                    fps=Fraction(str(video.options.get("fps", 24.0))),
+                    audio=video.options.get("audio"),
+                )
+            else:
+                images = materialize_image(video.value)
+                value = assemble_video(
+                    copy_media_semantics(images, np.asarray(images.detach().cpu().numpy())),
+                    fps=Fraction(str(video.options.get("fps", 24.0))),
+                    audio=video.options.get("audio"),
+                )
         else:
             value = bind_video_value(video.value, resolver_from_env())
         facts = effective_video_facts(value)

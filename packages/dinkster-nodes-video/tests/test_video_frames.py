@@ -95,7 +95,13 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
         decoded = GetVideoFrames.execute(video=video, start_frame=15, frame_count=8)
     assert decoded["frame_count"] == 2
-    np.testing.assert_array_equal(decoded["images"][:, 0, 0, 0], [195, 208])
+    from dinkster_api.v1 import EditedImage, materialize_media
+
+    assert isinstance(decoded["images"], EditedImage)
+    assert decoded["images"].source_kind == "video"
+    np.testing.assert_array_equal(
+        materialize_media(decoded["images"], normalize=False)[:, 0, 0, 0], [195, 208]
+    )
     assert not warnings
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
         with use_needed_outputs(("video", "fps", "frame_count")):
