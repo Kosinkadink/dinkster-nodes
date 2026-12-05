@@ -27,14 +27,19 @@ from dinkster_api.v1 import (
 )
 
 
-def _if_else_cases() -> tuple[ReplacementCase, ...]:
-    """ComfyUI's If/Else Switch as the Switch: a wired switch picks, a stored
+def _if_else_cases(
+    switch: str = "switch",
+    on_false: str = "on_false",
+    on_true: str = "on_true",
+    output: str = "output",
+) -> tuple[ReplacementCase, ...]:
+    """A boolean switch as the Switch: a wired switch picks, a stored
     true picks the second branch and anything else the first; on_false and
     on_true become the two branches and output becomes Value."""
     branches = {
         "branch": InputFamilyMapping.from_members(
-            InputFamilyMember.build("branch1", inputs={"branch": MappingSource.copy("on_false")}),
-            InputFamilyMember.build("branch2", inputs={"branch": MappingSource.copy("on_true")}),
+            InputFamilyMember.build("branch1", inputs={"branch": MappingSource.copy(on_false)}),
+            InputFamilyMember.build("branch2", inputs={"branch": MappingSource.copy(on_true)}),
         )
     }
     return tuple(
@@ -43,11 +48,11 @@ def _if_else_cases() -> tuple[ReplacementCase, ...]:
             when=when,
             inputs={"pick": pick},
             input_families=branches,
-            outputs={"value": "output"},
+            outputs={"value": output},
         )
         for when, pick in (
-            (ReplacementPredicate.input_connected("switch"), MappingSource.link("switch")),
-            (ReplacementPredicate.value_equals("switch", True), MappingSource.constant("branch2")),
+            (ReplacementPredicate.input_connected(switch), MappingSource.link(switch)),
+            (ReplacementPredicate.value_equals(switch, True), MappingSource.constant("branch2")),
             (None, MappingSource.constant("branch1")),
         )
     )
@@ -99,6 +104,18 @@ class Switch(Node):
                     "ComfySwitchNode",
                     _if_else_cases(),
                     migration=ReplacementMigration(("switch", "on_false", "on_true")),
+                ),
+                ReplacementRule(
+                    "LazySwitchKJ",
+                    _if_else_cases(output="*"),
+                    migration=ReplacementMigration(("switch", "on_false", "on_true")),
+                ),
+                ReplacementRule(
+                    "_ConditionalSelect",
+                    _if_else_cases("condition", "value_if_false", "value_if_true", "result"),
+                    migration=ReplacementMigration(
+                        ("condition", "value_if_true", "value_if_false")
+                    ),
                 ),
             ),
         )
