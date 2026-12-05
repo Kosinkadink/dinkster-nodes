@@ -161,7 +161,7 @@ class PrimitiveInt(_Primitive):
 class PrimitiveFloat(_Primitive):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return _primitive_schema(
+        schema = _primitive_schema(
             "dinkster.utilities.primitive_float",
             "Float",
             Output(CORE_FLOAT, TypeExpr.concrete(CORE_FLOAT)),
@@ -169,6 +169,28 @@ class PrimitiveFloat(_Primitive):
             _number_limits(CORE_FLOAT, _FLOAT_WIDGET),
             ("number", "decimal"),
             ("PrimitiveFloat",),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "FloatConstant",
+                    migration=ReplacementMigration(("value",)),
+                    source_body=(
+                        Input("value", TypeExpr.concrete(CORE_FLOAT), default=0.0),
+                        Output("value", TypeExpr.concrete(CORE_FLOAT)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"value": MappingSource.copy("value")},
+                            outputs={CORE_FLOAT: "value"},
+                            warning="The value is no longer rounded to six decimal places.",
+                        ),
+                    ),
+                ),
+            ),
         )
 
 
