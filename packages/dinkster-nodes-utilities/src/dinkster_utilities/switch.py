@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     SelectorSpec,
+    StringWidget,
     TypeExpr,
 )
 
@@ -134,6 +135,18 @@ class Switch(Node):
                         ),
                     ),
                     migration=ReplacementMigration(("branch", "branch_names", "autogrow")),
+                    source_body=(
+                        Group(
+                            "autogrow",
+                            value=Input("branch", value_type, required=False, lazy=True),
+                            keys=Numbered("branch", start=0),
+                            min_members=1,
+                            max_members=32,
+                        ),
+                        Input("branch", TypeExpr.concrete(CORE_STRING), widget=StringWidget()),
+                        Input("branch_names", TypeExpr.concrete("ARRAY")),
+                        Output("output", value_type),
+                    ),
                 ),
                 ReplacementRule(
                     "LazySwitchKJ",

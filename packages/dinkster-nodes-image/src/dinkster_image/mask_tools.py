@@ -850,7 +850,23 @@ class CombineMasks(Node):
                     outputs={"mask": "MASK"},
                 )
             )
-        return replace(schema, replacements=(ReplacementRule("MaskComposite", cases=tuple(cases)),))
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    "MaskComposite",
+                    cases=tuple(cases),
+                    source_body=(
+                        Input("destination", MASK),
+                        Input("source", MASK),
+                        number("x", 0),
+                        number("y", 0),
+                        combo("operation", ("multiply", "add", "subtract", "and", "or", "xor")),
+                        Output("MASK", MASK),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(

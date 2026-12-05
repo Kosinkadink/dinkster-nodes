@@ -1714,6 +1714,42 @@ def test_census_rejects_ambiguous_sources_but_allows_two_sources_for_one_target(
     ]
 
 
+def test_same_target_graph_import_is_not_native_identical() -> None:
+    from tools.compare_nodes import compare_registry
+
+    target = "dinkster.utilities.example"
+    helper = "dinkster.utilities.helper"
+    case: dict[str, Any] = {"to": target}
+    rule: dict[str, Any] = {"from": "Example", "cases": [case]}
+    schema = {
+        "nodeType": target,
+        "pack": "dinkster-utilities",
+        "displayName": "Example",
+        "body": [],
+        "replacements": [rule],
+    }
+    reference = {"nodes": [{"class_name": "Example", "input_types": {}, "return_types": []}]}
+    registry = {"nodes": {target: schema}}
+    assert compare_registry(reference, registry)["passed"]
+
+    case["nodes"] = {"selection": {"type": helper}}
+    case["links"] = [{"from": "selection:STRING", "to": "pick"}]
+    registry["nodes"][helper] = {
+        "nodeType": helper,
+        "pack": "dinkster-utilities",
+        "body": [],
+    }
+    result = compare_registry(reference, registry)
+    assert result["registry_errors"] == [f"{target}: graph import requires recorded source bodies"]
+    rule["sourceBody"] = []
+    result = compare_registry(reference, registry)
+    assert not result["passed"]
+    assert not result["registry_errors"]
+    assert result["counts"] == {"differs": 1, "Dinkster-only": 1}
+    assert result["import_coverage"]["Example"]["targets"] == [target, helper]
+    assert result["rows"][0]["differences"] == "graph import only; not a registered native node"
+
+
 def test_training_import_rule_may_share_an_eligible_target_but_not_register_its_source() -> None:
     from tools.compare_nodes import compare_registry
 

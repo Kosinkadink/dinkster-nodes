@@ -809,7 +809,14 @@ def compare_registry(
             ):
                 errors.append(f"{key}: replacement requires registered targets and supported cases")
                 continue
-            graph_import = repeat or join or any(case.get("to") != key for case in cases)
+            graph_import = (
+                repeat
+                or join
+                or any(
+                    case.get("to") != key or case.get("nodes") or case.get("links")
+                    for case in cases
+                )
+            )
             sources = {rule["from"]: rule.get("sourceBody")}
             if repeat:
                 sources[rule.get("open")] = rule.get("openBody")
