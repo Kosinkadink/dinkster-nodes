@@ -1712,16 +1712,32 @@ def test_training_import_rule_may_share_an_eligible_target_but_not_register_its_
 
 
 @pytest.mark.parametrize(
-    "selected", [["dinkster-3d", "dinkster-3d-models"], ["dinkster-3d-models", "dinkster-3d"]]
+    "selected,target,owner,wrong_owner",
+    [
+        (
+            ["dinkster-3d", "dinkster-3d-models"],
+            "dinkster.3d.models.example",
+            "dinkster-3d-models",
+            "dinkster-3d",
+        ),
+        (
+            ["dinkster-3d-models", "dinkster-3d"],
+            "dinkster.3d.models.example",
+            "dinkster-3d-models",
+            "dinkster-3d",
+        ),
+        (["dinkster-image"], "dinkster.pose.render", "dinkster-image", "dinkster-utilities"),
+    ],
 )
-def test_census_nested_namespace_uses_specific_pack(selected: list[str]) -> None:
+def test_census_nested_namespace_uses_specific_pack(
+    selected: list[str], target: str, owner: str, wrong_owner: str
+) -> None:
     from tools.compare_nodes import SCOPE_RULES, compare_registry
 
     scope = {**json.loads(SCOPE_RULES.read_text()), "migratedPacks": selected}
-    target = "dinkster.3d.models.example"
     schema = {
         "nodeType": target,
-        "pack": "dinkster-3d-models",
+        "pack": owner,
         "displayName": "Example",
         "interface": [],
         "replacements": [{"from": "Example", "cases": [{"to": target}]}],
@@ -1729,10 +1745,13 @@ def test_census_nested_namespace_uses_specific_pack(selected: list[str]) -> None
     reference = {"nodes": [{"class_name": "Example", "input_types": {}, "return_types": []}]}
     registry = {"nodes": {target: schema}}
     assert compare_registry(reference, registry, scope=scope)["passed"]
-    schema["pack"] = "dinkster-3d"
+    schema["pack"] = wrong_owner
     assert compare_registry(reference, registry, scope=scope)["registry_errors"] == [
-        f"core class id {target!r} is claimed by pack 'dinkster-3d'"
+        f"core class id {target!r} is claimed by pack {wrong_owner!r}"
     ]
+    assert compare_registry(reference, registry, scope={**scope, "migratedPacks": []})[
+        "registry_errors"
+    ] == [f"prefixed node id: {target}"]
 
 
 def test_namespace_rejects_core_id_ownership_and_nested_type_prefixes() -> None:

@@ -39,6 +39,9 @@
     "dinkster-void",
     "dinkster-wan"
   ],
+  "namespaceOwners": {
+    "dinkster.pose": "dinkster-image"
+  },
   "exclusions": [
     {
       "reason": "API node",

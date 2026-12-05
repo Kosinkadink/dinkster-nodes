@@ -768,12 +768,14 @@ def compare_registry(
     identities: dict[str, tuple[str, str]] = {}
     import_bodies: dict[str, list[dict[str, Any]]] = {}
     import_coverage: dict[str, dict[str, Any]] = {}
+    namespace_owners = {pack.replace("-", "."): pack for pack in migrated}
+    namespace_owners.update(scope.get("namespaceOwners", {}))
     # A nested official namespace belongs to the most specific selected pack.
     moved_owners = {
         key: pack
         for key in served
-        for pack in sorted(migrated, key=len)
-        if key.startswith(pack.replace("-", ".") + ".")
+        for namespace, pack in sorted(namespace_owners.items(), key=lambda item: len(item[0]))
+        if pack in migrated and key.startswith(namespace + ".")
     }
     for key, schema in served.items():
         if key not in moved_owners:
