@@ -9,6 +9,7 @@ from typing import cast
 from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
+    IMAGE_TYPE,
     Formula,
     Group,
     Input,
@@ -92,6 +93,32 @@ class CreateList(Node):
             schema,
             replacements=(
                 *schema.replacements,
+                ReplacementRule(
+                    "ImageTensorList",
+                    migration=ReplacementMigration(("image1", "image2")),
+                    source_body=(
+                        Input("image1", TypeExpr.concrete(IMAGE_TYPE), accepts_list=True),
+                        Input("image2", TypeExpr.concrete(IMAGE_TYPE), accepts_list=True),
+                        Output("IMAGE", TypeExpr.list_of(TypeExpr.concrete(IMAGE_TYPE))),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            input_families={
+                                "inputs": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            f"input{index}",
+                                            inputs={"input": MappingSource.link(name)},
+                                        )
+                                        for index, name in enumerate(("image1", "image2"))
+                                    )
+                                ),
+                            },
+                            outputs={"list": "IMAGE"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "AppendStringsToList",
                     migration=ReplacementMigration(("string1", "string2")),
