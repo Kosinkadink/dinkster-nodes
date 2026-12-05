@@ -34,7 +34,7 @@ def _xyz(value: Mapping[str, Any]) -> list[float]:
     return [float(value.get(axis, 0.0)) for axis in "xyz"]
 
 
-def _rotate(
+def rotate_camera(
     camera: dict[str, Any], axis: tuple[float, float, float], angle: float
 ) -> dict[str, Any]:
     radians = math.radians(angle)
@@ -143,8 +143,10 @@ class CreateCameraOrbit(Node):
             if length == 0.0:
                 raise ValueError("Create camera orbit: position equals target; no view direction.")
             for index in range(count):
-                camera = _rotate(base, (ax / length, ay / length, az / length), step(pitch) * index)
-                rig.append(_rotate(camera, (0.0, 1.0, 0.0), step(yaw) * index))
+                camera = rotate_camera(
+                    base, (ax / length, ay / length, az / length), step(pitch) * index
+                )
+                rig.append(rotate_camera(camera, (0.0, 1.0, 0.0), step(yaw) * index))
             distance = math.dist(position, target)
             back_x, back_z = target[0] - position[0], target[2] - position[2]
             if back_x == 0.0 and back_z == 0.0:
