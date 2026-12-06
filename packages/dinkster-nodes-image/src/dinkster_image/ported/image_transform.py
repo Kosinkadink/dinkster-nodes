@@ -30,7 +30,9 @@ from dinkster_api.v1 import (
     ReplacementNode,
     ReplacementRule,
     Section,
+    TypeChoice,
     TypeExpr,
+    Variant,
     materialize_image,
     with_identity_replacement,
 )
@@ -136,53 +138,80 @@ class ImageStitch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         media = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
-        schema = with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.image.image_stitch",
-                display_name="Stitch",
-                category="image/transform",
-                body=(
-                    Input("image1", media),
-                    _combo("direction", ("right", "down", "left", "up"), default="right"),
-                    Input(
-                        "match_image_size",
-                        _BOOLEAN,
-                        default=True,
-                        widget=BooleanWidget(label_on="on", label_off="off"),
+        schema = NodeSchema(
+            node_type="dinkster.image.image_stitch",
+            display_name="Stitch",
+            category="image/transform",
+            search_terms=("ImageStitch", "Stitch Images"),
+            body=(
+                TypeChoice(
+                    "image1",
+                    variants=(
+                        Variant("image", _IMAGE),
+                        Variant("mask", TypeExpr.concrete(MASK_TYPE)),
                     ),
-                    Input("image2", TypeExpr.union(IMAGE_TYPE, MASK_TYPE), required=False),
-                    Section(
-                        "advanced",
-                        label="Advanced",
-                        collapsed=True,
-                        rows=(
-                            _combo("method", RESIZE_METHODS, default="lanczos"),
-                            _integer(
-                                "spacing_width",
-                                0,
-                                0,
-                                1024,
-                                2,
-                            ),
-                            Input(
-                                "spacing_color",
-                                _COMBO,
-                                default="white",
-                                widget=ComboWidget(
-                                    Formula(
-                                        '["white", "black"] if linked_type(image1) == "MASK" '
-                                        'else ["white", "black", "red", "green", "blue"]'
-                                    )
-                                ),
+                    type_variable="media",
+                ),
+                _combo("direction", ("right", "down", "left", "up"), default="right"),
+                Input(
+                    "match_image_size",
+                    _BOOLEAN,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Input("image2", TypeExpr.union(IMAGE_TYPE, MASK_TYPE), required=False),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        _combo("method", RESIZE_METHODS, default="lanczos"),
+                        _integer(
+                            "spacing_width",
+                            0,
+                            0,
+                            1024,
+                            2,
+                        ),
+                        Input(
+                            "spacing_color",
+                            _COMBO,
+                            default="white",
+                            widget=ComboWidget(
+                                Formula(
+                                    '["white", "black"] if known(selected_variant(image1)) '
+                                    'and selected_variant(image1) == "mask" '
+                                    'else ["white", "black", "red", "green", "blue"]'
+                                )
                             ),
                         ),
                     ),
-                    Output("IMAGE", media),
                 ),
+                Output("IMAGE", media),
             ),
-            "ImageStitch",
         )
         rules: list[ReplacementRule] = [
+            ReplacementRule(
+                "ImageStitch",
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={
+                            name: MappingSource.copy(name)
+                            for name in (
+                                "image1",
+                                "image2",
+                                "direction",
+                                "match_image_size",
+                                "method",
+                                "spacing_width",
+                                "spacing_color",
+                            )
+                        },
+                        outputs={"IMAGE": "IMAGE"},
+                    ),
+                ),
+            ),
             ReplacementRule(
                 "ImageConcanate",
                 migration=ReplacementMigration(
@@ -214,7 +243,7 @@ class ImageStitch(Node):
                         outputs={"IMAGE": "output"},
                     ),
                 ),
-            )
+            ),
         ]
         for size in (2, 3):
             nodes: dict[str, ReplacementNode] = {}
