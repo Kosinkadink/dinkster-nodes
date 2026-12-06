@@ -683,6 +683,63 @@ class EditBatch(Node):
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
                 ReplacementRule(
+                    "FilterZeroMasksAndCorrespondingImages",
+                    migration=ReplacementMigration(("masks", "original_images")),
+                    source_body=(
+                        Input("masks", _MASK),
+                        Input("original_images", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                        Output("non_zero_masks_out", _MASK),
+                        Output("non_zero_mask_images_out", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("zero_mask_images_out", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("zero_mask_images_out_indexes", TypeExpr.wildcard()),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=(
+                                ReplacementPredicate.input_connected("original_images")
+                                if images
+                                else None
+                            ),
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.image.info"),
+                                **(
+                                    {"images": ReplacementNode.build("dinkster.image.edit_batch")}
+                                    if images
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "do": "drop empty masks",
+                                **({"images:do": "drop empty masks"} if images else {}),
+                            },
+                            inputs={
+                                "info:image": MappingSource.copy("masks"),
+                                **(
+                                    {"images:batch": MappingSource.copy("original_images")}
+                                    if images
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("info:image", "batch"),
+                                ReplacementLink("info:image", "do.mask"),
+                                *(
+                                    (ReplacementLink("info:image", "images:do.mask"),)
+                                    if images
+                                    else ()
+                                ),
+                            ),
+                            outputs={
+                                "batch": "non_zero_masks_out",
+                                **({"images:batch": "non_zero_mask_images_out"} if images else {}),
+                            },
+                            warning="Dropped images and their positions are not kept.",
+                        )
+                        for images in (True, False)
+                    ),
+                ),
+                ReplacementRule(
                     "ReverseImageBatch",
                     cases=(
                         ReplacementCase.build(
