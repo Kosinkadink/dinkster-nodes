@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 
 from dinkster_api.v1 import (
     CORE_COMBO,
@@ -15,14 +16,20 @@ from dinkster_api.v1 import (
     ComboWidget,
     Editor,
     Input,
+    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     SaveTargetWidget,
     StringWidget,
     TypeExpr,
+    ValueTransform,
     attach_saved_artifact,
     with_identity_replacement,
 )
@@ -89,7 +96,49 @@ class SaveText(Node):
             idempotent=False,
             output_node=True,
         )
-        return with_identity_replacement(schema, "SaveText")
+        schema = with_identity_replacement(schema, "SaveText")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SaveStringKJ",
+                    source_body=(
+                        Input("string", _STRING, pin_first=True),
+                        Input("filename_prefix", _STRING, default="text"),
+                        Input("output_folder", _STRING, default="output"),
+                        Input("file_extension", _STRING, default=".txt", required=False),
+                        Output("filename", _STRING),
+                    ),
+                    migration=ReplacementMigration(
+                        ("string", "filename_prefix", "output_folder", "file_extension")
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.value_equals("file_extension", ".json")
+                            if json_format
+                            else None,
+                            inputs={
+                                "text": MappingSource.copy("string"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                                "format": MappingSource.from_value(
+                                    "file_extension",
+                                    ValueTransform.enum_rename(
+                                        {f".{kind}": kind for kind in _FORMATS}
+                                    ),
+                                ),
+                            },
+                            warning=(
+                                "The output folder and file name output are not preserved."
+                                + (" Valid JSON is saved pretty-printed." if json_format else "")
+                            ),
+                        )
+                        for json_format in (True, False)
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
