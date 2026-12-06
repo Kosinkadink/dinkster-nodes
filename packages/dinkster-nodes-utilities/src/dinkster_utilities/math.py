@@ -18,6 +18,8 @@ from dinkster_api.v1 import (
     CORE_STRING,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
     MappingSource,
     Members,
@@ -120,13 +122,23 @@ class ComfyMathExpression(Node):
                             inputs={
                                 "expression": MappingSource.constant(expression),
                                 **{
-                                    f"values.{key}" if wired else f"{key}:value": (
-                                        MappingSource.link(key)
-                                        if wired
-                                        else MappingSource.copy(key)
-                                    )
+                                    f"{key}:value": MappingSource.copy(key)
                                     for key, wired in zip(("a", "b"), connected, strict=True)
+                                    if not wired
                                 },
+                            },
+                            input_families={
+                                "values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            key,
+                                            inputs={"value": MappingSource.link(key)}
+                                            if wired
+                                            else {},
+                                        )
+                                        for key, wired in zip(("a", "b"), connected, strict=True)
+                                    )
+                                )
                             },
                             links=tuple(
                                 ReplacementLink(f"{key}:INT", f"values.{key}")
