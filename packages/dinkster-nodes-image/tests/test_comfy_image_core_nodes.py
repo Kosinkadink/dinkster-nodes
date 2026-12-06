@@ -41,3 +41,50 @@ def test_stitch_uses_selected_resize_method_only_when_matching_sizes() -> None:
     for method in ("nearest-exact", "bicubic", "lanczos"):
         unmatched = ImageStitch.execute(**arguments, match_image_size=False, method=method)["IMAGE"]
         torch.testing.assert_close(unmatched, torch.cat((first, padded), dim=2), atol=0, rtol=0)
+
+
+def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:
+    picture = torch.tensor([[[[0.0, 0.3, 0.9, 0.8], [0.6, 0.0, 0.3, 0.1]]]])
+    mask = torch.tensor([[[0.2, 0.7]], [[0.4, 0.9]]])
+    original_picture, original_mask = picture.clone(), mask.clone()
+    settings = dict(match_image_size=False, spacing_width=2, spacing_color="white")
+    picture_result = ImageStitch.execute(image1=picture, image2=mask, direction="left", **settings)[
+        "IMAGE"
+    ]
+    expected_picture = torch.tensor(
+        [
+            [
+                [
+                    [0.2] * 4,
+                    [0.7] * 4,
+                    [1.0] * 4,
+                    [1.0] * 4,
+                    [0.0, 0.3, 0.9, 0.8],
+                    [0.6, 0.0, 0.3, 0.1],
+                ]
+            ],
+            [
+                [
+                    [0.4] * 4,
+                    [0.9] * 4,
+                    [1.0] * 4,
+                    [1.0] * 4,
+                    [0.0, 0.3, 0.9, 0.8],
+                    [0.6, 0.0, 0.3, 0.1],
+                ]
+            ],
+        ]
+    )
+    torch.testing.assert_close(picture_result, expected_picture)
+    mask_result = ImageStitch.execute(image1=mask, image2=picture, direction="down", **settings)[
+        "IMAGE"
+    ]
+    expected_mask = torch.tensor(
+        [
+            [[0.2, 0.7], [1.0, 1.0], [1.0, 1.0], [0.4, 0.3]],
+            [[0.4, 0.9], [1.0, 1.0], [1.0, 1.0], [0.4, 0.3]],
+        ]
+    )
+    torch.testing.assert_close(mask_result, expected_mask)
+    torch.testing.assert_close(picture, original_picture, atol=0, rtol=0)
+    torch.testing.assert_close(mask, original_mask, atol=0, rtol=0)
