@@ -113,28 +113,47 @@ class SaveText(Node):
                     migration=ReplacementMigration(
                         ("string", "filename_prefix", "output_folder", "file_extension")
                     ),
-                    cases=tuple(
+                    cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.value_equals("file_extension", ".json")
-                            if json_format
-                            else None,
+                            when=ReplacementPredicate.input_connected("file_extension"),
                             inputs={
                                 "text": MappingSource.copy("string"),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
-                                "format": MappingSource.from_value(
-                                    "file_extension",
-                                    ValueTransform.enum_rename(
-                                        {f".{kind}": kind for kind in _FORMATS}
-                                    ),
-                                ),
+                                "format": MappingSource.constant("txt"),
                             },
                             warning=(
-                                "The output folder and file name output are not preserved."
-                                + (" Valid JSON is saved pretty-printed." if json_format else "")
+                                "The output folder and file name output are not preserved. "
+                                "A wired extension is dropped and the file is saved as txt."
                             ),
-                        )
-                        for json_format in (True, False)
+                        ),
+                        *tuple(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                when=ReplacementPredicate.value_equals("file_extension", ".json")
+                                if json_format
+                                else None,
+                                inputs={
+                                    "text": MappingSource.copy("string"),
+                                    "filename_prefix": MappingSource.copy("filename_prefix"),
+                                    "format": MappingSource.from_value(
+                                        "file_extension",
+                                        ValueTransform.enum_rename(
+                                            {f".{kind}": kind for kind in _FORMATS}
+                                        ),
+                                    ),
+                                },
+                                warning=(
+                                    "The output folder and file name output are not preserved."
+                                    + (
+                                        " Valid JSON is saved pretty-printed."
+                                        if json_format
+                                        else ""
+                                    )
+                                ),
+                            )
+                            for json_format in (True, False)
+                        ),
                     ),
                 ),
             ),
