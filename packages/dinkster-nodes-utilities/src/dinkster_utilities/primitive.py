@@ -356,5 +356,18 @@ class Primitive(_Primitive):
                     ("VHS_AudioToVHSAudio", "audio", "vhs_audio", TypeExpr.concrete(AUDIO_TYPE)),
                     ("VHS_VHSAudioToAudio", "vhs_audio", "audio", TypeExpr.concrete(AUDIO_TYPE)),
                 )
+            )
+            + (
+                JoinReplacementRule(
+                    "Sleep",
+                    apply="automatic",
+                    joins=(ReplacementJoin("input", "value"),),
+                    source_body=(
+                        Input("input", value_type),
+                        Input("minutes", TypeExpr.concrete(CORE_INT), widget=_INT_WIDGET),
+                        Input("seconds", TypeExpr.concrete(CORE_FLOAT), widget=_FLOAT_WIDGET),
+                        Output("value", value_type, label="*"),
+                    ),
+                ),
             ),
         )
