@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -12,11 +13,16 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     AssetRef,
     AssetWidget,
+    ComboWidget,
     Input,
     LocalAssetRef,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     resolve_asset_selection,
@@ -27,7 +33,7 @@ from dinkster_api.v1 import (
 class VAELoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.vae_loader",
                 display_name="Load VAE",
@@ -43,6 +49,40 @@ class VAELoader(Node):
                 idempotent=False,
             ),
             "VAELoader",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "VAELoaderKJ",
+                    source_body=(
+                        Input("vae_name", TypeExpr.concrete(CORE_COMBO), widget=ComboWidget(())),
+                        Input(
+                            "device",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="main_device",
+                            widget=ComboWidget(("main_device", "cpu")),
+                        ),
+                        Input(
+                            "weight_dtype",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="bf16",
+                            widget=ComboWidget(("bf16", "fp16", "fp32")),
+                        ),
+                        Output("VAE", TypeExpr.concrete(VAE_TYPE)),
+                    ),
+                    migration=ReplacementMigration(("vae_name", "device", "weight_dtype")),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"vae_name": MappingSource.copy("vae_name")},
+                            outputs={"VAE": "VAE"},
+                            warning="The device and precision choices are not preserved.",
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
