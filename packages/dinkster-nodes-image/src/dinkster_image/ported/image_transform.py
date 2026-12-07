@@ -124,7 +124,14 @@ class ImageAddNoise(Node):
                     source_body=(
                         Input("image", _IMAGE),
                         Input("noise_aug_strength", _FLOAT),
-                        Input("seed", _INT, default=123),
+                        Input(
+                            "seed",
+                            _INT,
+                            default=123,
+                            widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF, step=1),
+                            after_run="fixed",
+                            seed=True,
+                        ),
                         Output("IMAGE", _IMAGE),
                     ),
                     cases=(
