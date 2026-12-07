@@ -129,7 +129,7 @@ def replacement(schema: NodeSchema, source: str, inputs: Mapping[str, MappingSou
 class EmptyLatentImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.latent.empty_latent_image",
                 "Empty Latent Image",
@@ -140,6 +140,75 @@ class EmptyLatentImage(Node):
                 ),
             ),
             "EmptyLatentImage",
+        )
+        presets = (
+            ("512 x 512 (1:1)", 512, 512),
+            ("768 x 512 (1.5:1)", 768, 512),
+            ("960 x 512 (1.875:1)", 960, 512),
+            ("1024 x 512 (2:1)", 1024, 512),
+            ("1024 x 576 (1.778:1)", 1024, 576),
+            ("1536 x 640 (2.4:1)", 1536, 640),
+            ("1344 x 768 (1.75:1)", 1344, 768),
+            ("1216 x 832 (1.46:1)", 1216, 832),
+            ("1152 x 896 (1.286:1)", 1152, 896),
+            ("1024 x 1024 (1:1)", 1024, 1024),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "EmptyLatentImagePresets",
+                    migration=ReplacementMigration(("dimensions", "invert", "batch_size")),
+                    source_body=(
+                        _combo("dimensions", tuple(name for name, _, _ in presets)),
+                        Input(
+                            "invert",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        _integer("batch_size", 1, 1, 4096),
+                        Output("Latent", _LATENT),
+                        Output("Width", TypeExpr.concrete(CORE_INT)),
+                        Output("Height", TypeExpr.concrete(CORE_INT)),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("dimensions")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("invert")
+                                ),
+                                ReplacementPredicate.value_equals("dimensions", name),
+                                ReplacementPredicate.value_equals("invert", invert),
+                            ),
+                            nodes={
+                                key: ReplacementNode("dinkster.utilities.primitive_int")
+                                for key in ("width", "height")
+                            },
+                            inputs={
+                                "width": MappingSource.constant(h if invert else w),
+                                "height": MappingSource.constant(w if invert else h),
+                                "batch_size": MappingSource.copy("batch_size"),
+                                "width:value": MappingSource.constant(h if invert else w),
+                                "height:value": MappingSource.constant(w if invert else h),
+                            },
+                            outputs={
+                                "LATENT": "Latent",
+                                "width:INT": "Width",
+                                "height:INT": "Height",
+                            },
+                        )
+                        for name, w, h in presets
+                        for invert in (False, True)
+                    )
+                    + (ReplacementCase.build("EmptyLatentImagePresets"),),
+                ),
+            ),
         )
 
     @classmethod
