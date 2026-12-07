@@ -516,6 +516,7 @@ class CreateMask(Node):
                 "size.height": MappingSource.copy("height"),
                 "shape.value": MappingSource.copy("value"),
             },
+            migration=ReplacementMigration(("value", "width", "height")),
             size="typed",
             shape="solid",
             level="curve",
