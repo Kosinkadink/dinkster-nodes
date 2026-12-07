@@ -743,6 +743,34 @@ class EditBatch(Node):
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
                 ReplacementRule(
+                    "ShuffleImageBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "shuffle"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.seed": MappingSource.copy("seed"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                            warning="The shuffled order may differ.",
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images", "seed")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input(
+                            "seed",
+                            TypeExpr.concrete(CORE_INT),
+                            default=123,
+                            widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF, step=1),
+                            after_run="fixed",
+                            seed=True,
+                        ),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
                     "ReverseImageBatch",
                     cases=(
                         ReplacementCase.build(
