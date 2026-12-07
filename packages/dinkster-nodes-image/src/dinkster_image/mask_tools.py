@@ -98,13 +98,11 @@ def replacement(
     core: str,
     inputs: dict[str, MappingSource],
     output: str = "MASK",
-    *,
-    historical_inputs: tuple[str, ...] = (),
+    migration: ReplacementMigration | None = None,
     **choices: str,
 ) -> NodeSchema:
     rule = ReplacementRule(
         core,
-        migration=ReplacementMigration(historical_inputs) if historical_inputs else None,
         cases=(
             ReplacementCase.build(
                 schema.node_type,
@@ -113,6 +111,7 @@ def replacement(
                 slot_variants=choices,
             ),
         ),
+        migration=migration,
     )
     return replace(
         schema, replacements=(*schema.replacements, rule), search_terms=(*schema.search_terms, core)
@@ -239,7 +238,61 @@ class AdjustMask(Node):
                 snap="off",
                 threshold="on" if core == "ThresholdMask" else "off",
             )
-        return schema
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "RoundMask",
+                    migration=ReplacementMigration(("mask",)),
+                    source_body=(Input("mask", MASK), Output("MASK", MASK)),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"threshold": "on", "snap": "off"},
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "threshold.level": MappingSource.constant(0.5),
+                            },
+                            outputs={"mask": "MASK"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "BlockifyMask",
+                    migration=ReplacementMigration(("masks", "block_size", "device")),
+                    source_body=(
+                        Input("masks", MASK),
+                        number("block_size", 32, 8, 512),
+                        combo("device", ("cpu", "gpu")),
+                        Output("mask", MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={"binary": ReplacementNode(schema.node_type)},
+                            slot_variants={
+                                "snap": "on",
+                                "threshold": "off",
+                                "binary:snap": "off",
+                                "binary:threshold": "on",
+                            },
+                            inputs={
+                                "mask": MappingSource.copy("masks"),
+                                "snap.block_size": MappingSource.copy("block_size"),
+                                "binary:threshold.level": MappingSource.constant(0.0),
+                            },
+                            links=(ReplacementLink("mask", "binary:mask"),),
+                            outputs={"binary:mask": "mask"},
+                            discard_inputs=("device",),
+                            warning=(
+                                "Blocks line up with the image corner, not the mask's bounding box."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -463,7 +516,7 @@ class CreateMask(Node):
                 "size.height": MappingSource.copy("height"),
                 "shape.value": MappingSource.copy("value"),
             },
-            historical_inputs=("value", "width", "height"),
+            migration=ReplacementMigration(("value", "width", "height")),
             size="typed",
             shape="solid",
             level="curve",
@@ -655,12 +708,14 @@ class MaskFromImage(Node):
             schema,
             "ImageToMask",
             {"image": MappingSource.copy("image"), "source.channel": MappingSource.copy("channel")},
+            migration=ReplacementMigration(("image", "channel")),
             source="channel",
         )
         return replacement(
             schema,
             "ImageColorToMask",
             {"image": MappingSource.copy("image"), "source.color": MappingSource.copy("color")},
+            migration=ReplacementMigration(("image", "color")),
             source="color",
         )
 
@@ -855,7 +910,23 @@ class CombineMasks(Node):
                     outputs={"mask": "MASK"},
                 )
             )
-        return replace(schema, replacements=(ReplacementRule("MaskComposite", cases=tuple(cases)),))
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    "MaskComposite",
+                    cases=tuple(cases),
+                    source_body=(
+                        Input("destination", MASK),
+                        Input("source", MASK),
+                        number("x", 0),
+                        number("y", 0),
+                        combo("operation", ("multiply", "add", "subtract", "and", "or", "xor")),
+                        Output("MASK", MASK),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(

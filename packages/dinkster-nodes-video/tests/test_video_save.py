@@ -312,3 +312,96 @@ def test_save_video_metadata_switch_controls_the_embedded_workflow(
             assert json.loads(tags["workflow"]) == workflow
         else:
             assert not {"workflow", "prompt", "comment", "dinkster_metadata"} & tags.keys()
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_and_create_video_stream_edited_images(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+
+    from dinkster_api.v1 import (
+        EditedImage,
+        edited_image_from_array,
+        materialize_media,
+        video_from_source,
+    )
+    from dinkster_video.video_components import CreateVideo, PreviewVideo
+    from dinkster_video.video_frames import GetVideoFrames
+
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+
+    # Keep frames file-backed through GetVideoFrames -> edits -> SaveVideo.
+    y = np.arange(32, dtype=np.uint16)[:, None]
+    x = np.arange(48, dtype=np.uint16)[None, :]
+    src_frames = np.empty((6, 32, 48, 3), dtype=np.uint8)
+    for i in range(6):
+        src_frames[i, :, :, 0] = (x * 5 + i * 19) % 256
+        src_frames[i, :, :, 1] = (y * 7 + i * 29) % 256
+        src_frames[i, :, :, 2] = (x + y + i * 37) % 256
+    buf = BytesIO()
+    with av.open(buf, "w", format="matroska") as out:
+        stream = out.add_stream("libx264rgb", rate=30)
+        stream.width, stream.height, stream.pix_fmt = 48, 32, "rgb24"
+        stream.options = {"crf": "0", "preset": "ultrafast", "threads": "1"}
+        for i in range(6):
+            vf = av.VideoFrame.from_ndarray(src_frames[i], format="rgb24")
+            for pkt in stream.encode(vf):
+                out.mux(pkt)
+        for pkt in stream.encode(None):
+            out.mux(pkt)
+
+    extracted = GetVideoFrames.execute(video=video_from_source(buf.getvalue()))
+    edited = extracted["images"]
+    assert isinstance(edited, EditedImage)
+    assert edited.source_kind == "video"
+    edited = (
+        edited.with_edit({"op": "crop", "x": 4, "y": 4, "width": 32, "height": 24})
+        .with_edit({"op": "flip", "horizontal": True, "vertical": False})
+        .with_edit({"op": "select_range", "start": 0, "stop": 6, "step": 2})
+    )
+
+    # CreateVideo and PreviewVideo retain EditedImage without materializing.
+    created = CreateVideo.execute(images=edited, fps=30.0)["video"]
+    assert isinstance(created["components"]["images"], EditedImage)
+    previewed = PreviewVideo.execute(video=SlotValue("images", edited, {"fps": 30.0}))["video"]
+    assert isinstance(previewed["components"]["images"], EditedImage)
+
+    # SaveVideo streams EditedImage (file-backed and array-backed) directly into lossless FFV1.
+    out_file = SaveVideo.execute(
+        video=SlotValue("images", edited, {"fps": 30.0}),
+        format=Record("ffv1", {}),
+        metadata=False,
+        filename_prefix="streamed-file",
+    )
+    assert out_file["result"] is edited
+    saved_path = next(tmp_path.glob("streamed-file_*.mkv"))
+    with av.open(saved_path) as container:
+        decoded = np.stack([f.to_ndarray(format="rgb24") for f in container.decode(video=0)])
+    expected = materialize_media(edited, normalize=False)
+    np.testing.assert_array_equal(decoded, expected)
+
+    # Array-backed EditedImage uses the same streaming sink.
+    arr_edited = edited_image_from_array(src_frames).with_edit(
+        {"op": "flip", "horizontal": False, "vertical": True}
+    )
+    SaveVideo.execute(
+        video=SlotValue("images", arr_edited, {"fps": 30.0}),
+        format=Record("ffv1", {}),
+        metadata=False,
+        filename_prefix="streamed-array",
+    )
+    saved_arr = next(tmp_path.glob("streamed-array_*.mkv"))
+    with av.open(saved_arr) as container:
+        decoded_arr = np.stack([f.to_ndarray(format="rgb24") for f in container.decode(video=0)])
+    np.testing.assert_array_equal(decoded_arr, src_frames[:, ::-1, :, :])

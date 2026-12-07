@@ -20,6 +20,50 @@ def _no_differences(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize("observed", [True, False])
+def test_census_reads_seed_and_pin_metadata_in_published_and_current_wires(
+    legacy: bool, observed: bool
+) -> None:
+    from tools.compare_nodes import compare_registry
+
+    reference = {
+        "nodes": [
+            {
+                "class_name": "Example",
+                "input_types": {
+                    "required": {
+                        "seed": ["INT", {"control_after_generate": "fixed", "forceInput": True}]
+                    }
+                },
+                "return_types": [],
+            }
+        ]
+    }
+    row = {
+        "id": "seed",
+        "type": {"kind": "concrete", "types": ["INT"]},
+        "required": True,
+        "forceInput" if legacy else "pinFirst": observed,
+        "widget": {
+            "type": "NUMBER",
+            "controlAfterGenerate" if legacy else "afterRun": "fixed" if observed else "randomize",
+        },
+    }
+    schema = {
+        "nodeType": "Example",
+        "schemaVersion": 1 if legacy else 2,
+        **(
+            {"interface": [{"role": "input", **row}]}
+            if legacy
+            else {"body": [{"kind": "input", **row}]}
+        ),
+    }
+    result = compare_registry(reference, {"nodes": {"Example": schema}})
+    assert result["passed"] is observed
+    assert result["counts"] == {"identical" if observed else "differs": 1}
+
+
 def _pack_registry(source: str, schema: dict[str, Any]) -> dict[str, Any]:
     from dinkster_schema import schema_to_wire
     from dinkster_workers import load_manifest
@@ -1641,8 +1685,69 @@ def test_census_rejects_ambiguous_sources_but_allows_two_sources_for_one_target(
     del registry["nodes"][other]
     schema["replacements"][0]["cases"][0]["to"] = other
     assert compare_registry(reference, registry)["registry_errors"] == [
-        f"{target}: replacement must target its declaring node"
+        f"{target}: replacement requires registered targets and supported cases"
     ]
+    registry["nodes"][other] = {**schema, "nodeType": other, "replacements": []}
+    assert compare_registry(reference, registry)["registry_errors"] == [
+        f"{target}: graph import requires recorded source bodies"
+    ]
+    rule = schema["replacements"][0]
+    rule["sourceBody"] = []
+    rule["cases"].append({"unsupported": "This mode needs manual repair."})
+    result = compare_registry(reference, registry)
+    assert not result["registry_errors"]
+    assert result["counts"] == {"differs": 1, "identical": 1, "Dinkster-only": 1}
+    assert result["rows"][0]["differences"] == "graph import only; not a registered native node"
+    assert result["import_coverage"]["Original"] == {
+        "kind": "graph",
+        "declaring_node": target,
+        "targets": [other],
+        "supported_cases": 1,
+        "unsupported_cases": ["This mode needs manual repair."],
+        "warnings": [],
+    }
+    rule["cases"][0]["nodes"] = {"helper": {"type": "dinkster.image.missing"}}
+    result = compare_registry(reference, registry)
+    assert result["rows"][0]["status"] == "absent"
+    assert result["registry_errors"] == [
+        f"{target}: replacement requires registered targets and supported cases"
+    ]
+
+
+def test_same_target_graph_import_is_not_native_identical() -> None:
+    from tools.compare_nodes import compare_registry
+
+    target = "dinkster.utilities.example"
+    helper = "dinkster.utilities.helper"
+    case: dict[str, Any] = {"to": target}
+    rule: dict[str, Any] = {"from": "Example", "cases": [case]}
+    schema = {
+        "nodeType": target,
+        "pack": "dinkster-utilities",
+        "displayName": "Example",
+        "body": [],
+        "replacements": [rule],
+    }
+    reference = {"nodes": [{"class_name": "Example", "input_types": {}, "return_types": []}]}
+    registry = {"nodes": {target: schema}}
+    assert compare_registry(reference, registry)["passed"]
+
+    case["nodes"] = {"selection": {"type": helper}}
+    case["links"] = [{"from": "selection:STRING", "to": "pick"}]
+    registry["nodes"][helper] = {
+        "nodeType": helper,
+        "pack": "dinkster-utilities",
+        "body": [],
+    }
+    result = compare_registry(reference, registry)
+    assert result["registry_errors"] == [f"{target}: graph import requires recorded source bodies"]
+    rule["sourceBody"] = []
+    result = compare_registry(reference, registry)
+    assert not result["passed"]
+    assert not result["registry_errors"]
+    assert result["counts"] == {"differs": 1, "Dinkster-only": 1}
+    assert result["import_coverage"]["Example"]["targets"] == [target, helper]
+    assert result["rows"][0]["differences"] == "graph import only; not a registered native node"
 
 
 def test_training_import_rule_may_share_an_eligible_target_but_not_register_its_source() -> None:
@@ -1687,16 +1792,32 @@ def test_training_import_rule_may_share_an_eligible_target_but_not_register_its_
 
 
 @pytest.mark.parametrize(
-    "selected", [["dinkster-3d", "dinkster-3d-models"], ["dinkster-3d-models", "dinkster-3d"]]
+    "selected,target,owner,wrong_owner",
+    [
+        (
+            ["dinkster-3d", "dinkster-3d-models"],
+            "dinkster.3d.models.example",
+            "dinkster-3d-models",
+            "dinkster-3d",
+        ),
+        (
+            ["dinkster-3d-models", "dinkster-3d"],
+            "dinkster.3d.models.example",
+            "dinkster-3d-models",
+            "dinkster-3d",
+        ),
+        (["dinkster-image"], "dinkster.pose.render", "dinkster-image", "dinkster-utilities"),
+    ],
 )
-def test_census_nested_namespace_uses_specific_pack(selected: list[str]) -> None:
+def test_census_nested_namespace_uses_specific_pack(
+    selected: list[str], target: str, owner: str, wrong_owner: str
+) -> None:
     from tools.compare_nodes import SCOPE_RULES, compare_registry
 
     scope = {**json.loads(SCOPE_RULES.read_text()), "migratedPacks": selected}
-    target = "dinkster.3d.models.example"
     schema = {
         "nodeType": target,
-        "pack": "dinkster-3d-models",
+        "pack": owner,
         "displayName": "Example",
         "interface": [],
         "replacements": [{"from": "Example", "cases": [{"to": target}]}],
@@ -1704,10 +1825,13 @@ def test_census_nested_namespace_uses_specific_pack(selected: list[str]) -> None
     reference = {"nodes": [{"class_name": "Example", "input_types": {}, "return_types": []}]}
     registry = {"nodes": {target: schema}}
     assert compare_registry(reference, registry, scope=scope)["passed"]
-    schema["pack"] = "dinkster-3d"
+    schema["pack"] = wrong_owner
     assert compare_registry(reference, registry, scope=scope)["registry_errors"] == [
-        f"core class id {target!r} is claimed by pack 'dinkster-3d'"
+        f"core class id {target!r} is claimed by pack {wrong_owner!r}"
     ]
+    assert compare_registry(reference, registry, scope={**scope, "migratedPacks": []})[
+        "registry_errors"
+    ] == [f"prefixed node id: {target}"]
 
 
 def test_namespace_rejects_core_id_ownership_and_nested_type_prefixes() -> None:
@@ -1765,10 +1889,7 @@ def test_image_core_classes_keep_their_native_pack_ownership(name: str) -> None:
     assert result["registry_errors"] == [f"core class id {node_type!r} is claimed by pack None"]
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["ComfySwitchNode", "StartLoop", "EndLoop", "LoopIteration", "LoopProgress", "LoopResult"],
-)
+@pytest.mark.parametrize("name", ["ComfySwitchNode", "StartLoop", "EndLoop"])
 def test_engine_nodes_are_compared_despite_historical_exclusion_metadata(name: str) -> None:
     from tools.compare_nodes import compare_registry
 

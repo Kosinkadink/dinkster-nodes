@@ -9,6 +9,7 @@ from typing import Any
 from dinkster_api.v1 import (
     ASSET_TYPE,
     BACKGROUND_REMOVAL_TYPE,
+    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     AssetRef,
@@ -17,6 +18,7 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     Node,
     NodeSchema,
+    NumberWidget,
     Output,
     TypeExpr,
     initialize_inference_process,
@@ -82,14 +84,31 @@ class RemoveBackground(Node):
                     TypeExpr.concrete(IMAGE_TYPE),
                     tooltip="Input image to remove the background from",
                 ),
+                Input(
+                    "resolution",
+                    TypeExpr.concrete(CORE_INT),
+                    required=False,
+                    default=1024,
+                    widget=NumberWidget(min=256, max=4096, step=32),
+                    tooltip=(
+                        "Square size the image is resized to before inference. Use the size "
+                        "the model was trained at, e.g. 1024 for BiRefNet and 2048 for BiRefNet_HR."
+                    ),
+                ),
                 Output("mask", TypeExpr.concrete(MASK_TYPE), tooltip="Generated foreground mask"),
             ),
         )
         return with_identity_replacement(schema, "RemoveBackground")
 
     @classmethod
-    def execute(cls, *, bg_removal_model: Any, image: Any) -> Mapping[str, object]:
-        mask = bg_removal_model.encode_image(materialize_image(image))
+    def execute(
+        cls, *, bg_removal_model: Any, image: Any, resolution: int | None = None
+    ) -> Mapping[str, object]:
+        if resolution is not None and (resolution % 32 != 0 or not 256 <= resolution <= 4096):
+            raise ValueError(
+                f"resolution must be a multiple of 32 between 256 and 4096, got {resolution}"
+            )
+        mask = bg_removal_model.encode_image(materialize_image(image), image_size=resolution)
         return cls.outputs(mask=mask)
 
 

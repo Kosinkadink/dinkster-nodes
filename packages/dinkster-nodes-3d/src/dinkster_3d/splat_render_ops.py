@@ -14,7 +14,7 @@ from typing import Any
 from dinkster_api.v1 import Record
 
 from .camera_info import _camera_info
-from .gaussian_splat import _quaternion_matrix, _quaternion_product
+from .gaussian_splat import _quaternion_matrix
 
 
 def quantile(value: Any, q: float) -> Any:
@@ -98,30 +98,6 @@ def default_camera(center: Any, distance: float, device: Any) -> Any:
         "perspective",
         device,
     )
-
-
-def orbit_camera(camera: Any, angle: float, device: Any) -> Any:
-    torch = importlib.import_module("torch")
-    angle = math.radians(angle)
-    ca, sa = math.cos(angle), math.sin(angle)
-
-    def vector(value: Any) -> Any:
-        return torch.tensor([float(value.get(axis, 0)) for axis in "xyz"], device=device)
-
-    pos, target = vector(camera.get("position", {})), vector(camera.get("target", {}))
-    rotation = torch.tensor([[ca, 0.0, sa], [0.0, 1.0, 0.0], [-sa, 0.0, ca]], device=device)
-    pos = target + rotation @ (pos - target)
-    q = camera.get("quaternion") or {}
-    current = torch.tensor(
-        [float(q.get(axis, 1 if axis == "w" else 0)) for axis in "wxyz"], device=device
-    )
-    turn = torch.tensor([math.cos(angle / 2), 0.0, math.sin(angle / 2), 0.0], device=device)
-    result = _quaternion_product(torch, turn[None], current[None])[0]
-    return {
-        **camera,
-        "position": {axis: float(pos[i]) for i, axis in enumerate("xyz")},
-        "quaternion": {axis: float(result[i]) for i, axis in enumerate("wxyz")},
-    }
 
 
 def _blur(value: Any, sigma: float, device: Any) -> Any:

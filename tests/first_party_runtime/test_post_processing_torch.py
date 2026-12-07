@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from dinkster_api.v1 import (  # noqa: E402
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements  # noqa: E402
 from dinkster_image.media_batch import Batch  # noqa: E402
 from dinkster_image.media_lists import ListToBatch  # noqa: E402
+from dinkster_image.ported.image_filters import ImageBlur  # noqa: E402
 from dinkster_image.ported.post_processing import (  # noqa: E402
     ColorTransfer,
 )
@@ -49,6 +51,42 @@ _MASK = TypeExpr.concrete(MASK_TYPE)
 
 def _members(values: Mapping[str, object]) -> Members[Item]:
     return Members(Item(key, value) for key, value in values.items())
+
+
+def test_blur_accepts_masks_without_turning_width_into_channels() -> None:
+    mask = torch.zeros(2, 9, 13)
+    mask[0, 4, 5], mask[1, 2, 8] = 0.25, 0.75
+    edge = math.exp(-2)
+    kernel = (
+        torch.tensor(
+            [[edge * edge, edge, edge * edge], [edge, 1, edge], [edge * edge, edge, edge * edge]]
+        )
+        / (1 + 2 * edge) ** 2
+    )
+    expected = torch.zeros_like(mask)
+    expected[0, 3:6, 4:7] = kernel * 0.25
+    expected[1, 1:4, 7:10] = kernel * 0.75
+    result = ImageBlur.execute(image=mask, blur_radius=1, sigma=0.5)["IMAGE"]
+    torch.testing.assert_close(result, expected, rtol=1e-6, atol=1e-7)
+    assert ImageBlur.execute(image=mask, blur_radius=0, sigma=0.5)["IMAGE"] is mask
+
+
+def test_wavelet_color_transfer_keeps_alpha_and_reuses_the_last_reference() -> None:
+    target = torch.tensor([0.3, 0.4, 0.5, 0.0]).expand(3, 13, 19, 4).clone()
+    target[..., 3] = torch.linspace(0.0, 1.0, 3 * 13 * 19).reshape(3, 13, 19)
+    reference = torch.tensor([[0.1, 0.8, 0.4], [0.9, 0.2, 0.6]])[:, None, None].expand(2, 7, 11, 3)
+    before = target.clone()
+    result = ColorTransfer.execute(
+        image_target=target,
+        image_ref=reference,
+        method="wavelet",
+        source_stats=Record("target_frame", {"target_index": 999}),
+        strength=0.4,
+    )["image"]
+    expected = torch.tensor([[0.22, 0.56, 0.46], [0.54, 0.32, 0.54], [0.54, 0.32, 0.54]])
+    torch.testing.assert_close(result[..., :3], expected[:, None, None].expand(3, 13, 19, 3))
+    assert torch.equal(result[..., 3], before[..., 3])
+    assert torch.equal(target, before)
 
 
 def test_batch_size_choices_keep_order_and_choose_area_with_earliest_ties() -> None:

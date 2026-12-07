@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import importlib
 import logging
 import os
@@ -283,8 +282,7 @@ class SelectVAEDevice(Node):
 
     @classmethod
     def execute(cls, *, vae: Any, device: str = "default") -> Mapping[str, object]:
-        routed = copy.copy(vae)
-        routed.patcher = routed.patcher.clone()
+        routed = vae.clone()
         management = _model_management()
         resolved = management.resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
@@ -299,8 +297,6 @@ class SelectVAEDevice(Node):
                 "Select VAE Device: CPU is not a supported choice, passing through unchanged."
             )
             return cls.outputs(VAE=routed)
-        if not hasattr(routed, "_select_base_device"):
-            routed._select_base_device = routed.device
         try:
             routed.patcher = _apply_patcher_device(
                 routed.patcher,
@@ -313,5 +309,5 @@ class SelectVAEDevice(Node):
             )
             return cls.outputs(VAE=routed)
         routed.first_stage_model = routed.patcher.model
-        routed.device = routed._select_base_device if resolved is None else resolved
+        routed.device = routed.patcher.load_device
         return cls.outputs(VAE=routed)

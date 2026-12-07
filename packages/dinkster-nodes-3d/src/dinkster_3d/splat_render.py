@@ -33,6 +33,8 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
+from .camera_rig import camera_list, rotate_camera
+
 
 class RenderSplat(Node):
     @classmethod
@@ -210,7 +212,8 @@ class RenderSplat(Node):
             )
         frame_count = abs(int(frames)) or 1
         direction = -1.0 if frames < 0 else 1.0
-        total = value.positions.shape[0] * frame_count
+        cameras: list[Any] = [None] if camera_info is None else camera_list(camera_info)
+        total = value.positions.shape[0] * len(cameras) * frame_count
         images: list[Any] = []
         masks: list[Any] = []
         index = 0
@@ -237,8 +240,8 @@ class RenderSplat(Node):
                 xyz, rgb, opacity, scale, rot = (
                     tensor[keep] for tensor in (xyz, rgb, opacity, scale, rot)
                 )
-            camera = camera_info
-            if camera is None:
+            item_cameras = cameras
+            if cameras[0] is None:
                 center = xyz.mean(0) if xyz.shape[0] else torch.zeros(3, device=device)
                 extent = (
                     ops.quantile((xyz - center).norm(dim=-1), 0.99).clamp_min(1e-4)
@@ -246,12 +249,16 @@ class RenderSplat(Node):
                     else torch.tensor(1.0, device=device)
                 )
                 distance = float(extent / (math.tan(math.radians(35) / 2) * 0.9))
-                camera = ops.default_camera(center, distance, device)
-            for frame in range(frame_count):
+                item_cameras = [ops.default_camera(center, distance, device)]
+            for camera, frame in (
+                (camera, frame) for camera in item_cameras for frame in range(frame_count)
+            ):
                 current = (
                     camera
                     if frame_count == 1
-                    else ops.orbit_camera(camera, direction * 360 * frame / frame_count, device)
+                    else rotate_camera(
+                        camera, (0.0, 1.0, 0.0), direction * 360 * frame / frame_count
+                    )
                 )
                 plate = plates[index % plates.shape[0]] if plates is not None else bg
                 image, mask = ops.render_gaussian(

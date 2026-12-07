@@ -1,4 +1,4 @@
-"""Load Hunyuan Video and LTXV latent-upscale checkpoints."""
+"""Load Hunyuan Video, LTXV and MiniMax H3 latent-upscale checkpoints."""
 
 from __future__ import annotations
 
@@ -128,6 +128,50 @@ class LatentUpscaleModelLoader(Node):
             loaded = upsampler.LatentUpsampler.from_config(
                 config, operations=operations.disable_weight_init
             ).to(dtype=management.vae_dtype(allowed_dtypes=[torch.bfloat16, torch.float32]))
+            management.archive_model_dtypes(loaded)
+            model = patcher.CoreModelPatcher(
+                loaded,
+                load_device=management.get_torch_device(),
+                offload_device=management.unet_offload_device(),
+                fast_disk=fast_disk,
+            )
+            loaded.load_state_dict(state_dict, assign=model.is_dynamic())
+        elif all(
+            key in state_dict
+            for key in (
+                "in_blocks.0.emb_layers.1.weight",
+                "conv_in.weight",
+                "in_blocks.1.dwconv.weight",
+            )
+        ):
+            torch = importlib.import_module("torch")
+            operations = importlib.import_module("dinkster_inference.ops")
+            management = importlib.import_module("dinkster_inference.model_management")
+            patcher = importlib.import_module("dinkster_inference.model_patcher")
+            upsampler = importlib.import_module("dinkster_inference.ldm.minimax.latent_upscaler")
+            loaded = upsampler.MiniMaxH3LatentUpscaler(
+                in_channels=state_dict["conv_in.weight"].shape[1],
+                channels=state_dict["conv_in.weight"].shape[0],
+                in_blocks=len(
+                    {
+                        key.split(".")[1]
+                        for key in state_dict
+                        if key.startswith("in_blocks.") and ".in_layers." in key
+                    }
+                ),
+                out_blocks=len(
+                    {
+                        key.split(".")[1]
+                        for key in state_dict
+                        if key.startswith("out_blocks.") and ".in_layers." in key
+                    }
+                ),
+                temporal_kernel=state_dict["in_blocks.1.dwconv.weight"].shape[2],
+                dtype=management.vae_dtype(
+                    allowed_dtypes=[torch.float16, torch.bfloat16, torch.float32]
+                ),
+                operations=operations.disable_weight_init,
+            )
             management.archive_model_dtypes(loaded)
             model = patcher.CoreModelPatcher(
                 loaded,

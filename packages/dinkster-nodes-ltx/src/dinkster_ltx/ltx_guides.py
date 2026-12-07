@@ -27,7 +27,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
-from .ltx_video_conditioning import get_noise_mask
+from .ltx_video_conditioning import get_noise_mask, video_vae_downscale_factors
 
 
 def conditioning_get_any_value(
@@ -189,7 +189,7 @@ def add_image_guide(
     source = materialize_latent(latent)
     samples = source["samples"]
     images = materialize_image(image)
-    scales = vae.downscale_index_formula
+    scales = video_vae_downscale_factors(vae)
     temporal_scale, width_scale, height_scale = scales
     _, _, length, height, width = samples.shape
     try:
@@ -412,6 +412,7 @@ class LTXVAddLatentGuide(Node):
         attention_mask: object = None,
     ) -> Mapping[str, object]:
         initialize_inference_process()
+        scales = video_vae_downscale_factors(vae)
         torch = importlib.import_module("torch")
         source = materialize_latent(latent)
         samples = source["samples"]
@@ -443,7 +444,7 @@ class LTXVAddLatentGuide(Node):
                 f"width x{width_scale} ({guide.shape[3]}x{guide.shape[4]} -> "
                 f"{samples.shape[3]}x{samples.shape[4]})."
             )
-        temporal_scale = vae.downscale_index_formula[0]
+        temporal_scale = scales[0]
         frame_idx = (
             latent_idx * temporal_scale
             if latent_idx <= 0
@@ -457,7 +458,7 @@ class LTXVAddLatentGuide(Node):
             guide,
             frame_idx,
             strength,
-            vae.downscale_index_formula,
+            scales,
             width_scale,
             attention_mask=materialize_image(attention_mask)
             if attention_mask is not None

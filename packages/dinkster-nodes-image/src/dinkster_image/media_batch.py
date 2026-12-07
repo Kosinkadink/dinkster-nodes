@@ -367,6 +367,31 @@ class PickFromBatch(Node):
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
             replacements=(
                 ReplacementRule(
+                    "GetImagesFromBatchIndexed",
+                    cases=(
+                        ReplacementCase.build(
+                            target,
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "pick.indexes": MappingSource.copy("indexes"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images", "indexes")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input(
+                            "indexes",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 1, 2",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
                     "ImageFromBatch",
                     (
                         ReplacementCase.build(
@@ -400,6 +425,13 @@ class PickFromBatch(Node):
                             ),
                         ),
                         migration=ReplacementMigration((name, "select_every_nth", skip)),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("select_every_nth", 1, 1, 2**53 - 1),
+                            _integer(skip, 0, 0, 2**53 - 1),
+                            Output(output, TypeExpr.concrete(output)),
+                            Output("count", TypeExpr.concrete(CORE_INT)),
+                        ),
                     )
                     for source, name, skip, output in (
                         ("VHS_SelectEveryNthImage", "images", "skip_first_images", "IMAGE"),
@@ -651,6 +683,22 @@ class EditBatch(Node):
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
                 ReplacementRule(
+                    "ReverseImageBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "reverse"},
+                            inputs={"batch": MappingSource.copy("images")},
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images",)),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
                     "RepeatImageBatch",
                     (
                         ReplacementCase.build(
@@ -684,6 +732,12 @@ class EditBatch(Node):
                             ),
                         ),
                         migration=ReplacementMigration((name, "multiply_by")),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("multiply_by", 1, 1, 2**53 - 1),
+                            Output(output, TypeExpr.concrete(output)),
+                            Output("count", TypeExpr.concrete(CORE_INT)),
+                        ),
                     )
                     for source, name, output in (
                         ("VHS_DuplicateImages", "images", "IMAGE"),
