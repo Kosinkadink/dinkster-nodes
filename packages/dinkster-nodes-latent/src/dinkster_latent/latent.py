@@ -166,7 +166,7 @@ class EmptyLatentImage(Node):
                             "invert",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
-                            widget=BooleanWidget(),
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         _integer("batch_size", 1, 1, 4096),
                         Output("Latent", _LATENT),
