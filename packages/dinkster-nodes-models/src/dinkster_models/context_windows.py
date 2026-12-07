@@ -222,7 +222,12 @@ class ContextWindowsManual(Node):
                     cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.value_equals("frame_units", units)
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("frame_units")
+                                ),
+                                ReplacementPredicate.value_equals("frame_units", units),
+                            )
                             if units is not None
                             else None,
                             nodes={
