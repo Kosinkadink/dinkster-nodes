@@ -774,7 +774,7 @@ class EditBatch(Node):
                             "add_after_last",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
-                            widget=BooleanWidget(),
+                            widget=BooleanWidget(label_on="true", label_off="false"),
                         ),
                         Output("images", TypeExpr.concrete(IMAGE_TYPE)),
                         Output("masks", TypeExpr.concrete(MASK_TYPE)),
