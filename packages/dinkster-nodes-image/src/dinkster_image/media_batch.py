@@ -9,6 +9,7 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_COMBO,
+    CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
@@ -742,6 +743,43 @@ class EditBatch(Node):
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
+                ReplacementRule(
+                    "PadImageBatchInterleaved",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "spread"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.gap": MappingSource.copy("empty_frames_per_image"),
+                            },
+                            outputs={"batch": "images"},
+                            discard_inputs=("pad_frame_value", "add_after_last"),
+                            warning="Gap frames are black, with no trailing gap or mask output.",
+                        ),
+                    ),
+                    migration=ReplacementMigration(
+                        ("images", "empty_frames_per_image", "pad_frame_value", "add_after_last")
+                    ),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        _integer("empty_frames_per_image", 1, 0, 4096),
+                        Input(
+                            "pad_frame_value",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0, max=1, step=0.01),
+                        ),
+                        Input(
+                            "add_after_last",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(),
+                        ),
+                        Output("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("masks", TypeExpr.concrete(MASK_TYPE)),
+                    ),
+                ),
                 ReplacementRule(
                     "ReverseImageBatch",
                     cases=(
