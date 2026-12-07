@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Group,
+    IndexedInputChain,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -264,56 +265,30 @@ class Batch(Node):
                 ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
             )
         )
-        mask_cases: list[ReplacementCase] = []
-        for count in (*range(3, 1001), 2):
-            families: dict[str, InputFamilyMapping] = {}
-            nodes: dict[str, ReplacementNode] = {}
-            links: list[ReplacementLink] = []
-            variants: dict[str, str] = {}
-            inputs: dict[str, MappingSource] = {}
-            previous = ""
-            start = 1
-            while start <= count:
-                helper = "" if start == 1 else f"batch{start}"
-                prefix = f"{helper}:" if helper else ""
-                if helper:
-                    nodes[helper] = ReplacementNode.build(target)
-                    links.append(ReplacementLink(f"{previous}batch", f"{prefix}items.item0"))
-                offset = int(bool(helper))
-                end = min(count + 1, start + 50 - offset)
-                families[f"{prefix}items"] = InputFamilyMapping.from_members(
-                    *((InputFamilyMember.build("item0", inputs={}),) if helper else ()),
-                    *(
-                        InputFamilyMember.build(
-                            f"item{index - start + offset}",
-                            inputs={"item": MappingSource.copy(f"mask_{index}")},
-                        )
-                        for index in range(start, end)
-                    ),
-                )
-                variants[f"{prefix}if_sizes_differ"] = "resize to the first"
-                inputs[f"{prefix}if_sizes_differ.method"] = MappingSource.constant("bicubic")
-                inputs[f"{prefix}if_sizes_differ.fit"] = MappingSource.constant("stretch")
-                previous = prefix
-                start = end
-            mask_cases.append(
-                ReplacementCase.build(
-                    target,
-                    when=ReplacementPredicate.value_equals("inputcount", count)
-                    if count != 2
-                    else None,
-                    input_families=families,
-                    nodes=nodes,
-                    links=links,
-                    slot_variants=variants,
-                    inputs=inputs,
-                    outputs={f"{previous}batch": "masks"},
-                )
-            )
         rules.append(
             ReplacementRule(
                 "MaskBatchMulti",
-                cases=tuple(mask_cases),
+                cases=(
+                    ReplacementCase.build(
+                        target,
+                        indexed_inputs=IndexedInputChain(
+                            count_input="inputcount",
+                            min_count=2,
+                            max_count=1000,
+                            source_prefix="mask",
+                            target_family="items",
+                            target_member="item",
+                            member_prefix="item",
+                            capacity=50,
+                        ),
+                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                            "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                        },
+                        outputs={"batch": "masks"},
+                    ),
+                ),
                 migration=ReplacementMigration(
                     ("inputcount", *(f"mask_{index}" for index in range(1, 1001)))
                 ),
