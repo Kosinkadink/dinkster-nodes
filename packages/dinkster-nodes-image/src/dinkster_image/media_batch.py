@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Group,
+    IndexedInputChain,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -269,59 +270,35 @@ class Batch(Node):
             ("ImageBatchMulti", "image", "images", "bilinear", "fill and crop"),
         ):
             media = TypeExpr.concrete(MASK_TYPE if name == "mask" else IMAGE_TYPE)
-            cases: list[ReplacementCase] = []
-            for count in (*range(3, 1001), 2):
-                families: dict[str, InputFamilyMapping] = {}
-                nodes: dict[str, ReplacementNode] = {}
-                links: list[ReplacementLink] = []
-                variants: dict[str, str] = {}
-                inputs: dict[str, MappingSource] = {}
-                previous = ""
-                start = 1
-                while start <= count:
-                    helper = "" if start == 1 else f"batch{start}"
-                    prefix = f"{helper}:" if helper else ""
-                    if helper:
-                        nodes[helper] = ReplacementNode.build(target)
-                        links.append(ReplacementLink(f"{previous}batch", f"{prefix}items.item0"))
-                    offset = int(bool(helper))
-                    end = min(count + 1, start + 50 - offset)
-                    families[f"{prefix}items"] = InputFamilyMapping.from_members(
-                        *((InputFamilyMember.build("item0", inputs={}),) if helper else ()),
-                        *(
-                            InputFamilyMember.build(
-                                f"item{index - start + offset}",
-                                inputs={"item": MappingSource.copy(f"{name}_{index}")},
-                            )
-                            for index in range(start, end)
-                        ),
-                    )
-                    variants[f"{prefix}if_sizes_differ"] = "resize to the first"
-                    inputs[f"{prefix}if_sizes_differ.method"] = MappingSource.constant(method)
-                    inputs[f"{prefix}if_sizes_differ.fit"] = MappingSource.constant(fit)
-                    previous = prefix
-                    start = end
-                cases.append(
-                    ReplacementCase.build(
-                        target,
-                        when=ReplacementPredicate.value_equals("inputcount", count)
-                        if count != 2
-                        else None,
-                        input_families=families,
-                        nodes=nodes,
-                        links=links,
-                        slot_variants=variants,
-                        inputs=inputs,
-                        outputs={f"{previous}batch": output},
-                        warning="Unwired inputs add no black frames, so the batch may be shorter."
-                        if name == "image"
-                        else "",
-                    )
-                )
             rules.append(
                 ReplacementRule(
                     source,
-                    cases=tuple(cases),
+                    cases=(
+                        ReplacementCase.build(
+                            target,
+                            indexed_inputs=IndexedInputChain(
+                                count_input="inputcount",
+                                min_count=2,
+                                max_count=1000,
+                                source_prefix=name,
+                                target_family="items",
+                                target_member="item",
+                                member_prefix="item",
+                                capacity=50,
+                            ),
+                            slot_variants={"if_sizes_differ": "resize to the first"},
+                            inputs={
+                                "if_sizes_differ.method": MappingSource.constant(method),
+                                "if_sizes_differ.fit": MappingSource.constant(fit),
+                            },
+                            outputs={"batch": output},
+                            warning=(
+                                "Unwired inputs add no black frames, so the batch may be shorter."
+                            )
+                            if name == "image"
+                            else "",
+                        ),
+                    ),
                     migration=ReplacementMigration(
                         ("inputcount", *(f"{name}_{index}" for index in range(1, 1001)))
                     ),
