@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -14,15 +15,22 @@ from dinkster_api.v1 import (
     CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
+    Choice,
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
+    Option,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     TypeExpr,
+    Use,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
@@ -199,7 +207,7 @@ class ImageQuantize(Node):
 class ImageSharpen(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.image.image_sharpen",
                 "Sharpen Image",
@@ -240,6 +248,59 @@ class ImageSharpen(Node):
                 ),
             ),
             "ImageSharpen",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ImageSharpenKJ",
+                    migration=ReplacementMigration(("method",)),
+                    source_body=(
+                        Input("image", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                        Choice(
+                            "method",
+                            default="rcas",
+                            options=(
+                                Option("rcas", rows=(Use("strength", default=0.8),)),
+                                Option(
+                                    "adaptive_usm",
+                                    rows=(
+                                        Use("strength"),
+                                        Use("radius"),
+                                        _number("threshold", _FLOAT, 0.05, 0, 1, 0.01),
+                                    ),
+                                ),
+                                Option("high_pass", rows=(Use("strength"), Use("radius"))),
+                                Option(
+                                    "deconvolution",
+                                    rows=(
+                                        Use("strength"),
+                                        Use("radius"),
+                                        _number("iterations", _INT, 10, 1, 100, 1),
+                                    ),
+                                ),
+                            ),
+                            shared=(
+                                _number("strength", _FLOAT, 0.5, 0, 3, 0.01),
+                                _number("radius", _FLOAT, 1.0, 0.5, 5.0, 0.1),
+                            ),
+                        ),
+                        Output("output", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"image": MappingSource.copy("image")},
+                            outputs={"IMAGE": "output"},
+                            warning=(
+                                "The sharpen method and its settings are replaced by the default "
+                                "sharpening. Mask inputs are not supported."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
