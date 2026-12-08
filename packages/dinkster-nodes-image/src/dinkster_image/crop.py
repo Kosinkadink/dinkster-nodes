@@ -36,7 +36,9 @@ from dinkster_api.v1 import (
     RegionItem,
     Regions,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -1007,6 +1009,33 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
             ),
             migration=ReplacementMigration(
                 ("images", "masks", "width", "height", "pad_factor", "grow_mask", "background")
+            ),
+        ),
+        ReplacementRule(
+            from_type="ImageCropByMask",
+            source_body=(Input("image", _IMAGE), Input("mask", _MASK), Output("image", _IMAGE)),
+            migration=ReplacementMigration(("image", "mask")),
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    nodes={"binary": ReplacementNode("dinkster.image.adjust_mask")},
+                    inputs={
+                        "input": MappingSource.copy("image"),
+                        "binary:mask": MappingSource.copy("mask"),
+                        "binary:threshold.level": MappingSource.constant(0.5),
+                        "set_by.box.smoothing": MappingSource.constant(0.0),
+                    },
+                    links=(ReplacementLink("binary:mask", "set_by.mask"),),
+                    outputs={"result_kind.result": "image"},
+                    slot_variants={
+                        "input": "image",
+                        "set_by": "mask",
+                        "set_by.box": "follow",
+                        "result_kind": "batch",
+                        "binary:threshold": "on",
+                        "binary:snap": "off",
+                    },
+                ),
             ),
         ),
         ReplacementRule(

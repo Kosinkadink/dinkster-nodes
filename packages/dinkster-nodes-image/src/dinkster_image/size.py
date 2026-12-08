@@ -27,6 +27,7 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementJoin,
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
@@ -962,6 +963,23 @@ class ImageInfo(Node):
                             schema.node_type,
                             inputs={"image": MappingSource.copy("image")},
                             outputs={name: name for name in ("image", "width", "height", "count")},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "GetMaskSizeAndCount",
+                    migration=ReplacementMigration(("mask",)),
+                    source_body=(
+                        Input("mask", MASK),
+                        Output("mask", MASK),
+                        *(Output(name, INT) for name in ("width", "height", "count")),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"image": MappingSource.copy("mask")},
+                            outputs={name: name for name in ("width", "height", "count")},
+                            joins=(ReplacementJoin("mask", "mask"),),
                         ),
                     ),
                 ),
