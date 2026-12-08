@@ -49,7 +49,6 @@ from .switch import (
 )
 from .utilities import (
     ComfyNumberConvert,
-    PreviewAny,
     SeedNode,
 )
 
@@ -76,7 +75,6 @@ NODES = (
     Switch,
     ComfyNumberConvert,
     SeedNode,
-    PreviewAny,
     Preview,
     MakeList,
     ListElement,

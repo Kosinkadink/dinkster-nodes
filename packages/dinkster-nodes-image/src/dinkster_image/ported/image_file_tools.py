@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -29,11 +29,8 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    SlotValue,
     SourceFilenameSpec,
-    TypeChoice,
     TypeExpr,
-    Variant,
     materialize_image,
     open_image_components,
     render_image_png,
@@ -334,45 +331,6 @@ def load_image_batch(
     return result, masks
 
 
-class PreviewImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.preview_image",
-            display_name="Preview Image",
-            category="image",
-            description="Preview the images without saving them to the ComfyUI output directory.",
-            body=(
-                TypeChoice(
-                    "images",
-                    variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
-                    type_variable="T",
-                    default="one",
-                ),
-                Output("images", TypeExpr.variable("T"), preview=True),
-            ),
-            output_node=True,
-            search_terms=(
-                "preview",
-                "preview image",
-                "show image",
-                "view image",
-                "display image",
-                "image viewer",
-            ),
-        )
-        return with_identity_replacement(schema, "PreviewImage")
-
-    @classmethod
-    def execute(cls, *, images: SlotValue) -> Mapping[str, object]:
-        if images.variant == "many":
-            for image in cast("list[object]", images.value):
-                materialize_image(image)
-        else:
-            materialize_image(images.value)
-        return cls.outputs(images=images.value)
-
-
 class Painter(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -514,5 +472,4 @@ class Painter(Node):
 
 __all__ = [
     "Painter",
-    "PreviewImage",
 ]

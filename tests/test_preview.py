@@ -8,8 +8,9 @@ import torch
 from dinkster_api.v1 import ABSENT, IMAGE_TYPE, MASK_TYPE, Value
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_schema import build_node_types, build_schemas
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_schema import build_node_types, build_schemas, validate_replacement_references
+from dinkster_text.text import ConvertToText
 from dinkster_utilities import NODES, register_types
 from dinkster_utilities.preview import Preview
 from dinkster_values import TypeRegistry, register_core_types
@@ -92,3 +93,57 @@ def test_regions_pass_their_background_on_unchanged_for_the_editor_to_draw_on() 
     )
     assert result["drawn"] is pictures
     assert Preview.execute(input_values={"input": _held("REGION", object())})["drawn"] is ABSENT
+
+
+def test_comfy_preview_nodes_open_as_preview_and_keep_their_downstream_wires() -> None:
+    async def scenario() -> None:
+        nodes = (*NODES, ConvertToText)
+        schemas = build_schemas(nodes)
+        assert validate_replacement_references(schemas) == ()
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        source = Link("i", "INT")
+        graph = migrate_node_replacements(
+            Graph(
+                {
+                    "i": GraphNode("dinkster.utilities.primitive_int", {"value": 7}),
+                    "image": GraphNode("PreviewImage", {"images": source}),
+                    "mask": GraphNode("MaskPreview", {"mask": source}),
+                    "audio": GraphNode("PreviewAudio", {"audio": source}),
+                    "any": GraphNode("PreviewAny", {"source": source}),
+                    "after_image": GraphNode(
+                        "dinkster.utilities.primitive_int", {"value": Link("image", "images")}
+                    ),
+                    "after_mask": GraphNode(
+                        "dinkster.utilities.primitive_int", {"value": Link("mask", "mask")}
+                    ),
+                    "after_audio": GraphNode(
+                        "dinkster.utilities.primitive_int", {"value": Link("audio", "audio")}
+                    ),
+                    "as_text": GraphNode(
+                        "dinkster.utilities.primitive_string", {"value": Link("any", "STRING")}
+                    ),
+                }
+            ),
+            schemas,
+        )
+        for preview in ("image", "mask", "audio", "any"):
+            opened = graph.nodes[preview]
+            assert isinstance(opened, GraphNode)
+            assert opened.node_type == "dinkster.utilities.preview"
+            assert opened.inputs == {"input": source}
+        wanted = ["after_image", "after_mask", "after_audio", "as_text", "image"]
+        result = await engine.run(graph, wanted)
+        for after in ("after_image", "after_mask", "after_audio"):
+            assert result.outputs[after]["INT"].resolve() == 7
+        assert result.outputs["as_text"]["STRING"].resolve() == "7"
+        assert result.outputs["image"]["output"].resolve() == 7
+
+    run_scenario(scenario())

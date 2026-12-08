@@ -21,7 +21,9 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     ReplacementCase,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
     ReplacementRule,
     State,
     TypeExpr,
@@ -49,6 +51,39 @@ def _tint(mask: Any, background: Any) -> Any:
     alpha = masks.clamp(0, 1).unsqueeze(-1).expand(pictures.shape[0], -1, -1, 1) * _TINT_STRENGTH
     red = torch.tensor([1.0, 0.0, 0.0], dtype=pictures.dtype, device=pictures.device)
     return pictures * (1 - alpha) + red * alpha
+
+
+def _imports() -> tuple[ReplacementRule, ...]:
+    """ComfyUI's preview nodes open as Preview. A wire from their pass-through
+    output leaves Preview's "output"; Preview Any's text output becomes a
+    Convert to Text node wired from Preview's "output". Source outputs are
+    named as ComfyUI saves them: a display name, else the kind."""
+    node = "dinkster.utilities.preview"
+
+    def case(source: str, *, output: str | None = None) -> ReplacementCase:
+        return ReplacementCase.build(
+            node,
+            inputs={"input": MappingSource.copy(source)},
+            outputs={} if output is None else {"output": output},
+        )
+
+    return (
+        ReplacementRule("PreviewImage", cases=(case("images", output="images"),)),
+        ReplacementRule("MaskPreview", cases=(case("mask", output="mask"),)),
+        ReplacementRule("PreviewAudio", cases=(case("audio", output="audio"),)),
+        ReplacementRule(
+            "PreviewAny",
+            cases=(
+                ReplacementCase.build(
+                    node,
+                    nodes={"text": ReplacementNode("dinkster.text.convert_to_text")},
+                    inputs={"input": MappingSource.copy("source")},
+                    links=(ReplacementLink("output", "text:value"),),
+                    outputs={"text:text": "STRING"},
+                ),
+            ),
+        ),
+    )
 
 
 class Preview(Node):
@@ -108,8 +143,13 @@ class Preview(Node):
                 "display",
                 "inspect",
                 "debug",
+                "PreviewImage",
+                "MaskPreview",
+                "PreviewAudio",
+                "PreviewAny",
             ),
-            replacements=tuple(
+            replacements=_imports()
+            + tuple(
                 ReplacementRule(
                     source,
                     migration=ReplacementMigration(order),
