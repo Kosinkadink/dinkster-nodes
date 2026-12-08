@@ -6,6 +6,7 @@ import importlib
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -20,10 +21,16 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
     materialize_latent,
@@ -281,7 +288,7 @@ class SamplingPercentToSigma(Node):
 class ManualSigmas(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.manual_sigmas",
                 category=_CATEGORY,
@@ -294,6 +301,46 @@ class ManualSigmas(Node):
                 ),
             ),
             "ManualSigmas",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CustomSigmas",
+                    migration=ReplacementMigration(("sigmas_string", "interpolate_to_steps")),
+                    source_body=(
+                        Input("sigmas_string", _STRING, widget=StringWidget(multiline=True)),
+                        Input("interpolate_to_steps", _INT, default=10),
+                        Output("SIGMAS", _SIGMAS),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={
+                                "reverse": ReplacementNode("dinkster.sampling.flip_sigmas"),
+                                "zero": ReplacementNode("dinkster.sampling.set_first_sigma"),
+                                "restore": ReplacementNode("dinkster.sampling.flip_sigmas"),
+                            },
+                            inputs={
+                                "sigmas": MappingSource.copy("sigmas_string"),
+                                "zero:sigma": MappingSource.constant(0),
+                            },
+                            links=(
+                                ReplacementLink("sigmas", "reverse:sigmas"),
+                                ReplacementLink("reverse:sigmas", "zero:sigmas"),
+                                ReplacementLink("zero:sigmas", "restore:sigmas"),
+                            ),
+                            outputs={"restore:sigmas": "SIGMAS"},
+                            warning=(
+                                "The sigma list is not resampled to a step count. "
+                                "A leading zero becomes 0.0001. A single value becomes 0.0001 "
+                                "instead of zero."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
