@@ -9,6 +9,7 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_COMBO,
+    CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
@@ -401,6 +402,61 @@ class PickFromBatch(Node):
             ),
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
             replacements=(
+                ReplacementRule(
+                    "RandomImageFromBatch",
+                    migration=ReplacementMigration(
+                        (
+                            "input",
+                            "start_index",
+                            "end_index",
+                            "num_frames",
+                            "randomness",
+                            "min_distance",
+                            "max_distance",
+                            "seed",
+                        )
+                    ),
+                    source_body=(
+                        Input("input", _MEDIA),
+                        _integer("start_index", 0, -4096, 4096),
+                        _integer("end_index", -1, -4096, 4096),
+                        _integer("num_frames", 1, 1, 4096),
+                        Input(
+                            "randomness",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        ),
+                        _integer("min_distance", 0, 0, 4096),
+                        _integer("max_distance", 0, 0, 4096),
+                        _integer("seed", 0, 0, (1 << 64) - 1),
+                        Output("output", _MEDIA),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            target,
+                            slot_variants={"pick": "random"},
+                            inputs={
+                                "batch": MappingSource.copy("input"),
+                                "pick.count": MappingSource.copy("num_frames"),
+                                "pick.seed": MappingSource.copy("seed"),
+                            },
+                            outputs={"batch": "output"},
+                            discard_inputs=(
+                                "start_index",
+                                "end_index",
+                                "randomness",
+                                "min_distance",
+                                "max_distance",
+                            ),
+                            warning=(
+                                "The pick may differ. The sampling window, randomness and spacing "
+                                "rules are not kept. Asking for more frames than the batch has "
+                                "stops the run instead of repeating frames."
+                            ),
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "GetImagesFromBatchIndexed",
                     cases=(
