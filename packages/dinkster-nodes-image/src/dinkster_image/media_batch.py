@@ -697,8 +697,28 @@ class EditBatch(Node):
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
                             when=(
-                                ReplacementPredicate.input_connected("original_images")
-                                if images
+                                ReplacementPredicate.all_of(
+                                    *(
+                                        (ReplacementPredicate.input_connected("original_images"),)
+                                        if images
+                                        else ()
+                                    ),
+                                    *(
+                                        (
+                                            ReplacementPredicate.any_of(
+                                                ReplacementPredicate.output_connected(
+                                                    "zero_mask_images_out"
+                                                ),
+                                                ReplacementPredicate.output_connected(
+                                                    "zero_mask_images_out_indexes"
+                                                ),
+                                            ),
+                                        )
+                                        if loss
+                                        else ()
+                                    ),
+                                )
+                                if images or loss
                                 else None
                             ),
                             nodes={
@@ -734,9 +754,12 @@ class EditBatch(Node):
                                 "batch": "non_zero_masks_out",
                                 **({"images:batch": "non_zero_mask_images_out"} if images else {}),
                             },
-                            warning="Dropped images and their positions are not kept.",
+                            warning=(
+                                "Dropped images and their positions are not kept." if loss else ""
+                            ),
                         )
                         for images in (True, False)
+                        for loss in (True, False)
                     ),
                 ),
                 ReplacementRule(
