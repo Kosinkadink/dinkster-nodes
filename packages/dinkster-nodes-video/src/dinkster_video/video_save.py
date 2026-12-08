@@ -187,7 +187,11 @@ def _vhs_combine_rule() -> ReplacementRule:
                 else tuple(
                     (source, codec, dither)
                     for source, codec in formats
-                    for dither in ((False, True) if source == "video/ffmpeg-gif" else (None,))
+                    for dither in (
+                        (False, True)
+                        if source in ("video/ffmpeg-gif", "video/gifski")
+                        else (None,)
+                    )
                 )
             ):
                 animated = codec in ("gif", "webp")
@@ -232,6 +236,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                             "Pixel format, color depth, the hardware encoder and the file-name "
                             "output are not kept."
                         )
+                        if source_format == "video/gifski":
+                            warning += " The GIF quality setting is not kept."
                         if png:
                             mapped["png_bit_depth"] = MappingSource.constant(
                                 "16-bit" if source_format == "video/16bit-png" else "8-bit"
