@@ -463,7 +463,21 @@ class PickFromLatentBatch(Node):
                 *schema.replacements,
                 ReplacementRule(
                     "GetLatentRangeFromBatch",
-                    cases=tuple(
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.value_equals("num_frames", 0),
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "pick.indexes": MappingSource.constant(""),
+                            },
+                            outputs={"LATENT": "LATENT"},
+                            discard_inputs=("start_index", "num_frames"),
+                            warning="Video latents are picked by batch instead of by frame.",
+                        ),
+                    )
+                    + tuple(
                         ReplacementCase.build(
                             schema.node_type,
                             when=ReplacementPredicate.all_of(
@@ -546,7 +560,8 @@ class PickFromLatentBatch(Node):
                             warning=(
                                 "Video latents are picked by batch instead of by frame. "
                                 "An out-of-range start returns the last frames instead of "
-                                "stopping the run. Selecting to the end keeps at most 16384 items."
+                                "stopping the run. Selecting to the end keeps at most 16384 items. "
+                                "A wired 0 frames stops the run instead of returning none."
                             ),
                         )
                         for tail, to_end in (
