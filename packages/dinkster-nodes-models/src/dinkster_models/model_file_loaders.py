@@ -505,6 +505,7 @@ class UNETLoader(Node):
                             TypeExpr.concrete(CORE_STRING),
                             required=False,
                             default=None,
+                            pin_first=True,
                         ),
                         Output("MODEL", _MODEL),
                     ),
