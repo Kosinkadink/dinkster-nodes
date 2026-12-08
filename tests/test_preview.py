@@ -118,14 +118,14 @@ def test_comfy_preview_nodes_open_as_preview_and_keep_their_downstream_wires() -
                     "mask": GraphNode("MaskPreview", {"mask": source}),
                     "audio": GraphNode("PreviewAudio", {"audio": source}),
                     "any": GraphNode("PreviewAny", {"source": source}),
+                    "after_image": GraphNode(
+                        "dinkster.utilities.primitive_int", {"value": Link("image", "images")}
+                    ),
                     "after_mask": GraphNode(
                         "dinkster.utilities.primitive_int", {"value": Link("mask", "mask")}
                     ),
                     "after_audio": GraphNode(
-                        "dinkster.utilities.primitive_int", {"value": Link("audio", "AUDIO")}
-                    ),
-                    "after_any": GraphNode(
-                        "dinkster.utilities.primitive_int", {"value": Link("any", "source")}
+                        "dinkster.utilities.primitive_int", {"value": Link("audio", "audio")}
                     ),
                     "as_text": GraphNode(
                         "dinkster.utilities.primitive_string", {"value": Link("any", "STRING")}
@@ -139,9 +139,9 @@ def test_comfy_preview_nodes_open_as_preview_and_keep_their_downstream_wires() -
             assert isinstance(opened, GraphNode)
             assert opened.node_type == "dinkster.utilities.preview"
             assert opened.inputs == {"input": source}
-        wanted = ["after_mask", "after_audio", "after_any", "as_text", "image"]
+        wanted = ["after_image", "after_mask", "after_audio", "as_text", "image"]
         result = await engine.run(graph, wanted)
-        for after in ("after_mask", "after_audio", "after_any"):
+        for after in ("after_image", "after_mask", "after_audio"):
             assert result.outputs[after]["INT"].resolve() == 7
         assert result.outputs["as_text"]["STRING"].resolve() == "7"
         assert result.outputs["image"]["output"].resolve() == 7

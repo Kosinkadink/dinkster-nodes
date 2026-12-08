@@ -65,9 +65,9 @@ def _imports() -> tuple[ReplacementRule, ...]:
         )
 
     return (
-        ReplacementRule("PreviewImage", cases=(case("images"),)),
+        ReplacementRule("PreviewImage", cases=(case("images", output="images"),)),
         ReplacementRule("MaskPreview", cases=(case("mask", output="mask"),)),
-        ReplacementRule("PreviewAudio", cases=(case("audio", output="AUDIO"),)),
+        ReplacementRule("PreviewAudio", cases=(case("audio", output="audio"),)),
         ReplacementRule(
             "PreviewAny",
             cases=(
@@ -76,7 +76,7 @@ def _imports() -> tuple[ReplacementRule, ...]:
                     nodes={"text": ReplacementNode("dinkster.text.convert_to_text")},
                     inputs={"input": MappingSource.copy("source")},
                     links=(ReplacementLink("output", "text:value"),),
-                    outputs={"output": "source", "text:text": "STRING"},
+                    outputs={"text:text": "STRING"},
                 ),
             ),
         ),
