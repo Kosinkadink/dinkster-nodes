@@ -192,7 +192,7 @@ def _vhs_combine_rule() -> ReplacementRule:
             ):
                 animated = codec in ("gif", "webp")
                 for forever in (True, False) if animated else (False,):
-                    when = []
+                    when: list[ReplacementPredicate] = []
                     if decode:
                         when.append(ReplacementPredicate.input_connected("vae"))
                     if preview:
@@ -222,7 +222,7 @@ def _vhs_combine_rule() -> ReplacementRule:
                     links = [ReplacementLink("decode:IMAGE", port)] if decode else []
                     if not decode:
                         mapped[port] = MappingSource.copy("images")
-                    variants = {}
+                    variants: dict[str, str] = {}
                     if preview:
                         warning = "Frame rate, sound and the file-name output are not kept."
                     else:
