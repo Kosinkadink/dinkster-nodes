@@ -719,7 +719,10 @@ class Pad(Node):
                         replace(
                             outpaint.cases[0],
                             discard_inputs=("mask",),
-                            warning="The input mask is not joined to the new padding mask.",
+                            warning=(
+                                "The input mask is not joined to the new padding mask. "
+                                "Feathering also softens the picture's edge and its ramp differs."
+                            ),
                         ),
                     ),
                 ),
