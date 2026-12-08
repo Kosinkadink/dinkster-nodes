@@ -265,7 +265,7 @@ def _vhs_combine_rule() -> ReplacementRule:
                                             "video/h265-mp4": 22,
                                             "video/av1-webm": 23,
                                             "video/webm": 20,
-                                        }.get(source_format, 24 if codec == "av1" else 18)
+                                        }.get(source_format or "", 24 if codec == "av1" else 18)
                                     },
                                 )
                                 nodes["cap"] = ReplacementNode.build(
