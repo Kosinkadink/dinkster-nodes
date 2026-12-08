@@ -258,7 +258,15 @@ def _vhs_combine_rule() -> ReplacementRule:
                             if codec in ("h264", "h265", "av1", "vp9"):
                                 ceiling = 51 if codec in ("h264", "h265") else 63
                                 nodes["quality"] = ReplacementNode.build(
-                                    "dinkster.utilities.primitive_int"
+                                    "dinkster.utilities.primitive_int",
+                                    values={
+                                        "value": {
+                                            "video/h264-mp4": 19,
+                                            "video/h265-mp4": 22,
+                                            "video/av1-webm": 23,
+                                            "video/webm": 20,
+                                        }.get(source_format, 24 if codec == "av1" else 18)
+                                    },
                                 )
                                 nodes["cap"] = ReplacementNode.build(
                                     "dinkster.utilities.math_expression",
@@ -350,7 +358,7 @@ def _vhs_combine_rule() -> ReplacementRule:
             Input("audio", TypeExpr.concrete(AUDIO_TYPE), required=False),
             Input("meta_batch", TypeExpr.variable("manager"), required=False),
             Input("vae", TypeExpr.concrete("VAE"), required=False),
-            _integer("crf", 19, 0, 100),
+            Input("crf", _INT, widget=NumberWidget(min=0, max=100)),
             _switch("lossless", True),
             Input("profile", _STRING, default="hq"),
             Input("dither", _STRING, default="sierra2_4a"),
