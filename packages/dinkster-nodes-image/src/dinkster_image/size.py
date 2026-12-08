@@ -352,7 +352,13 @@ class Resize(Node):
                 if fit == "fill and crop"
                 else []
             )
-            predicates.extend(ReplacementPredicate.value_equals(side, 0) for side in zero_sides)
+            for side in zero_sides:
+                predicates.extend(
+                    (
+                        ReplacementPredicate.value_equals(side, 0),
+                        ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
+                    )
+                )
             resize_mask_cases.append(
                 ReplacementCase.build(
                     schema.node_type,
