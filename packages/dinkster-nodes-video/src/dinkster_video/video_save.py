@@ -188,9 +188,7 @@ def _vhs_combine_rule() -> ReplacementRule:
                     (source, codec, dither)
                     for source, codec in formats
                     for dither in (
-                        (False, True)
-                        if source in ("video/ffmpeg-gif", "video/gifski")
-                        else (None,)
+                        (False, True) if source in ("video/ffmpeg-gif", "video/gifski") else (None,)
                     )
                 )
             ):
