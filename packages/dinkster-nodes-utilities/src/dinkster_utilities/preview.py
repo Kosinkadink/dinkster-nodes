@@ -144,7 +144,7 @@ class Preview(Node):
                             Input("max_grid_frames", TypeExpr.concrete(CORE_INT), default=1024),
                         ),
                         "input",
-                        "The frame rate is not kept.",
+                        "The preview's frame-rate setting stays at its default.",
                     ),
                     (
                         "PreviewImageOrMask",
