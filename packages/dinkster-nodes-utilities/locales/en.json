@@ -72,6 +72,9 @@
     "dinkster.utilities.preview_any": {
       "displayName": "Preview as Text"
     },
+    "dinkster.utilities.preview": {
+      "displayName": "Preview"
+    },
     "dinkster.utilities.or_else": {
       "displayName": "Or else"
     },
@@ -172,6 +175,20 @@
       "print value",
       "show text",
       "PreviewAny"
+    ],
+    "dinkster.utilities.preview": [
+      "preview",
+      "preview image",
+      "preview mask",
+      "preview audio",
+      "preview video",
+      "preview as text",
+      "preview any",
+      "show",
+      "view",
+      "display",
+      "inspect",
+      "debug"
     ],
     "dinkster.utilities.or_else": [
       "coalesce",

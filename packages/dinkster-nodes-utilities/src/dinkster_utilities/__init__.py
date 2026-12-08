@@ -2,9 +2,11 @@
 
 from dinkster_api.v1 import (
     COLOR_TYPE,
+    IMAGE_TYPE,
     MOUNT_TYPE,
     TypeRegistry,
     inference_nodes,
+    register_media_types,
     register_mount_type,
 )
 
@@ -32,6 +34,7 @@ from .loop_lists import ListElement, MakeList
 from .math import (
     ComfyMathExpression,
 )
+from .preview import Preview
 from .primitive import (
     Mount,
     Primitive,
@@ -74,6 +77,7 @@ NODES = (
     ComfyNumberConvert,
     SeedNode,
     PreviewAny,
+    Preview,
     MakeList,
     ListElement,
     OrElse,
@@ -88,6 +92,8 @@ def register_types(registry: TypeRegistry) -> None:
         registry.register(COLOR_TYPE)
     if MOUNT_TYPE not in registry:
         register_mount_type(registry)
+    if IMAGE_TYPE not in registry:
+        register_media_types(registry)
 
 
 __all__ = ["NODES", "register_types"]
