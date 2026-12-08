@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import math
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -27,6 +26,7 @@ from dinkster_api.v1 import (
     Output,
     TypeExpr,
     initialize_inference_process,
+    materialize_image,
     materialize_mesh,
     with_identity_replacement,
 )
@@ -40,10 +40,7 @@ class RenderMesh(Node):
             display_name="Render Mesh",
             search_terms=("mesh to image", "render mesh", "preview textured mesh"),
             category="3d/mesh",
-            description=(
-                "Ray-casts a single view of a mesh. The camera and optional model transform "
-                "can come from a Load3D / Preview3D viewer."
-            ),
+            description="Render each camera's view, or an auto-framed front view without a camera.",
             body=(
                 Input("mesh", TypeExpr.concrete(MESH_TYPE)),
                 Input(
@@ -58,6 +55,7 @@ class RenderMesh(Node):
                                 "vertex colors",
                                 "solid",
                                 "normal",
+                                "world normal",
                                 "depth",
                             )
                         )
@@ -93,9 +91,9 @@ class RenderMesh(Node):
                     "camera_info",
                     TypeExpr.concrete(LOAD3D_CAMERA_TYPE),
                     required=False,
-                    tooltip="Camera from a Load3D / Preview3D viewer or a Create Camera Info "
-                    "node. If none is connected, a default front view is auto-framed.",
+                    tooltip="One camera or a list from Create camera orbit or Batch cameras.",
                 ),
+                Input("texture", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="image"),
                 Output("MASK", TypeExpr.concrete(MASK_TYPE), label="mask"),
             ),
@@ -113,11 +111,19 @@ class RenderMesh(Node):
         background: str,
         model_3d_info: Any = None,
         camera_info: Any = None,
+        texture: object = None,
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        from .mesh_render_ops import build_bvh, camera_basis, model_transform, render_view
+        from .mesh_render_ops import (
+            build_bvh,
+            model_transform,
+            render_view,
+            view_camera,
+            view_cameras,
+        )
+        from .mesh_texture import normalize_uvs
 
         mesh = materialize_mesh(mesh)
         if int(mesh.vertices.shape[0]) > 1:
@@ -143,78 +149,82 @@ class RenderMesh(Node):
             selected = cast(Any, value)[0] if isinstance(value, list) or value.ndim == 3 else value
             return selected[:n].to(dev).float()
 
-        texture: Any = mesh.texture
+        selected_texture: Any = (
+            mesh.texture if texture is None else materialize_image(texture).clamp(0.0, 1.0)
+        )
         uvs: Any = mesh.uvs
-        have_texture = texture is not None and uvs is not None
+        have_texture = selected_texture is not None and uvs is not None
         have_colors = mesh.vertex_colors is not None
         resolved = mode
         if resolved == "auto":
             resolved = "texture" if have_texture else ("vertex colors" if have_colors else "solid")
         uv = texture_hwc = colors = normals = None
-        render_normal = False
-        if resolved == "texture" and texture is not None and uvs is not None:
-            uv = (uvs[0, :n] if uvs.ndim == 3 else uvs[:n]).to(dev).float()
-            texture_hwc = texture[0].to(dev).float()
+        render_normal = None
+        if resolved == "texture" and selected_texture is not None and uvs is not None:
+            uv = uvs[0, :n] if uvs.ndim == 3 else uvs[:n]
+            if texture is not None:
+                uv = torch.from_numpy(normalize_uvs(uv.detach().cpu().numpy()))
+            uv = uv.to(dev).float()
+            texture_hwc = selected_texture[0].to(dev).float()
         elif resolved == "vertex colors" and have_colors:
             colors = item("vertex_colors")[:, :3].clamp(0.0, 1.0).pow(1.0 / 2.2)
-        elif resolved == "normal":
-            render_normal = True
+        elif resolved in ("normal", "world normal"):
             normals = item("normals")
             if normals is not None and transform is not None:
                 normals = model_transform(normals, transform, is_normal=True)
         tri = vertices[faces]
         bvh = build_bvh(tri)
-        center = (vertices.amax(0) + vertices.amin(0)) * 0.5
-        up_hint = torch.tensor([0.0, 1.0, 0.0], device=dev)
-        if camera_info is not None:
-
-            def vec(data: Any) -> Any:
-                return torch.tensor(
-                    [float(data.get(axis, 0.0)) for axis in ("x", "y", "z")], device=dev
-                )
-
-            eye = vec(camera_info.get("position", {}))
-            target = camera_info.get("target")
-            forward, right, up = camera_basis(eye, vec(target) if target else center, up_hint)
-            fov = float(camera_info.get("fov", 0) or 0) or 40.0
-            zoom = float(camera_info.get("zoom", 1.0) or 1.0)
-            fov_rad = 2.0 * math.atan(math.tan(math.radians(fov) * 0.5) / max(zoom, 1e-3))
-        else:
-            fov_rad = math.radians(40.0)
-            radius = float((vertices - center).norm(dim=-1).amax().clamp_min(1e-6))
-            distance = radius / math.tan(fov_rad * 0.5) * 1.04
-            eye = center + torch.tensor([0.0, 0.0, 1.0], device=dev) * distance
-            forward, right, up = camera_basis(eye, center, up_hint)
-        image, hit, depth = render_view(
-            tri,
-            bvh,
-            uv,
-            faces,
-            texture_hwc,
-            eye,
-            forward,
-            right,
-            up,
-            fov_rad,
-            int(height),
-            int(width),
-            vertex_colors=colors,
-            vertex_normals=normals,
-            render_normal=render_normal,
-        )
-        if resolved == "depth":
-            image = torch.zeros_like(image)
-            if bool(hit.any()):
-                dh = depth[hit]
-                span = max(float(dh.max()) - float(dh.min()), 1e-6)
-                normalized = ((float(dh.max()) - depth) / span).clamp(0.0, 1.0)
-                image = torch.where(hit[..., None], normalized[..., None].expand(-1, -1, 3), image)
+        cameras = view_cameras(camera_info, vertices)
+        if resolved == "world normal":
+            forward, right = view_camera(cameras[0], dev)[1:3]
+            y = forward.new_tensor([0.0, 1.0, 0.0])
+            x = torch.cross(forward, y, dim=-1)
+            x = (
+                torch.nn.functional.normalize(x, dim=-1, eps=1e-6)
+                if float(x.norm()) > 1e-6
+                else right
+            )
+            render_normal = torch.stack([x, y, torch.cross(x, y, dim=-1)])
         bg = background.lstrip("#")
         background_rgb = torch.tensor(
             [int(bg[i : i + 2], 16) / 255.0 for i in (0, 2, 4)], device=dev
         )
-        output = torch.where(hit[..., None], image.clamp(0.0, 1.0), background_rgb)
         device, dtype = management.intermediate_device(), management.intermediate_dtype()
-        return cls.outputs(
-            IMAGE=output[None].to(device, dtype), MASK=hit.float()[None].to(device, dtype)
-        )
+        images: list[Any] = []
+        masks: list[Any] = []
+        for camera in cameras:
+            eye, forward, right, up, fov_rad, ortho_half = view_camera(camera, dev)
+            if resolved == "normal":
+                render_normal = torch.stack([right, up, -forward])
+            image, hit, depth = render_view(
+                tri,
+                bvh,
+                uv,
+                faces,
+                texture_hwc,
+                eye,
+                forward,
+                right,
+                up,
+                fov_rad,
+                int(height),
+                int(width),
+                vertex_colors=colors,
+                vertex_normals=normals,
+                render_normal=render_normal,
+                ortho_half=ortho_half,
+            )
+            if resolved == "depth":
+                image = torch.zeros_like(image)
+                if bool(hit.any()):
+                    dh = depth[hit]
+                    span = max(float(dh.max()) - float(dh.min()), 1e-6)
+                    normalized = ((float(dh.max()) - depth) / span).clamp(0.0, 1.0)
+                    image = torch.where(
+                        hit[..., None], normalized[..., None].expand(-1, -1, 3), image
+                    )
+            images.append(
+                torch.where(hit[..., None], image.clamp(0.0, 1.0), background_rgb).to(device, dtype)
+            )
+            masks.append(hit.to(device, dtype))
+        return cls.outputs(IMAGE=torch.stack(images), MASK=torch.stack(masks))

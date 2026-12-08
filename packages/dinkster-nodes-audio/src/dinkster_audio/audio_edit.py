@@ -11,9 +11,11 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     AUDIO_TYPE,
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     Choice,
+    ComboWidget,
     Group,
     Input,
     InputFamilyMapping,
@@ -228,37 +230,52 @@ class JoinAudio(Node):
                 Output("audio", _AUDIO),
             ),
         )
-        cases: list[ReplacementCase] = []
-        for direction, names in (("before", ("audio2", "audio1")), ("after", ("audio1", "audio2"))):
-            cases.append(
-                ReplacementCase.build(
-                    schema.node_type,
-                    when=ReplacementPredicate.value_equals("direction", direction)
-                    if direction == "before"
-                    else None,
-                    input_families={
-                        "clips": InputFamilyMapping.from_members(
-                            *(
-                                InputFamilyMember.build(
-                                    f"audio{i}", inputs={"audio": MappingSource.copy(name)}
+        rules: list[ReplacementRule] = []
+        for source, reverse in (("AudioConcat", "before"), ("AudioConcatenate", "left")):
+            cases: list[ReplacementCase] = []
+            for direction, names in ((reverse, ("audio2", "audio1")), (None, ("audio1", "audio2"))):
+                cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.value_equals("direction", direction)
+                        if direction is not None
+                        else None,
+                        input_families={
+                            "clips": InputFamilyMapping.from_members(
+                                *(
+                                    InputFamilyMember.build(
+                                        f"audio{i}", inputs={"audio": MappingSource.copy(name)}
+                                    )
+                                    for i, name in enumerate(names, 1)
                                 )
-                                for i, name in enumerate(names, 1)
                             )
-                        )
-                    },
-                    outputs={"audio": "AUDIO"},
+                        },
+                        outputs={"audio": "AUDIO"},
+                    )
+                )
+            rules.append(
+                ReplacementRule(
+                    from_type=source,
+                    migration=ReplacementMigration(("audio1", "audio2", "direction")),
+                    source_body=(
+                        Input("audio1", _AUDIO),
+                        Input("audio2", _AUDIO),
+                        Input(
+                            "direction",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="right" if source == "AudioConcatenate" else "after",
+                            widget=ComboWidget(
+                                options=("right", "left")
+                                if source == "AudioConcatenate"
+                                else ("after", "before")
+                            ),
+                        ),
+                        Output("AUDIO", _AUDIO),
+                    ),
+                    cases=tuple(cases),
                 )
             )
-        return replace(
-            schema,
-            replacements=(
-                ReplacementRule(
-                    from_type="AudioConcat",
-                    migration=ReplacementMigration(("audio1", "audio2", "direction")),
-                    cases=tuple(cases),
-                ),
-            ),
-        )
+        return replace(schema, replacements=tuple(rules))
 
     @classmethod
     def execute(

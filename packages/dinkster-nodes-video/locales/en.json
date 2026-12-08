@@ -1,5 +1,6 @@
 {
   "nodes": {
+    "dinkster.video.deflicker": {"displayName": "Video deflicker"},
     "dinkster.video.concatenate_video": {"displayName": "Concatenate Video"},
     "dinkster.video.create_video": {"displayName": "Create Video"},
     "dinkster.video.frame_interpolate": {"displayName": "Run Frame Interpolation Model"},
@@ -7,6 +8,7 @@
     "dinkster.video.get_video_frames": {"displayName": "Get Video Frames"},
     "dinkster.video.load_video": {"displayName": "Load Video"},
     "dinkster.video.optical_flow_loader": {"displayName": "Load Optical Flow Model"},
+    "dinkster.video.orient_video": {"displayName": "Orient Video"},
     "dinkster.video.preview_video": {"displayName": "Preview Video"},
     "dinkster.video.save_video": {"displayName": "Save Video"},
     "dinkster.video.trim_video": {"displayName": "Trim Video"},
@@ -20,6 +22,7 @@
     "dinkster.video.get_video_frames": ["GetVideoComponents", "SampleVideoFrame"],
     "dinkster.video.load_video": ["LoadVideo"],
     "dinkster.video.optical_flow_loader": ["OpticalFlowLoader"],
+    "dinkster.video.orient_video": ["flip video", "rotate video", "orient video", "mirror video", "quarter turn", "transpose video"],
     "dinkster.video.preview_video": ["preview animation", "pictures as video"],
     "dinkster.video.save_video": ["SaveVideo", "SaveWEBM"],
     "dinkster.video.trim_video": ["trim video", "trim video duration", "cut video", "skip first frames", "frame load cap", "start time", "video slice", "crop video temporal", "trim video advanced"],

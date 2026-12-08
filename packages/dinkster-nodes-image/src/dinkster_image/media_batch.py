@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Group,
+    IndexedInputChain,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -43,6 +44,9 @@ from dinkster_api.v1 import (
     Use,
     ValueTransform,
     materialize_image,
+    repeat_edit,
+    reverse_edit,
+    select_range_edit,
 )
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_options,
@@ -50,6 +54,8 @@ from dinkster_pack_helpers.batch_resize import (
     batch_size_rule,
     batch_target_size,
 )
+
+from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
 _MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 _MASK = TypeExpr.concrete(MASK_TYPE)
@@ -259,6 +265,40 @@ class Batch(Node):
                 ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
             )
         )
+        rules.append(
+            ReplacementRule(
+                "MaskBatchMulti",
+                cases=(
+                    ReplacementCase.build(
+                        target,
+                        indexed_inputs=IndexedInputChain(
+                            count_input="inputcount",
+                            min_count=2,
+                            max_count=1000,
+                            source_prefix="mask",
+                            target_family="items",
+                            target_member="item",
+                            member_prefix="item",
+                            capacity=50,
+                        ),
+                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                            "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                        },
+                        outputs={"batch": "masks"},
+                    ),
+                ),
+                migration=ReplacementMigration(
+                    ("inputcount", *(f"mask_{index}" for index in range(1, 1001)))
+                ),
+                source_body=(
+                    _integer("inputcount", 2, 2, 1000),
+                    *(Input(f"mask_{index}", _MASK) for index in range(1, 1001)),
+                    Output("masks", _MASK),
+                ),
+            )
+        )
         return NodeSchema(
             node_type=target,
             display_name="Batch",
@@ -325,7 +365,7 @@ class PickFromBatch(Node):
             display_name="Pick from Batch",
             category="image/batch",
             body=(
-                Input("batch", _MEDIA),
+                Input("batch", _MEDIA, accepts_edits=True),
                 Choice(
                     "pick",
                     options=(
@@ -362,6 +402,31 @@ class PickFromBatch(Node):
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
             replacements=(
                 ReplacementRule(
+                    "GetImagesFromBatchIndexed",
+                    cases=(
+                        ReplacementCase.build(
+                            target,
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "pick.indexes": MappingSource.copy("indexes"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images", "indexes")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input(
+                            "indexes",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 1, 2",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
                     "ImageFromBatch",
                     (
                         ReplacementCase.build(
@@ -395,6 +460,13 @@ class PickFromBatch(Node):
                             ),
                         ),
                         migration=ReplacementMigration((name, "select_every_nth", skip)),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("select_every_nth", 1, 1, 2**53 - 1),
+                            _integer(skip, 0, 0, 2**53 - 1),
+                            Output(output, TypeExpr.concrete(output)),
+                            Output("count", TypeExpr.concrete(CORE_INT)),
+                        ),
                     )
                     for source, name, skip, output in (
                         ("VHS_SelectEveryNthImage", "images", "skip_first_images", "IMAGE"),
@@ -543,6 +615,26 @@ class PickFromBatch(Node):
     def execute(
         cls, *, batch: Any, pick: Record, skip_missing: bool = False
     ) -> Mapping[str, object]:
+        size, _, _, mask = media_dimensions(batch)
+        if pick.key == "range" and not is_non_cpu_tensor(batch):
+            start, count = cast(int, pick["start"]), cast(int, pick["count"])
+            if count < 1:
+                raise ValueError("count must be positive")
+            start = min(max(start + size if start < 0 else start, 0), max(0, size - 1))
+            stop = min(size, start + count)
+            return cls.outputs(
+                batch=record_media_edits(batch, (select_range_edit(start, stop, 1),), is_mask=mask)
+            )
+        if pick.key == "every nth" and not is_non_cpu_tensor(batch):
+            nth, offset = cast(int, pick["nth"]), cast(int, pick["offset"])
+            if nth < 1 or offset < 0:
+                raise ValueError("nth must be positive and offset must be non-negative")
+            start = min(offset, size)
+            return cls.outputs(
+                batch=record_media_edits(
+                    batch, (select_range_edit(start, size, nth),), is_mask=mask
+                )
+            )
         torch = importlib.import_module("torch")
         value = materialize_image(batch)
         size = len(value)
@@ -593,7 +685,7 @@ class EditBatch(Node):
             display_name="Edit Batch",
             category="image/batch",
             body=(
-                Input("batch", _MEDIA),
+                Input("batch", _MEDIA, accepts_edits=True),
                 Choice(
                     "do",
                     options=(
@@ -625,6 +717,22 @@ class EditBatch(Node):
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
+                ReplacementRule(
+                    "ReverseImageBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "reverse"},
+                            inputs={"batch": MappingSource.copy("images")},
+                            outputs={"batch": "IMAGE"},
+                        ),
+                    ),
+                    migration=ReplacementMigration(("images",)),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
                 ReplacementRule(
                     "RepeatImageBatch",
                     (
@@ -659,6 +767,12 @@ class EditBatch(Node):
                             ),
                         ),
                         migration=ReplacementMigration((name, "multiply_by")),
+                        source_body=(
+                            Input(name, TypeExpr.concrete(output)),
+                            _integer("multiply_by", 1, 1, 2**53 - 1),
+                            Output(output, TypeExpr.concrete(output)),
+                            Output("count", TypeExpr.concrete(CORE_INT)),
+                        ),
                     )
                     for source, name, output in (
                         ("VHS_DuplicateImages", "images", "IMAGE"),
@@ -670,6 +784,24 @@ class EditBatch(Node):
 
     @classmethod
     def execute(cls, *, batch: Any, do: Record) -> Mapping[str, object]:
+        if not is_non_cpu_tensor(batch):
+            if do.key == "reverse":
+                _, _, _, mask = media_dimensions(batch)
+                return cls.outputs(batch=record_media_edits(batch, (reverse_edit(),), is_mask=mask))
+            if do.key == "repeat":
+                times = cast(int, do["times"])
+                if times < 1:
+                    raise ValueError("times must be positive")
+                order = do["order"]
+                if order not in ("each frame", "whole batch"):
+                    raise ValueError("unknown repeat order")
+                _, _, _, mask = media_dimensions(batch)
+                edit_order = "each_frame" if order == "each frame" else "whole_batch"
+                return cls.outputs(
+                    batch=record_media_edits(
+                        batch, (repeat_edit(times, order=edit_order),), is_mask=mask
+                    )
+                )
         torch = importlib.import_module("torch")
         value = materialize_image(batch)
         size = len(value)

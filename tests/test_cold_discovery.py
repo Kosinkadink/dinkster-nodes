@@ -6,7 +6,11 @@ import sys
 
 import pytest
 
-NODE_MODULES = ("dinkster_ltx.ltx_duration", "dinkster_conditioning.controlnet")
+NODE_MODULES = (
+    "dinkster_ltx.ltx_duration",
+    "dinkster_conditioning.controlnet",
+    "dinkster_vision_background_removal.background_removal",
+)
 
 
 @pytest.fixture(scope="module")

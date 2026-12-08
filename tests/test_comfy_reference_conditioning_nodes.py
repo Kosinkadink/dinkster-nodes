@@ -261,7 +261,17 @@ def test_reference_image_families_keep_required_initial_positions(
         schemas=schemas,
     )
     assert graph_to_wire(admitted.graph) == graph_to_wire(graph) == before
-    required_controls = ("clip", "vae", "prompt") if moss else ("positive",)
+    if moss:
+        without_vae = Graph(
+            {
+                **graph.nodes,
+                "encode": GraphNode(
+                    schema.node_type, {k: v for k, v in stored.items() if k != "vae"}
+                ),
+            }
+        )
+        assert validate(without_vae, schemas, ("sink",)) == []
+    required_controls = ("clip", "prompt") if moss else ("positive",)
     for missing in required_controls:
         incomplete = Graph(
             {

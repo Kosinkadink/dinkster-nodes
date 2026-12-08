@@ -96,3 +96,28 @@ def test_render_splat_signed_frames_background_cycle_and_culling() -> None:
     args.update(frames=0, opacity_threshold=0.61, camera_info=None, bg_image=None)
     culled = RenderSplat.execute(splat=value, **args)
     assert culled["IMAGE"].shape[0] == 2 and not culled["MASK"].any()
+
+
+@pytest.mark.parametrize("frames", [1, -3])
+def test_camera_lists_render_each_view_in_order_with_per_frame_backgrounds(frames: int) -> None:
+    value = source()
+    args = parameters()
+    camera = args.pop("camera_info")
+    other = {
+        **camera,
+        "position": {"x": 0.8, "y": 0.2, "z": 1.2},
+        "quaternion": None,
+    }
+    args["frames"] = frames
+    views = [RenderSplat.execute(splat=value, camera_info=view, **args) for view in (camera, other)]
+    result = RenderSplat.execute(splat=value, camera_info=[camera, other], **args)
+    count = abs(frames)
+    for key in ("IMAGE", "MASK"):
+        expected = torch.cat(
+            [view[key][batch * count : (batch + 1) * count] for batch in range(2) for view in views]
+        )
+        torch.testing.assert_close(result[key], expected, rtol=0, atol=0)
+    plates = torch.tensor([[[[0.1, 0.2, 0.3]]], [[[0.7, 0.4, 0.2]]], [[[0.3, 0.8, 0.1]]]])
+    result = RenderSplat.execute(splat=value, camera_info=[camera, other], bg_image=plates, **args)
+    for index in range(2 * count, 4 * count):
+        torch.testing.assert_close(result["IMAGE"][index, 0, 0], plates[index % 3, 0, 0])

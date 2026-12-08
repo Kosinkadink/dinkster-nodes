@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -12,19 +13,27 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    MASK_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementRule,
     Section,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -125,7 +134,7 @@ class ImageAddNoise(Node):
 class ImageStitch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.image.image_stitch",
                 "Stitch Images",
@@ -145,6 +154,7 @@ class ImageStitch(Node):
                         label="Advanced",
                         collapsed=True,
                         rows=(
+                            _combo("method", RESIZE_METHODS, default="lanczos"),
                             _integer(
                                 "spacing_width",
                                 0,
@@ -163,6 +173,96 @@ class ImageStitch(Node):
             ),
             "ImageStitch",
         )
+        rules: list[ReplacementRule] = [
+            ReplacementRule(
+                "ImageConcanate",
+                migration=ReplacementMigration(
+                    ("image1", "image2", "direction", "match_image_size")
+                ),
+                source_body=(
+                    Input("image1", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                    Input("image2", TypeExpr.union(IMAGE_TYPE, MASK_TYPE)),
+                    _combo("direction", ("right", "down", "left", "up"), default="right"),
+                    Input(
+                        "match_image_size",
+                        _BOOLEAN,
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
+                    Output("output", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                ),
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={
+                            "image1": MappingSource.copy("image1"),
+                            "image2": MappingSource.copy("image2"),
+                            "direction": MappingSource.copy("direction"),
+                            "match_image_size": MappingSource.copy("match_image_size"),
+                            "method": MappingSource.constant("bicubic"),
+                            "spacing_color": MappingSource.constant("black"),
+                        },
+                        outputs={"IMAGE": "output"},
+                        warning="Masks cannot be stitched. Convert them to images first.",
+                    ),
+                ),
+            )
+        ]
+        for size in (2, 3):
+            nodes: dict[str, ReplacementNode] = {}
+            inputs: dict[str, MappingSource] = {}
+            links: list[ReplacementLink] = []
+            row_ends: list[str] = []
+            for row in range(size):
+                previous = ""
+                for column in range(1, size):
+                    name = f"row{row}_{column}"
+                    nodes[name] = ReplacementNode(schema.node_type)
+                    inputs[f"{name}:direction"] = MappingSource.constant("right")
+                    inputs[f"{name}:match_image_size"] = MappingSource.constant(False)
+                    if column == 1:
+                        inputs[f"{name}:image1"] = MappingSource.copy(f"image{row * size + 1}")
+                    else:
+                        links.append(ReplacementLink(f"{previous}:IMAGE", f"{name}:image1"))
+                    inputs[f"{name}:image2"] = MappingSource.copy(f"image{row * size + column + 1}")
+                    previous = name
+                row_ends.append(previous)
+            previous = row_ends[0]
+            for row in range(1, size):
+                name = f"stack{row}" if row < size - 1 else ""
+                prefix = f"{name}:" if name else ""
+                if name:
+                    nodes[name] = ReplacementNode(schema.node_type)
+                inputs[f"{prefix}direction"] = MappingSource.constant("down")
+                inputs[f"{prefix}match_image_size"] = MappingSource.constant(False)
+                links.extend(
+                    (
+                        ReplacementLink(f"{previous}:IMAGE", f"{prefix}image1"),
+                        ReplacementLink(f"{row_ends[row]}:IMAGE", f"{prefix}image2"),
+                    )
+                )
+                previous = name
+            source_inputs = tuple(f"image{i}" for i in range(1, size * size + 1))
+            rules.append(
+                ReplacementRule(
+                    f"ImageGridComposite{size}x{size}",
+                    migration=ReplacementMigration(source_inputs),
+                    source_body=(
+                        *(Input(name, _IMAGE) for name in source_inputs),
+                        Output("IMAGE", _IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes=nodes,
+                            inputs=inputs,
+                            links=tuple(links),
+                            outputs={"IMAGE": "IMAGE"},
+                        ),
+                    ),
+                )
+            )
+        return replace(schema, replacements=(*schema.replacements, *rules))
 
     @classmethod
     def execute(
@@ -173,6 +273,7 @@ class ImageStitch(Node):
         match_image_size: bool,
         spacing_width: int,
         spacing_color: str,
+        method: str = "lanczos",
         image2: Any = None,
     ) -> Mapping[str, object]:
         if image2 is None:
@@ -200,7 +301,7 @@ class ImageStitch(Node):
             else:
                 target_width, target_height = width1, int(width1 / aspect_ratio)
             image2 = utils.common_upscale(
-                image2.movedim(-1, 1), target_width, target_height, "lanczos", "disabled"
+                image2.movedim(-1, 1), target_width, target_height, method, "disabled"
             ).movedim(1, -1)
         colors: dict[str, float | tuple[float, float, float]] = {
             "white": 1.0,

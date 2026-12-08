@@ -163,6 +163,7 @@ class ModelMergeBlocks(Node):
 
     NODE_TYPE: ClassVar[str] = "dinkster.models.model_merge_blocks"
     SOURCE: ClassVar[str] = "ModelMergeBlocks"
+    DISPLAY_NAME: ClassVar[str] = ""
     CATEGORY: ClassVar[str] = "model/merging"
     DESCRIPTION: ClassVar[str] = ""
     BLOCKS: ClassVar[tuple[str, ...]] = ("input", "middle", "out")
@@ -173,6 +174,7 @@ class ModelMergeBlocks(Node):
         schema = with_identity_replacement(
             NodeSchema(
                 node_type=cls.NODE_TYPE,
+                display_name=cls.DISPLAY_NAME,
                 category=cls.CATEGORY,
                 description=cls.DESCRIPTION,
                 body=(

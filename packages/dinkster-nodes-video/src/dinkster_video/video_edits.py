@@ -1,4 +1,4 @@
-"""Trim Video: keep part of a video by time or by frames."""
+"""Recorded video geometry, selection, timing and audio policies."""
 
 from __future__ import annotations
 
@@ -11,11 +11,13 @@ from typing import cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     VIDEO_TYPE,
     BooleanWidget,
     Choice,
+    ComboWidget,
     CustomWidgetDescriptor,
     Editor,
     Formula,
@@ -23,6 +25,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    Note,
     NumberWidget,
     Option,
     Output,
@@ -47,6 +50,15 @@ _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
+_COMBO = TypeExpr.concrete(CORE_COMBO)
+
+_ROTATE_TURNS = {"0": 0, "90": 1, "180": 2, "270": 3}
+_FLIP_AXES = {
+    "none": (False, False),
+    "horizontal": (True, False),
+    "vertical": (False, True),
+    "both": (True, True),
+}
 
 
 def _trim_video(
@@ -293,4 +305,286 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
     return replace(schema, replacements=rules)
 
 
-__all__ = ["TrimVideo"]
+class OrientVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.orient_video",
+            display_name="Orient Video",
+            category="video",
+            description=(
+                "Flip or quarter-turn a video without re-encoding or changing its timing and audio."
+            ),
+            search_terms=(
+                "flip video",
+                "rotate video",
+                "orient video",
+                "mirror video",
+                "quarter turn",
+                "transpose video",
+            ),
+            body=(
+                Input("video", _VIDEO),
+                Input(
+                    "rotate",
+                    _COMBO,
+                    default="0",
+                    widget=ComboWidget(("0", "90", "180", "270")),
+                    tooltip="Clockwise quarter turn in degrees.",
+                ),
+                Input(
+                    "flip",
+                    _COMBO,
+                    default="none",
+                    widget=ComboWidget(("none", "horizontal", "vertical", "both")),
+                    tooltip="Mirror the video horizontally, vertically, or both before rotation.",
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        video: object,
+        rotate: str = "0",
+        flip: str = "none",
+    ) -> Mapping[str, object]:
+        if rotate not in _ROTATE_TURNS:
+            raise ValueError(f"rotate must be one of 0, 90, 180, 270; got {rotate!r}")
+        if flip not in _FLIP_AXES:
+            raise ValueError(f"flip must be one of none, horizontal, vertical, both; got {flip!r}")
+        value = bind_video_value(video, resolver_from_env())
+        horizontal, vertical = _FLIP_AXES[flip]
+        if horizontal or vertical:
+            value = edit_video(value, {"flip": {"horizontal": horizontal, "vertical": vertical}})
+        clockwise = _ROTATE_TURNS[rotate]
+        if clockwise:
+            value = edit_video(value, {"rotate_90": {"clockwise": clockwise}})
+        return cls.outputs(video=value)
+
+
+def _audio_input() -> Input:
+    return Input(
+        "audio",
+        _COMBO,
+        default="follow",
+        widget=ComboWidget(("follow", "drop")),
+        tooltip="Follow the pictures, or remove audio from the result.",
+    )
+
+
+class SelectVideoFrames(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.select_video_frames",
+            display_name="Select video frames",
+            category="video",
+            description="Keep a half-open frame range. Invalid bounds or steps stop the run.",
+            search_terms=("every nth", "video range", "skip frames"),
+            body=(
+                Input("video", _VIDEO),
+                Input("start", _INT, default=0, widget=NumberWidget(min=0, step=1)),
+                Choice(
+                    "end",
+                    default="rest",
+                    options=(
+                        Option("rest", label="rest of video"),
+                        Option(
+                            "frame",
+                            label="stop before frame",
+                            rows=(
+                                Input("stop", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                            ),
+                        ),
+                    ),
+                ),
+                Input("step", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                Choice(
+                    "timing",
+                    default="preserve",
+                    options=(
+                        Option(
+                            "preserve",
+                            label="preserve timing",
+                            rows=(_audio_input(),),
+                            info="Keeps the selected span and frame timestamps, rebased to zero.",
+                        ),
+                        Option(
+                            "pack",
+                            label="pack frames",
+                            rows=(Note("audio_removed", "Audio is removed."),),
+                            info="Shortens the video at its recorded rate. Audio is removed.",
+                        ),
+                    ),
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, video: object, start: int, end: Record, step: int, timing: Record
+    ) -> Mapping[str, object]:
+        value = bind_video_value(video, resolver_from_env())
+        return cls.outputs(
+            video=edit_video(
+                value,
+                {
+                    "select_range": {
+                        "start": start,
+                        "stop": end.get("stop") if end.key == "frame" else None,
+                        "step": step,
+                        "timing": timing.key,
+                        "audio": timing.get(
+                            "audio", "follow" if timing.key == "preserve" else "drop"
+                        ),
+                    }
+                },
+            )
+        )
+
+
+class ReverseVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.reverse_video",
+            display_name="Reverse video",
+            category="video",
+            description=(
+                "Reverse frame intervals and optionally audio. "
+                "Following audio requires a known duration."
+            ),
+            search_terms=("reverse frames", "backwards video"),
+            body=(Input("video", _VIDEO), _audio_input(), Output("video", _VIDEO, preview=True)),
+        )
+
+    @classmethod
+    def execute(cls, *, video: object, audio: str = "follow") -> Mapping[str, object]:
+        return cls.outputs(
+            video=edit_video(
+                bind_video_value(video, resolver_from_env()), {"reverse": {"audio": audio}}
+            )
+        )
+
+
+class RepeatVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.repeat_video",
+            display_name="Repeat video",
+            category="video",
+            description="Repeat the clip or each frame without duplicating source pixels.",
+            search_terms=("loop video", "repeat frames"),
+            body=(
+                Input("video", _VIDEO),
+                Input("times", _INT, default=2, widget=NumberWidget(min=1, step=1)),
+                Choice(
+                    "order",
+                    default="whole_clip",
+                    options=(
+                        Option(
+                            "whole_clip",
+                            label="whole clip",
+                            rows=(_audio_input(),),
+                            info="Repeats the visual cycle and its trimmed audio together.",
+                        ),
+                        Option(
+                            "each_frame",
+                            label="each frame",
+                            rows=(Note("audio_removed", "Audio is removed."),),
+                            info="Holds each frame for the repeat count. Audio is removed.",
+                        ),
+                    ),
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, video: object, times: int, order: Record) -> Mapping[str, object]:
+        return cls.outputs(
+            video=edit_video(
+                bind_video_value(video, resolver_from_env()),
+                {
+                    "repeat": {
+                        "times": times,
+                        "order": order.key,
+                        "audio": order.get(
+                            "audio", "follow" if order.key == "whole_clip" else "drop"
+                        ),
+                    }
+                },
+            )
+        )
+
+
+class ChangeVideoRate(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.change_video_rate",
+            display_name="Change video rate",
+            category="video",
+            description="Set an exact rational rate by resampling or changing playback speed.",
+            search_terms=("video fps", "frame rate", "resample video", "reinterpret fps"),
+            body=(
+                Input("video", _VIDEO),
+                Input("numerator", _INT, default=24, widget=NumberWidget(min=1, step=1)),
+                Input("denominator", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                Choice(
+                    "mode",
+                    default="resample",
+                    options=(
+                        Option(
+                            "resample",
+                            label="preserve duration",
+                            rows=(_audio_input(),),
+                            info="Samples at the new rate while keeping the visual duration.",
+                        ),
+                        Option(
+                            "reinterpret",
+                            label="change speed",
+                            rows=(Note("audio_removed", "Audio is removed."),),
+                            info="Keeps frame count and changes playback speed. Audio is removed.",
+                        ),
+                    ),
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, video: object, numerator: int, denominator: int, mode: Record
+    ) -> Mapping[str, object]:
+        for name, value in (("numerator", numerator), ("denominator", denominator)):
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1")
+        if mode.key not in ("resample", "reinterpret"):
+            raise ValueError("mode must be resample or reinterpret")
+        return cls.outputs(
+            video=edit_video(
+                bind_video_value(video, resolver_from_env()),
+                {
+                    "resample_fps" if mode.key == "resample" else "reinterpret_fps": {
+                        "fps": Fraction(numerator, denominator),
+                        "audio": mode.get("audio", "follow" if mode.key == "resample" else "drop"),
+                    }
+                },
+            )
+        )
+
+
+__all__ = [
+    "ChangeVideoRate",
+    "OrientVideo",
+    "RepeatVideo",
+    "ReverseVideo",
+    "SelectVideoFrames",
+    "TrimVideo",
+]

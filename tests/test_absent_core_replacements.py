@@ -64,3 +64,44 @@ def test_core_class_pure_rename_preserves_graph_state(
     assert graph.nodes["ported"] is old
     assert old.node_type == source
     assert migrate_node_replacements(migrated, schemas) == migrated
+
+
+def test_wevisone_import_keeps_reference_boxes_and_detection_consumers() -> None:
+    from dinkster_llm.wevisone import WeVisOneDetect
+
+    schema = schema_from_wire(schema_to_wire(WeVisOneDetect.define_schema()))
+    graph = Graph(
+        {
+            "detect": GraphNode(
+                "WeVisOneDetect",
+                {
+                    "clip": Link("encoder", "clip"),
+                    "image": Link("input", "image"),
+                    "bboxes": Link("references", "regions"),
+                    "task": "visual_prompt",
+                    "query": "red kite",
+                    "individual_masks": True,
+                    "max_length": 317,
+                },
+            ),
+            "boxes": GraphNode("consumer", {"value": Link("detect", "bboxes")}),
+            "masks": GraphNode("consumer", {"value": Link("detect", "masks")}),
+            "text": GraphNode("consumer", {"value": Link("detect", "text")}),
+        }
+    )
+    migrated = migrate_node_replacements(graph, {schema.node_type: schema})
+    detection = migrated.nodes["detect"]
+    assert isinstance(detection, GraphNode)
+    assert detection.node_type == schema.node_type
+    assert detection.inputs == {
+        "clip": Link("encoder", "clip"),
+        "image": Link("input", "image"),
+        "regions": Link("references", "regions"),
+        "task": "visual_prompt",
+        "query": "red kite",
+        "individual_masks": True,
+        "max_length": 317,
+    }
+    assert migrated.nodes["boxes"].inputs == {"value": Link("detect", "regions")}
+    assert migrated.nodes["masks"] == graph.nodes["masks"]
+    assert migrated.nodes["text"] == graph.nodes["text"]

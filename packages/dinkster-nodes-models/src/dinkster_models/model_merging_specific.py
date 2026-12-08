@@ -247,3 +247,45 @@ class ModelMergeKrea2(ModelMergeBlocks):
         *_numbered("blocks.", 28),
         "last.",
     )
+
+
+class ModelMergeMOSSImage(ModelMergeBlocks):
+    NODE_TYPE = "dinkster.models.model_merge_moss_image"
+    SOURCE = "ModelMergeMOSSImage"
+    DISPLAY_NAME = "Merge MOSS image models"
+    CATEGORY = _CATEGORY
+    BLOCKS = (
+        "video_embedder.",
+        "text_embedder.proj.",
+        *_numbered("text_embedder.blocks.", 2),
+        "time_embedding.",
+        "shared_block_modulation.",
+        *_numbered("layers.", 42),
+        "final_norm_video.",
+        "final_linear_video.",
+        "video_head_modulation.",
+    )
+
+
+class ModelMergeMiniMaxH3(ModelMergeBlocks):
+    NODE_TYPE = "dinkster.models.model_merge_minimax_h3"
+    SOURCE = "ModelMergeMiniMaxH3"
+    DISPLAY_NAME = "Merge MiniMax H3 models"
+    CATEGORY = _CATEGORY
+    DESCRIPTION = (
+        "Merge two compatible MiniMax H3 models by component. "
+        "Each ratio is the share of model1. Buffers are kept from model1."
+    )
+    BLOCKS = (
+        "video_patch_proj.",
+        "audio_patch_proj.",
+        "condition_proj.",
+        "time_embedder.",
+        *_numbered("token_refiner.blocks.", 2),
+        "token_refiner.final_norm.",
+        *_numbered("blocks.", 50),
+        "final_layer.norm.",
+        "final_layer.adaln_proj.",
+        "final_layer.video_out.",
+        "final_layer.audio_out.",
+    )

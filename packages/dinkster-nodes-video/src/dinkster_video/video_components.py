@@ -35,6 +35,7 @@ from dinkster_api.v1 import (
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
+    is_edited_media,
     materialize_image,
     resolver_from_env,
     save_video_stream,
@@ -59,7 +60,12 @@ class CreateVideo(Node):
             description="Create a video from images.",
             search_terms=("images to video",),
             body=(
-                Input("images", _IMAGE, tooltip="The images to create a video from."),
+                Input(
+                    "images",
+                    _IMAGE,
+                    accepts_edits=True,
+                    tooltip="The images to create a video from.",
+                ),
                 Input(
                     "fps",
                     _FLOAT,
@@ -89,6 +95,18 @@ class CreateVideo(Node):
                         "HDR PQ selects BT.2020/PQ."
                     ),
                 ),
+                Input(
+                    "chroma_subsampling",
+                    _COMBO,
+                    default="auto",
+                    required=False,
+                    widget=ComboWidget(options=("auto", "444", "422", "420", "none")),
+                    tooltip=(
+                        "444 keeps full color resolution; 422 halves horizontal resolution; "
+                        "420 halves both axes. Auto uses the codec default. Unsupported "
+                        "choices use the closest supported mode."
+                    ),
+                ),
                 Section(
                     "advanced",
                     label="Advanced",
@@ -99,7 +117,7 @@ class CreateVideo(Node):
                             _COMBO,
                             default="none",
                             required=False,
-                            widget=ComboWidget(options=("none", "auto", "h264", "av1")),
+                            widget=ComboWidget(options=("none", "auto", "h264", "av1", "prores")),
                             tooltip=(
                                 "Optionally encode the video immediately. None keeps the images "
                                 "in tensor form; Auto uses H.264."
@@ -132,12 +150,16 @@ class CreateVideo(Node):
         bit_depth: int | str = "auto",
         color_space: str = "sRGB",
         codec: str = "none",
+        chroma_subsampling: str = "auto",
     ) -> Mapping[str, object]:
-        np = importlib.import_module("numpy")
-        pixels = copy_media_semantics(
-            images,
-            np.asarray(images.detach().cpu().numpy() if hasattr(images, "detach") else images),
-        )
+        if is_edited_media(images):
+            pixels: object = images
+        else:
+            np = importlib.import_module("numpy")
+            pixels = copy_media_semantics(
+                images,
+                np.asarray(images.detach().cpu().numpy() if hasattr(images, "detach") else images),
+            )
         if bit_depth == "auto":
             bit_depth = 10 if color_space in ("HDR", "HDR PQ") else 8
         video = assemble_video(
@@ -146,9 +168,14 @@ class CreateVideo(Node):
             audio=audio,
             bit_depth=str(bit_depth),
             color_space=color_space,
+            **(
+                {"chroma_subsampling": chroma_subsampling}
+                if chroma_subsampling in ("444", "422", "420")
+                else {}
+            ),
         )
         if codec != "none":
-            if codec not in ("auto", "h264", "av1"):
+            if codec not in ("auto", "h264", "av1", "prores"):
                 raise ValueError(f"Unsupported video codec: {codec}")
             with io.BytesIO() as encoded:
                 save_video_stream(
@@ -174,6 +201,7 @@ class PreviewVideo(Node):
                         Variant(
                             "images",
                             _IMAGE,
+                            accepts_edits=True,
                             rows=(
                                 Input(
                                     "fps",
@@ -195,7 +223,9 @@ class PreviewVideo(Node):
     def execute(cls, *, video: SlotValue) -> Mapping[str, object]:
         value = (
             CreateVideo.execute(
-                images=materialize_image(video.value),
+                images=video.value
+                if is_edited_media(video.value)
+                else materialize_image(video.value),
                 fps=float(cast(float, video.options.get("fps", 24.0))),
             )["video"]
             if video.variant == "images"
@@ -234,7 +264,7 @@ class ConcatenateVideo(Node):
                             "codec",
                             _COMBO,
                             default="auto",
-                            widget=ComboWidget(options=("auto", "h264", "av1")),
+                            widget=ComboWidget(options=("auto", "h264", "av1", "prores")),
                         ),
                         Input(
                             "complete_audio",
