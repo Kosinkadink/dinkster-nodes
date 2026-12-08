@@ -462,6 +462,34 @@ class PickFromLatentBatch(Node):
             replacements=(
                 *schema.replacements,
                 ReplacementRule(
+                    "GetLatentsFromBatchIndexed",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "pick.indexes": MappingSource.copy("indexes"),
+                            },
+                            outputs={"LATENT": "LATENT"},
+                            discard_inputs=("latent_format",),
+                            warning="Video latent frames are picked by batch instead of by frame.",
+                        ),
+                    ),
+                    migration=ReplacementMigration(("latents", "indexes", "latent_format")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        Input(
+                            "indexes",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 1, 2",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        _combo("latent_format", ("BCHW", "BTCHW", "BCTHW")),
+                        Output("LATENT", _LATENT),
+                    ),
+                ),
+                ReplacementRule(
                     "VHS_SelectLatents",
                     tuple(
                         ReplacementCase.build(
