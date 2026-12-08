@@ -466,7 +466,12 @@ class PickFromLatentBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.value_equals("num_frames", 0),
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("num_frames")
+                                ),
+                                ReplacementPredicate.value_equals("num_frames", 0),
+                            ),
                             slot_variants={"pick": "indexes"},
                             inputs={
                                 "samples": MappingSource.copy("latents"),
