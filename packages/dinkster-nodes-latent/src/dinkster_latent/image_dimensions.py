@@ -13,6 +13,8 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -95,6 +97,12 @@ class GetLatentSize(Node):
                             inputs={
                                 "latent": MappingSource.copy("latent"),
                                 "frames:expression": MappingSource.constant("a * b"),
+                            },
+                            input_families={
+                                "frames:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build("a", inputs={}),
+                                    InputFamilyMember.build("b", inputs={}),
+                                ),
                             },
                             links=(
                                 ReplacementLink("is_video", "frames:values.a"),
