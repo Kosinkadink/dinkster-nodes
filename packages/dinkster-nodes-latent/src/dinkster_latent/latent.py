@@ -566,7 +566,8 @@ class PickFromLatentBatch(Node):
                                 "Video latents are picked by batch instead of by frame. "
                                 "An out-of-range start returns the last frames instead of "
                                 "stopping the run. Selecting to the end keeps at most 16384 items. "
-                                "A wired 0 frames stops the run instead of returning none."
+                                "A wired 0 frames does not return an empty batch "
+                                "(it stops the run or returns one frame)."
                             ),
                         )
                         for tail, to_end in (
