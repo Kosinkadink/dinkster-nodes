@@ -734,7 +734,8 @@ class EditBatch(Node):
                             outputs={"batch": "IMAGE"},
                             warning=(
                                 "If there are more positions than replacement frames, "
-                                "the frames repeat instead of leaving extra positions unchanged."
+                                "the frames repeat instead of leaving extra positions unchanged. "
+                                "A position listed twice stops the run."
                             )
                             if mode == "replace"
                             else "",
