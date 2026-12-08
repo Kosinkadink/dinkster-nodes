@@ -226,7 +226,10 @@ def _vhs_combine_rule() -> ReplacementRule:
                         mapped[port] = MappingSource.copy("images")
                     variants: dict[str, str] = {}
                     if preview:
-                        warning = "Frame rate, sound and the file-name output are not kept."
+                        warning = (
+                            "Frame rate, sound, ping-pong, repeats and the file-name output "
+                            "are not kept."
+                        )
                     else:
                         variants["format"] = "png" if png else codec
                         mapped["filename_prefix"] = MappingSource.copy("filename_prefix")
@@ -234,6 +237,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                             "Pixel format, color depth, the hardware encoder and the file-name "
                             "output are not kept."
                         )
+                        if source_format is not None and source_format.startswith("video/nvenc_"):
+                            warning += " The NVENC bit rate is not kept."
                         if source_format == "video/gifski":
                             warning += " The GIF quality setting is not kept."
                         if png:
