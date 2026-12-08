@@ -229,7 +229,7 @@ def with_gguf_replacement(
 class CheckpointLoaderSimple(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.checkpoint_loader_simple",
                 display_name="Load Checkpoint",
@@ -265,6 +265,75 @@ class CheckpointLoaderSimple(Node):
                 ),
             ),
             "CheckpointLoaderSimple",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CheckpointLoaderKJ",
+                    source_body=(
+                        _combo("ckpt_name", (), ""),
+                        _combo(
+                            "weight_dtype",
+                            (
+                                "default",
+                                "fp8_e4m3fn",
+                                "fp8_e4m3fn_fast",
+                                "fp8_e5m2",
+                                "fp16",
+                                "bf16",
+                                "fp32",
+                            ),
+                            "default",
+                        ),
+                        _combo("compute_dtype", ("default", "fp16", "bf16", "fp32"), "default"),
+                        Input(
+                            "patch_cublaslinear",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                        ),
+                        _combo(
+                            "sage_attention",
+                            (
+                                "disabled",
+                                "auto",
+                                "sageattn_qk_int8_pv_fp16_cuda",
+                                "sageattn_qk_int8_pv_fp16_triton",
+                                "sageattn_qk_int8_pv_fp8_cuda",
+                                "sageattn_qk_int8_pv_fp8_cuda++",
+                                "sageattn3",
+                                "sageattn3_per_block_mean",
+                            ),
+                            "disabled",
+                        ),
+                        Input(
+                            "enable_fp16_accumulation",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                        ),
+                        *schema.outputs,
+                    ),
+                    migration=ReplacementMigration(
+                        (
+                            "ckpt_name",
+                            "weight_dtype",
+                            "compute_dtype",
+                            "patch_cublaslinear",
+                            "sage_attention",
+                            "enable_fp16_accumulation",
+                        )
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"ckpt_name": MappingSource.copy("ckpt_name")},
+                            outputs={"MODEL": "MODEL", "CLIP": "CLIP", "VAE": "VAE"},
+                            warning="The checkpoint uses the default load precision and attention.",
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
