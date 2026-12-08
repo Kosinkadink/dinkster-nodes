@@ -442,7 +442,9 @@ class PickFromBatch(Node):
                                 "count:value": MappingSource.copy("num_frames"),
                                 **(
                                     {
-                                        "info:image": MappingSource.copy(wired[0]),
+                                        "info:image": MappingSource.copy(
+                                            wired[0] if wired else "masks"
+                                        ),
                                         "start:expression": MappingSource.constant("max(0, a - b)"),
                                     }
                                     if tail
