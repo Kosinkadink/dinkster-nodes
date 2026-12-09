@@ -129,7 +129,7 @@ def _join_string_case(
 
 
 def _join_string_cases() -> tuple[ReplacementCase, ...]:
-    cases = []
+    cases: list[ReplacementCase] = []
     for count in range(2, 26):
         for list_output in (False, True):
             for missing in (False,) if list_output else (True, False):
@@ -148,7 +148,7 @@ def _join_string_cases() -> tuple[ReplacementCase, ...]:
                             for index in range(1, count + 1)
                         )
                     )
-                    messages = []
+                    messages: list[str] = []
                     if wired:
                         messages.append(
                             "Empty text after the first is kept as a list item."
