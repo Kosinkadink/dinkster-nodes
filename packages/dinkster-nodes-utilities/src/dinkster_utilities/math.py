@@ -118,32 +118,6 @@ class ComfyMathExpression(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.utilities.math_expression",
-                            when=ReplacementPredicate.not_(
-                                ReplacementPredicate.any_of(
-                                    *(
-                                        ReplacementPredicate.input_connected(f"variables.{key}")
-                                        for key in "abcdefghijk"
-                                    )
-                                )
-                            ),
-                            nodes={
-                                "zero": ReplacementNode.build("dinkster.utilities.primitive_int")
-                            },
-                            inputs={
-                                "expression": MappingSource.copy("expression"),
-                                "zero:value": MappingSource.constant(0),
-                            },
-                            input_families={
-                                "values": InputFamilyMapping.from_members(
-                                    InputFamilyMember.build("a", inputs={})
-                                ),
-                            },
-                            links=(ReplacementLink("zero:INT", "values.a"),),
-                            outputs={"FLOAT": "FLOAT", "INT": "INT", "BOOL": "BOOLEAN"},
-                            warning="The expression may use different functions or operations.",
-                        ),
-                        ReplacementCase.build(
-                            "dinkster.utilities.math_expression",
                             inputs={"expression": MappingSource.copy("expression")},
                             input_families={
                                 "values": InputFamilyMapping.copy(
