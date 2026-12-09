@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     NumberWidget,
     Option,
     Output,
+    OutputRepresents,
     Record,
     Region,
     RegionItem,
@@ -481,7 +482,21 @@ class CreateBoundingBoxes(Node):
                         },
                     ),
                 ),
-                *source_schema.body[6:],
+                # Before a run the boxes drawn here are the regions, unless an
+                # incoming value replaces them.
+                *(
+                    replace(
+                        row,
+                        represents=OutputRepresents(
+                            "editor_state",
+                            "regions",
+                            when=Formula("not linked(bboxes) or keep_current_boxes"),
+                        ),
+                    )
+                    if isinstance(row, Output) and row.id == "regions"
+                    else row
+                    for row in source_schema.body[6:]
+                ),
             ),
         )
         return replace(
