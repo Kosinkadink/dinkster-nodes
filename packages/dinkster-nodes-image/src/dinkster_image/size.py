@@ -6,19 +6,24 @@ import importlib
 import math
 from collections.abc import Mapping
 from dataclasses import replace
+from itertools import product
 from typing import Any, cast
 
 from dinkster_api.v1 import (
     COLOR_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     Choice,
     ColorWidget,
     ComboWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -769,6 +774,136 @@ class Pad(Node):
         return cls.outputs(output=value[..., 0] if mask else value, mask=added)
 
 
+def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
+    predicate = ReplacementPredicate
+
+    def saved(input_id: str, value: object) -> ReplacementPredicate:
+        return predicate.all_of(
+            predicate.not_(predicate.input_connected(input_id)),
+            predicate.value_equals(input_id, value),
+        )
+
+    shifted = predicate.any_of(*(predicate.not_(saved(axis, 0)) for axis in ("x", "y")))
+    rotated = predicate.any_of(
+        predicate.input_connected("angle"),
+        predicate.not_(
+            predicate.any_of(
+                *(predicate.value_equals("angle", angle) for angle in (*range(-360, 1), 360))
+            )
+        ),
+    )
+    rendered_rotation = predicate.all_of(
+        rotated,
+        predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
+    )
+    losses = (
+        (
+            predicate.not_(saved("duplication_factor", 1)),
+            "Mask copies are not kept.",
+        ),
+        (
+            predicate.all_of(
+                shifted,
+                predicate.any_of(
+                    predicate.value_equals("roll", True), predicate.input_connected("roll")
+                ),
+            ),
+            "Shifted edges no longer wrap around.",
+        ),
+        (
+            predicate.all_of(
+                predicate.not_(saved("incremental", False)),
+                predicate.any_of(shifted, predicate.not_(saved("angle", 0))),
+            ),
+            "Movement no longer increases for each frame.",
+        ),
+        (
+            predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
+            "Rotation no longer crops to the original canvas.",
+        ),
+    )
+    routes = (
+        (saved("roll", True), True),
+        (saved("padding_mode", "empty"), True),
+        (None, False),
+    )
+    cases: list[ReplacementCase] = []
+    for route, copy_offsets in routes:
+        route_losses = (
+            *losses,
+            (
+                predicate.any_of(rendered_rotation, shifted) if copy_offsets else rendered_rotation,
+                "Mask values may be rounded.",
+            ),
+            *(
+                (
+                    (
+                        shifted,
+                        "Offsets are no longer limited by the mask size.",
+                    ),
+                )
+                if copy_offsets
+                else (
+                    (
+                        predicate.all_of(
+                            shifted,
+                            predicate.any_of(
+                                predicate.input_connected("padding_mode"),
+                                predicate.input_connected("roll"),
+                            ),
+                        ),
+                        "Offsets were not kept because a movement setting is wired.",
+                    ),
+                )
+            ),
+        )
+        for enabled in product((True, False), repeat=len(route_losses)):
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.image.transform",
+                    when=None
+                    if route is None and not any(enabled)
+                    else predicate.all_of(
+                        *((route,) if route is not None else ()),
+                        *(
+                            condition if keep else predicate.not_(condition)
+                            for keep, (condition, _) in zip(enabled, route_losses, strict=True)
+                        ),
+                    ),
+                    nodes={
+                        "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                        "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
+                    },
+                    inputs={
+                        "input": MappingSource.link("mask"),
+                        "angle:value": MappingSource.copy("angle"),
+                        "rotation:expression": MappingSource.constant("-max(0, a)"),
+                        **(
+                            {axis: MappingSource.copy(axis) for axis in ("x", "y")}
+                            if copy_offsets
+                            else {}
+                        ),
+                    },
+                    input_families={
+                        "rotation:values": InputFamilyMapping.from_members(
+                            InputFamilyMember.build("a", inputs={})
+                        )
+                    },
+                    links=(
+                        ReplacementLink("angle:INT", "rotation:values.a"),
+                        ReplacementLink("rotation:FLOAT", "rotate"),
+                    ),
+                    outputs={"output": "mask"},
+                    warning=" ".join(
+                        sentence
+                        for keep, (_, sentence) in zip(enabled, route_losses, strict=True)
+                        if keep
+                    ),
+                )
+            )
+    return tuple(cases)
+
+
 class Transform(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -834,6 +969,45 @@ class Transform(Node):
                             outputs={"output": "IMAGE"},
                         ),
                     ),
+                ),
+                ReplacementRule(
+                    "OffsetMask",
+                    migration=ReplacementMigration(
+                        (
+                            "mask",
+                            "x",
+                            "y",
+                            "angle",
+                            "duplication_factor",
+                            "roll",
+                            "incremental",
+                            "padding_mode",
+                        )
+                    ),
+                    source_body=(
+                        Input("mask", MASK),
+                        number("x", 0, -4096),
+                        number("y", 0, -4096),
+                        Input("angle", INT, default=0, widget=NumberWidget(min=-360, max=360)),
+                        Input(
+                            "duplication_factor",
+                            INT,
+                            default=1,
+                            widget=NumberWidget(min=1, max=1000),
+                        ),
+                        *(
+                            Input(
+                                name,
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            )
+                            for name in ("roll", "incremental")
+                        ),
+                        combo("padding_mode", ("empty", "border", "reflection"), "empty"),
+                        Output("mask", MASK),
+                    ),
+                    cases=_offset_mask_cases(),
                 ),
             ),
         )
