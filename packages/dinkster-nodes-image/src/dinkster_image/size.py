@@ -715,15 +715,52 @@ class Pad(Node):
                         Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
                         Output("MASK", MASK),
                     ),
-                    cases=(
+                    cases=tuple(
                         replace(
                             outpaint.cases[0],
-                            discard_inputs=("mask",),
-                            warning=(
-                                "The input mask is not joined to the new padding mask. "
-                                "Feathering also softens the picture's edge and its ramp differs."
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.input_connected("mask"),)
+                                    if masked
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.input_connected("feathering"),
+                                            ReplacementPredicate.not_(
+                                                ReplacementPredicate.value_equals("feathering", 0)
+                                            ),
+                                        ),
+                                    )
+                                    if feathered
+                                    else ()
+                                ),
                             ),
-                        ),
+                            discard_inputs=("mask",),
+                            warning=" ".join(
+                                sentence
+                                for enabled, sentence in (
+                                    (
+                                        masked,
+                                        "The input mask is not joined to the new padding mask.",
+                                    ),
+                                    (
+                                        feathered,
+                                        "Nonzero feathering also softens the picture's edge "
+                                        "and changes how the mask fades.",
+                                    ),
+                                )
+                                if enabled
+                            )
+                            or None,
+                        )
+                        for masked, feathered in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
                     ),
                 ),
                 ReplacementRule(
