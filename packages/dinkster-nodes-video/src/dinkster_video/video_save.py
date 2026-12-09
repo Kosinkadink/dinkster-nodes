@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
 from fractions import Fraction
 from io import BytesIO
+from itertools import product
 from typing import BinaryIO, cast
 
 import numpy as np
@@ -226,19 +228,71 @@ def _vhs_combine_rule() -> ReplacementRule:
                         mapped[port] = MappingSource.copy("images")
                     variants: dict[str, str] = {}
                     if preview:
-                        warning = (
-                            "Frame rate, sound, ping-pong, repeats and the file-name output "
-                            "are not kept."
+                        losses = (
+                            (
+                                "Frame rate",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("frame_rate"),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.value_equals("frame_rate", 24.0)
+                                    ),
+                                ),
+                            ),
+                            ("sound", ReplacementPredicate.input_connected("audio")),
+                            (
+                                "ping-pong",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("pingpong"),
+                                    ReplacementPredicate.value_equals("pingpong", True),
+                                ),
+                            ),
+                            (
+                                "repeats",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("loop_count"),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.value_equals("loop_count", 0)
+                                    ),
+                                    ReplacementPredicate.value_equals("format", "image/gif"),
+                                    ReplacementPredicate.value_equals("format", "image/webp"),
+                                    ReplacementPredicate.value_equals("format", "video/ffmpeg-gif"),
+                                    ReplacementPredicate.value_equals("format", "video/gifski"),
+                                ),
+                            ),
                         )
+                        warning = ""
                     else:
                         variants["format"] = "png" if png else codec
                         mapped["filename_prefix"] = MappingSource.copy("filename_prefix")
-                        warning = (
-                            "Pixel format, color depth, the hardware encoder and the file-name "
-                            "output are not kept."
+                        warning = ""
+                        losses = (
+                            (
+                                (
+                                    "Pixel format",
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("pix_fmt"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("pix_fmt", "yuv420p")
+                                        ),
+                                    ),
+                                ),
+                                (
+                                    "color depth",
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("input_color_depth"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals(
+                                                "input_color_depth", "8bit"
+                                            )
+                                        ),
+                                    ),
+                                ),
+                            )
+                            if not png
+                            else ()
                         )
                         if source_format is not None and source_format.startswith("video/nvenc_"):
-                            warning += " The NVENC bit rate is not kept."
+                            warning = "The hardware encoder and the NVENC bit rate are not kept."
                         if source_format == "video/gifski":
                             warning += " The GIF quality setting is not kept."
                         if png:
@@ -311,24 +365,64 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 )
                         if source_format is None:
                             warning += " The custom format is replaced by automatic encoding."
-                    cases.append(
-                        ReplacementCase.build(
-                            target,
-                            when=ReplacementPredicate.all_of(*when) if when else None,
-                            nodes=nodes,
-                            links=tuple(links),
-                            input_families={
-                                "cap:values": InputFamilyMapping.from_members(
-                                    InputFamilyMember.build("a", inputs={})
-                                )
-                            }
-                            if "cap" in nodes
-                            else {},
-                            slot_variants=variants,
-                            inputs=mapped,
-                            warning=warning,
-                        )
+                    case = ReplacementCase.build(
+                        target,
+                        when=ReplacementPredicate.all_of(*when) if when else None,
+                        nodes=nodes,
+                        links=tuple(links),
+                        input_families={
+                            "cap:values": InputFamilyMapping.from_members(
+                                InputFamilyMember.build("a", inputs={})
+                            )
+                        }
+                        if "cap" in nodes
+                        else {},
+                        slot_variants=variants,
+                        inputs=mapped,
+                        warning=warning,
                     )
+                    losses = (
+                        *losses,
+                        (
+                            "the file-name output",
+                            ReplacementPredicate.output_connected("Filenames"),
+                        ),
+                    )
+                    for active in product((True, False), repeat=len(losses)):
+                        conditions = [*when]
+                        names: list[str] = []
+                        for (name, predicate), applies in zip(losses, active, strict=True):
+                            conditions.append(
+                                predicate if applies else ReplacementPredicate.not_(predicate)
+                            )
+                            if applies:
+                                names.append(name)
+                        sentence = ""
+                        if names:
+                            subject = (
+                                names[0]
+                                if len(names) == 1
+                                else ", ".join(names[:-1]) + " and " + names[-1]
+                            )
+                            sentence = (
+                                subject[0].upper()
+                                + subject[1:]
+                                + (
+                                    " is not kept."
+                                    if len(names) == 1 and names[0] != "repeats"
+                                    else " are not kept."
+                                )
+                            )
+                        cases.append(
+                            replace(
+                                case,
+                                when=ReplacementPredicate.all_of(*conditions),
+                                warning=" ".join(
+                                    part.strip() for part in (warning, sentence) if part
+                                ),
+                            )
+                        )
+    cases[-1] = replace(cases[-1], when=None)
     return ReplacementRule(
         "VHS_VideoCombine",
         migration=ReplacementMigration(
