@@ -106,7 +106,7 @@ class WebcamCapture(Node):
                         ReplacementCase.build(
                             schema.node_type,
                             inputs={name: MappingSource.copy(name) for name in ("width", "height")},
-                            outputs={"image": "IMAGE"},
+                            outputs={"IMAGE": "image"},
                             warning="The browser's camera replaces the computer's camera.",
                         ),
                     ),
