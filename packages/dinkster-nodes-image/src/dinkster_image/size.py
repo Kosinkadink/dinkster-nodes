@@ -752,8 +752,7 @@ class Pad(Node):
                                     ),
                                 )
                                 if enabled
-                            )
-                            or None,
+                            ),
                         )
                         for masked, feathered in (
                             (True, True),
