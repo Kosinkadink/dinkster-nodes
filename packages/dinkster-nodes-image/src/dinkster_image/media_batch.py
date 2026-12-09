@@ -717,8 +717,12 @@ class EditBatch(Node):
                             "drop empty masks",
                             rows=(
                                 Input("mask", _MASK),
-                                Output("dropped", _MEDIA),
-                                Output("indexes", TypeExpr.list_of(TypeExpr.concrete(CORE_INT))),
+                                Output("dropped", _MEDIA, own_row=True),
+                                Output(
+                                    "indexes",
+                                    TypeExpr.list_of(TypeExpr.concrete(CORE_INT)),
+                                    own_row=True,
+                                ),
                             ),
                         ),
                     ),
