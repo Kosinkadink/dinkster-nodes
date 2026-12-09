@@ -817,7 +817,10 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
             ),
             "Movement no longer increases for each frame.",
         ),
-        (rotated, "Rotation no longer crops to the original canvas."),
+        (
+            predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
+            "Rotation no longer crops to the original canvas.",
+        ),
     )
     routes = (
         (saved("roll", True), True),
