@@ -310,7 +310,15 @@ class ManualSigmas(Node):
                     "CustomSigmas",
                     migration=ReplacementMigration(("sigmas_string", "interpolate_to_steps")),
                     source_body=(
-                        Input("sigmas_string", _STRING, widget=StringWidget(multiline=True)),
+                        Input(
+                            "sigmas_string",
+                            _STRING,
+                            default=(
+                                "14.615, 6.475, 3.861, 2.697, 1.886, 1.396, "
+                                "0.963, 0.652, 0.399, 0.152, 0.029"
+                            ),
+                            widget=StringWidget(multiline=True),
+                        ),
                         Input("interpolate_to_steps", _INT, default=10),
                         Output("SIGMAS", _SIGMAS),
                     ),
