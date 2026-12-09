@@ -734,6 +734,97 @@ class EditBatch(Node):
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
                 ReplacementRule(
+                    "FilterZeroMasksAndCorrespondingImages",
+                    migration=ReplacementMigration(("masks", "original_images")),
+                    source_body=(
+                        Input("masks", _MASK),
+                        Input("original_images", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                        Output("non_zero_masks_out", _MASK),
+                        Output("non_zero_mask_images_out", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("zero_mask_images_out", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output(
+                            "zero_mask_images_out_indexes",
+                            TypeExpr.list_of(TypeExpr.concrete(CORE_INT)),
+                        ),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=(
+                                ReplacementPredicate.input_connected("original_images")
+                                if images
+                                else None
+                            ),
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.image.info"),
+                                **(
+                                    {"images": ReplacementNode.build("dinkster.image.edit_batch")}
+                                    if images
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "do": "drop empty masks",
+                                **({"images:do": "drop empty masks"} if images else {}),
+                            },
+                            inputs={
+                                "info:image": MappingSource.copy("masks"),
+                                **(
+                                    {"images:batch": MappingSource.copy("original_images")}
+                                    if images
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("info:image", "batch"),
+                                ReplacementLink("info:image", "do.mask"),
+                                *(
+                                    (ReplacementLink("info:image", "images:do.mask"),)
+                                    if images
+                                    else ()
+                                ),
+                            ),
+                            outputs={
+                                "batch": "non_zero_masks_out",
+                                "do.indexes": "zero_mask_images_out_indexes",
+                                **(
+                                    {
+                                        "images:batch": "non_zero_mask_images_out",
+                                        "images:do.dropped": "zero_mask_images_out",
+                                    }
+                                    if images
+                                    else {}
+                                ),
+                            },
+                        )
+                        for images in (True, False)
+                    ),
+                ),
+                ReplacementRule(
+                    "InsertImageBatchByIndexes",
+                    migration=ReplacementMigration(
+                        ("images", "images_to_insert", "insert_indexes")
+                    ),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input("images_to_insert", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input("insert_indexes", TypeExpr.wildcard()),
+                        Output("images_after_insert", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "insert at indexes"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.insert": MappingSource.copy("images_to_insert"),
+                                "do.indexes": MappingSource.copy("insert_indexes"),
+                            },
+                            outputs={"batch": "images_after_insert"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
                     "ImageBatchRepeatInterleaving",
                     migration=ReplacementMigration(("images", "repeats", "mask")),
                     source_body=(
