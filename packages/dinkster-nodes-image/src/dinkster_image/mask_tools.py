@@ -98,6 +98,7 @@ def replacement(
     core: str,
     inputs: dict[str, MappingSource],
     output: str = "MASK",
+    migration: ReplacementMigration | None = None,
     **choices: str,
 ) -> NodeSchema:
     rule = ReplacementRule(
@@ -110,6 +111,7 @@ def replacement(
                 slot_variants=choices,
             ),
         ),
+        migration=migration,
     )
     return replace(
         schema, replacements=(*schema.replacements, rule), search_terms=(*schema.search_terms, core)
@@ -514,6 +516,7 @@ class CreateMask(Node):
                 "size.height": MappingSource.copy("height"),
                 "shape.value": MappingSource.copy("value"),
             },
+            migration=ReplacementMigration(("value", "width", "height")),
             size="typed",
             shape="solid",
             level="curve",
@@ -705,12 +708,14 @@ class MaskFromImage(Node):
             schema,
             "ImageToMask",
             {"image": MappingSource.copy("image"), "source.channel": MappingSource.copy("channel")},
+            migration=ReplacementMigration(("image", "channel")),
             source="channel",
         )
         return replacement(
             schema,
             "ImageColorToMask",
             {"image": MappingSource.copy("image"), "source.color": MappingSource.copy("color")},
+            migration=ReplacementMigration(("image", "color")),
             source="color",
         )
 

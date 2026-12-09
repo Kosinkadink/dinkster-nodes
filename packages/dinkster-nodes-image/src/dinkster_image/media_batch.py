@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Group,
+    IndexedInputChain,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -262,6 +263,40 @@ class Batch(Node):
             for source, names, output in (
                 ("VHS_MergeImages", ("images_A", "images_B"), "IMAGE"),
                 ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
+            )
+        )
+        rules.append(
+            ReplacementRule(
+                "MaskBatchMulti",
+                cases=(
+                    ReplacementCase.build(
+                        target,
+                        indexed_inputs=IndexedInputChain(
+                            count_input="inputcount",
+                            min_count=2,
+                            max_count=1000,
+                            source_prefix="mask",
+                            target_family="items",
+                            target_member="item",
+                            member_prefix="item",
+                            capacity=50,
+                        ),
+                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                            "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                        },
+                        outputs={"batch": "masks"},
+                    ),
+                ),
+                migration=ReplacementMigration(
+                    ("inputcount", *(f"mask_{index}" for index in range(1, 1001)))
+                ),
+                source_body=(
+                    _integer("inputcount", 2, 2, 1000),
+                    *(Input(f"mask_{index}", _MASK) for index in range(1, 1001)),
+                    Output("masks", _MASK),
+                ),
             )
         )
         return NodeSchema(

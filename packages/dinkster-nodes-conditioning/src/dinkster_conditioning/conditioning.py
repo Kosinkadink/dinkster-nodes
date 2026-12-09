@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -14,10 +15,17 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
@@ -73,7 +81,7 @@ def _schema(node_type: str, display_name: str, inputs: tuple[Input, ...]) -> Nod
 class ConditioningCombine(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.conditioning.conditioning_combine",
                 "Conditioning (Combine)",
@@ -83,6 +91,83 @@ class ConditioningCombine(Node):
                 ),
             ),
             "ConditioningCombine",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ConditioningMultiCombine",
+                    migration=ReplacementMigration(
+                        ("inputcount", "operation", *(f"conditioning_{i}" for i in range(1, 21)))
+                    ),
+                    source_body=(
+                        _number("inputcount", _INT, 2, 2, 20, 1),
+                        Input(
+                            "operation",
+                            _COMBO,
+                            default="combine",
+                            widget=ComboWidget(("combine", "concat")),
+                        ),
+                        *(
+                            Input(f"conditioning_{i}", _CONDITIONING, required=i <= 2)
+                            for i in range(1, 21)
+                        ),
+                        Output("combined", _CONDITIONING),
+                        Output("inputcount", _INT),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("inputcount")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("operation")
+                                ),
+                                ReplacementPredicate.value_equals("inputcount", count),
+                                ReplacementPredicate.value_equals("operation", operation),
+                            ),
+                            nodes={
+                                **{f"step{i}": ReplacementNode(target) for i in range(2, count)},
+                                "count": ReplacementNode("dinkster.utilities.primitive_int"),
+                            },
+                            inputs={
+                                f"{'step2:' if count > 2 else ''}{left}": MappingSource.copy(
+                                    "conditioning_1"
+                                ),
+                                **{
+                                    f"{'step' + str(i) + ':' if i < count else ''}{right}": (
+                                        MappingSource.copy(f"conditioning_{i}")
+                                    )
+                                    for i in range(2, count + 1)
+                                },
+                                "count:value": MappingSource.constant(count),
+                            },
+                            links=tuple(
+                                ReplacementLink(
+                                    f"step{i}:CONDITIONING",
+                                    f"{'step' + str(i + 1) + ':' if i + 1 < count else ''}{left}",
+                                )
+                                for i in range(2, count)
+                            ),
+                            outputs={"CONDITIONING": "combined", "count:INT": "inputcount"},
+                        )
+                        for operation, target, left, right in (
+                            ("combine", schema.node_type, "conditioning_1", "conditioning_2"),
+                            (
+                                "concat",
+                                "dinkster.conditioning.conditioning_concat",
+                                "conditioning_to",
+                                "conditioning_from",
+                            ),
+                        )
+                        for count in range(2, 21)
+                    )
+                    + (ReplacementCase.build("ConditioningMultiCombine"),),
+                ),
+            ),
         )
 
     @classmethod

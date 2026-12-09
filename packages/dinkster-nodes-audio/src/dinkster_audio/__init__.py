@@ -16,7 +16,7 @@ from .audio_combine import AUDIO_COMBINE_NODES
 from .audio_edit import AudioInfo, FitAudioToLength, JoinAudio, TrimAudio
 from .audio_effects import AUDIO_EFFECT_NODES
 from .audio_generators import AUDIO_GENERATOR_NODES
-from .audio_io import LoadAudio, PreviewAudio, RecordAudio
+from .audio_io import LoadAudio, RecordAudio
 from .audio_save import SaveAudio
 from .audio_transform import AUDIO_TRANSFORM_NODES
 
@@ -26,7 +26,6 @@ NODES = (
     *AUDIO_GENERATOR_NODES,
     *AUDIO_TRANSFORM_NODES,
     LoadAudio,
-    PreviewAudio,
     RecordAudio,
     SaveAudio,
     AudioInfo,

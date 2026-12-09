@@ -69,8 +69,8 @@
     "dinkster.utilities.seed": {
       "displayName": "Seed"
     },
-    "dinkster.utilities.preview_any": {
-      "displayName": "Preview as Text"
+    "dinkster.utilities.preview": {
+      "displayName": "Preview"
     },
     "dinkster.utilities.or_else": {
       "displayName": "Or else"
@@ -163,14 +163,22 @@
     "dinkster.utilities.seed": [
       "SeedNode"
     ],
-    "dinkster.utilities.preview_any": [
+    "dinkster.utilities.preview": [
       "preview",
-      "preview text",
-      "show output",
+      "preview image",
+      "preview mask",
+      "preview audio",
+      "preview video",
+      "preview as text",
+      "preview any",
+      "show",
+      "view",
+      "display",
       "inspect",
       "debug",
-      "print value",
-      "show text",
+      "PreviewImage",
+      "MaskPreview",
+      "PreviewAudio",
       "PreviewAny"
     ],
     "dinkster.utilities.or_else": [

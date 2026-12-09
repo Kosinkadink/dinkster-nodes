@@ -7,6 +7,8 @@ import math
 import string
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+from itertools import product
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -16,7 +18,10 @@ from dinkster_api.v1 import (
     CORE_STRING,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
+    MappingSource,
     Members,
     MirrorSpec,
     MirrorTolerance,
@@ -24,6 +29,12 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     StringWidget,
     TextCompletionItem,
     TextCompletions,
@@ -78,6 +89,78 @@ class ComfyMathExpression(Node):
             node_type="dinkster.utilities.math_expression",
             display_name="Math Expression",
             category="utilities",
+            replacements=(
+                ReplacementRule(
+                    "_IntOperations",
+                    migration=ReplacementMigration(("a", "b", "operation")),
+                    source_body=(
+                        Input("a", TypeExpr.concrete(CORE_INT), default=0),
+                        Input("b", TypeExpr.concrete(CORE_INT), default=0),
+                        Input("operation", TypeExpr.concrete(CORE_STRING), default="add"),
+                        Output("INT", TypeExpr.concrete(CORE_INT)),
+                        Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.utilities.math_expression",
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals("operation", operation),
+                                *(
+                                    ReplacementPredicate.input_connected(key)
+                                    if wired
+                                    else ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(key)
+                                    )
+                                    for key, wired in zip(("a", "b"), connected, strict=True)
+                                ),
+                            ),
+                            nodes={
+                                key: ReplacementNode.build("dinkster.utilities.primitive_int")
+                                for key, wired in zip(("a", "b"), connected, strict=True)
+                                if not wired
+                            },
+                            inputs={
+                                "expression": MappingSource.constant(expression),
+                                **{
+                                    f"{key}:value": MappingSource.copy(key)
+                                    for key, wired in zip(("a", "b"), connected, strict=True)
+                                    if not wired
+                                },
+                            },
+                            input_families={
+                                "values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            key,
+                                            inputs={"value": MappingSource.link(key)}
+                                            if wired
+                                            else {},
+                                        )
+                                        for key, wired in zip(("a", "b"), connected, strict=True)
+                                    )
+                                )
+                            },
+                            links=tuple(
+                                ReplacementLink(f"{key}:INT", f"values.{key}")
+                                for key, wired in zip(("a", "b"), connected, strict=True)
+                                if not wired
+                            ),
+                            outputs={"INT": "INT", "BOOL": "BOOLEAN"},
+                        )
+                        for operation, expression in (
+                            ("add", "a + b"),
+                            ("subtract", "a - b"),
+                            ("multiply", "a * b"),
+                            ("divide", "a // b if b else 0"),
+                            ("modulo", "a % b if b else 0"),
+                            ("power", "a ** b"),
+                            *((op, f"a {op} b") for op in ("==", "!=", "<", ">", "<=", ">=")),
+                        )
+                        for connected in product((False, True), repeat=2)
+                    )
+                    + (ReplacementCase.build("_IntOperations"),),
+                ),
+            ),
             import_rules=(comfy_loop_import(), tensor_loop_import()),
             mirror=MirrorSpec(
                 kind="expression",
@@ -125,7 +208,8 @@ class ComfyMathExpression(Node):
                 Output("BOOL", TypeExpr.concrete(CORE_BOOLEAN)),
             ),
         )
-        return with_identity_replacement(schema, "ComfyMathExpression")
+        declared = with_identity_replacement(schema, "ComfyMathExpression")
+        return replace(declared, replacements=(*declared.replacements, *schema.replacements))
 
     @classmethod
     def execute(cls, *, expression: str, values: Members[Item]) -> Mapping[str, object]:

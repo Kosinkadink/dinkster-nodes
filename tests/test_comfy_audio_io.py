@@ -11,8 +11,7 @@ def test_native_audio_io_cold_discovery() -> None:
             "-c",
             "import sys; sys.modules['torch']=None; sys.modules['dinkster_inference']=None; "
             "from dinkster_audio import NODES; "
-            "assert {'dinkster.audio.load_audio','dinkster.audio.preview_audio'} "
-            "<= {n.schema().node_type for n in NODES}; "
+            "assert 'dinkster.audio.load_audio' in {n.schema().node_type for n in NODES}; "
             "assert not any(n.startswith('dinkster_inference.') for n in sys.modules)",
         ],
         capture_output=True,
