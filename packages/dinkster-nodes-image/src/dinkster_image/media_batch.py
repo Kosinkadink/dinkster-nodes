@@ -413,8 +413,13 @@ class PickFromBatch(Node):
                                     if wired_start
                                     else ()
                                 ),
+                                *(
+                                    (ReplacementPredicate.value_equals("start_index", -1),)
+                                    if saved_tail
+                                    else ()
+                                ),
                             )
-                            if wired or wired_start
+                            if wired or wired_start or saved_tail
                             else None,
                             slot_variants={
                                 "pick": "range",
@@ -496,7 +501,9 @@ class PickFromBatch(Node):
                             warning=(
                                 "An out-of-range start returns the last frames "
                                 "instead of stopping the run."
-                            ),
+                            )
+                            if not saved_tail
+                            else "",
                         )
                         for wired, wired_start in (
                             (("images", "masks"), True),
@@ -505,6 +512,9 @@ class PickFromBatch(Node):
                             (("images",), False),
                             ((), True),
                             ((), False),
+                        )
+                        for saved_tail in (
+                            (True, False) if not wired_start and len(wired) != 2 else (False,)
                         )
                     ),
                     migration=ReplacementMigration(
