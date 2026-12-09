@@ -238,7 +238,7 @@ class CompositeImages(Node):
                             warning=(
                                 ("" if default_color else "The fill color is now black. ")
                                 + "Masks with a different size are smoothed. "
-                                "Fewer masks than images stop the run. "
+                                "A mask count other than one or the image count stops the run. "
                                 "Images with alpha blend differently."
                             ),
                         )
