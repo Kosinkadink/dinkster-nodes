@@ -82,6 +82,35 @@ class WebcamCapture(Node):
                         ),
                     ),
                 ),
+                ReplacementRule(
+                    from_type="WebcamCaptureCV2",
+                    source_body=(
+                        *(
+                            Input(
+                                name,
+                                TypeExpr.concrete(CORE_INT),
+                                default=512 if name in ("width", "height") else 0,
+                                widget=NumberWidget(min=0, max=4096, step=1),
+                            )
+                            for name in ("x", "y", "width", "height", "cam_index")
+                        ),
+                        Input(
+                            "release",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Output("image", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={name: MappingSource.copy(name) for name in ("width", "height")},
+                            outputs={"IMAGE": "image"},
+                            warning="The browser's camera replaces the computer's camera.",
+                        ),
+                    ),
+                ),
             ),
         )
 
