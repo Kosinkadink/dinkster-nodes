@@ -17,7 +17,6 @@ from dinkster_api.v1 import (
     BooleanWidget,
     ComboOption,
     ComboWidget,
-    Formula,
     Input,
     MappingSource,
     Node,
@@ -168,12 +167,7 @@ class ImageStitch(Node):
                                 "spacing_color",
                                 _COMBO,
                                 default="white",
-                                widget=ComboWidget(
-                                    Formula(
-                                        '["white", "black"] if linked_type(image1) == "MASK" '
-                                        'else ["white", "black", "red", "green", "blue"]'
-                                    )
-                                ),
+                                widget=ComboWidget(("white", "black", "red", "green", "blue")),
                             ),
                         ),
                     ),
@@ -327,6 +321,8 @@ class ImageStitch(Node):
             "blue": (0.0, 0.0, 1.0),
         }
         color = colors[spacing_color]
+        if output_is_mask and isinstance(color, tuple):
+            color = sum(color) / len(color)
         if not match_image_size:
             height1, width1 = image1.shape[1:3]
             height2, width2 = image2.shape[1:3]

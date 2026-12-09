@@ -86,5 +86,19 @@ def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:
         ]
     )
     torch.testing.assert_close(mask_result, expected_mask)
+    for color in ("red", "green", "blue"):
+        colored_mask = ImageStitch.execute(
+            image1=mask,
+            image2=picture,
+            direction="down",
+            **{**settings, "spacing_color": color},
+        )["IMAGE"]
+        expected_colored_mask = torch.tensor(
+            [
+                [[0.2, 0.7], [1 / 3, 1 / 3], [1 / 3, 1 / 3], [0.4, 0.3]],
+                [[0.4, 0.9], [1 / 3, 1 / 3], [1 / 3, 1 / 3], [0.4, 0.3]],
+            ]
+        )
+        torch.testing.assert_close(colored_mask, expected_colored_mask)
     torch.testing.assert_close(picture, original_picture, atol=0, rtol=0)
     torch.testing.assert_close(mask, original_mask, atol=0, rtol=0)
