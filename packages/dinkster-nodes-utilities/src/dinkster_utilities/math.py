@@ -199,7 +199,7 @@ class ComfyMathExpression(Node):
                         TypeExpr.union(CORE_FLOAT, CORE_INT, CORE_BOOLEAN),
                         pin_first=True,
                     ),
-                    min_members=1,
+                    min_members=0,
                     optional_after_minimum=True,
                     keys=Named(tuple(string.ascii_lowercase)),
                 ),
