@@ -192,7 +192,7 @@ class ImageStitch(Node):
                     independent_types=True,
                     optional_after_minimum=True,
                 ),
-                Output("IMAGE", media),
+                Output("IMAGE", media, type_from_first="items"),
                 *previous_body[1:3],
                 previous_body[4],
             ),
