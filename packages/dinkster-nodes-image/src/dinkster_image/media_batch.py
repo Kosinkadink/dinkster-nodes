@@ -77,6 +77,7 @@ def _indexes(*, ranges: bool = False) -> Input:
         TypeExpr.concrete(CORE_STRING),
         default="0",
         widget=StringWidget(multiline=False),
+        accepts_list=CORE_INT,
         tooltip=(
             "Positions start at 0; negative positions count from the end. "
             "Ranges use start:end:step, excluding end; open bounds mean start/end of batch. "
@@ -87,10 +88,12 @@ def _indexes(*, ranges: bool = False) -> Input:
     )
 
 
-def _parse_indexes(text: str, *, size: int | None = None, skip_missing: bool = False) -> list[int]:
+def _parse_indexes(
+    value: str | list[int], *, size: int | None = None, skip_missing: bool = False
+) -> list[int]:
     indexes: list[int] = []
     try:
-        for token in text.split(","):
+        for token in value.split(",") if isinstance(value, str) else map(str, value):
             token = token.strip()
             if not token:
                 continue
@@ -657,7 +660,9 @@ class PickFromBatch(Node):
             result = value[indexes] if size else value[:0]
         elif pick.key == "indexes":
             try:
-                indexes = _parse_indexes(str(pick["indexes"]), size=size, skip_missing=skip_missing)
+                indexes = _parse_indexes(
+                    cast(str | list[int], pick["indexes"]), size=size, skip_missing=skip_missing
+                )
             except (ValueError, IndexError) as exc:
                 raise ValueError(f"input 'pick.indexes': {exc}") from exc
             result = value[indexes]
@@ -708,7 +713,18 @@ class EditBatch(Node):
                             ),
                         ),
                         Option("spread", rows=(_integer("gap", 1, 0, 4096),)),
-                        Option("drop empty masks", rows=(Input("mask", _MASK),)),
+                        Option(
+                            "drop empty masks",
+                            rows=(
+                                Input("mask", _MASK),
+                                Output("dropped", _MEDIA, own_row=True),
+                                Output(
+                                    "indexes",
+                                    TypeExpr.list_of(TypeExpr.concrete(CORE_INT)),
+                                    own_row=True,
+                                ),
+                            ),
+                        ),
                     ),
                     shared=(_indexes(),),
                     default="reverse",
@@ -856,7 +872,7 @@ class EditBatch(Node):
             insert = materialize_image(do["insert"])
             if insert.shape[1:] != value.shape[1:]:
                 raise ValueError("inserted frames must have the same kind and dimensions")
-            indexes = _parse_indexes(str(do["indexes"]))
+            indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
             count = size + len(indexes)
             indexes = [index + count if index < 0 else index for index in indexes]
             if indexes != sorted(set(indexes)) or any(
@@ -880,7 +896,7 @@ class EditBatch(Node):
                     "input 'do.replacement': frames must have the same kind and dimensions"
                 )
             try:
-                indexes = _parse_indexes(str(do["indexes"]))
+                indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
                 indexes = [index + size if index < 0 else index for index in indexes]
                 if any(not 0 <= index < size for index in indexes):
                     raise IndexError("an index is outside the batch")
@@ -921,7 +937,14 @@ class EditBatch(Node):
             mask = materialize_image(do["mask"])
             if mask.ndim != 3 or len(mask) != size:
                 raise ValueError("mask must have one mask per batch frame")
-            result = value[mask.flatten(1).ne(0).any(dim=1).to(value.device)]
+            keep = mask.flatten(1).ne(0).any(dim=1)
+            return cls.outputs(
+                batch=value[keep.to(value.device)],
+                do={
+                    "dropped": value[(~keep).to(value.device)],
+                    "indexes": (~keep).nonzero().flatten().tolist(),
+                },
+            )
         else:
             raise ValueError(f"unknown batch edit: {do.key}")
         return cls.outputs(batch=result)
