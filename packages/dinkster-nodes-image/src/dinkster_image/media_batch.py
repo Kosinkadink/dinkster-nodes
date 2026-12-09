@@ -441,8 +441,10 @@ class PickFromBatch(Node):
                                 "start:expression": MappingSource.constant(
                                     "max(0, c - b) if a == -1 else a"
                                 ),
-                                "start:values.a" if wired_start else "saved_start:value": (
-                                    MappingSource.copy("start_index")
+                                **(
+                                    {}
+                                    if wired_start
+                                    else {"saved_start:value": MappingSource.copy("start_index")}
                                 ),
                                 **(
                                     {"mask:batch": MappingSource.copy("masks")}
@@ -452,7 +454,12 @@ class PickFromBatch(Node):
                             },
                             input_families={
                                 "start:values": InputFamilyMapping.from_members(
-                                    InputFamilyMember.build("a", inputs={}),
+                                    InputFamilyMember.build(
+                                        "a",
+                                        inputs={"value": MappingSource.link("start_index")}
+                                        if wired_start
+                                        else {},
+                                    ),
                                     InputFamilyMember.build("b", inputs={}),
                                     InputFamilyMember.build("c", inputs={}),
                                 )
