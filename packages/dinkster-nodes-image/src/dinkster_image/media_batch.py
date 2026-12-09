@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Group,
+    IndexedInputChain,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -262,6 +263,40 @@ class Batch(Node):
             for source, names, output in (
                 ("VHS_MergeImages", ("images_A", "images_B"), "IMAGE"),
                 ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
+            )
+        )
+        rules.append(
+            ReplacementRule(
+                "MaskBatchMulti",
+                cases=(
+                    ReplacementCase.build(
+                        target,
+                        indexed_inputs=IndexedInputChain(
+                            count_input="inputcount",
+                            min_count=2,
+                            max_count=1000,
+                            source_prefix="mask",
+                            target_family="items",
+                            target_member="item",
+                            member_prefix="item",
+                            capacity=50,
+                        ),
+                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                            "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                        },
+                        outputs={"batch": "masks"},
+                    ),
+                ),
+                migration=ReplacementMigration(
+                    ("inputcount", *(f"mask_{index}" for index in range(1, 1001)))
+                ),
+                source_body=(
+                    _integer("inputcount", 2, 2, 1000),
+                    *(Input(f"mask_{index}", _MASK) for index in range(1, 1001)),
+                    Output("masks", _MASK),
+                ),
             )
         )
         return NodeSchema(
@@ -704,6 +739,53 @@ class EditBatch(Node):
                             outputs={"batch": "images_after_insert"},
                             discard_inputs=("insert_indexes",),
                             warning="Type the positions again. The positions wire is not kept.",
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "ImageBatchRepeatInterleaving",
+                    migration=ReplacementMigration(("images", "repeats", "mask")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        _integer("repeats", 1, 1, 4096),
+                        Input("mask", _MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", _MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=ReplacementPredicate.input_connected("mask"),
+                            slot_variants={"do": "repeat", "mask:do": "repeat"},
+                            nodes={
+                                "times": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                "mask": ReplacementNode.build("dinkster.image.edit_batch"),
+                            },
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "times:value": MappingSource.copy("repeats"),
+                                "do.order": MappingSource.constant("each frame"),
+                                "mask:batch": MappingSource.copy("mask"),
+                                "mask:do.order": MappingSource.constant("each frame"),
+                            },
+                            links=(
+                                ReplacementLink("times:INT", "do.times"),
+                                ReplacementLink("times:INT", "mask:do.times"),
+                            ),
+                            outputs={"batch": "IMAGE", "mask:batch": "MASK"},
+                        ),
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "repeat"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.times": MappingSource.copy("repeats"),
+                                "do.order": MappingSource.constant("each frame"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                            warning=(
+                                "Without a mask input, the generated first-copy mask is not kept."
+                            ),
                         ),
                     ),
                 ),

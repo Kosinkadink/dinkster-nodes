@@ -13,12 +13,17 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
     Output,
     ReplacementCase,
+    ReplacementJoin,
+    ReplacementLink,
     ReplacementMigration,
+    ReplacementNode,
     ReplacementRule,
     TypeExpr,
     materialize_latent,
@@ -72,6 +77,48 @@ class GetLatentSize(Node):
             schema,
             replacements=(
                 *schema.replacements,
+                ReplacementRule(
+                    from_type="GetLatentSizeAndCount",
+                    migration=ReplacementMigration(("latent",)),
+                    source_body=(
+                        Input("latent", TypeExpr.concrete(LATENT_TYPE)),
+                        Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                        *(
+                            Output(name, TypeExpr.concrete(CORE_INT))
+                            for name in ("batch_size", "channels", "frames", "height", "width")
+                        ),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={
+                                "frames": ReplacementNode("dinkster.utilities.math_expression"),
+                            },
+                            inputs={
+                                "latent": MappingSource.copy("latent"),
+                                "frames:expression": MappingSource.constant("a * b"),
+                            },
+                            input_families={
+                                "frames:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build("a", inputs={}),
+                                    InputFamilyMember.build("b", inputs={}),
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("is_video", "frames:values.a"),
+                                ReplacementLink("frames", "frames:values.b"),
+                            ),
+                            outputs={
+                                **{
+                                    name: name
+                                    for name in ("batch_size", "channels", "height", "width")
+                                },
+                                "frames:INT": "frames",
+                            },
+                            joins=(ReplacementJoin("latent", "latent"),),
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     from_type="VHS_GetLatentCount",
                     migration=ReplacementMigration(("latents",)),

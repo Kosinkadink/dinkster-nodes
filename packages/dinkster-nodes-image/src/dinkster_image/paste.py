@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
+    CORE_STRING,
     REGION_TYPE,
     Choice,
     Input,
@@ -21,10 +22,12 @@ from dinkster_api.v1 import (
     Regions,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    StringWidget,
     TypeExpr,
     ValueTransform,
     blend,
@@ -187,6 +190,76 @@ class CompositeImages(Node):
             schema,
             replacements=(
                 ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
+                ReplacementRule(
+                    "DrawMaskOnImage",
+                    migration=ReplacementMigration(("image", "mask", "color", "device")),
+                    source_body=(
+                        Input("image", IMAGE),
+                        Input("mask", MASK),
+                        Input(
+                            "color",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 0, 0",
+                            widget=StringWidget(),
+                        ),
+                        combo("device", ("cpu", "gpu")),
+                        Output("images", IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=(
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("color")
+                                    ),
+                                    ReplacementPredicate.any_of(
+                                        *(
+                                            ReplacementPredicate.value_equals("color", black)
+                                            for black in (
+                                                "0, 0, 0",
+                                                "#000",
+                                                "#000000",
+                                                "#000f",
+                                                "#000F",
+                                                "#000000ff",
+                                                "#000000fF",
+                                                "#000000Ff",
+                                                "#000000FF",
+                                            )
+                                        )
+                                    ),
+                                )
+                                if default_color
+                                else None
+                            ),
+                            nodes={
+                                "info": ReplacementNode("dinkster.image.info"),
+                                "black": ReplacementNode("dinkster.image.empty_image"),
+                            },
+                            slot_variants={"at": "position"},
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "info:image": MappingSource.copy("image"),
+                                "black:color": MappingSource.constant(0),
+                            },
+                            links=(
+                                ReplacementLink("info:image", "background"),
+                                ReplacementLink("info:width", "black:width"),
+                                ReplacementLink("info:height", "black:height"),
+                                ReplacementLink("black:IMAGE", "foreground"),
+                            ),
+                            outputs={"image": "images"},
+                            warning=(
+                                ("" if default_color else "The fill color is now black. ")
+                                + "Masks with a different size are smoothed. "
+                                "A mask count other than one or the image count stops the run. "
+                                "Images with alpha blend differently."
+                            ),
+                        )
+                        for default_color in (True, False)
+                    ),
+                ),
                 ReplacementRule(
                     "ImageBlend",
                     source_body=(

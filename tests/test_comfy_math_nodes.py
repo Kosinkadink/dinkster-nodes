@@ -98,7 +98,22 @@ def test_expression_keeps_simpleeval_attribute_access_restrictions() -> None:
         ComfyMathExpression.execute(expression="a.__class__", values=_members({"a": 1}))
 
 
-def test_new_expression_compiles_and_evaluates_with_initial_member() -> None:
+@pytest.mark.parametrize(
+    ("node", "expected"),
+    [
+        (
+            GraphNode(
+                "dinkster.utilities.math_expression",
+                {"values.a": TypedLiteral(CORE_INT, 7)},
+            ),
+            7,
+        ),
+        (GraphNode("dinkster.utilities.math_expression", {"expression": "17"}), 17),
+    ],
+)
+def test_expression_compiles_and_evaluates_with_or_without_values(
+    node: GraphNode, expected: int
+) -> None:
     async def scenario() -> None:
         composer = ServingComposer()
         try:
@@ -108,18 +123,11 @@ def test_new_expression_compiles_and_evaluates_with_initial_member() -> None:
             )
             await composer.add_pack(PackSpec(manifest=manifest, trust_reserved=True))
             result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "math": GraphNode(
-                            "dinkster.utilities.math_expression",
-                            {"values.a": TypedLiteral(CORE_INT, 7)},
-                        ),
-                    }
-                ),
+                Graph(nodes={"math": node}),
                 ["math"],
             )
-            assert result.outputs["math"]["FLOAT"].resolve() == 7.0
-            assert result.outputs["math"]["INT"].resolve() == 7
+            assert result.outputs["math"]["FLOAT"].resolve() == float(expected)
+            assert result.outputs["math"]["INT"].resolve() == expected
             assert result.outputs["math"]["BOOL"].resolve() is True
         finally:
             await composer.close()
