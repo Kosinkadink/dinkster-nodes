@@ -6,6 +6,7 @@ import importlib
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -20,10 +21,14 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
     materialize_latent,
@@ -111,7 +116,7 @@ class SplitSigmasDenoise(Node):
 class FlipSigmas(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.flip_sigmas",
                 category=_CATEGORY,
@@ -121,6 +126,37 @@ class FlipSigmas(Node):
                 ),
             ),
             "FlipSigmas",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "FlipSigmasAdjusted",
+                    source_body=(
+                        Input("sigmas", _SIGMAS),
+                        Input("divide_by_last_sigma", _BOOLEAN, default=False),
+                        Input("divide_by", _FLOAT, default=1.0),
+                        Input("offset_by", _INT, default=1),
+                        Output("SIGMAS", _SIGMAS),
+                        Output("sigmas_string", _STRING),
+                    ),
+                    migration=ReplacementMigration(
+                        ("sigmas", "divide_by_last_sigma", "divide_by", "offset_by")
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"sigmas": MappingSource.copy("sigmas")},
+                            outputs={"sigmas": "SIGMAS"},
+                            warning=(
+                                "Sigma offsets and division adjustments are not preserved. "
+                                "The sigmas_string text output is not preserved."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
