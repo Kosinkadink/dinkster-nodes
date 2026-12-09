@@ -302,7 +302,7 @@ class ImageStitch(Node):
                             )
                         },
                         outputs={"IMAGE": "output"},
-                        discard_inputs=("inputcount", *multi_inputs[retained:]),
+                        discard_inputs=("inputcount",),
                         warning=warning,
                     )
                 )
