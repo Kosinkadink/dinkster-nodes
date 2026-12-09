@@ -228,16 +228,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                         mapped[port] = MappingSource.copy("images")
                     variants: dict[str, str] = {}
                     if preview:
+                        mapped["frame_rate"] = MappingSource.from_value("frame_rate")
                         losses = (
-                            (
-                                "Frame rate",
-                                ReplacementPredicate.any_of(
-                                    ReplacementPredicate.input_connected("frame_rate"),
-                                    ReplacementPredicate.not_(
-                                        ReplacementPredicate.value_equals("frame_rate", 24.0)
-                                    ),
-                                ),
-                            ),
                             ("sound", ReplacementPredicate.input_connected("audio")),
                             (
                                 "ping-pong",
