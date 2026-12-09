@@ -146,6 +146,7 @@ class ColorTransfer(Node):
                         *(
                             ReplacementCase.build(
                                 schema.node_type,
+                                slot_variants={"source_stats": "per_frame"},
                                 when=ReplacementPredicate.all_of(
                                     ReplacementPredicate.not_(
                                         ReplacementPredicate.input_connected("method")
@@ -165,6 +166,7 @@ class ColorTransfer(Node):
                         ),
                         ReplacementCase.build(
                             schema.node_type,
+                            slot_variants={"source_stats": "per_frame"},
                             inputs={
                                 name: MappingSource.copy(name)
                                 for name in (*image_inputs, "strength")
