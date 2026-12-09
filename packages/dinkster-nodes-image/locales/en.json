@@ -88,7 +88,7 @@
       "displayName": "Add Noise to Image"
     },
     "dinkster.image.image_stitch": {
-      "displayName": "Stitch Images"
+      "displayName": "Stitch"
     },
     "dinkster.image.mask_to_image": {
       "displayName": "Convert Mask to Image"
