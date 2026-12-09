@@ -409,12 +409,12 @@ class PickFromBatch(Node):
                             when=ReplacementPredicate.all_of(
                                 *(ReplacementPredicate.input_connected(name) for name in wired),
                                 *(
-                                    (ReplacementPredicate.value_equals("start_index", -1),)
-                                    if tail
+                                    (ReplacementPredicate.input_connected("start_index"),)
+                                    if wired_start
                                     else ()
                                 ),
                             )
-                            if wired or tail
+                            if wired or wired_start
                             else None,
                             slot_variants={
                                 "pick": "range",
@@ -422,38 +422,27 @@ class PickFromBatch(Node):
                             },
                             nodes={
                                 "count": ReplacementNode("dinkster.utilities.primitive_int"),
+                                "info": ReplacementNode("dinkster.image.info"),
+                                "start": ReplacementNode("dinkster.utilities.math_expression"),
                                 **({"mask": ReplacementNode(target)} if len(wired) == 2 else {}),
                                 **(
-                                    {
-                                        "info": ReplacementNode("dinkster.image.info"),
-                                        "start": ReplacementNode(
-                                            "dinkster.utilities.math_expression"
-                                        ),
-                                    }
-                                    if tail
+                                    {}
+                                    if wired_start
                                     else {
-                                        "start": ReplacementNode("dinkster.utilities.primitive_int")
+                                        "saved_start": ReplacementNode(
+                                            "dinkster.utilities.primitive_int"
+                                        )
                                     }
-                                    if len(wired) == 2
-                                    else {}
                                 ),
                             },
                             inputs={
                                 "count:value": MappingSource.copy("num_frames"),
-                                **(
-                                    {
-                                        "info:image": MappingSource.copy(
-                                            wired[0] if wired else "masks"
-                                        ),
-                                        "start:expression": MappingSource.constant("max(0, a - b)"),
-                                    }
-                                    if tail
-                                    else {
-                                        "batch": MappingSource.copy(wired[0] if wired else "masks"),
-                                        "start:value" if len(wired) == 2 else "pick.start": (
-                                            MappingSource.copy("start_index")
-                                        ),
-                                    }
+                                "info:image": MappingSource.copy(wired[0] if wired else "masks"),
+                                "start:expression": MappingSource.constant(
+                                    "max(0, c - b) if a == -1 else a"
+                                ),
+                                "start:values.a" if wired_start else "saved_start:value": (
+                                    MappingSource.copy("start_index")
                                 ),
                                 **(
                                     {"mask:batch": MappingSource.copy("masks")}
@@ -465,62 +454,49 @@ class PickFromBatch(Node):
                                 "start:values": InputFamilyMapping.from_members(
                                     InputFamilyMember.build("a", inputs={}),
                                     InputFamilyMember.build("b", inputs={}),
+                                    InputFamilyMember.build("c", inputs={}),
                                 )
-                            }
-                            if tail
-                            else {},
+                            },
                             links=(
                                 ReplacementLink("count:INT", "pick.count"),
+                                ReplacementLink("info:image", "batch"),
+                                ReplacementLink("info:count", "start:values.c"),
+                                ReplacementLink("count:INT", "start:values.b"),
+                                ReplacementLink("start:INT", "pick.start"),
                                 *(
-                                    (ReplacementLink("count:INT", "mask:pick.count"),)
+                                    (
+                                        ReplacementLink("count:INT", "mask:pick.count"),
+                                        ReplacementLink("start:INT", "mask:pick.start"),
+                                    )
                                     if len(wired) == 2
                                     else ()
                                 ),
                                 *(
-                                    (
-                                        ReplacementLink("info:image", "batch"),
-                                        ReplacementLink("info:count", "start:values.a"),
-                                        ReplacementLink("count:INT", "start:values.b"),
-                                    )
-                                    if tail
-                                    else ()
-                                ),
-                                *(
-                                    (
-                                        ReplacementLink("start:INT", "pick.start"),
-                                        *(
-                                            (ReplacementLink("start:INT", "mask:pick.start"),)
-                                            if len(wired) == 2
-                                            else ()
-                                        ),
-                                    )
-                                    if tail or len(wired) == 2
-                                    else ()
+                                    ()
+                                    if wired_start
+                                    else (ReplacementLink("saved_start:INT", "start:values.a"),)
                                 ),
                             ),
                             outputs={
                                 "batch": "IMAGE" if "images" in wired else "MASK",
                                 **({"mask:batch": "MASK"} if len(wired) == 2 else {}),
                             },
-                            discard_inputs=(
-                                *(
-                                    name
-                                    for name in ("images", "masks")
-                                    if name not in (wired or ("masks",))
-                                ),
-                                *(("start_index",) if tail else ()),
+                            discard_inputs=tuple(
+                                name
+                                for name in ("images", "masks")
+                                if name not in (wired or ("masks",))
                             ),
                             warning=(
                                 "An out-of-range start returns the last frames "
                                 "instead of stopping the run."
                             ),
                         )
-                        for wired, tail in (
+                        for wired, wired_start in (
                             (("images", "masks"), True),
-                            (("images",), True),
-                            (("masks",), True),
                             (("images", "masks"), False),
+                            (("images",), True),
                             (("images",), False),
+                            ((), True),
                             ((), False),
                         )
                     ),
