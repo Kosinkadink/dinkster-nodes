@@ -77,6 +77,7 @@ def _indexes(*, ranges: bool = False) -> Input:
         TypeExpr.concrete(CORE_STRING),
         default="0",
         widget=StringWidget(multiline=False),
+        accepts_list=CORE_INT,
         tooltip=(
             "Positions start at 0; negative positions count from the end. "
             "Ranges use start:end:step, excluding end; open bounds mean start/end of batch. "
