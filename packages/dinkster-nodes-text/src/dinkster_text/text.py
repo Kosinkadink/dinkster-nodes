@@ -119,7 +119,7 @@ def _join_string_case(
                     )
                     for index, name in enumerate(members)
                 ),
-                *(() if list_output else (InputFamilyMember.build("z"),)),
+                *(() if list_output else (InputFamilyMember.build("z", inputs={}),)),
             )
         },
         links=() if list_output else (ReplacementLink("delimiter:STRING", "values.z"),),
