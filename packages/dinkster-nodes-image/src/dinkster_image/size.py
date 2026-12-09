@@ -776,17 +776,29 @@ class Pad(Node):
 
 def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
     predicate = ReplacementPredicate
-    shifted = predicate.any_of(
-        *(predicate.not_(predicate.value_equals(axis, 0)) for axis in ("x", "y"))
-    )
-    rotated = predicate.not_(
-        predicate.any_of(
-            *(predicate.value_equals("angle", angle) for angle in (*range(-360, 1), 360))
+
+    def saved(input_id: str, value: object) -> ReplacementPredicate:
+        return predicate.all_of(
+            predicate.not_(predicate.input_connected(input_id)),
+            predicate.value_equals(input_id, value),
         )
+
+    shifted = predicate.any_of(*(predicate.not_(saved(axis, 0)) for axis in ("x", "y")))
+    rotated = predicate.any_of(
+        predicate.input_connected("angle"),
+        predicate.not_(
+            predicate.any_of(
+                *(predicate.value_equals("angle", angle) for angle in (*range(-360, 1), 360))
+            )
+        ),
+    )
+    rendered_rotation = predicate.all_of(
+        rotated,
+        predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
     )
     losses = (
         (
-            predicate.not_(predicate.value_equals("duplication_factor", 1)),
+            predicate.not_(saved("duplication_factor", 1)),
             "Mask copies are not kept.",
         ),
         (
@@ -800,32 +812,46 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
         ),
         (
             predicate.all_of(
-                predicate.not_(predicate.value_equals("incremental", False)),
-                predicate.any_of(shifted, predicate.not_(predicate.value_equals("angle", 0))),
+                predicate.not_(saved("incremental", False)),
+                predicate.any_of(shifted, predicate.not_(saved("angle", 0))),
             ),
             "Movement no longer increases for each frame.",
         ),
         (rotated, "Rotation no longer crops to the original canvas."),
     )
     routes = (
-        (predicate.value_equals("roll", True), True),
-        (predicate.value_equals("padding_mode", "empty"), True),
+        (saved("roll", True), True),
+        (saved("padding_mode", "empty"), True),
         (None, False),
     )
     cases: list[ReplacementCase] = []
     for route, copy_offsets in routes:
         route_losses = (
             *losses,
+            (
+                predicate.any_of(rendered_rotation, shifted) if copy_offsets else rendered_rotation,
+                "Mask values may be rounded.",
+            ),
             *(
                 (
                     (
                         shifted,
-                        "Offsets are no longer limited by the mask size. "
-                        "Shifted mask values may be rounded.",
+                        "Offsets are no longer limited by the mask size.",
                     ),
                 )
                 if copy_offsets
-                else ()
+                else (
+                    (
+                        predicate.all_of(
+                            shifted,
+                            predicate.any_of(
+                                predicate.input_connected("padding_mode"),
+                                predicate.input_connected("roll"),
+                            ),
+                        ),
+                        "Offsets were not kept because a movement setting is wired.",
+                    ),
+                )
             ),
         )
         for enabled in product((True, False), repeat=len(route_losses)):
