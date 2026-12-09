@@ -308,7 +308,20 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     "forever" if forever else "once"
                                 )
                                 if not forever:
-                                    warning += " A set number of loops becomes one play."
+                                    losses = (
+                                        *losses,
+                                        (
+                                            "a set number of loops",
+                                            ReplacementPredicate.any_of(
+                                                ReplacementPredicate.input_connected("loop_count"),
+                                                ReplacementPredicate.not_(
+                                                    ReplacementPredicate.value_equals(
+                                                        "loop_count", 1
+                                                    )
+                                                ),
+                                            ),
+                                        ),
+                                    )
                             else:
                                 mapped.update(
                                     {
@@ -397,6 +410,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                             )
                             if applies:
                                 names.append(name)
+                        loop_loss = "a set number of loops" in names
+                        names = [name for name in names if name != "a set number of loops"]
                         sentence = ""
                         if names:
                             subject = (
@@ -413,6 +428,10 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     else " are not kept."
                                 )
                             )
+                        if loop_loss:
+                            sentence = (
+                                sentence + " A set number of loops becomes one play."
+                            ).strip()
                         cases.append(
                             replace(
                                 case,
