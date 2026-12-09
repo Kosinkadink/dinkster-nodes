@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     CONTROL_NET_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
+    CORE_STRING,
     MODEL_TYPE,
     STYLE_MODEL_TYPE,
     VAE_TYPE,
@@ -26,6 +27,7 @@ from dinkster_api.v1 import (
     Output,
     ReplacementCase,
     ReplacementMigration,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -497,7 +499,7 @@ class UNETLoader(Node):
             "UNETLoader",
         )
         schema = with_gguf_replacement(schema, "UnetLoaderGGUF", ("unet_name",))
-        return with_gguf_replacement(
+        schema = with_gguf_replacement(
             schema,
             "UnetLoaderGGUFAdvanced",
             ("unet_name", "dequant_dtype", "patch_dtype", "patch_on_device"),
@@ -515,6 +517,115 @@ class UNETLoader(Node):
                 )
                 for name, default in (("dequant_dtype", "float16"), ("patch_dtype", "float32"))
             },
+        )
+        weight_choices = ("default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2")
+        supported_weight = ReplacementPredicate.all_of(
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("weight_dtype")),
+            ReplacementPredicate.any_of(
+                *(
+                    ReplacementPredicate.value_equals("weight_dtype", value)
+                    for value in weight_choices
+                )
+            ),
+        )
+        extra_file = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("extra_state_dict"),
+            ReplacementPredicate.all_of(
+                ReplacementPredicate.value_present("extra_state_dict"),
+                ReplacementPredicate.not_(
+                    ReplacementPredicate.value_equals("extra_state_dict", None)
+                ),
+            ),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "DiffusionModelLoaderKJ",
+                    source_body=(
+                        _combo("model_name", (), ""),
+                        _combo(
+                            "weight_dtype", (*weight_choices, "fp16", "bf16", "fp32"), "default"
+                        ),
+                        _combo("compute_dtype", ("default", "fp16", "bf16", "fp32"), "default"),
+                        Input("patch_cublaslinear", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                        _combo(
+                            "sage_attention",
+                            (
+                                "disabled",
+                                "auto",
+                                "sageattn_qk_int8_pv_fp16_cuda",
+                                "sageattn_qk_int8_pv_fp16_triton",
+                                "sageattn_qk_int8_pv_fp8_cuda",
+                                "sageattn_qk_int8_pv_fp8_cuda++",
+                                "sageattn3",
+                                "sageattn3_per_block_mean",
+                            ),
+                            "disabled",
+                        ),
+                        Input(
+                            "enable_fp16_accumulation",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                        ),
+                        Input(
+                            "extra_state_dict",
+                            TypeExpr.concrete(CORE_STRING),
+                            required=False,
+                            default=None,
+                            pin_first=True,
+                        ),
+                        Output("MODEL", _MODEL),
+                    ),
+                    migration=ReplacementMigration(
+                        (
+                            "model_name",
+                            "weight_dtype",
+                            "compute_dtype",
+                            "patch_cublaslinear",
+                            "sage_attention",
+                            "enable_fp16_accumulation",
+                        )
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                supported_weight
+                                if preserve_weight
+                                else ReplacementPredicate.not_(supported_weight),
+                                extra_file if has_extra else ReplacementPredicate.not_(extra_file),
+                            )
+                            if preserve_weight or has_extra
+                            else None,
+                            inputs={
+                                "unet_name": MappingSource.copy("model_name"),
+                                "weight_dtype": MappingSource.from_value(
+                                    "weight_dtype",
+                                    ValueTransform.enum_rename(
+                                        {value: value for value in weight_choices}
+                                    ),
+                                )
+                                if preserve_weight
+                                else MappingSource.constant("default"),
+                            },
+                            outputs={"MODEL": "MODEL"},
+                            warning=(
+                                (
+                                    "The weight precision is replaced by the default. "
+                                    if not preserve_weight
+                                    else ""
+                                )
+                                + "Compute precision and attention choices are not preserved."
+                                + (" An additional model file is not loaded." if has_extra else "")
+                            ),
+                        )
+                        for preserve_weight in (True, False)
+                        for has_extra in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod
