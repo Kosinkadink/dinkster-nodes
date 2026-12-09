@@ -41,6 +41,27 @@ def test_stitch_uses_selected_resize_method_only_when_matching_sizes() -> None:
     for method in ("nearest-exact", "bicubic", "lanczos"):
         unmatched = ImageStitch.execute(**arguments, match_image_size=False, method=method)["IMAGE"]
         torch.testing.assert_close(unmatched, torch.cat((first, padded), dim=2), atol=0, rtol=0)
+    for height, resized_width in ((8, 12), (1, 1)):
+        mask = torch.full((1, height, 12), 0.25)
+        small_mask = torch.full((1, 4, 6), 0.75)
+        for second_input in (small_mask, small_mask.unsqueeze(-1).repeat(1, 1, 1, 3)):
+            matched_mask = ImageStitch.execute(
+                image1=mask,
+                image2=second_input,
+                direction="right",
+                match_image_size=True,
+                spacing_width=2,
+                spacing_color="white",
+            )["IMAGE"]
+            expected_mask = torch.cat(
+                (
+                    mask,
+                    torch.ones((1, height, 2)),
+                    torch.full((1, height, resized_width), 191 / 255),
+                ),
+                dim=2,
+            )
+            torch.testing.assert_close(matched_mask, expected_mask)
 
 
 def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:

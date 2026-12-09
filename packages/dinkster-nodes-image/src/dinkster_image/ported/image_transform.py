@@ -311,7 +311,8 @@ class ImageStitch(Node):
                 target_width, target_height = width1, int(width1 / aspect_ratio)
             image2 = utils.common_upscale(
                 image2.movedim(-1, 1), target_width, target_height, method, "disabled"
-            ).movedim(1, -1)
+            )
+            image2 = image2.unsqueeze(-1) if image2.ndim == 3 else image2.movedim(1, -1)
         colors: dict[str, float | tuple[float, float, float]] = {
             "white": 1.0,
             "black": 0.0,
