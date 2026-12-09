@@ -213,7 +213,22 @@ class CompositeImages(Node):
                                     ReplacementPredicate.not_(
                                         ReplacementPredicate.input_connected("color")
                                     ),
-                                    ReplacementPredicate.value_equals("color", "0, 0, 0"),
+                                    ReplacementPredicate.any_of(
+                                        *(
+                                            ReplacementPredicate.value_equals("color", black)
+                                            for black in (
+                                                "0, 0, 0",
+                                                "#000",
+                                                "#000000",
+                                                "#000f",
+                                                "#000F",
+                                                "#000000ff",
+                                                "#000000fF",
+                                                "#000000Ff",
+                                                "#000000FF",
+                                            )
+                                        )
+                                    ),
                                 )
                                 if default_color
                                 else None
