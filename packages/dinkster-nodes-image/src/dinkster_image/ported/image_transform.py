@@ -108,7 +108,7 @@ class ImageAddNoise(Node):
                         "strength",
                         _FLOAT,
                         default=0.5,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        widget=NumberWidget(min=0.0, max=10.0, step=0.01),
                     ),
                 ),
             ),
