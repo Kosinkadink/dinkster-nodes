@@ -736,7 +736,9 @@ class Pad(Node):
                                     if feathered
                                     else ()
                                 ),
-                            ),
+                            )
+                            if masked or feathered
+                            else None,
                             discard_inputs=("mask",),
                             warning=" ".join(
                                 sentence
