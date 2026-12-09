@@ -718,6 +718,53 @@ class EditBatch(Node):
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
                 ReplacementRule(
+                    "ImageBatchRepeatInterleaving",
+                    migration=ReplacementMigration(("images", "repeats", "mask")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        _integer("repeats", 1, 1, 4096),
+                        Input("mask", _MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", _MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=ReplacementPredicate.input_connected("mask"),
+                            slot_variants={"do": "repeat", "mask:do": "repeat"},
+                            nodes={
+                                "times": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                "mask": ReplacementNode.build("dinkster.image.edit_batch"),
+                            },
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "times:value": MappingSource.copy("repeats"),
+                                "do.order": MappingSource.constant("each frame"),
+                                "mask:batch": MappingSource.copy("mask"),
+                                "mask:do.order": MappingSource.constant("each frame"),
+                            },
+                            links=(
+                                ReplacementLink("times:INT", "do.times"),
+                                ReplacementLink("times:INT", "mask:do.times"),
+                            ),
+                            outputs={"batch": "IMAGE", "mask:batch": "MASK"},
+                        ),
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "repeat"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.times": MappingSource.copy("repeats"),
+                                "do.order": MappingSource.constant("each frame"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                            warning=(
+                                "Without a mask input, the generated first-copy mask is not kept."
+                            ),
+                        ),
+                    ),
+                ),
+                ReplacementRule(
                     "ReverseImageBatch",
                     cases=(
                         ReplacementCase.build(
