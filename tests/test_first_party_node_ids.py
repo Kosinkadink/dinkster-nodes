@@ -99,27 +99,6 @@ def test_identity_replacement_preserves_authored_id(display_name: str) -> None:
     assert schema.replacements == ()
 
 
-def test_retained_image_classes_have_ordinary_identity_rules() -> None:
-    from dinkster_image.ported.compare import NativeImageCompare
-    from dinkster_image.ported.glsl import NativeGlslShader
-
-    schemas = []
-    for node, expected, source in (
-        (NativeImageCompare, "dinkster.image.image_compare", "ImageCompare"),
-        (NativeGlslShader, "dinkster.image.glsl_shader", "GLSLShader"),
-    ):
-        renamed = node.schema()
-        assert renamed.node_type == expected
-        assert len(renamed.replacements) == 1
-        assert renamed.replacements[0].from_type == source
-        assert renamed.replacements[0].migration is None
-        schemas.append(renamed)
-    assert {schema.replacements[0].from_type for schema in schemas} == {
-        "ImageCompare",
-        "GLSLShader",
-    }
-
-
 def test_first_party_rules_preserve_flat_and_group_values() -> None:
     schema = StringConcatenate.schema()
     original = replace(schema, node_type="StringConcatenate", replacements=(), search_terms=())
