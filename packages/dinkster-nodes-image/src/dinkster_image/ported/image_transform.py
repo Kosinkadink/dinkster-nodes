@@ -163,11 +163,10 @@ class ImageStitch(Node):
                                 1024,
                                 2,
                             ),
-                            Input(
+                            _combo(
                                 "spacing_color",
-                                _COMBO,
+                                ("white", "black", "red", "green", "blue"),
                                 default="white",
-                                widget=ComboWidget(("white", "black", "red", "green", "blue")),
                             ),
                         ),
                     ),
