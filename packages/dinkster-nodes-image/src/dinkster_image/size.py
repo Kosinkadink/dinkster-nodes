@@ -708,6 +708,68 @@ class Pad(Node):
             replacements=(
                 outpaint,
                 ReplacementRule(
+                    from_type="ImagePadForOutpaintMasked",
+                    migration=ReplacementMigration(
+                        ("image", "left", "top", "right", "bottom", "feathering", "mask")
+                    ),
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        *(number(side, 0) for side in ("left", "top", "right", "bottom")),
+                        number("feathering", 0),
+                        Input("mask", MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        replace(
+                            outpaint.cases[0],
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.input_connected("mask"),)
+                                    if masked
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.input_connected("feathering"),
+                                            ReplacementPredicate.not_(
+                                                ReplacementPredicate.value_equals("feathering", 0)
+                                            ),
+                                        ),
+                                    )
+                                    if feathered
+                                    else ()
+                                ),
+                            )
+                            if masked or feathered
+                            else None,
+                            discard_inputs=("mask",),
+                            warning=" ".join(
+                                sentence
+                                for enabled, sentence in (
+                                    (
+                                        masked,
+                                        "The input mask is not joined to the new padding mask.",
+                                    ),
+                                    (
+                                        feathered,
+                                        "Nonzero feathering also softens the picture's edge "
+                                        "and changes how the mask fades.",
+                                    ),
+                                )
+                                if enabled
+                            ),
+                        )
+                        for masked, feathered in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                ),
+                ReplacementRule(
                     from_type="PadImageNode",
                     source_body=(
                         Input("image", TypeExpr.concrete(IMAGE_TYPE)),
