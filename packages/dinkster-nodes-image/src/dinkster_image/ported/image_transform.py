@@ -143,7 +143,6 @@ class ImageAddNoise(Node):
                                 "seed": MappingSource.copy("seed"),
                             },
                             outputs={"IMAGE": "IMAGE"},
-                            warning="The noise may look different.",
                         ),
                     ),
                 ),
