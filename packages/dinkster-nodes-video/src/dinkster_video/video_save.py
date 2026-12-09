@@ -229,6 +229,13 @@ def _vhs_combine_rule() -> ReplacementRule:
                     variants: dict[str, str] = {}
                     if preview:
                         mapped["frame_rate"] = MappingSource.from_value("frame_rate")
+                        animated_source = ReplacementPredicate.any_of(
+                            *(
+                                ReplacementPredicate.value_equals("format", source)
+                                for source, target_codec in formats
+                                if target_codec in ("gif", "webp")
+                            )
+                        )
                         losses = (
                             ("sound", ReplacementPredicate.input_connected("audio")),
                             (
@@ -242,13 +249,18 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 "repeats",
                                 ReplacementPredicate.any_of(
                                     ReplacementPredicate.input_connected("loop_count"),
-                                    ReplacementPredicate.not_(
-                                        ReplacementPredicate.value_equals("loop_count", 0)
+                                    ReplacementPredicate.all_of(
+                                        animated_source,
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("loop_count", 1)
+                                        ),
                                     ),
-                                    ReplacementPredicate.value_equals("format", "image/gif"),
-                                    ReplacementPredicate.value_equals("format", "image/webp"),
-                                    ReplacementPredicate.value_equals("format", "video/ffmpeg-gif"),
-                                    ReplacementPredicate.value_equals("format", "video/gifski"),
+                                    ReplacementPredicate.all_of(
+                                        ReplacementPredicate.not_(animated_source),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("loop_count", 0)
+                                        ),
+                                    ),
                                 ),
                             ),
                         )
