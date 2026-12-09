@@ -751,10 +751,9 @@ class EditBatch(Node):
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.insert": MappingSource.copy("images_to_insert"),
+                                "do.indexes": MappingSource.copy("insert_indexes"),
                             },
                             outputs={"batch": "images_after_insert"},
-                            discard_inputs=("insert_indexes",),
-                            warning="Type the positions again. The positions wire is not kept.",
                         ),
                     ),
                 ),
