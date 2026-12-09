@@ -4,23 +4,31 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    BooleanWidget,
     Choice,
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Option,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     materialize_image,
     report_progress,
@@ -105,7 +113,69 @@ class ColorTransfer(Node):
                 Output("image", _IMAGE),
             ),
         )
-        return with_identity_replacement(schema, "ColorTransfer")
+        schema = with_identity_replacement(schema, "ColorTransfer")
+        rules = list(schema.replacements)
+        for source in ("ColorMatch", "ColorMatchV2"):
+            methods = {"reinhard": "reinhard_lab", "mkl": "mkl_lab", "hm": "histogram"}
+            if source == "ColorMatchV2":
+                methods["reinhard_lab_gpu"] = "reinhard_lab"
+            image_inputs = (
+                ("image_ref", "image_target")
+                if source == "ColorMatch"
+                else ("image_target", "image_ref")
+            )
+            rules.append(
+                ReplacementRule(
+                    source,
+                    migration=ReplacementMigration(
+                        (*image_inputs, "method", "strength", "multithread")
+                    ),
+                    source_body=(
+                        *(Input(name, _IMAGE) for name in image_inputs),
+                        _combo("method", (*methods, "mvgd", "hm-mvgd-hm", "hm-mkl-hm"), "mkl"),
+                        _number("strength", _FLOAT, 1.0, 0.0, 10.0, 0.01),
+                        Input(
+                            "multithread",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Output("image", _IMAGE),
+                    ),
+                    cases=(
+                        *(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("method")
+                                    ),
+                                    ReplacementPredicate.value_equals("method", old),
+                                ),
+                                inputs={
+                                    **{
+                                        name: MappingSource.copy(name)
+                                        for name in (*image_inputs, "strength")
+                                    },
+                                    "method": MappingSource.constant(new),
+                                },
+                                outputs={"image": "image"},
+                            )
+                            for old, new in methods.items()
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in (*image_inputs, "strength")
+                            },
+                            outputs={"image": "image"},
+                            warning="The color-matching method was replaced.",
+                        ),
+                    ),
+                )
+            )
+        return replace(schema, replacements=tuple(rules))
 
     @staticmethod
     def _to_lab(images: Any, index: int, device: Any) -> Any:
