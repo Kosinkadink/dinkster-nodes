@@ -89,7 +89,7 @@ def _schema(
 class ImageAddNoise(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.image.image_add_noise",
                 "Add Noise to Image",
@@ -113,6 +113,40 @@ class ImageAddNoise(Node):
                 ),
             ),
             "ImageAddNoise",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ImageNoiseAugmentation",
+                    migration=ReplacementMigration(("image", "noise_aug_strength", "seed")),
+                    source_body=(
+                        Input("image", _IMAGE),
+                        Input("noise_aug_strength", _FLOAT),
+                        Input(
+                            "seed",
+                            _INT,
+                            default=123,
+                            widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF, step=1),
+                            after_run="fixed",
+                            seed=True,
+                        ),
+                        Output("IMAGE", _IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "strength": MappingSource.copy("noise_aug_strength"),
+                                "seed": MappingSource.copy("seed"),
+                            },
+                            outputs={"IMAGE": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
