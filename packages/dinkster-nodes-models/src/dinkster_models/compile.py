@@ -91,6 +91,7 @@ class TorchCompileModel(Node):
                             Input(
                                 "backend",
                                 TypeExpr.concrete(CORE_COMBO),
+                                default="inductor",
                                 widget=ComboWidget(("inductor", "cudagraphs")),
                             ),
                             Input(
@@ -102,6 +103,7 @@ class TorchCompileModel(Node):
                             Input(
                                 "mode",
                                 TypeExpr.concrete(CORE_COMBO),
+                                default="default",
                                 widget=ComboWidget(
                                     (
                                         "default",
