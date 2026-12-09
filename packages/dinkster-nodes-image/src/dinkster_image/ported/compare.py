@@ -114,7 +114,6 @@ class NativeImageCompare(Node):
                             discard_inputs=("mask", "fps", "images.image2", "images.image3"),
                             warning=" ".join(
                                 (
-                                    "Video inputs are not kept.",
                                     "The playback rate is not kept.",
                                     *(("Only the first two images are kept.",) if extra else ()),
                                     *(("The mask is not kept.",) if mask else ()),
