@@ -224,12 +224,12 @@ class CompositeImages(Node):
                             },
                             slot_variants={"at": "position"},
                             inputs={
-                                "background": MappingSource.copy("image"),
                                 "mask": MappingSource.copy("mask"),
                                 "info:image": MappingSource.copy("image"),
                                 "black:color": MappingSource.constant(0),
                             },
                             links=(
+                                ReplacementLink("info:image", "background"),
                                 ReplacementLink("info:width", "black:width"),
                                 ReplacementLink("info:height", "black:height"),
                                 ReplacementLink("black:IMAGE", "foreground"),
