@@ -435,9 +435,17 @@ class PickFromBatch(Node):
                         _integer("seed", 0, 0, (1 << 64) - 1),
                         Output("output", _MEDIA),
                     ),
-                    cases=(
+                    cases=tuple(
                         ReplacementCase.build(
                             target,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("num_frames")
+                                ),
+                                ReplacementPredicate.value_equals("num_frames", 1),
+                            )
+                            if single_frame
+                            else None,
                             slot_variants={"pick": "random"},
                             inputs={
                                 "batch": MappingSource.copy("input"),
@@ -454,10 +462,16 @@ class PickFromBatch(Node):
                             ),
                             warning=(
                                 "The pick may differ. The sampling window, randomness and spacing "
-                                "rules are not kept. Asking for more frames than the batch has "
-                                "stops the run instead of repeating frames."
+                                "rules are not kept."
+                                + (
+                                    " Asking for more frames than the batch has stops the run "
+                                    "instead of repeating frames."
+                                    if not single_frame
+                                    else ""
+                                )
                             ),
-                        ),
+                        )
+                        for single_frame in (True, False)
                     ),
                 ),
                 ReplacementRule(
