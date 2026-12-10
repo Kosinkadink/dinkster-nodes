@@ -883,6 +883,40 @@ class PickFromBatch(Node):
 class EditBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        gaps = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("empty_frames_per_image"),
+            ReplacementPredicate.not_(
+                ReplacementPredicate.value_equals("empty_frames_per_image", 0)
+            ),
+        )
+        spread_losses = (
+            (
+                ReplacementPredicate.all_of(
+                    gaps,
+                    ReplacementPredicate.any_of(
+                        ReplacementPredicate.input_connected("pad_frame_value"),
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.value_equals("pad_frame_value", 0)
+                        ),
+                    ),
+                ),
+                "Gap frames are black instead of using the chosen fill.",
+            ),
+            (
+                ReplacementPredicate.all_of(
+                    gaps,
+                    ReplacementPredicate.any_of(
+                        ReplacementPredicate.input_connected("add_after_last"),
+                        ReplacementPredicate.value_equals("add_after_last", True),
+                    ),
+                ),
+                "The trailing gap is not kept.",
+            ),
+            (
+                ReplacementPredicate.output_connected("masks"),
+                "The mask output is not kept.",
+            ),
+        )
         return NodeSchema(
             node_type="dinkster.image.edit_batch",
             display_name="Edit Batch",
@@ -931,6 +965,63 @@ class EditBatch(Node):
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
+                ReplacementRule(
+                    "PadImageBatchInterleaved",
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    predicate
+                                    for (predicate, _), enabled in zip(
+                                        spread_losses, (fill, trailing, mask), strict=True
+                                    )
+                                    if enabled
+                                )
+                            )
+                            if fill or trailing or mask
+                            else None,
+                            slot_variants={"do": "spread"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.gap": MappingSource.copy("empty_frames_per_image"),
+                            },
+                            outputs={"batch": "images"},
+                            discard_inputs=("pad_frame_value", "add_after_last"),
+                            warning=" ".join(
+                                sentence
+                                for (_, sentence), enabled in zip(
+                                    spread_losses, (fill, trailing, mask), strict=True
+                                )
+                                if enabled
+                            ),
+                        )
+                        for fill in (True, False)
+                        for trailing in (True, False)
+                        for mask in (True, False)
+                    ),
+                    migration=ReplacementMigration(
+                        ("images", "empty_frames_per_image", "pad_frame_value", "add_after_last")
+                    ),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        _integer("empty_frames_per_image", 1, 0, 4096),
+                        Input(
+                            "pad_frame_value",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=0.0,
+                            widget=NumberWidget(min=0, max=1, step=0.01),
+                        ),
+                        Input(
+                            "add_after_last",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="true", label_off="false"),
+                        ),
+                        Output("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("masks", TypeExpr.concrete(MASK_TYPE)),
+                    ),
+                ),
                 ReplacementRule(
                     "InsertImagesToBatchIndexed",
                     cases=tuple(
