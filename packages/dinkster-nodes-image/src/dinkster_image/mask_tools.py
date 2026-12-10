@@ -529,7 +529,9 @@ class CreateMask(Node):
                     "FloatToMask",
                     migration=ReplacementMigration(("input_values", "width", "height")),
                     source_body=(
-                        Input("input_values", FLOAT, default=0.0, accepts_list=True, pin_first=True),
+                        Input(
+                            "input_values", FLOAT, default=0.0, accepts_list=True, pin_first=True
+                        ),
                         number("width", 100, 1),
                         number("height", 100, 1),
                         Output("MASK", MASK),
