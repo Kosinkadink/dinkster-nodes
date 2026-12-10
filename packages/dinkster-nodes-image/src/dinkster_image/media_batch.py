@@ -932,6 +932,56 @@ class EditBatch(Node):
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
             replacements=(
                 ReplacementRule(
+                    "InsertImagesToBatchIndexed",
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=ReplacementPredicate.value_equals("mode", "insert")
+                            if mode == "insert"
+                            else None,
+                            slot_variants={"do": operation},
+                            inputs={
+                                "batch": MappingSource.copy("original_images"),
+                                f"do.{pin}": MappingSource.copy("images_to_insert"),
+                                "do.indexes": MappingSource.copy("indexes"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                            warning=(
+                                "If there are more positions than replacement frames, "
+                                "the frames repeat instead of leaving extra positions unchanged. "
+                                "If a position is listed twice, the run stops."
+                            )
+                            if mode == "replace"
+                            else "",
+                        )
+                        for mode, operation, pin in (
+                            ("insert", "insert at indexes", "insert"),
+                            ("replace", "replace", "replacement"),
+                        )
+                    ),
+                    migration=ReplacementMigration(
+                        ("original_images", "images_to_insert", "indexes", "mode")
+                    ),
+                    source_body=(
+                        Input("original_images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input("images_to_insert", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input(
+                            "indexes",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 1, 2",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Input(
+                            "mode",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="replace",
+                            required=False,
+                            widget=ComboWidget((ComboOption("replace"), ComboOption("insert"))),
+                        ),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
                     "FilterZeroMasksAndCorrespondingImages",
                     migration=ReplacementMigration(("masks", "original_images")),
                     source_body=(
