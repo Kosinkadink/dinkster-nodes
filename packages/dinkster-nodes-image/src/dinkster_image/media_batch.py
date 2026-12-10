@@ -518,6 +518,7 @@ class PickFromBatch(Node):
                                 if operation != "max_count"
                                 else None,
                                 nodes={
+                                    "amount": ReplacementNode("dinkster.utilities.primitive_int"),
                                     "math": ReplacementNode("dinkster.utilities.math_expression"),
                                     **(
                                         {"info": ReplacementNode("dinkster.image.info")}
@@ -532,6 +533,11 @@ class PickFromBatch(Node):
                                     **(
                                         {"batch": MappingSource.copy("batch")}
                                         if operation in ("trim_start", "keep_end")
+                                        else {}
+                                    ),
+                                    **(
+                                        {"amount:value": MappingSource.copy("amount")}
+                                        if operation != "trim_start"
                                         else {}
                                     ),
                                     **(
@@ -558,9 +564,7 @@ class PickFromBatch(Node):
                                 },
                                 input_families={
                                     "math:values": InputFamilyMapping.from_members(
-                                        InputFamilyMember.build(
-                                            "a", inputs={"value": MappingSource.copy("amount")}
-                                        ),
+                                        InputFamilyMember.build("a", inputs={}),
                                         *(
                                             (InputFamilyMember.build("b", inputs={}),)
                                             if operation != "keep_end"
@@ -571,6 +575,7 @@ class PickFromBatch(Node):
                                 if operation != "trim_start"
                                 else {},
                                 links=(
+                                    ReplacementLink("amount:INT", "math:values.a"),
                                     *(
                                         (
                                             ReplacementLink("info:count", "math:values.b"),
