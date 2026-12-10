@@ -250,8 +250,7 @@ class SetUnionControlNetType(Node):
                                     else "",
                                 )
                                 if text
-                            )
-                            or None,
+                            ),
                         )
                         for wired in (True, False)
                         for renamed in (True, False)
