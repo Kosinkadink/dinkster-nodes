@@ -225,19 +225,36 @@ class SetUnionControlNetType(Node):
                                 ),
                             },
                             outputs={"CONTROL_NET": "CONTROL_NET"},
-                            when=ReplacementPredicate.input_connected("type") if wired else None,
-                            warning=(
-                                "The control type keeps its number, but its displayed name "
-                                "describes a different kind of control."
-                                + (
-                                    " The type could not be read from its wire; "
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.input_connected("type")
+                                if wired
+                                else ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("type")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_equals("type", "auto")
+                                )
+                                if renamed
+                                else ReplacementPredicate.value_equals("type", "auto"),
+                            ),
+                            warning=" ".join(
+                                text
+                                for text in (
+                                    "The control type keeps its number, but its displayed name "
+                                    "describes a different kind of control."
+                                    if renamed
+                                    else "",
+                                    "The type could not be read from its wire; "
                                     "the saved type was used."
                                     if wired
-                                    else ""
+                                    else "",
                                 )
-                            ),
+                                if text
+                            )
+                            or None,
                         )
                         for wired in (True, False)
+                        for renamed in (True, False)
                     ),
                 ),
             ),
