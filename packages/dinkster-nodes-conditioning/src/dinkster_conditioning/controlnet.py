@@ -24,9 +24,12 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
+    ValueTransform,
     materialize_image,
     with_identity_replacement,
 )
@@ -165,7 +168,7 @@ class ControlNetApplyAdvanced(Node):
 class SetUnionControlNetType(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.conditioning.set_union_control_net_type",
                 display_name="Set Union ControlNet Type",
@@ -184,6 +187,78 @@ class SetUnionControlNetType(Node):
                 ),
             ),
             "SetUnionControlNetType",
+        )
+        types = {
+            "auto": "auto",
+            "canny": "openpose",
+            "tile": "depth",
+            "depth": "hed/pidi/scribble/ted",
+            "blur": "canny/lineart/anime_lineart/mlsd",
+            "pose": "normal",
+            "gray": "segment",
+            "low quality": "tile",
+        }
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SetShakkerLabsUnionControlNetType",
+                    migration=ReplacementMigration(("control_net", "type")),
+                    source_body=(
+                        Input("control_net", _CONTROL_NET),
+                        Input(
+                            "type",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="auto",
+                            widget=ComboWidget(tuple(types)),
+                        ),
+                        Output("CONTROL_NET", _CONTROL_NET),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "control_net": MappingSource.copy("control_net"),
+                                "type": MappingSource.from_value(
+                                    "type", ValueTransform.enum_rename(types)
+                                ),
+                            },
+                            outputs={"CONTROL_NET": "CONTROL_NET"},
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.input_connected("type")
+                                if wired
+                                else ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("type")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_equals("type", "auto")
+                                )
+                                if renamed
+                                else ReplacementPredicate.value_equals("type", "auto"),
+                            )
+                            if wired or renamed
+                            else None,
+                            warning=" ".join(
+                                text
+                                for text in (
+                                    "The control type keeps its number, but its displayed name "
+                                    "describes a different kind of control."
+                                    if renamed
+                                    else "",
+                                    "The type could not be read from its wire; "
+                                    "the saved type was used."
+                                    if wired
+                                    else "",
+                                )
+                                if text
+                            ),
+                        )
+                        for wired in (True, False)
+                        for renamed in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod
