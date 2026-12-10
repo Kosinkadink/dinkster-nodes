@@ -242,6 +242,11 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
 
 
 def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
+    rate = f"({prefix}fps if {prefix}fps > 0 else fps({source}))"
+    window = (
+        f"(min(available_frames, {prefix}frame_count) "
+        f"if {prefix}frame_count > 0 else available_frames)"
+    )
     remaining = (
         f"max(0, ceil(frames({source}) * "
         f"({prefix}fps if {prefix}fps > 0 else fps({source})) / fps({source})) "
@@ -262,6 +267,10 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
     return {
         "available_frames": Formula(remaining),
         "selected_frames": Formula(selected),
+        "selected_fps": Formula(
+            f"{rate} / {prefix}pick.nth if {prefix}pick == 'every-nth' "
+            f"else {rate} * selected_frames / {window}"
+        ),
         "fit_step": Formula(step),
         "fit_extra": Formula(extra),
         "fitted_frame_count": Formula(
@@ -274,7 +283,7 @@ def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
     return (
         Output("images", TypeExpr.concrete(IMAGE_TYPE), visible=visible),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True, visible=visible),
-        Output("fps", _FLOAT, visible=visible),
+        Output("fps", _FLOAT, visible=visible, mirror=Formula("selected_fps")),
         Output(
             "frame_count",
             _INT,
