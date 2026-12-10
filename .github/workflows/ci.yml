@@ -628,6 +628,15 @@ jobs:
       - name: Resolve CPU software shader renderer packages
         id: renderer-metadata
         run: |
+          cat /etc/os-release
+          apt-config dump Dir::Etc
+          ls -l /etc/apt/sources.list /etc/apt/sources.list.d/ || true
+          for source in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt; do
+            if [ -f "$source" ]; then
+              echo "--- $source"
+              cat "$source"
+            fi
+          done
           sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo apt-get --print-uris --download-only --yes --no-install-recommends install \
             libegl1 libgles2 libvulkan1 mesa-vulkan-drivers > "$RUNNER_TEMP/renderer-packages.txt"
