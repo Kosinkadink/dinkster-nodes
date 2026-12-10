@@ -339,6 +339,105 @@ class Resize(Node):
                 ),
             )
         )
+        resize_mask_cases: list[ReplacementCase] = []
+        for keep, zero_sides, fit in (
+            (True, ("width", "height"), "fit inside"),
+            (True, ("width",), "fit inside"),
+            (True, ("height",), "fit inside"),
+            (True, (), "fit inside"),
+            (False, (), "fill and crop"),
+            (False, (), "stretch"),
+        ):
+            predicates = (
+                [ReplacementPredicate.value_equals("keep_proportions", True)]
+                if keep
+                else [ReplacementPredicate.value_equals("crop", "center")]
+                if fit == "fill and crop"
+                else []
+            )
+            for side in zero_sides:
+                predicates.extend(
+                    (
+                        ReplacementPredicate.value_equals(side, 0),
+                        ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
+                    )
+                )
+            loss_condition = ReplacementPredicate.any_of(
+                *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
+                *(
+                    (ReplacementPredicate.value_equals(side, 0) for side in ("width", "height"))
+                    if not keep
+                    else ()
+                ),
+            )
+            resize_mask_cases.extend(
+                ReplacementCase.build(
+                    schema.node_type,
+                    when=ReplacementPredicate.all_of(
+                        *predicates, *((loss_condition,) if show_loss else ())
+                    )
+                    if predicates or show_loss
+                    else None,
+                    slot_variants={"to": "size", "to.fit": fit},
+                    inputs={
+                        "original:image": MappingSource.copy("mask"),
+                        "method": MappingSource.copy("upscale_method"),
+                        **{
+                            f"to.{side}": MappingSource.copy(side)
+                            for side in ("width", "height")
+                            if side not in zero_sides
+                        },
+                    },
+                    nodes={
+                        name: ReplacementNode.build("dinkster.image.info")
+                        for name in ("original", "result")
+                    },
+                    links=(
+                        ReplacementLink("original:image", "input"),
+                        ReplacementLink("output", "result:image"),
+                        *(ReplacementLink(f"original:{side}", f"to.{side}") for side in zero_sides),
+                    ),
+                    outputs={"output": "mask", "result:width": "width", "result:height": "height"},
+                    discard_inputs=("keep_proportions", "crop"),
+                    warning=(
+                        "A wired size of 0 keeps the aspect ratio."
+                        if keep
+                        else "With proportions off, a size of 0 resizes instead of failing."
+                    )
+                    if show_loss
+                    else "",
+                )
+                for show_loss in (True, False)
+            )
+        rules.append(
+            ReplacementRule(
+                "ResizeMask",
+                cases=tuple(resize_mask_cases),
+                migration=ReplacementMigration(
+                    ("mask", "width", "height", "keep_proportions", "upscale_method", "crop")
+                ),
+                source_body=(
+                    Input("mask", MASK),
+                    number("width", 512),
+                    number("height", 512),
+                    Input(
+                        "keep_proportions",
+                        TypeExpr.concrete(CORE_BOOLEAN),
+                        default=False,
+                        widget=BooleanWidget(label_on="true", label_off="false"),
+                    ),
+                    combo(
+                        "upscale_method",
+                        ("nearest-exact", "bilinear", "area", "bicubic", "lanczos"),
+                        "nearest-exact",
+                    ),
+                    combo("crop", ("disabled", "center"), "disabled"),
+                    Output("mask", MASK),
+                    Output("width", INT),
+                    Output("height", INT),
+                ),
+            )
+        )
         rules.append(
             ReplacementRule(
                 from_type="ResizeAndPadImage",
