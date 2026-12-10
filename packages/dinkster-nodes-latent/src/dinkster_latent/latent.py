@@ -237,8 +237,7 @@ class EmptyLatentImage(Node):
                                 "height:value": MappingSource.constant(1024),
                             },
                             links=tuple(
-                                ReplacementLink(f"{side}:INT", side)
-                                for side in ("width", "height")
+                                ReplacementLink(f"{side}:INT", side) for side in ("width", "height")
                             ),
                             outputs={
                                 "LATENT": "Latent",
