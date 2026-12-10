@@ -212,7 +212,7 @@ class EmptyLatentImage(Node):
                     "EmptyLatentImageCustomPresets",
                     migration=ReplacementMigration(("dimensions", "invert", "batch_size")),
                     source_body=(
-                        Input("dimensions", TypeExpr.concrete(CORE_COMBO)),
+                        Input("dimensions", TypeExpr.concrete(CORE_COMBO), widget=ComboWidget(())),
                         Input(
                             "invert",
                             TypeExpr.concrete(CORE_BOOLEAN),
