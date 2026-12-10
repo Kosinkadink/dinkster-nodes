@@ -8,7 +8,9 @@ from typing import Any
 
 from dinkster_api.v1 import (
     ABSENT,
+    CORE_COMBO,
     CORE_FLOAT,
+    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     Formula,
@@ -20,6 +22,7 @@ from dinkster_api.v1 import (
     Output,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementRule,
     State,
@@ -68,6 +71,22 @@ def _imports() -> tuple[ReplacementRule, ...]:
         ReplacementRule("PreviewImage", cases=(case("images", output="images"),)),
         ReplacementRule("MaskPreview", cases=(case("mask", output="mask"),)),
         ReplacementRule("PreviewAudio", cases=(case("audio", output="audio"),)),
+        ReplacementRule(
+            "FastPreview",
+            migration=ReplacementMigration(("image", "format", "max_size")),
+            source_body=(
+                Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                Input("format", TypeExpr.concrete(CORE_COMBO), default="JPEG"),
+                Input("max_size", TypeExpr.concrete(CORE_INT), default=768),
+            ),
+            cases=(case("image"),),
+        ),
+        ReplacementRule(
+            "PreviewImageOrMask",
+            migration=ReplacementMigration(("input",)),
+            source_body=(Input("input", TypeExpr.variable("input")),),
+            cases=(case("input"),),
+        ),
         ReplacementRule(
             "PreviewAny",
             cases=(
