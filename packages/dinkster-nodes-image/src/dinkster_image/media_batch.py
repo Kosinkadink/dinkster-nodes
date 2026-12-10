@@ -484,6 +484,7 @@ class PickFromBatch(Node):
                         *(
                             ReplacementCase.build(
                                 "dinkster.image.batch",
+                                slot_variants={"if_sizes_differ": "stop"},
                                 when=ReplacementPredicate.all_of(
                                     ReplacementPredicate.value_equals("operation", "concat"),
                                     *(
@@ -528,7 +529,11 @@ class PickFromBatch(Node):
                                 else {},
                                 slot_variants={"pick": "range"},
                                 inputs={
-                                    "batch": MappingSource.copy("batch"),
+                                    **(
+                                        {"batch": MappingSource.copy("batch")}
+                                        if operation in ("trim_start", "keep_end")
+                                        else {}
+                                    ),
                                     **(
                                         {
                                             "info:image": MappingSource.copy("batch"),
@@ -567,7 +572,10 @@ class PickFromBatch(Node):
                                 else {},
                                 links=(
                                     *(
-                                        (ReplacementLink("info:count", "math:values.b"),)
+                                        (
+                                            ReplacementLink("info:count", "math:values.b"),
+                                            ReplacementLink("info:image", "batch"),
+                                        )
                                         if operation != "keep_end"
                                         else ()
                                     ),
