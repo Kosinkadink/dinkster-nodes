@@ -976,7 +976,10 @@ class EditBatch(Node):
                                 "do.seed": MappingSource.copy("seed"),
                             },
                             outputs={"batch": "IMAGE"},
-                            warning="The shuffled order may differ.",
+                            warning=(
+                                "The shuffled order may differ. "
+                                "If the seed changed after each run, it no longer does."
+                            ),
                         ),
                     ),
                     migration=ReplacementMigration(("images", "seed")),
