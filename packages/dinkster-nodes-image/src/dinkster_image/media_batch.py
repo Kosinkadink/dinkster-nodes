@@ -949,7 +949,7 @@ class EditBatch(Node):
                             warning=(
                                 "If there are more positions than replacement frames, "
                                 "the frames repeat instead of leaving extra positions unchanged. "
-                                "A position listed twice stops the run."
+                                "If a position is listed twice, the run stops."
                             )
                             if mode == "replace"
                             else "",
