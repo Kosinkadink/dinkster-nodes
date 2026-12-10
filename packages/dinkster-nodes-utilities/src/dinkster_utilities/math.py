@@ -91,6 +91,47 @@ class ComfyMathExpression(Node):
             category="utilities",
             replacements=(
                 ReplacementRule(
+                    "SimpleCalculatorKJ",
+                    source_body=(
+                        Input(
+                            "expression",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="a + b",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Group(
+                            "variables",
+                            value=Input(
+                                "var",
+                                TypeExpr.union(CORE_INT, CORE_FLOAT, CORE_BOOLEAN),
+                                pin_first=True,
+                                required=False,
+                            ),
+                            min_members=2,
+                            optional_after_minimum=True,
+                            keys=Named(tuple("abcdefghijk")),
+                        ),
+                        Output("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
+                        Output("INT", TypeExpr.concrete(CORE_INT)),
+                        Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.utilities.math_expression",
+                            inputs={"expression": MappingSource.copy("expression")},
+                            input_families={
+                                "values": InputFamilyMapping.copy(
+                                    "variables",
+                                    inputs={"value": MappingSource.link("var")},
+                                    source_template=("var",),
+                                ),
+                            },
+                            outputs={"FLOAT": "FLOAT", "INT": "INT", "BOOL": "BOOLEAN"},
+                            warning="The expression may use different functions or operations.",
+                        ),
+                    ),
+                ),
+                ReplacementRule(
                     "_IntOperations",
                     migration=ReplacementMigration(("a", "b", "operation")),
                     source_body=(
@@ -199,7 +240,7 @@ class ComfyMathExpression(Node):
                         TypeExpr.union(CORE_FLOAT, CORE_INT, CORE_BOOLEAN),
                         pin_first=True,
                     ),
-                    min_members=1,
+                    min_members=0,
                     optional_after_minimum=True,
                     keys=Named(tuple(string.ascii_lowercase)),
                 ),

@@ -34,6 +34,7 @@ def test_pick_selects_frames_in_requested_order_for_both_kinds() -> None:
             ("every nth", {"nth": 2, "offset": 1}, [3, 7]),
             ("evenly spaced", {"count": 3}, [1, 5, 9]),
             ("indexes", {"indexes": "-1, 1, 1, 0"}, [9, 3, 3, 1]),
+            ("indexes", {"indexes": [-1, 1, 1, 0]}, [9, 3, 3, 1]),
             ("indexes", {"indexes": "0, 2, 1:5:2"}, [1, 5, 3, 7]),
             ("indexes", {"indexes": "::-2"}, [9, 5, 1]),
             ("indexes", {"indexes": "4:0:-2"}, [9, 5]),
@@ -100,6 +101,7 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
         for key, fields, expected in (
             ("insert at indexes", {"insert": insert, "indexes": "1, -1"}, [2, 8, 4, 6, 9]),
             ("replace", {"replacement": insert[:1], "indexes": "-1, 0"}, [8, 4, 8]),
+            ("replace", {"replacement": insert[:1], "indexes": [-1, 0]}, [8, 4, 8]),
             ("replace", {"replacement": insert, "indexes": "2, 0, 1"}, [9, 8, 8]),
             ("reverse", {}, [6, 4, 2]),
             ("repeat", {"times": 2, "order": "each frame"}, [2, 2, 4, 4, 6, 6]),
@@ -128,3 +130,30 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
             EditBatch.execute(
                 batch=source, do=Record("replace", {"replacement": insert, "indexes": "3"})
             )
+
+
+@pytest.mark.parametrize("empty_positions", ([0, 2, 5], [], list(range(6))))
+def test_dropped_frames_return_to_original_positions_after_retained_frames_change(
+    empty_positions: list[int],
+) -> None:
+    for channels in ((), (3,)):
+        source = torch.arange(36, dtype=torch.float32).reshape(6, 2, 3) / 40
+        if channels:
+            source = source.unsqueeze(-1).repeat(1, 1, 1, 3)
+        mask = torch.ones(6, 2, 3)
+        mask[empty_positions] = 0
+        dropped = EditBatch.execute(batch=source, do=Record("drop empty masks", {"mask": mask}))
+        outputs = dropped["do"]
+        assert outputs["indexes"] == empty_positions
+        torch.testing.assert_close(outputs["dropped"], source[empty_positions])
+        changed = dropped["batch"] + 0.1
+        restored = EditBatch.execute(
+            batch=changed,
+            do=Record(
+                "insert at indexes",
+                {"insert": outputs["dropped"], "indexes": outputs["indexes"]},
+            ),
+        )["batch"]
+        expected = source + 0.1
+        expected[empty_positions] = source[empty_positions]
+        torch.testing.assert_close(restored, expected)

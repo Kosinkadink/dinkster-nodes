@@ -6,6 +6,7 @@ import importlib
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -20,10 +21,16 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
     materialize_latent,
@@ -111,7 +118,7 @@ class SplitSigmasDenoise(Node):
 class FlipSigmas(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.flip_sigmas",
                 category=_CATEGORY,
@@ -121,6 +128,37 @@ class FlipSigmas(Node):
                 ),
             ),
             "FlipSigmas",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "FlipSigmasAdjusted",
+                    source_body=(
+                        Input("sigmas", _SIGMAS),
+                        Input("divide_by_last_sigma", _BOOLEAN, default=False),
+                        Input("divide_by", _FLOAT, default=1.0),
+                        Input("offset_by", _INT, default=1),
+                        Output("SIGMAS", _SIGMAS),
+                        Output("sigmas_string", _STRING),
+                    ),
+                    migration=ReplacementMigration(
+                        ("sigmas", "divide_by_last_sigma", "divide_by", "offset_by")
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"sigmas": MappingSource.copy("sigmas")},
+                            outputs={"sigmas": "SIGMAS"},
+                            warning=(
+                                "Sigma offsets and division adjustments are not preserved. "
+                                "The sigmas_string text output is not preserved."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -281,7 +319,7 @@ class SamplingPercentToSigma(Node):
 class ManualSigmas(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.manual_sigmas",
                 category=_CATEGORY,
@@ -294,6 +332,54 @@ class ManualSigmas(Node):
                 ),
             ),
             "ManualSigmas",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CustomSigmas",
+                    migration=ReplacementMigration(("sigmas_string", "interpolate_to_steps")),
+                    source_body=(
+                        Input(
+                            "sigmas_string",
+                            _STRING,
+                            default=(
+                                "14.615, 6.475, 3.861, 2.697, 1.886, 1.396, "
+                                "0.963, 0.652, 0.399, 0.152, 0.029"
+                            ),
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Input("interpolate_to_steps", _INT, default=10),
+                        Output("SIGMAS", _SIGMAS),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={
+                                "reverse": ReplacementNode("dinkster.sampling.flip_sigmas"),
+                                "zero": ReplacementNode("dinkster.sampling.set_first_sigma"),
+                                "restore": ReplacementNode("dinkster.sampling.flip_sigmas"),
+                            },
+                            inputs={
+                                "sigmas": MappingSource.copy("sigmas_string"),
+                                "zero:sigma": MappingSource.constant(0),
+                            },
+                            links=(
+                                ReplacementLink("sigmas", "reverse:sigmas"),
+                                ReplacementLink("reverse:sigmas", "zero:sigmas"),
+                                ReplacementLink("zero:sigmas", "restore:sigmas"),
+                            ),
+                            outputs={"restore:sigmas": "SIGMAS"},
+                            warning=(
+                                "The sigma list is not resampled to a step count. "
+                                "A leading zero becomes 0.0001. A single value becomes 0.0001 "
+                                "instead of zero."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
