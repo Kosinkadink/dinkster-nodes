@@ -685,6 +685,31 @@ class CreateMask(Node):
             replacements=(
                 *schema.replacements,
                 ReplacementRule(
+                    "FloatToMask",
+                    migration=ReplacementMigration(("input_values", "width", "height")),
+                    source_body=(
+                        Input(
+                            "input_values", FLOAT, default=0.0, accepts_list=True, pin_first=True
+                        ),
+                        number("width", 100, 1),
+                        number("height", 100, 1),
+                        Output("MASK", MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"size": "typed", "shape": "solid", "level": "values"},
+                            inputs={
+                                "size.width": MappingSource.copy("width"),
+                                "size.height": MappingSource.copy("height"),
+                                "shape.value": MappingSource.constant(1.0),
+                                "level.values": MappingSource.copy("input_values"),
+                            },
+                            outputs={"mask": "MASK"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
                     "CreateTextMask",
                     migration=ReplacementMigration(
                         (
