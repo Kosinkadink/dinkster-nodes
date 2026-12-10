@@ -743,9 +743,16 @@ class CreateMask(Node):
                         Output("IMAGE", IMAGE),
                         Output("MASK", MASK),
                     ),
-                    cases=(
+                    cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
+                            when=ReplacementPredicate.input_connected("font_color")
+                            if colour == "wired"
+                            else ReplacementPredicate.not_(
+                                ReplacementPredicate.value_equals("font_color", "white")
+                            )
+                            if colour == "saved"
+                            else None,
                             nodes={
                                 "adjust": ReplacementNode("dinkster.image.adjust_mask"),
                                 "image": ReplacementNode("dinkster.image.mask_to_image"),
@@ -772,8 +779,19 @@ class CreateMask(Node):
                                 ReplacementLink("adjust:mask", "image:mask"),
                             ),
                             outputs={"adjust:mask": "MASK", "image:IMAGE": "IMAGE"},
-                            warning="Font, colour, rotation and word wrap are not preserved.",
-                        ),
+                            warning=(
+                                "Font and word wrap are not preserved. "
+                                + (
+                                    "If the wired font colour is not white, colour is not preserved. "
+                                    if colour == "wired"
+                                    else "Colour is not preserved. "
+                                    if colour == "saved"
+                                    else ""
+                                )
+                                + "If the start and end rotations differ, rotation is not preserved."
+                            ),
+                        )
+                        for colour in ("wired", "saved", "white")
                     ),
                 ),
                 ReplacementRule(
