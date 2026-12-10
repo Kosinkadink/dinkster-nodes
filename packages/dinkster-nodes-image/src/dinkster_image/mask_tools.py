@@ -782,13 +782,16 @@ class CreateMask(Node):
                             warning=(
                                 "Font and word wrap are not preserved. "
                                 + (
-                                    "If the wired font colour is not white, colour is not preserved. "
+                                    "If the wired colour is not white, colour is not preserved. "
                                     if colour == "wired"
                                     else "Colour is not preserved. "
                                     if colour == "saved"
                                     else ""
                                 )
-                                + "If the start and end rotations differ, rotation is not preserved."
+                                + (
+                                    "If the start and end rotations differ, "
+                                    "rotation is not preserved."
+                                )
                             ),
                         )
                         for colour in ("wired", "saved", "white")
