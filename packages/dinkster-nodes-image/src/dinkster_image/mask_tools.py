@@ -291,6 +291,165 @@ class AdjustMask(Node):
                         ),
                     ),
                 ),
+                ReplacementRule(
+                    "GrowMaskWithBlur",
+                    migration=ReplacementMigration(
+                        (
+                            "mask",
+                            "expand",
+                            "incremental_expandrate",
+                            "tapered_corners",
+                            "flip_input",
+                            "blur_radius",
+                            "lerp_alpha",
+                            "decay_factor",
+                            "fill_holes",
+                        )
+                    ),
+                    source_body=(
+                        Input("mask", MASK),
+                        number("expand", 0, -16384),
+                        number("incremental_expandrate", 0.0, 0, 100),
+                        Input("tapered_corners", BOOL, default=True),
+                        Input("flip_input", BOOL, default=False),
+                        number("blur_radius", 0.0, 0, 100),
+                        number("lerp_alpha", 1.0, 0, 1),
+                        number("decay_factor", 1.0, 0, 1),
+                        Input("fill_holes", BOOL, default=False, required=False),
+                        Output("mask", MASK),
+                        Output("mask_inverted", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("fill_holes")
+                                        ),
+                                        ReplacementPredicate.value_equals("fill_holes", True),
+                                    )
+                                    if fill == "saved"
+                                    else (ReplacementPredicate.input_connected("fill_holes"),)
+                                    if fill == "wired"
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            *(
+                                                ReplacementPredicate.any_of(
+                                                    ReplacementPredicate.input_connected(name),
+                                                    ReplacementPredicate.not_(
+                                                        ReplacementPredicate.value_equals(
+                                                            name, default
+                                                        )
+                                                    ),
+                                                )
+                                                for name, default in (
+                                                    ("incremental_expandrate", 0.0),
+                                                    ("lerp_alpha", 1.0),
+                                                    ("decay_factor", 1.0),
+                                                )
+                                            )
+                                        ),
+                                    )
+                                    if temporal
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.input_connected("flip_input"),
+                                            ReplacementPredicate.value_equals("flip_input", True),
+                                        ),
+                                    )
+                                    if flip
+                                    else ()
+                                ),
+                            )
+                            if fill != "off" or temporal or flip
+                            else None,
+                            nodes={
+                                "inverted": ReplacementNode("dinkster.image.invert_mask"),
+                                **(
+                                    {"blur": ReplacementNode(schema.node_type)}
+                                    if fill == "saved"
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "threshold": "on" if fill == "saved" else "off",
+                                "snap": "off",
+                                **(
+                                    {"blur:threshold": "off", "blur:snap": "off"}
+                                    if fill == "saved"
+                                    else {}
+                                ),
+                            },
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "grow": MappingSource.copy("expand"),
+                                "tapered_corners": MappingSource.copy("tapered_corners"),
+                                "blur:blur" if fill == "saved" else "blur": MappingSource.copy(
+                                    "blur_radius"
+                                ),
+                                "fill_holes": MappingSource.constant(True)
+                                if fill == "saved"
+                                else MappingSource.copy("fill_holes"),
+                                **(
+                                    {"threshold.level": MappingSource.constant(0.0)}
+                                    if fill == "saved"
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                *(
+                                    (ReplacementLink("mask", "blur:mask"),)
+                                    if fill == "saved"
+                                    else ()
+                                ),
+                                ReplacementLink(
+                                    "blur:mask" if fill == "saved" else "mask", "inverted:mask"
+                                ),
+                            ),
+                            outputs={
+                                "blur:mask" if fill == "saved" else "mask": "mask",
+                                "inverted:MASK": "mask_inverted",
+                            },
+                            discard_inputs=(
+                                "incremental_expandrate",
+                                "flip_input",
+                                "lerp_alpha",
+                                "decay_factor",
+                            ),
+                            warning=" ".join(
+                                text
+                                for show, text in (
+                                    (
+                                        temporal,
+                                        "Per-frame growth, blending and decay are not preserved.",
+                                    ),
+                                    (flip, "Inverting the input before growing is not preserved."),
+                                    (
+                                        fill == "wired",
+                                        "When fill holes is wired on, grey pixels stay grey "
+                                        "instead of becoming white.",
+                                    ),
+                                )
+                                if show
+                            ),
+                        )
+                        for fill in ("saved", "wired", "off")
+                        for temporal, flip in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                ),
             ),
         )
 
