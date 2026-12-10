@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -22,11 +23,16 @@ from dinkster_api.v1 import (
     AssetWriter,
     Editor,
     Input,
+    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     Row,
     SaveTargetWidget,
     TypeExpr,
@@ -194,7 +200,7 @@ class CheckpointSave(Node):
 class ModelSave(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.model_save",
                 category="model/merging",
@@ -217,6 +223,51 @@ class ModelSave(Node):
                 search_terms=("export model", "checkpoint save"),
             ),
             "ModelSave",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ModelSaveKJ",
+                    migration=ReplacementMigration(("filename_prefix", "model_key_prefix")),
+                    source_body=(
+                        Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                        Input("filename_prefix", _STRING, default="diffusion_models/ComfyUI"),
+                        Input("model_key_prefix", _STRING, default="model.diffusion_model."),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=when,
+                            inputs={
+                                "model": MappingSource.copy("model"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                            },
+                            outputs={},
+                            warning=warning,
+                        )
+                        for when, warning in (
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("model_key_prefix")
+                                    ),
+                                    ReplacementPredicate.value_equals(
+                                        "model_key_prefix", "model.diffusion_model."
+                                    ),
+                                ),
+                                "",
+                            ),
+                            (
+                                None,
+                                "The saved model uses the standard weight names instead of the "
+                                "chosen prefix.",
+                            ),
+                        )
+                    ),
+                ),
+            ),
         )
 
     @classmethod

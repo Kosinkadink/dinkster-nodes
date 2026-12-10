@@ -952,6 +952,35 @@ class SaveImage(Node):
             search_terms=("export image", "write image", "Save Image (Advanced)"),
             replacements=(
                 ReplacementRule(
+                    from_type="SaveImageWithAlpha",
+                    source_body=(
+                        Input("images", _IMAGE),
+                        Input("mask", _MASK),
+                        Input("filename_prefix", _STRING, default="ComfyUI"),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.save_image",
+                            nodes={
+                                "alpha": ReplacementNode.build(
+                                    "dinkster.image.join_image_with_alpha"
+                                ),
+                            },
+                            inputs={
+                                "alpha:image": MappingSource.copy("images"),
+                                "alpha:alpha": MappingSource.copy("mask"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                            },
+                            slot_variants={"format": "png"},
+                            links=(ReplacementLink("alpha:IMAGE", "images"),),
+                            warning=(
+                                "The file count changes when image and mask counts differ. "
+                                "Resized masks give different alpha."
+                            ),
+                        ),
+                    ),
+                ),
+                ReplacementRule(
                     from_type="SaveImage",
                     source_body=(
                         Input("images", _IMAGE),
