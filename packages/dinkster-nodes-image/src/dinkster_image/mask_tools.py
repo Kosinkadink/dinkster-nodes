@@ -710,6 +710,94 @@ class CreateMask(Node):
                     ),
                 ),
                 ReplacementRule(
+                    "CreateTextMask",
+                    migration=ReplacementMigration(
+                        (
+                            "invert",
+                            "frames",
+                            "text_x",
+                            "text_y",
+                            "font_size",
+                            "font_color",
+                            "text",
+                            "font",
+                            "width",
+                            "height",
+                            "start_rotation",
+                            "end_rotation",
+                        )
+                    ),
+                    source_body=(
+                        Input("invert", BOOL, default=False),
+                        number("frames", 1, 1, 4096),
+                        number("text_x", 0, 0, 4096),
+                        number("text_y", 0, 0, 4096),
+                        number("font_size", 32, 8, 4096),
+                        Input("font_color", STRING, default="white"),
+                        Input("text", STRING, default="HELLO!"),
+                        Input("font", TypeExpr.concrete(CORE_COMBO), widget=ComboWidget()),
+                        number("width", 512, 16, 4096),
+                        number("height", 512, 16, 4096),
+                        number("start_rotation", 0, 0, 359),
+                        number("end_rotation", 0, -359, 359),
+                        Output("IMAGE", IMAGE),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected("font_color")
+                            if colour == "wired"
+                            else ReplacementPredicate.not_(
+                                ReplacementPredicate.value_equals("font_color", "white")
+                            )
+                            if colour == "saved"
+                            else None,
+                            nodes={
+                                "adjust": ReplacementNode("dinkster.image.adjust_mask"),
+                                "image": ReplacementNode("dinkster.image.mask_to_image"),
+                            },
+                            slot_variants={
+                                "size": "typed",
+                                "shape": "text",
+                                "level": "curve",
+                                "adjust:threshold": "off",
+                                "adjust:snap": "off",
+                            },
+                            inputs={
+                                "size.width": MappingSource.copy("width"),
+                                "size.height": MappingSource.copy("height"),
+                                "frames": MappingSource.copy("frames"),
+                                "shape.text": MappingSource.copy("text"),
+                                "shape.font_size": MappingSource.copy("font_size"),
+                                "shape.x": MappingSource.copy("text_x"),
+                                "shape.y": MappingSource.copy("text_y"),
+                                "adjust:invert": MappingSource.copy("invert"),
+                            },
+                            links=(
+                                ReplacementLink("mask", "adjust:mask"),
+                                ReplacementLink("adjust:mask", "image:mask"),
+                            ),
+                            outputs={"adjust:mask": "MASK", "image:IMAGE": "IMAGE"},
+                            warning=(
+                                "Font and word wrap are not preserved. "
+                                + (
+                                    "If the wired colour is not white, colour is not preserved. "
+                                    if colour == "wired"
+                                    else "Colour is not preserved. "
+                                    if colour == "saved"
+                                    else ""
+                                )
+                                + (
+                                    "If the start and end rotations differ, "
+                                    "rotation is not preserved."
+                                )
+                            ),
+                        )
+                        for colour in ("wired", "saved", "white")
+                    ),
+                ),
+                ReplacementRule(
                     "CreateGradientMask",
                     migration=ReplacementMigration(("invert", "frames", "width", "height")),
                     source_body=(
