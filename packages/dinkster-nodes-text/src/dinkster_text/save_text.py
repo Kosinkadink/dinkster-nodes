@@ -113,47 +113,59 @@ class SaveText(Node):
                     migration=ReplacementMigration(
                         ("string", "filename_prefix", "output_folder", "file_extension")
                     ),
-                    cases=(
+                    cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.input_connected("file_extension"),
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.input_connected("file_extension"),)
+                                    if mode == "wired"
+                                    else (
+                                        ReplacementPredicate.value_equals(
+                                            "file_extension", ".json"
+                                        ),
+                                    )
+                                    if mode == "json"
+                                    else ()
+                                ),
+                                *(
+                                    (ReplacementPredicate.output_connected("filename"),)
+                                    if filename_connected
+                                    else ()
+                                ),
+                            )
+                            if mode != "saved" or filename_connected
+                            else None,
                             inputs={
                                 "text": MappingSource.copy("string"),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
-                                "format": MappingSource.constant("txt"),
+                                "format": MappingSource.constant("txt")
+                                if mode == "wired"
+                                else MappingSource.from_value(
+                                    "file_extension",
+                                    ValueTransform.enum_rename(
+                                        {f".{kind}": kind for kind in _FORMATS}
+                                    ),
+                                ),
                             },
                             warning=(
-                                "The output folder and file name output are not preserved. "
-                                "A wired extension is dropped and the file is saved as txt."
+                                "The output folder is not preserved."
+                                + (
+                                    " The file name output is not kept."
+                                    if filename_connected
+                                    else ""
+                                )
+                                + (
+                                    " A wired extension is dropped and the file is saved as txt."
+                                    if mode == "wired"
+                                    else " Valid JSON is saved pretty-printed."
+                                    if mode == "json"
+                                    else ""
+                                )
                             ),
-                        ),
-                        *tuple(
-                            ReplacementCase.build(
-                                schema.node_type,
-                                when=ReplacementPredicate.value_equals("file_extension", ".json")
-                                if json_format
-                                else None,
-                                inputs={
-                                    "text": MappingSource.copy("string"),
-                                    "filename_prefix": MappingSource.copy("filename_prefix"),
-                                    "format": MappingSource.from_value(
-                                        "file_extension",
-                                        ValueTransform.enum_rename(
-                                            {f".{kind}": kind for kind in _FORMATS}
-                                        ),
-                                    ),
-                                },
-                                warning=(
-                                    "The output folder and file name output are not preserved."
-                                    + (
-                                        " Valid JSON is saved pretty-printed."
-                                        if json_format
-                                        else ""
-                                    )
-                                ),
-                            )
-                            for json_format in (True, False)
-                        ),
+                        )
+                        for mode in ("wired", "json", "saved")
+                        for filename_connected in (True, False)
                     ),
                 ),
             ),
