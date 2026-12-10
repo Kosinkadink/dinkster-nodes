@@ -710,7 +710,7 @@ class CreateMask(Node):
                         number("font_size", 32, 8, 4096),
                         Input("font_color", STRING, default="white"),
                         Input("text", STRING, default="HELLO!"),
-                        combo("font", ("",)),
+                        Input("font", TypeExpr.concrete(CORE_COMBO)),
                         number("width", 512, 16, 4096),
                         number("height", 512, 16, 4096),
                         number("start_rotation", 0, 0, 359),
