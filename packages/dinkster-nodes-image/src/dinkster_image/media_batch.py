@@ -507,7 +507,6 @@ class PickFromBatch(Node):
                                     ),
                                 },
                                 outputs={"batch": "output"},
-                                warning="Only image and mask batches are supported.",
                             )
                             for second in (True, False)
                         ),
@@ -592,12 +591,9 @@ class PickFromBatch(Node):
                                 if operation != "trim_start"
                                 else (),
                                 outputs={"batch": "output"},
-                                warning="Only image and mask batches are supported."
-                                + (
-                                    " Trimming every frame from the start leaves the last frame."
-                                    if operation == "trim_start"
-                                    else ""
-                                ),
+                                warning="Trimming every frame from the start leaves the last frame."
+                                if operation == "trim_start"
+                                else "",
                             )
                             for operation in ("trim_start", "keep_end", "trim_end", "max_count")
                         ),
