@@ -45,9 +45,6 @@
     "dinkster.image.save_image": {
       "displayName": "Save Image"
     },
-    "dinkster.image.preview_image": {
-      "displayName": "Preview Image"
-    },
     "dinkster.image.painter": {
       "displayName": "Painter"
     },
@@ -91,16 +88,13 @@
       "displayName": "Add Noise to Image"
     },
     "dinkster.image.image_stitch": {
-      "displayName": "Stitch Images"
+      "displayName": "Stitch"
     },
     "dinkster.image.mask_to_image": {
       "displayName": "Convert Mask to Image"
     },
     "dinkster.image.invert_mask": {
       "displayName": "Invert Mask"
-    },
-    "dinkster.image.mask_preview": {
-      "displayName": "Preview Mask"
     },
     "dinkster.image.morphology": {
       "displayName": "Apply Morphology"
@@ -181,15 +175,6 @@
       "download",
       "SaveImage"
     ],
-    "dinkster.image.preview_image": [
-      "preview",
-      "preview image",
-      "show image",
-      "view image",
-      "display image",
-      "image viewer",
-      "PreviewImage"
-    ],
     "dinkster.image.painter": [
       "Painter"
     ],
@@ -259,15 +244,6 @@
     ],
     "dinkster.image.invert_mask": [
       "InvertMask"
-    ],
-    "dinkster.image.mask_preview": [
-      "preview",
-      "preview mask",
-      "show mask",
-      "view mask",
-      "inspect mask",
-      "debug mask",
-      "MaskPreview"
     ],
     "dinkster.image.morphology": [
       "erode",

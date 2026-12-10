@@ -89,7 +89,7 @@ def _schema(
 class ImageAddNoise(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.image.image_add_noise",
                 "Add Noise to Image",
@@ -108,11 +108,45 @@ class ImageAddNoise(Node):
                         "strength",
                         _FLOAT,
                         default=0.5,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        widget=NumberWidget(min=0.0, max=10.0, step=0.01),
                     ),
                 ),
             ),
             "ImageAddNoise",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ImageNoiseAugmentation",
+                    migration=ReplacementMigration(("image", "noise_aug_strength", "seed")),
+                    source_body=(
+                        Input("image", _IMAGE),
+                        Input("noise_aug_strength", _FLOAT),
+                        Input(
+                            "seed",
+                            _INT,
+                            default=123,
+                            widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF, step=1),
+                            after_run="fixed",
+                            seed=True,
+                        ),
+                        Output("IMAGE", _IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "strength": MappingSource.copy("noise_aug_strength"),
+                                "seed": MappingSource.copy("seed"),
+                            },
+                            outputs={"IMAGE": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -134,13 +168,14 @@ class ImageAddNoise(Node):
 class ImageStitch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        media = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
         schema = with_identity_replacement(
-            _schema(
-                "dinkster.image.image_stitch",
-                "Stitch Images",
-                "image/transform",
-                (
-                    Input("image1", _IMAGE),
+            NodeSchema(
+                node_type="dinkster.image.image_stitch",
+                display_name="Stitch",
+                category="image/transform",
+                body=(
+                    Input("image1", media),
                     _combo("direction", ("right", "down", "left", "up"), default="right"),
                     Input(
                         "match_image_size",
@@ -148,7 +183,7 @@ class ImageStitch(Node):
                         default=True,
                         widget=BooleanWidget(label_on="on", label_off="off"),
                     ),
-                    Input("image2", _IMAGE, required=False),
+                    Input("image2", TypeExpr.union(IMAGE_TYPE, MASK_TYPE), required=False),
                     Section(
                         "advanced",
                         label="Advanced",
@@ -169,6 +204,7 @@ class ImageStitch(Node):
                             ),
                         ),
                     ),
+                    Output("IMAGE", media),
                 ),
             ),
             "ImageStitch",
@@ -203,7 +239,6 @@ class ImageStitch(Node):
                             "spacing_color": MappingSource.constant("black"),
                         },
                         outputs={"IMAGE": "output"},
-                        warning="Masks cannot be stitched. Convert them to images first.",
                     ),
                 ),
             )
@@ -282,6 +317,14 @@ class ImageStitch(Node):
         utils = importlib.import_module("dinkster_inference.utils")
         image1 = materialize_image(image1)
         image2 = materialize_image(image2)
+        output_is_mask = image1.ndim == 3
+        if output_is_mask:
+            if image2.ndim == 4:
+                image2 = image2[..., : min(3, image2.shape[-1])].mean(dim=-1)
+            image1 = image1.unsqueeze(-1)
+            image2 = image2.unsqueeze(-1)
+        elif image2.ndim == 3:
+            image2 = image2.unsqueeze(-1).expand(-1, -1, -1, image1.shape[-1])
         if image1.shape[0] != image2.shape[0]:
             batch_size = max(image1.shape[0], image2.shape[0])
             if image1.shape[0] < batch_size:
@@ -302,7 +345,8 @@ class ImageStitch(Node):
                 target_width, target_height = width1, int(width1 / aspect_ratio)
             image2 = utils.common_upscale(
                 image2.movedim(-1, 1), target_width, target_height, method, "disabled"
-            ).movedim(1, -1)
+            )
+            image2 = image2.unsqueeze(-1) if image2.ndim == 3 else image2.movedim(1, -1)
         colors: dict[str, float | tuple[float, float, float]] = {
             "white": 1.0,
             "black": 0.0,
@@ -311,6 +355,8 @@ class ImageStitch(Node):
             "blue": (0.0, 0.0, 1.0),
         }
         color = colors[spacing_color]
+        if output_is_mask and isinstance(color, tuple):
+            color = sum(color) / len(color)
         if not match_image_size:
             height1, width1 = image1.shape[1:3]
             height2, width2 = image2.shape[1:3]
@@ -390,4 +436,5 @@ class ImageStitch(Node):
                 if spacing.shape[-1] == 4:
                     spacing[..., 3] = 1.0
             images.insert(1, spacing)
-        return cls.outputs(IMAGE=torch.cat(images, dim=2 if direction in ("left", "right") else 1))
+        result = torch.cat(images, dim=2 if direction in ("left", "right") else 1)
+        return cls.outputs(IMAGE=result.squeeze(-1) if output_is_mask else result)

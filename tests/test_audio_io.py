@@ -11,7 +11,6 @@ import pytest
 from dinkster_api.v1 import Record
 from dinkster_assets import AssetRef, MountSnapshotResolver
 from dinkster_audio.audio_generators import EmptyAudio
-from dinkster_audio.audio_io import PreviewAudio
 from dinkster_schema.reporting import capture_saved_artifacts
 
 
@@ -86,11 +85,3 @@ def test_empty_audio_matches_declared_sample_count_and_layout() -> None:
         "dict[str, Any]", EmptyAudio.execute(duration=0.5, sample_rate=8000, channels=6)["AUDIO"]
     )
     assert cast(np.ndarray, surround["waveform"]).shape == (1, 6, 4000)
-
-
-def test_preview_passes_audio_through_and_rejects_absent_audio() -> None:
-    audio = _sine(samples=64)
-    result = PreviewAudio.execute(audio=audio)
-    assert result["audio"] is audio
-    with pytest.raises(ValueError, match="input audio is None"):
-        PreviewAudio.execute(audio=None)

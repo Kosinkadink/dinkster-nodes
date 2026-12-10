@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
 from dinkster_api.v1 import (
     CORE_FLOAT,
+    LATENT_TYPE,
+    MASK_TYPE,
     MODEL_TYPE,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
     TypeExpr,
     with_identity_replacement,
@@ -85,7 +93,7 @@ class ScaleROPE(Node):
 class DifferentialDiffusion(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.differential_diffusion",
                 display_name="Differential Diffusion",
@@ -104,6 +112,54 @@ class DifferentialDiffusion(Node):
                 ),
             ),
             "DifferentialDiffusion",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "DifferentialDiffusionAdvanced",
+                    source_body=(
+                        Input("model", _MODEL),
+                        Input("samples", TypeExpr.concrete(LATENT_TYPE)),
+                        Input("mask", TypeExpr.concrete(MASK_TYPE)),
+                        Input(
+                            "multiplier",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=-10.0, max=10.0, step=0.001),
+                        ),
+                        Output("MODEL", _MODEL),
+                        Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("multiplier")
+                                ),
+                                ReplacementPredicate.value_equals("multiplier", 1.0),
+                            )
+                            if unchanged
+                            else None,
+                            nodes={
+                                "mask": ReplacementNode("dinkster.latent.set_latent_noise_mask"),
+                            },
+                            inputs={
+                                "model": MappingSource.link("model"),
+                                "strength": MappingSource.constant(1.0),
+                                "mask:samples": MappingSource.link("samples"),
+                                "mask:mask": MappingSource.link("mask"),
+                            },
+                            outputs={"MODEL": "MODEL", "mask:LATENT": "LATENT"},
+                            discard_inputs=("multiplier",),
+                            warning="" if unchanged else "The mask multiplier is not kept.",
+                        )
+                        for unchanged in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod

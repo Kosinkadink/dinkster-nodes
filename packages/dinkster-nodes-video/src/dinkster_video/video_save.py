@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
 from fractions import Fraction
 from io import BytesIO
+from itertools import product
 from typing import BinaryIO, cast
 
 import numpy as np
@@ -19,6 +21,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
+    LATENT_TYPE,
     MOUNT_TYPE,
     VIDEO_TYPE,
     AssetError,
@@ -29,6 +32,8 @@ from dinkster_api.v1 import (
     Editor,
     Formula,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     MountSnapshotWriter,
     MountWidget,
@@ -39,6 +44,9 @@ from dinkster_api.v1 import (
     Output,
     Record,
     ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -49,6 +57,7 @@ from dinkster_api.v1 import (
     TypeChoice,
     TypeExpr,
     Use,
+    ValueTransform,
     Variant,
     assemble_video,
     attach_saved_artifact,
@@ -143,6 +152,353 @@ def _switch(name: str, default: bool) -> Input:
     return Input(name, _BOOL, default=default, widget=BooleanWidget(label_on="on", label_off="off"))
 
 
+def _vhs_combine_rule() -> ReplacementRule:
+    formats = (
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("video/h264-mp4", "h264"),
+        ("video/nvenc_h264-mp4", "h264"),
+        ("video/h265-mp4", "h265"),
+        ("video/nvenc_hevc-mp4", "h265"),
+        ("video/av1-webm", "av1"),
+        ("video/nvenc_av1-mp4", "av1"),
+        ("video/webm", "vp9"),
+        ("video/ProRes", "prores"),
+        ("video/ffv1-mkv", "ffv1"),
+        ("video/ffmpeg-gif", "gif"),
+        ("video/gifski", "gif"),
+        ("video/8bit-png", "png"),
+        ("video/16bit-png", "png"),
+        (None, "auto"),
+    )
+    cases: list[ReplacementCase] = []
+    for decode in (True, False):
+        decoder = {"decode": ReplacementNode.build("dinkster.latent.vae_decode")} if decode else {}
+        inputs = (
+            {
+                "decode:samples": MappingSource.copy("images"),
+                "decode:vae": MappingSource.copy("vae"),
+            }
+            if decode
+            else {}
+        )
+        for preview in (True, False):
+            for source_format, codec, dither in (
+                ((None, "", None),)
+                if preview
+                else tuple(
+                    (source, codec, dither)
+                    for source, codec in formats
+                    for dither in (
+                        (False, True) if source in ("video/ffmpeg-gif", "video/gifski") else (None,)
+                    )
+                )
+            ):
+                animated = codec in ("gif", "webp")
+                for forever in (True, False) if animated else (False,):
+                    when: list[ReplacementPredicate] = []
+                    if decode:
+                        when.append(ReplacementPredicate.input_connected("vae"))
+                    if preview:
+                        when.append(
+                            ReplacementPredicate.any_of(
+                                ReplacementPredicate.value_equals("save_output", False),
+                                ReplacementPredicate.value_equals("save_image", False),
+                            )
+                        )
+                    if source_format is not None:
+                        when.append(ReplacementPredicate.value_equals("format", source_format))
+                    if forever:
+                        when.append(ReplacementPredicate.value_equals("loop_count", 0))
+                    if dither is False:
+                        when.append(ReplacementPredicate.value_equals("dither", "none"))
+                    png = source_format in ("video/8bit-png", "video/16bit-png")
+                    target = (
+                        "dinkster.utilities.preview"
+                        if preview
+                        else "dinkster.image.save_image"
+                        if png
+                        else "dinkster.video.save_video"
+                    )
+                    port = "input" if preview else "images" if png else "video"
+                    mapped = dict(inputs)
+                    nodes = dict(decoder)
+                    links = [ReplacementLink("decode:IMAGE", port)] if decode else []
+                    if not decode:
+                        mapped[port] = MappingSource.copy("images")
+                    variants: dict[str, str] = {}
+                    if preview:
+                        mapped["frame_rate"] = MappingSource.from_value("frame_rate")
+                        animated_source = ReplacementPredicate.any_of(
+                            *(
+                                ReplacementPredicate.value_equals("format", source)
+                                for source, target_codec in formats
+                                if target_codec in ("gif", "webp")
+                            )
+                        )
+                        losses = (
+                            ("sound", ReplacementPredicate.input_connected("audio")),
+                            (
+                                "ping-pong",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("pingpong"),
+                                    ReplacementPredicate.value_equals("pingpong", True),
+                                ),
+                            ),
+                            (
+                                "repeats",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("loop_count"),
+                                    ReplacementPredicate.all_of(
+                                        animated_source,
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("loop_count", 1)
+                                        ),
+                                    ),
+                                    ReplacementPredicate.all_of(
+                                        ReplacementPredicate.not_(animated_source),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("loop_count", 0)
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        )
+                        warning = ""
+                    else:
+                        variants["format"] = "png" if png else codec
+                        mapped["filename_prefix"] = MappingSource.copy("filename_prefix")
+                        warning = ""
+                        losses = (
+                            (
+                                (
+                                    "Pixel format",
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("pix_fmt"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("pix_fmt", "yuv420p")
+                                        ),
+                                    ),
+                                ),
+                                (
+                                    "color depth",
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("input_color_depth"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals(
+                                                "input_color_depth", "8bit"
+                                            )
+                                        ),
+                                    ),
+                                ),
+                            )
+                            if not png
+                            else ()
+                        )
+                        if source_format is not None and source_format.startswith("video/nvenc_"):
+                            warning = "The hardware encoder and the NVENC bit rate are not kept."
+                        if source_format == "video/gifski":
+                            warning += " The GIF quality setting is not kept."
+                        if png:
+                            mapped["png_bit_depth"] = MappingSource.constant(
+                                "16-bit" if source_format == "video/16bit-png" else "8-bit"
+                            )
+                        else:
+                            variants["video"] = "images"
+                            mapped["video.fps"] = MappingSource.copy("frame_rate")
+                            mapped["ping_pong"] = MappingSource.copy("pingpong")
+                            if animated:
+                                mapped["format.loop"] = MappingSource.constant(
+                                    "forever" if forever else "once"
+                                )
+                                if not forever:
+                                    losses = (
+                                        *losses,
+                                        (
+                                            "a set number of loops",
+                                            ReplacementPredicate.any_of(
+                                                ReplacementPredicate.input_connected("loop_count"),
+                                                ReplacementPredicate.not_(
+                                                    ReplacementPredicate.value_equals(
+                                                        "loop_count", 1
+                                                    )
+                                                ),
+                                            ),
+                                        ),
+                                    )
+                            else:
+                                mapped.update(
+                                    {
+                                        "video.audio": MappingSource.copy("audio"),
+                                        "loop_count": MappingSource.copy("loop_count"),
+                                        "metadata": MappingSource.copy("save_metadata"),
+                                        "trim_to_audio": MappingSource.copy("trim_to_audio"),
+                                    }
+                                )
+                            if codec in ("h264", "h265", "av1", "vp9"):
+                                ceiling = 51 if codec in ("h264", "h265") else 63
+                                nodes["quality"] = ReplacementNode.build(
+                                    "dinkster.utilities.primitive_int",
+                                    values={
+                                        "value": {
+                                            "video/h264-mp4": 19,
+                                            "video/h265-mp4": 22,
+                                            "video/av1-webm": 23,
+                                            "video/webm": 20,
+                                        }.get(source_format or "", 24 if codec == "av1" else 18)
+                                    },
+                                )
+                                nodes["cap"] = ReplacementNode.build(
+                                    "dinkster.utilities.math_expression",
+                                    values={"expression": f"min(a, {ceiling})"},
+                                )
+                                mapped["quality:value"] = MappingSource.copy("crf")
+                                links.extend(
+                                    (
+                                        ReplacementLink("quality:INT", "cap:values.a"),
+                                        ReplacementLink("cap:FLOAT", "format.crf"),
+                                    )
+                                )
+                            if dither is not None:
+                                mapped["format.dither"] = MappingSource.constant(dither)
+                            if codec == "webp":
+                                mapped["format.lossless"] = MappingSource.copy("lossless")
+                            if codec == "prores":
+                                mapped["format.profile"] = MappingSource.from_value(
+                                    "profile",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "1": "lt",
+                                            "2": "standard",
+                                            "3": "hq",
+                                            "4": "4444",
+                                            "lt": "lt",
+                                            "standard": "standard",
+                                            "hq": "hq",
+                                            "4444": "4444",
+                                            "4444xq": "4444xq",
+                                        }
+                                    ),
+                                )
+                        if source_format is None:
+                            warning += " The custom format is replaced by automatic encoding."
+                    case = ReplacementCase.build(
+                        target,
+                        when=ReplacementPredicate.all_of(*when) if when else None,
+                        nodes=nodes,
+                        links=tuple(links),
+                        input_families={
+                            "cap:values": InputFamilyMapping.from_members(
+                                InputFamilyMember.build("a", inputs={})
+                            )
+                        }
+                        if "cap" in nodes
+                        else {},
+                        slot_variants=variants,
+                        inputs=mapped,
+                        warning=warning,
+                    )
+                    losses = (
+                        *losses,
+                        (
+                            "the file-name output",
+                            ReplacementPredicate.output_connected("Filenames"),
+                        ),
+                    )
+                    for active in product((True, False), repeat=len(losses)):
+                        conditions = [*when]
+                        names: list[str] = []
+                        for (name, predicate), applies in zip(losses, active, strict=True):
+                            conditions.append(
+                                predicate if applies else ReplacementPredicate.not_(predicate)
+                            )
+                            if applies:
+                                names.append(name)
+                        loop_loss = "a set number of loops" in names
+                        names = [name for name in names if name != "a set number of loops"]
+                        sentence = ""
+                        if names:
+                            subject = (
+                                names[0]
+                                if len(names) == 1
+                                else ", ".join(names[:-1]) + " and " + names[-1]
+                            )
+                            sentence = (
+                                subject[0].upper()
+                                + subject[1:]
+                                + (
+                                    " is not kept."
+                                    if len(names) == 1 and names[0] != "repeats"
+                                    else " are not kept."
+                                )
+                            )
+                        if loop_loss:
+                            sentence = (
+                                sentence + " A set number of loops becomes one play."
+                            ).strip()
+                        cases.append(
+                            replace(
+                                case,
+                                when=ReplacementPredicate.all_of(*conditions),
+                                warning=" ".join(
+                                    part.strip() for part in (warning, sentence) if part
+                                ),
+                            )
+                        )
+    cases[-1] = replace(cases[-1], when=None)
+    return ReplacementRule(
+        "VHS_VideoCombine",
+        migration=ReplacementMigration(
+            (
+                "images",
+                "frame_rate",
+                "loop_count",
+                "filename_prefix",
+                "format",
+                "pingpong",
+                "save_output",
+                "save_image",
+                "audio",
+                "meta_batch",
+                "vae",
+                "crf",
+                "lossless",
+                "profile",
+                "dither",
+                "save_metadata",
+                "trim_to_audio",
+                "pix_fmt",
+                "input_color_depth",
+                "quality",
+            )
+        ),
+        source_body=(
+            Input("images", TypeExpr.union(IMAGE_TYPE, LATENT_TYPE)),
+            Input("frame_rate", _FLOAT, default=8.0),
+            _integer("loop_count", 0, 0, 100),
+            Input("filename_prefix", _STRING, default="AnimateDiff"),
+            Input("format", _STRING, default="image/gif"),
+            _switch("pingpong", False),
+            _switch("save_output", True),
+            _switch("save_image", True),
+            Input("audio", TypeExpr.concrete(AUDIO_TYPE), required=False),
+            Input("meta_batch", TypeExpr.variable("manager"), required=False),
+            Input("vae", TypeExpr.concrete("VAE"), required=False),
+            Input("crf", _INT, widget=NumberWidget(min=0, max=100)),
+            _switch("lossless", True),
+            Input("profile", _STRING, default="hq"),
+            Input("dither", _STRING, default="sierra2_4a"),
+            _switch("save_metadata", True),
+            _switch("trim_to_audio", False),
+            Input("pix_fmt", _STRING, default="yuv420p"),
+            Input("input_color_depth", _STRING, default="8bit"),
+            _integer("quality", 90, 1, 100),
+            Output("Filenames", TypeExpr.variable("filenames")),
+        ),
+        cases=tuple(cases),
+    )
+
+
 class SaveVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -156,6 +512,7 @@ class SaveVideo(Node):
             )
 
         replacements = [
+            _vhs_combine_rule(),
             ReplacementRule(
                 from_type="SaveWEBM",
                 cases=tuple(
