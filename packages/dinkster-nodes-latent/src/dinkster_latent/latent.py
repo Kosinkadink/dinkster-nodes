@@ -487,81 +487,82 @@ class PickFromLatentBatch(Node):
                             schema.node_type,
                             when=ReplacementPredicate.all_of(
                                 *(
-                                    (ReplacementPredicate.value_equals("start_index", -1),)
-                                    if tail
+                                    (ReplacementPredicate.input_connected("start_index"),)
+                                    if wired_start
                                     else ()
                                 ),
                                 *(
-                                    (ReplacementPredicate.value_equals("num_frames", -1),)
+                                    (
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("num_frames")
+                                        ),
+                                        ReplacementPredicate.value_equals("num_frames", -1),
+                                    )
                                     if to_end
                                     else ()
                                 ),
                             )
-                            if tail or to_end
+                            if wired_start or to_end
                             else None,
                             nodes={
                                 "count": ReplacementNode("dinkster.utilities.primitive_int"),
+                                "fanout": ReplacementNode(schema.node_type),
+                                "info": ReplacementNode("dinkster.latent.get_latent_size"),
+                                "start": ReplacementNode("dinkster.utilities.math_expression"),
                                 **(
-                                    {
-                                        "fanout": ReplacementNode(schema.node_type),
-                                        "info": ReplacementNode("dinkster.latent.get_latent_size"),
-                                        "start": ReplacementNode(
-                                            "dinkster.utilities.math_expression"
-                                        ),
+                                    {}
+                                    if wired_start
+                                    else {
+                                        "saved_start": ReplacementNode(
+                                            "dinkster.utilities.primitive_int"
+                                        )
                                     }
-                                    if tail
-                                    else {}
                                 ),
                             },
-                            slot_variants={
-                                "pick": "range",
-                                **({"fanout:pick": "range"} if tail else {}),
-                            },
+                            slot_variants={"pick": "range", "fanout:pick": "range"},
                             inputs={
                                 "count:value": MappingSource.constant(16384)
                                 if to_end
                                 else MappingSource.copy("num_frames"),
+                                "fanout:samples": MappingSource.copy("latents"),
+                                "fanout:pick.start": MappingSource.constant(0),
+                                "fanout:pick.count": MappingSource.constant(16384),
+                                "start:expression": MappingSource.constant(
+                                    "max(0, c - b) if a == -1 else a"
+                                ),
                                 **(
-                                    {
-                                        "fanout:samples": MappingSource.copy("latents"),
-                                        "fanout:pick.start": MappingSource.constant(0),
-                                        "fanout:pick.count": MappingSource.constant(16384),
-                                        "start:expression": MappingSource.constant("max(0, a - b)"),
-                                    }
-                                    if tail
-                                    else {
-                                        "samples": MappingSource.copy("latents"),
-                                        "pick.start": MappingSource.copy("start_index"),
-                                    }
+                                    {}
+                                    if wired_start
+                                    else {"saved_start:value": MappingSource.copy("start_index")}
                                 ),
                             },
                             input_families={
                                 "start:values": InputFamilyMapping.from_members(
-                                    InputFamilyMember.build("a", inputs={}),
+                                    InputFamilyMember.build(
+                                        "a",
+                                        inputs={"value": MappingSource.link("start_index")}
+                                        if wired_start
+                                        else {},
+                                    ),
                                     InputFamilyMember.build("b", inputs={}),
+                                    InputFamilyMember.build("c", inputs={}),
                                 )
-                            }
-                            if tail
-                            else {},
+                            },
                             links=(
                                 ReplacementLink("count:INT", "pick.count"),
+                                ReplacementLink("fanout:LATENT", "info:latent"),
+                                ReplacementLink("fanout:LATENT", "samples"),
+                                ReplacementLink("info:batch_size", "start:values.c"),
+                                ReplacementLink("count:INT", "start:values.b"),
+                                ReplacementLink("start:INT", "pick.start"),
                                 *(
-                                    (
-                                        ReplacementLink("fanout:LATENT", "info:latent"),
-                                        ReplacementLink("fanout:LATENT", "samples"),
-                                        ReplacementLink("info:batch_size", "start:values.a"),
-                                        ReplacementLink("count:INT", "start:values.b"),
-                                        ReplacementLink("start:INT", "pick.start"),
-                                    )
-                                    if tail
-                                    else ()
+                                    ()
+                                    if wired_start
+                                    else (ReplacementLink("saved_start:INT", "start:values.a"),)
                                 ),
                             ),
                             outputs={"LATENT": "LATENT"},
-                            discard_inputs=(
-                                *(("start_index",) if tail else ()),
-                                *(("num_frames",) if to_end else ()),
-                            ),
+                            discard_inputs=("num_frames",) if to_end else (),
                             warning=(
                                 "Video latents are picked by batch instead of by frame. "
                                 "An out-of-range start returns the last frames instead of "
@@ -570,7 +571,7 @@ class PickFromLatentBatch(Node):
                                 "(it stops the run or returns one frame)."
                             ),
                         )
-                        for tail, to_end in (
+                        for wired_start, to_end in (
                             (True, True),
                             (True, False),
                             (False, True),
