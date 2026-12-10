@@ -15,6 +15,8 @@ from dinkster_api.v1 import (
     UPSCALE_MODEL_TYPE,
     ComboWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -109,7 +111,15 @@ class ImageUpscaleWithModel(Node):
                                 else None
                             ),
                             nodes=(
-                                {"resize": ReplacementNode("dinkster.image.resize")}
+                                {
+                                    "resize": ReplacementNode("dinkster.image.resize"),
+                                    "info": ReplacementNode("dinkster.image.info"),
+                                    "ratio": ReplacementNode("dinkster.utilities.primitive_float"),
+                                    **{
+                                        side: ReplacementNode("dinkster.utilities.math_expression")
+                                        for side in ("width", "height")
+                                    },
+                                }
                                 if downscale
                                 else {}
                             ),
@@ -118,15 +128,43 @@ class ImageUpscaleWithModel(Node):
                                 "image": MappingSource.copy("images"),
                                 **(
                                     {
-                                        "resize:to.scale": MappingSource.copy("downscale_ratio"),
+                                        "ratio:value": MappingSource.copy("downscale_ratio"),
                                         "resize:method": MappingSource.copy("downscale_method"),
+                                        **{
+                                            f"{side}:expression": MappingSource.constant("a * b")
+                                            for side in ("width", "height")
+                                        },
                                     }
                                     if downscale
                                     else {}
                                 ),
                             },
-                            slot_variants={"resize:to": "scale"} if downscale else {},
-                            links=(ReplacementLink("IMAGE", "resize:input"),) if downscale else (),
+                            slot_variants={"resize:to": "size", "resize:to.fit": "stretch"}
+                            if downscale
+                            else {},
+                            input_families={
+                                f"{side}:values": InputFamilyMapping.from_members(
+                                    *(InputFamilyMember.build(key, inputs={}) for key in ("a", "b"))
+                                )
+                                for side in ("width", "height")
+                            }
+                            if downscale
+                            else {},
+                            links=(
+                                ReplacementLink("IMAGE", "info:image"),
+                                ReplacementLink("info:image", "resize:input"),
+                                *(
+                                    link
+                                    for side in ("width", "height")
+                                    for link in (
+                                        ReplacementLink(f"info:{side}", f"{side}:values.a"),
+                                        ReplacementLink("ratio:FLOAT", f"{side}:values.b"),
+                                        ReplacementLink(f"{side}:INT", f"resize:to.{side}"),
+                                    )
+                                ),
+                            )
+                            if downscale
+                            else (),
                             outputs={"resize:output" if downscale else "IMAGE": "IMAGE"},
                             warning="The precision choice is not preserved.",
                         )
