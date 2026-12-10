@@ -596,7 +596,8 @@ class CreateMask(Node):
                                 ReplacementPredicate.input_connected("frames"),
                                 False,
                                 "The gradient and its animation are different. "
-                                "A zero frame count stops the run.",
+                                "A wired zero frame count gives one frame or stops the run "
+                                "instead of an empty mask.",
                             ),
                             (None, False, "The gradient and its animation are different."),
                         )
