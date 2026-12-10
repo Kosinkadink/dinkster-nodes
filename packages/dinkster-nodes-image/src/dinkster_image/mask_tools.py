@@ -508,7 +508,7 @@ class CreateMask(Node):
                 Output("mask", MASK),
             ),
         )
-        return replacement(
+        schema = replacement(
             schema,
             "SolidMask",
             {
@@ -520,6 +520,90 @@ class CreateMask(Node):
             size="typed",
             shape="solid",
             level="curve",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CreateGradientMask",
+                    migration=ReplacementMigration(("invert", "frames", "width", "height")),
+                    source_body=(
+                        Input("invert", BOOL, default=False),
+                        number("frames", 0, 0, 255),
+                        number("width", 256, 16, 4096),
+                        number("height", 256, 16, 4096),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=when,
+                            nodes={
+                                "adjust": ReplacementNode("dinkster.image.adjust_mask"),
+                                **(
+                                    {"empty": ReplacementNode("dinkster.image.pick_from_batch")}
+                                    if empty
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "size": "typed",
+                                "shape": "gradient",
+                                "level": "curve",
+                                "adjust:threshold": "off",
+                                "adjust:snap": "off",
+                                **({"empty:pick": "indexes"} if empty else {}),
+                            },
+                            inputs={
+                                "size.width": MappingSource.copy("width"),
+                                "size.height": MappingSource.copy("height"),
+                                "frames": (
+                                    MappingSource.constant(1)
+                                    if empty
+                                    else MappingSource.copy("frames")
+                                ),
+                                "adjust:invert": MappingSource.copy("invert"),
+                                **(
+                                    {"empty:pick.indexes": MappingSource.constant("")}
+                                    if empty
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("mask", "adjust:mask"),
+                                *(
+                                    (ReplacementLink("adjust:mask", "empty:batch"),)
+                                    if empty
+                                    else ()
+                                ),
+                            ),
+                            outputs={"empty:batch" if empty else "adjust:mask": "MASK"},
+                            warning=warning,
+                        )
+                        for when, empty, warning in (
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("frames")
+                                    ),
+                                    ReplacementPredicate.value_equals("frames", 0),
+                                ),
+                                True,
+                                "",
+                            ),
+                            (
+                                ReplacementPredicate.input_connected("frames"),
+                                False,
+                                "The gradient and its animation are different. "
+                                "A wired zero frame count gives one frame or stops the run "
+                                "instead of an empty mask.",
+                            ),
+                            (None, False, "The gradient and its animation are different."),
+                        )
+                    ),
+                ),
+            ),
         )
 
     @classmethod
