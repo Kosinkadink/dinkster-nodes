@@ -63,6 +63,36 @@ _MASK = TypeExpr.concrete(MASK_TYPE)
 _SEARCH = ("image", "mask", "video")
 
 
+def _unwired_image_batch_input(first: int, last: int) -> ReplacementPredicate:
+    if first == last:
+        return ReplacementPredicate.all_of(
+            ReplacementPredicate.value_equals("inputcount", first),
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected(f"image_{first}")),
+        )
+    middle = (first + last) // 2
+    # Share prefix checks across count ranges instead of listing every prefix for every count.
+    return ReplacementPredicate.any_of(
+        _unwired_image_batch_input(first, middle),
+        ReplacementPredicate.all_of(
+            ReplacementPredicate.any_of(
+                *(
+                    ReplacementPredicate.value_equals("inputcount", count)
+                    for count in range(middle + 1, last + 1)
+                )
+            ),
+            ReplacementPredicate.any_of(
+                *(
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.input_connected(f"image_{index}")
+                    )
+                    for index in range(first, middle + 1)
+                ),
+                _unwired_image_batch_input(middle + 1, last),
+            ),
+        ),
+    )
+
+
 def _integer(name: str, default: int, minimum: int = 0, maximum: int = 16384) -> Input:
     return Input(
         name,
@@ -269,40 +299,62 @@ class Batch(Node):
                 ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
             )
         )
-        rules.append(
-            ReplacementRule(
-                "MaskBatchMulti",
-                cases=(
-                    ReplacementCase.build(
-                        target,
-                        indexed_inputs=IndexedInputChain(
-                            count_input="inputcount",
-                            min_count=2,
-                            max_count=1000,
-                            source_prefix="mask",
-                            target_family="items",
-                            target_member="item",
-                            member_prefix="item",
-                            capacity=50,
-                        ),
-                        slot_variants={"if_sizes_differ": "resize to the first"},
-                        inputs={
-                            "if_sizes_differ.method": MappingSource.constant("bicubic"),
-                            "if_sizes_differ.fit": MappingSource.constant("stretch"),
-                        },
-                        outputs={"batch": "masks"},
+        for source, name, output, method, fit in (
+            ("MaskBatchMulti", "mask", "masks", "bicubic", "stretch"),
+            ("ImageBatchMulti", "image", "images", "bilinear", "fill and crop"),
+        ):
+            media = TypeExpr.concrete(MASK_TYPE if name == "mask" else IMAGE_TYPE)
+            rules.append(
+                ReplacementRule(
+                    source,
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=when,
+                            indexed_inputs=IndexedInputChain(
+                                count_input="inputcount",
+                                min_count=2,
+                                max_count=1000,
+                                source_prefix=name,
+                                target_family="items",
+                                target_member="item",
+                                member_prefix="item",
+                                capacity=50,
+                            ),
+                            slot_variants={"if_sizes_differ": "resize to the first"},
+                            inputs={
+                                "if_sizes_differ.method": MappingSource.constant(method),
+                                "if_sizes_differ.fit": MappingSource.constant(fit),
+                            },
+                            outputs={"batch": output},
+                            warning=warning,
+                        )
+                        for when, warning in (
+                            (
+                                (
+                                    _unwired_image_batch_input(2, 1000),
+                                    "Unwired inputs add no black frames, "
+                                    "so the batch may be shorter.",
+                                ),
+                                (None, ""),
+                            )
+                            if name == "image"
+                            else ((None, ""),)
+                        )
                     ),
-                ),
-                migration=ReplacementMigration(
-                    ("inputcount", *(f"mask_{index}" for index in range(1, 1001)))
-                ),
-                source_body=(
-                    _integer("inputcount", 2, 2, 1000),
-                    *(Input(f"mask_{index}", _MASK) for index in range(1, 1001)),
-                    Output("masks", _MASK),
-                ),
+                    migration=ReplacementMigration(
+                        ("inputcount", *(f"{name}_{index}" for index in range(1, 1001)))
+                    ),
+                    source_body=(
+                        _integer("inputcount", 2, 2, 1000),
+                        *(
+                            Input(f"{name}_{index}", media, required=name == "mask" or index == 1)
+                            for index in range(1, 1001)
+                        ),
+                        Output(output, media),
+                    ),
+                )
             )
-        )
         return NodeSchema(
             node_type=target,
             display_name="Batch",
