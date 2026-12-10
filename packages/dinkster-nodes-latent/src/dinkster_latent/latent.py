@@ -208,6 +208,47 @@ class EmptyLatentImage(Node):
                     )
                     + (ReplacementCase.build("EmptyLatentImagePresets"),),
                 ),
+                ReplacementRule(
+                    "EmptyLatentImageCustomPresets",
+                    migration=ReplacementMigration(("dimensions", "invert", "batch_size")),
+                    source_body=(
+                        Input("dimensions", TypeExpr.concrete(CORE_COMBO)),
+                        Input(
+                            "invert",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        _integer("batch_size", 1, 1, 4096),
+                        Output("Latent", _LATENT),
+                        Output("Width", TypeExpr.concrete(CORE_INT)),
+                        Output("Height", TypeExpr.concrete(CORE_INT)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={
+                                side: ReplacementNode("dinkster.utilities.primitive_int")
+                                for side in ("width", "height")
+                            },
+                            inputs={
+                                "batch_size": MappingSource.copy("batch_size"),
+                                "width:value": MappingSource.constant(1024),
+                                "height:value": MappingSource.constant(1024),
+                            },
+                            links=tuple(
+                                ReplacementLink(f"{side}:INT", side)
+                                for side in ("width", "height")
+                            ),
+                            outputs={
+                                "LATENT": "Latent",
+                                "width:INT": "Width",
+                                "height:INT": "Height",
+                            },
+                            warning="The preset size is not preserved; set the width and height.",
+                        ),
+                    ),
+                ),
             ),
         )
 
