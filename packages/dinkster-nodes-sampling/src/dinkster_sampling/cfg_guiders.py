@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     Output,
     ReplacementCase,
     ReplacementMigration,
+    ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
     initialize_inference_process,
@@ -166,6 +167,16 @@ class CFGGuider(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
+                            when=ReplacementPredicate.any_of(
+                                ReplacementPredicate.input_connected("start_percent"),
+                                ReplacementPredicate.input_connected("end_percent"),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_equals("start_percent", 0.0)
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_equals("end_percent", 1.0)
+                                ),
+                            ),
                             inputs={
                                 name: MappingSource.copy(name)
                                 for name in ("model", "positive", "negative", "cfg")
@@ -175,6 +186,14 @@ class CFGGuider(Node):
                                 "Guidance now applies throughout sampling; "
                                 "its start and end are not preserved."
                             ),
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in ("model", "positive", "negative", "cfg")
+                            },
+                            outputs={"GUIDER": "GUIDER"},
                         ),
                     ),
                 ),
