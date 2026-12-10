@@ -462,6 +462,131 @@ class PickFromLatentBatch(Node):
             replacements=(
                 *schema.replacements,
                 ReplacementRule(
+                    "GetLatentRangeFromBatch",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("num_frames")
+                                ),
+                                ReplacementPredicate.value_equals("num_frames", 0),
+                            ),
+                            slot_variants={"pick": "indexes"},
+                            inputs={
+                                "samples": MappingSource.copy("latents"),
+                                "pick.indexes": MappingSource.constant(""),
+                            },
+                            outputs={"LATENT": "LATENT"},
+                            discard_inputs=("start_index", "num_frames"),
+                            warning="Video latents are picked by batch instead of by frame.",
+                        ),
+                    )
+                    + tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.input_connected("start_index"),)
+                                    if wired_start
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("num_frames")
+                                        ),
+                                        ReplacementPredicate.value_equals("num_frames", -1),
+                                    )
+                                    if to_end
+                                    else ()
+                                ),
+                            )
+                            if wired_start or to_end
+                            else None,
+                            nodes={
+                                "count": ReplacementNode("dinkster.utilities.primitive_int"),
+                                "fanout": ReplacementNode(schema.node_type),
+                                "info": ReplacementNode("dinkster.latent.get_latent_size"),
+                                "start": ReplacementNode("dinkster.utilities.math_expression"),
+                                **(
+                                    {}
+                                    if wired_start
+                                    else {
+                                        "saved_start": ReplacementNode(
+                                            "dinkster.utilities.primitive_int"
+                                        )
+                                    }
+                                ),
+                            },
+                            slot_variants={"pick": "range", "fanout:pick": "range"},
+                            inputs={
+                                "count:value": MappingSource.constant(16384)
+                                if to_end
+                                else MappingSource.copy("num_frames"),
+                                "fanout:samples": MappingSource.copy("latents"),
+                                "fanout:pick.start": MappingSource.constant(0),
+                                "fanout:pick.count": MappingSource.constant(16384),
+                                "start:expression": MappingSource.constant(
+                                    "max(0, c - b) if a == -1 else a"
+                                ),
+                                **(
+                                    {}
+                                    if wired_start
+                                    else {"saved_start:value": MappingSource.copy("start_index")}
+                                ),
+                            },
+                            input_families={
+                                "start:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "a",
+                                        inputs={"value": MappingSource.link("start_index")}
+                                        if wired_start
+                                        else {},
+                                    ),
+                                    InputFamilyMember.build("b", inputs={}),
+                                    InputFamilyMember.build("c", inputs={}),
+                                )
+                            },
+                            links=(
+                                ReplacementLink("count:INT", "pick.count"),
+                                ReplacementLink("fanout:LATENT", "info:latent"),
+                                ReplacementLink("fanout:LATENT", "samples"),
+                                ReplacementLink("info:batch_size", "start:values.c"),
+                                ReplacementLink("count:INT", "start:values.b"),
+                                ReplacementLink("start:INT", "pick.start"),
+                                *(
+                                    ()
+                                    if wired_start
+                                    else (ReplacementLink("saved_start:INT", "start:values.a"),)
+                                ),
+                            ),
+                            outputs={"LATENT": "LATENT"},
+                            discard_inputs=("num_frames",) if to_end else (),
+                            warning=(
+                                "Video latents are picked by batch instead of by frame. "
+                                "An out-of-range start returns the last frames instead of "
+                                "stopping the run. Selecting to the end keeps at most 16384 items. "
+                                "A wired 0 frames does not return an empty batch "
+                                "(it stops the run or returns one frame)."
+                            ),
+                        )
+                        for wired_start, to_end in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                    migration=ReplacementMigration(("latents", "start_index", "num_frames")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("start_index", 0, -1, 4096),
+                        _integer("num_frames", 1, -1, 4096),
+                        Output("LATENT", _LATENT),
+                    ),
+                ),
+                ReplacementRule(
                     "VHS_SelectLatents",
                     tuple(
                         ReplacementCase.build(
