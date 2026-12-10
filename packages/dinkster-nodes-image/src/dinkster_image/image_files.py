@@ -952,6 +952,178 @@ class SaveImage(Node):
             search_terms=("export image", "write image", "Save Image (Advanced)"),
             replacements=(
                 ReplacementRule(
+                    "SaveImageKJ",
+                    migration=ReplacementMigration(
+                        (
+                            "images",
+                            "filename_prefix",
+                            "output_folder",
+                            "caption_file_extension",
+                            "caption",
+                            "format",
+                            "quality",
+                        )
+                    ),
+                    source_body=(
+                        Input("images", _IMAGE),
+                        Input("filename_prefix", _STRING, default="ComfyUI"),
+                        Input("output_folder", _STRING, default="output"),
+                        Input("caption_file_extension", _STRING, default=".txt", required=False),
+                        Input("caption", _STRING, required=False, pin_first=True),
+                        _combo("format", ("png", "jpeg (no metadata)", "webp", "avif")),
+                        _integer("quality", 90, 1, 100),
+                        Output("filename", _STRING),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.save_image",
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.value_equals("format", file_format),)
+                                    if file_format != "png"
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.input_connected(
+                                            "caption_file_extension"
+                                        ),
+                                    )
+                                    if extension == "wired"
+                                    else (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.value_equals(
+                                                "caption_file_extension", extension
+                                            ),
+                                            ReplacementPredicate.value_equals(
+                                                "caption_file_extension", f".{extension}"
+                                            ),
+                                        ),
+                                    )
+                                    if extension != "other"
+                                    else ()
+                                ),
+                                *(
+                                    (ReplacementPredicate.output_connected("filename"),)
+                                    if filename_connected
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.input_connected("caption"),
+                                            ReplacementPredicate.value_present("caption"),
+                                        ),
+                                    )
+                                    if caption_present
+                                    else ()
+                                ),
+                            )
+                            if (file_format, extension, filename_connected, caption_present)
+                            != ("png", "other", False, False)
+                            else None,
+                            slot_variants={
+                                "format": "jpeg"
+                                if file_format == "jpeg (no metadata)"
+                                else file_format
+                            },
+                            nodes={
+                                **(
+                                    {
+                                        "quality": ReplacementNode(
+                                            "dinkster.utilities.primitive_int"
+                                        ),
+                                        "math": ReplacementNode(
+                                            "dinkster.utilities.math_expression"
+                                        ),
+                                    }
+                                    if file_format == "avif"
+                                    else {}
+                                ),
+                                **(
+                                    {"caption": ReplacementNode("dinkster.utilities.create_list")}
+                                    if caption_present
+                                    else {}
+                                ),
+                            },
+                            inputs={
+                                "images": MappingSource.copy("images"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                                "file_type": MappingSource.constant(
+                                    "caption" if extension == "caption" else "txt"
+                                ),
+                                **(
+                                    {"workflow": MappingSource.constant(False)}
+                                    if file_format == "jpeg (no metadata)"
+                                    else {}
+                                ),
+                                **(
+                                    {
+                                        "quality:value": MappingSource.copy("quality"),
+                                        "math:expression": MappingSource.constant(
+                                            "100 - max(1, ((100 - a) * 63 + 50) // 100)"
+                                        ),
+                                    }
+                                    if file_format == "avif"
+                                    else {"format.quality": MappingSource.copy("quality")}
+                                    if file_format != "png"
+                                    else {}
+                                ),
+                            },
+                            input_families={
+                                **(
+                                    {
+                                        "math:values": InputFamilyMapping.from_members(
+                                            InputFamilyMember.build("a", inputs={})
+                                        )
+                                    }
+                                    if file_format == "avif"
+                                    else {}
+                                ),
+                                **(
+                                    {
+                                        "caption:inputs": InputFamilyMapping.from_members(
+                                            InputFamilyMember.build(
+                                                "input0",
+                                                inputs={"input": MappingSource.copy("caption")},
+                                            )
+                                        )
+                                    }
+                                    if caption_present
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                *(
+                                    (
+                                        ReplacementLink("quality:INT", "math:values.a"),
+                                        ReplacementLink("math:INT", "format.quality"),
+                                    )
+                                    if file_format == "avif"
+                                    else ()
+                                ),
+                                *(
+                                    (ReplacementLink("caption:list", "captions"),)
+                                    if caption_present
+                                    else ()
+                                ),
+                            ),
+                            warning="The output folder is not preserved."
+                            + (" The file name output is not kept." if filename_connected else "")
+                            + (
+                                " The caption file extension is not preserved;"
+                                " captions are saved as .txt."
+                                if caption_present and extension in ("wired", "other")
+                                else ""
+                            ),
+                        )
+                        for file_format in ("avif", "jpeg (no metadata)", "webp", "png")
+                        for extension in ("wired", "caption", "txt", "other")
+                        for filename_connected in (True, False)
+                        for caption_present in (True, False)
+                    ),
+                ),
+                ReplacementRule(
                     from_type="SaveImageWithAlpha",
                     source_body=(
                         Input("images", _IMAGE),
