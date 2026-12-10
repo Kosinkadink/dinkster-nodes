@@ -550,6 +550,9 @@ class CreateMask(Node):
                             slot_variants={
                                 "size": "typed",
                                 "shape": "gradient",
+                                "level": "curve",
+                                "adjust:threshold": "off",
+                                "adjust:snap": "off",
                                 **({"empty:pick": "indexes"} if empty else {}),
                             },
                             inputs={
