@@ -236,7 +236,9 @@ class SetUnionControlNetType(Node):
                                 )
                                 if renamed
                                 else ReplacementPredicate.value_equals("type", "auto"),
-                            ),
+                            )
+                            if wired or renamed
+                            else None,
                             warning=" ".join(
                                 text
                                 for text in (
