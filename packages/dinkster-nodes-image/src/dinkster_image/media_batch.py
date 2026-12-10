@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Group,
+    IndexedInputChain,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -77,6 +78,7 @@ def _indexes(*, ranges: bool = False) -> Input:
         TypeExpr.concrete(CORE_STRING),
         default="0",
         widget=StringWidget(multiline=False),
+        accepts_list=CORE_INT,
         tooltip=(
             "Positions start at 0; negative positions count from the end. "
             "Ranges use start:end:step, excluding end; open bounds mean start/end of batch. "
@@ -87,10 +89,12 @@ def _indexes(*, ranges: bool = False) -> Input:
     )
 
 
-def _parse_indexes(text: str, *, size: int | None = None, skip_missing: bool = False) -> list[int]:
+def _parse_indexes(
+    value: str | list[int], *, size: int | None = None, skip_missing: bool = False
+) -> list[int]:
     indexes: list[int] = []
     try:
-        for token in text.split(","):
+        for token in value.split(",") if isinstance(value, str) else map(str, value):
             token = token.strip()
             if not token:
                 continue
@@ -265,56 +269,30 @@ class Batch(Node):
                 ("VHS_MergeMasks", ("mask_A", "mask_B"), "MASK"),
             )
         )
-        mask_cases: list[ReplacementCase] = []
-        for count in (*range(3, 1001), 2):
-            families: dict[str, InputFamilyMapping] = {}
-            nodes: dict[str, ReplacementNode] = {}
-            links: list[ReplacementLink] = []
-            variants: dict[str, str] = {}
-            inputs: dict[str, MappingSource] = {}
-            previous = ""
-            start = 1
-            while start <= count:
-                helper = "" if start == 1 else f"batch{start}"
-                prefix = f"{helper}:" if helper else ""
-                if helper:
-                    nodes[helper] = ReplacementNode.build(target)
-                    links.append(ReplacementLink(f"{previous}batch", f"{prefix}items.item0"))
-                offset = int(bool(helper))
-                end = min(count + 1, start + 50 - offset)
-                families[f"{prefix}items"] = InputFamilyMapping.from_members(
-                    *((InputFamilyMember.build("item0", inputs={}),) if helper else ()),
-                    *(
-                        InputFamilyMember.build(
-                            f"item{index - start + offset}",
-                            inputs={"item": MappingSource.copy(f"mask_{index}")},
-                        )
-                        for index in range(start, end)
-                    ),
-                )
-                variants[f"{prefix}if_sizes_differ"] = "resize to the first"
-                inputs[f"{prefix}if_sizes_differ.method"] = MappingSource.constant("bicubic")
-                inputs[f"{prefix}if_sizes_differ.fit"] = MappingSource.constant("stretch")
-                previous = prefix
-                start = end
-            mask_cases.append(
-                ReplacementCase.build(
-                    target,
-                    when=ReplacementPredicate.value_equals("inputcount", count)
-                    if count != 2
-                    else None,
-                    input_families=families,
-                    nodes=nodes,
-                    links=links,
-                    slot_variants=variants,
-                    inputs=inputs,
-                    outputs={f"{previous}batch": "masks"},
-                )
-            )
         rules.append(
             ReplacementRule(
                 "MaskBatchMulti",
-                cases=tuple(mask_cases),
+                cases=(
+                    ReplacementCase.build(
+                        target,
+                        indexed_inputs=IndexedInputChain(
+                            count_input="inputcount",
+                            min_count=2,
+                            max_count=1000,
+                            source_prefix="mask",
+                            target_family="items",
+                            target_member="item",
+                            member_prefix="item",
+                            capacity=50,
+                        ),
+                        slot_variants={"if_sizes_differ": "resize to the first"},
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                            "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                        },
+                        outputs={"batch": "masks"},
+                    ),
+                ),
                 migration=ReplacementMigration(
                     ("inputcount", *(f"mask_{index}" for index in range(1, 1001)))
                 ),
@@ -427,6 +405,203 @@ class PickFromBatch(Node):
             ),
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
             replacements=(
+                ReplacementRule(
+                    "RandomImageFromBatch",
+                    migration=ReplacementMigration(
+                        (
+                            "input",
+                            "start_index",
+                            "end_index",
+                            "num_frames",
+                            "randomness",
+                            "min_distance",
+                            "max_distance",
+                            "seed",
+                        )
+                    ),
+                    source_body=(
+                        Input("input", _MEDIA),
+                        _integer("start_index", 0, -4096, 4096),
+                        _integer("end_index", -1, -4096, 4096),
+                        _integer("num_frames", 1, 1, 4096),
+                        Input(
+                            "randomness",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        ),
+                        _integer("min_distance", 0, 0, 4096),
+                        _integer("max_distance", 0, 0, 4096),
+                        _integer("seed", 0, 0, (1 << 64) - 1),
+                        Output("output", _MEDIA),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("num_frames")
+                                ),
+                                ReplacementPredicate.value_equals("num_frames", 1),
+                            )
+                            if single_frame
+                            else None,
+                            slot_variants={"pick": "random"},
+                            inputs={
+                                "batch": MappingSource.copy("input"),
+                                "pick.count": MappingSource.copy("num_frames"),
+                                "pick.seed": MappingSource.copy("seed"),
+                            },
+                            outputs={"batch": "output"},
+                            discard_inputs=(
+                                "start_index",
+                                "end_index",
+                                "randomness",
+                                "min_distance",
+                                "max_distance",
+                            ),
+                            warning=(
+                                "The pick may differ. The sampling window, randomness and spacing "
+                                "rules are not kept."
+                                + (
+                                    " Asking for more frames than the batch has stops the run "
+                                    "instead of repeating frames."
+                                    if not single_frame
+                                    else ""
+                                )
+                            ),
+                        )
+                        for single_frame in (True, False)
+                    ),
+                ),
+                ReplacementRule(
+                    "GetImageRangeFromBatch",
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(
+                                *(ReplacementPredicate.input_connected(name) for name in wired),
+                                *(
+                                    (ReplacementPredicate.input_connected("start_index"),)
+                                    if wired_start
+                                    else ()
+                                ),
+                                *(
+                                    (ReplacementPredicate.value_equals("start_index", -1),)
+                                    if saved_tail
+                                    else ()
+                                ),
+                            )
+                            if wired or wired_start or saved_tail
+                            else None,
+                            slot_variants={
+                                "pick": "range",
+                                **({"mask:pick": "range"} if len(wired) == 2 else {}),
+                            },
+                            nodes={
+                                "count": ReplacementNode("dinkster.utilities.primitive_int"),
+                                "info": ReplacementNode("dinkster.image.info"),
+                                "start": ReplacementNode("dinkster.utilities.math_expression"),
+                                **({"mask": ReplacementNode(target)} if len(wired) == 2 else {}),
+                                **(
+                                    {}
+                                    if wired_start
+                                    else {
+                                        "saved_start": ReplacementNode(
+                                            "dinkster.utilities.primitive_int"
+                                        )
+                                    }
+                                ),
+                            },
+                            inputs={
+                                "count:value": MappingSource.copy("num_frames"),
+                                "info:image": MappingSource.copy(wired[0] if wired else "masks"),
+                                "start:expression": MappingSource.constant(
+                                    "max(0, c - b) if a == -1 else a"
+                                ),
+                                **(
+                                    {}
+                                    if wired_start
+                                    else {"saved_start:value": MappingSource.copy("start_index")}
+                                ),
+                                **(
+                                    {"mask:batch": MappingSource.copy("masks")}
+                                    if len(wired) == 2
+                                    else {}
+                                ),
+                            },
+                            input_families={
+                                "start:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "a",
+                                        inputs={"value": MappingSource.link("start_index")}
+                                        if wired_start
+                                        else {},
+                                    ),
+                                    InputFamilyMember.build("b", inputs={}),
+                                    InputFamilyMember.build("c", inputs={}),
+                                )
+                            },
+                            links=(
+                                ReplacementLink("count:INT", "pick.count"),
+                                ReplacementLink("info:image", "batch"),
+                                ReplacementLink("info:count", "start:values.c"),
+                                ReplacementLink("count:INT", "start:values.b"),
+                                ReplacementLink("start:INT", "pick.start"),
+                                *(
+                                    (
+                                        ReplacementLink("count:INT", "mask:pick.count"),
+                                        ReplacementLink("start:INT", "mask:pick.start"),
+                                    )
+                                    if len(wired) == 2
+                                    else ()
+                                ),
+                                *(
+                                    ()
+                                    if wired_start
+                                    else (ReplacementLink("saved_start:INT", "start:values.a"),)
+                                ),
+                            ),
+                            outputs={
+                                "batch": "IMAGE" if "images" in wired else "MASK",
+                                **({"mask:batch": "MASK"} if len(wired) == 2 else {}),
+                            },
+                            discard_inputs=tuple(
+                                name
+                                for name in ("images", "masks")
+                                if name not in (wired or ("masks",))
+                            ),
+                            warning=(
+                                "An out-of-range start returns the last frames "
+                                "instead of stopping the run."
+                            )
+                            if not saved_tail
+                            else "",
+                        )
+                        for wired, wired_start in (
+                            (("images", "masks"), True),
+                            (("images", "masks"), False),
+                            (("images",), True),
+                            (("images",), False),
+                            ((), True),
+                            ((), False),
+                        )
+                        for saved_tail in (
+                            (True, False) if not wired_start and len(wired) != 2 else (False,)
+                        )
+                    ),
+                    migration=ReplacementMigration(
+                        ("start_index", "num_frames", "images", "masks")
+                    ),
+                    source_body=(
+                        _integer("start_index", 0, -1, 4096),
+                        _integer("num_frames", 1, 1, 4096),
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                        Input("masks", _MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", _MASK),
+                    ),
+                ),
                 ReplacementRule(
                     "GetImagesFromBatchIndexed",
                     cases=(
@@ -683,7 +858,9 @@ class PickFromBatch(Node):
             result = value[indexes] if size else value[:0]
         elif pick.key == "indexes":
             try:
-                indexes = _parse_indexes(str(pick["indexes"]), size=size, skip_missing=skip_missing)
+                indexes = _parse_indexes(
+                    cast(str | list[int], pick["indexes"]), size=size, skip_missing=skip_missing
+                )
             except (ValueError, IndexError) as exc:
                 raise ValueError(f"input 'pick.indexes': {exc}") from exc
             result = value[indexes]
@@ -734,7 +911,18 @@ class EditBatch(Node):
                             ),
                         ),
                         Option("spread", rows=(_integer("gap", 1, 0, 4096),)),
-                        Option("drop empty masks", rows=(Input("mask", _MASK),)),
+                        Option(
+                            "drop empty masks",
+                            rows=(
+                                Input("mask", _MASK),
+                                Output("dropped", _MEDIA, own_row=True),
+                                Output(
+                                    "indexes",
+                                    TypeExpr.list_of(TypeExpr.concrete(CORE_INT)),
+                                    own_row=True,
+                                ),
+                            ),
+                        ),
                     ),
                     shared=(_indexes(),),
                     default="reverse",
@@ -778,6 +966,144 @@ class EditBatch(Node):
                         ),
                         Output("images", TypeExpr.concrete(IMAGE_TYPE)),
                         Output("masks", TypeExpr.concrete(MASK_TYPE)),
+                    ),
+                ),
+                ReplacementRule(
+                    "FilterZeroMasksAndCorrespondingImages",
+                    migration=ReplacementMigration(("masks", "original_images")),
+                    source_body=(
+                        Input("masks", _MASK),
+                        Input("original_images", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                        Output("non_zero_masks_out", _MASK),
+                        Output("non_zero_mask_images_out", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("zero_mask_images_out", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output(
+                            "zero_mask_images_out_indexes",
+                            TypeExpr.list_of(TypeExpr.concrete(CORE_INT)),
+                        ),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=(
+                                ReplacementPredicate.input_connected("original_images")
+                                if images
+                                else None
+                            ),
+                            nodes={
+                                "info": ReplacementNode.build("dinkster.image.info"),
+                                **(
+                                    {"images": ReplacementNode.build("dinkster.image.edit_batch")}
+                                    if images
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "do": "drop empty masks",
+                                **({"images:do": "drop empty masks"} if images else {}),
+                            },
+                            inputs={
+                                "info:image": MappingSource.copy("masks"),
+                                **(
+                                    {"images:batch": MappingSource.copy("original_images")}
+                                    if images
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("info:image", "batch"),
+                                ReplacementLink("info:image", "do.mask"),
+                                *(
+                                    (ReplacementLink("info:image", "images:do.mask"),)
+                                    if images
+                                    else ()
+                                ),
+                            ),
+                            outputs={
+                                "batch": "non_zero_masks_out",
+                                "do.indexes": "zero_mask_images_out_indexes",
+                                **(
+                                    {
+                                        "images:batch": "non_zero_mask_images_out",
+                                        "images:do.dropped": "zero_mask_images_out",
+                                    }
+                                    if images
+                                    else {}
+                                ),
+                            },
+                        )
+                        for images in (True, False)
+                    ),
+                ),
+                ReplacementRule(
+                    "InsertImageBatchByIndexes",
+                    migration=ReplacementMigration(
+                        ("images", "images_to_insert", "insert_indexes")
+                    ),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input("images_to_insert", TypeExpr.concrete(IMAGE_TYPE)),
+                        Input("insert_indexes", TypeExpr.wildcard()),
+                        Output("images_after_insert", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "insert at indexes"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.insert": MappingSource.copy("images_to_insert"),
+                                "do.indexes": MappingSource.copy("insert_indexes"),
+                            },
+                            outputs={"batch": "images_after_insert"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "ImageBatchRepeatInterleaving",
+                    migration=ReplacementMigration(("images", "repeats", "mask")),
+                    source_body=(
+                        Input("images", TypeExpr.concrete(IMAGE_TYPE)),
+                        _integer("repeats", 1, 1, 4096),
+                        Input("mask", _MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", _MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            when=ReplacementPredicate.input_connected("mask"),
+                            slot_variants={"do": "repeat", "mask:do": "repeat"},
+                            nodes={
+                                "times": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                "mask": ReplacementNode.build("dinkster.image.edit_batch"),
+                            },
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "times:value": MappingSource.copy("repeats"),
+                                "do.order": MappingSource.constant("each frame"),
+                                "mask:batch": MappingSource.copy("mask"),
+                                "mask:do.order": MappingSource.constant("each frame"),
+                            },
+                            links=(
+                                ReplacementLink("times:INT", "do.times"),
+                                ReplacementLink("times:INT", "mask:do.times"),
+                            ),
+                            outputs={"batch": "IMAGE", "mask:batch": "MASK"},
+                        ),
+                        ReplacementCase.build(
+                            "dinkster.image.edit_batch",
+                            slot_variants={"do": "repeat"},
+                            inputs={
+                                "batch": MappingSource.copy("images"),
+                                "do.times": MappingSource.copy("repeats"),
+                                "do.order": MappingSource.constant("each frame"),
+                            },
+                            outputs={"batch": "IMAGE"},
+                            warning=(
+                                "Without a mask input, the generated first-copy mask is not kept."
+                            ),
+                        ),
                     ),
                 ),
                 ReplacementRule(
@@ -872,7 +1198,7 @@ class EditBatch(Node):
             insert = materialize_image(do["insert"])
             if insert.shape[1:] != value.shape[1:]:
                 raise ValueError("inserted frames must have the same kind and dimensions")
-            indexes = _parse_indexes(str(do["indexes"]))
+            indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
             count = size + len(indexes)
             indexes = [index + count if index < 0 else index for index in indexes]
             if indexes != sorted(set(indexes)) or any(
@@ -896,7 +1222,7 @@ class EditBatch(Node):
                     "input 'do.replacement': frames must have the same kind and dimensions"
                 )
             try:
-                indexes = _parse_indexes(str(do["indexes"]))
+                indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
                 indexes = [index + size if index < 0 else index for index in indexes]
                 if any(not 0 <= index < size for index in indexes):
                     raise IndexError("an index is outside the batch")
@@ -937,7 +1263,14 @@ class EditBatch(Node):
             mask = materialize_image(do["mask"])
             if mask.ndim != 3 or len(mask) != size:
                 raise ValueError("mask must have one mask per batch frame")
-            result = value[mask.flatten(1).ne(0).any(dim=1).to(value.device)]
+            keep = mask.flatten(1).ne(0).any(dim=1)
+            return cls.outputs(
+                batch=value[keep.to(value.device)],
+                do={
+                    "dropped": value[(~keep).to(value.device)],
+                    "indexes": (~keep).nonzero().flatten().tolist(),
+                },
+            )
         else:
             raise ValueError(f"unknown batch edit: {do.key}")
         return cls.outputs(batch=result)

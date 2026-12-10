@@ -5,19 +5,26 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
     CLIP_TYPE,
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
+    CORE_STRING,
     MODEL_TYPE,
     AssetRef,
     AssetWidget,
+    ComboWidget,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     LocalAssetRef,
+    MappingSource,
     Members,
     Node,
     NodeSchema,
@@ -25,6 +32,10 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     obtain_resident,
@@ -322,7 +333,7 @@ def _row_strength(row: Record) -> float:
 class LoadLoraModel(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.load_lora_model",
                 display_name="Load LoRA (Model)",
@@ -343,6 +354,129 @@ class LoadLoraModel(Node):
             ),
             "LoadLoraModel",
         )
+        rules: list[ReplacementRule] = []
+        for source in ("DiTBlockLoraLoader", "LTX2LoraLoaderAdvanced"):
+            layer_names = (
+                ("video", "video_to_audio", "audio", "audio_to_video", "other")
+                if source == "LTX2LoraLoaderAdvanced"
+                else ()
+            )
+            filename = Input(
+                "lora_name", TypeExpr.concrete(CORE_COMBO), default="", widget=ComboWidget(())
+            )
+            model = Input("model", _MODEL)
+            strength = _strength("strength_model")
+            path = Input(
+                "opt_lora_path",
+                TypeExpr.concrete(CORE_STRING),
+                required=False,
+                default=None,
+                pin_first=True,
+            )
+            blocks = Input("blocks", TypeExpr.variable("blocks"), required=False, pin_first=True)
+            layers = tuple(
+                Input(name, _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0))
+                for name in layer_names
+            )
+            has_path = ReplacementPredicate.any_of(
+                ReplacementPredicate.input_connected("opt_lora_path"),
+                ReplacementPredicate.all_of(
+                    ReplacementPredicate.value_present("opt_lora_path"),
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.value_equals("opt_lora_path", None)
+                    ),
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.value_equals("opt_lora_path", "")
+                    ),
+                ),
+            )
+            has_weights = ReplacementPredicate.any_of(
+                ReplacementPredicate.input_connected("blocks"),
+                *(
+                    ReplacementPredicate.any_of(
+                        ReplacementPredicate.input_connected(name),
+                        ReplacementPredicate.not_(ReplacementPredicate.value_equals(name, 1.0)),
+                    )
+                    for name in layer_names
+                ),
+            )
+            rules.append(
+                ReplacementRule(
+                    source,
+                    source_body=(
+                        *(
+                            (filename, model, strength)
+                            if layer_names
+                            else (model, strength, filename)
+                        ),
+                        path,
+                        blocks,
+                        *layers,
+                        Output("model", _MODEL),
+                        Output("rank", TypeExpr.concrete(CORE_STRING)),
+                        *(
+                            (Output("loaded_keys_info", TypeExpr.concrete(CORE_STRING)),)
+                            if layer_names
+                            else ()
+                        ),
+                    ),
+                    migration=ReplacementMigration(
+                        ("lora_name", "strength_model", *layer_names)
+                        if layer_names
+                        else ("strength_model", "lora_name")
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                has_path if drop_path else ReplacementPredicate.not_(has_path),
+                                has_weights
+                                if drop_weights
+                                else ReplacementPredicate.not_(has_weights),
+                            )
+                            if not (drop_path and drop_weights)
+                            else None,
+                            inputs={"model": MappingSource.copy("model")},
+                            input_families={
+                                "loras": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "0",
+                                        inputs={
+                                            "lora_name": MappingSource.copy("lora_name"),
+                                            "strength": MappingSource.copy("strength_model"),
+                                            "enabled": MappingSource.constant(True),
+                                        },
+                                    )
+                                )
+                            },
+                            outputs={"MODEL": "model"},
+                            discard_inputs=("opt_lora_path", "blocks", *layer_names),
+                            warning=" ".join(
+                                text
+                                for text in (
+                                    "The LoRA file path is not preserved; "
+                                    "choose a granted LoRA file."
+                                    if drop_path
+                                    else "",
+                                    "Per-block and layer strengths are not preserved."
+                                    if drop_weights and layer_names
+                                    else "Per-block strengths are not preserved."
+                                    if drop_weights
+                                    else "",
+                                )
+                                if text
+                            ),
+                        )
+                        for drop_path, drop_weights in (
+                            (False, False),
+                            (False, True),
+                            (True, False),
+                            (True, True),
+                        )
+                    ),
+                )
+            )
+        return replace(schema, replacements=(*schema.replacements, *rules))
 
     @classmethod
     def execute(cls, *, model: Any, loras: Members[Record]) -> Mapping[str, object]:

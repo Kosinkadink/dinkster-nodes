@@ -78,6 +78,30 @@ def _schema(*, encode: bool) -> NodeSchema:
                     visible=Formula("tiles"),
                     rows=tile_fields,
                 ),
+                *(
+                    (
+                        Section(
+                            "advanced",
+                            label="Advanced",
+                            collapsed=True,
+                            rows=(
+                                Input(
+                                    "loop_overlap",
+                                    TypeExpr.concrete(CORE_INT),
+                                    default=0,
+                                    label="loop overlap",
+                                    widget=NumberWidget(min=2, max=8, step=1, special={0: "off"}),
+                                    tooltip=(
+                                        "Decodes the end and the start of the video together "
+                                        "so a loop has no seam. 0 is off."
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                    if not encode
+                    else ()
+                ),
                 Output(output, TypeExpr.concrete(LATENT_TYPE if encode else IMAGE_TYPE)),
             ),
         ),
@@ -155,8 +179,49 @@ class VAEDecode(Node):
         overlap: int = 64,
         temporal_size: int = 64,
         temporal_overlap: int = 8,
+        loop_overlap: int = 0,
     ) -> Mapping[str, object]:
         tensor = _samples(samples)
+        images = cls._decode(
+            vae, tensor, tiles, tile_size, overlap, temporal_size, temporal_overlap
+        )
+        if (
+            loop_overlap > 0
+            and tensor.ndim == 5
+            and tensor.shape[2] >= 2 * loop_overlap + 1
+            and images.ndim == 5
+        ):
+            import torch
+
+            end_frames = loop_overlap + 1
+            start_frames = loop_overlap
+            seam = torch.cat((tensor[:, :, -end_frames:], tensor[:, :, :start_frames]), dim=2)
+            temp_images = (
+                cls._decode(vae, seam, tiles, tile_size, overlap, temporal_size, temporal_overlap)
+                .cpu()
+                .float()
+            )
+            # Match VAEDecodeLoopKJ's decoded-frame offsets, not latent compression arithmetic.
+            total_concat = end_frames + start_frames
+            temp_start = total_concat * 2 - 1
+            main_start = total_concat + (loop_overlap if loop_overlap > 2 else 0)
+            images = torch.cat(
+                (temp_images[:, temp_start:].to(images), images[:, main_start:]), dim=1
+            )
+        if images.ndim == 5:
+            images = images.reshape(-1, *images.shape[-3:])
+        return cls.outputs(IMAGE=images)
+
+    @staticmethod
+    def _decode(
+        vae: Any,
+        tensor: Any,
+        tiles: bool,
+        tile_size: int,
+        overlap: int,
+        temporal_size: int,
+        temporal_overlap: int,
+    ) -> Any:
         images: Any = None
         if tiles:
             spatial, _ = latent_scale({}, vae)
@@ -183,9 +248,7 @@ class VAEDecode(Node):
                 images = vae.decode(tensor)
         else:
             images = vae.decode(tensor)
-        if images.ndim == 5:
-            images = images.reshape(-1, *images.shape[-3:])
-        return cls.outputs(IMAGE=images)
+        return images
 
 
 class VAEEncode(Node):
