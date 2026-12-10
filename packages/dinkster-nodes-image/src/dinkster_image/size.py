@@ -359,10 +359,22 @@ class Resize(Node):
                         ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
                     )
                 )
-            resize_mask_cases.append(
+            loss_condition = ReplacementPredicate.any_of(
+                *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
+                *(
+                    (ReplacementPredicate.value_equals(side, 0) for side in ("width", "height"))
+                    if not keep
+                    else ()
+                ),
+            )
+            resize_mask_cases.extend(
                 ReplacementCase.build(
                     schema.node_type,
-                    when=ReplacementPredicate.all_of(*predicates) if predicates else None,
+                    when=ReplacementPredicate.all_of(
+                        *predicates, *((loss_condition,) if show_loss else ())
+                    )
+                    if predicates or show_loss
+                    else None,
                     slot_variants={"to": "size", "to.fit": fit},
                     inputs={
                         "original:image": MappingSource.copy("mask"),
@@ -385,10 +397,14 @@ class Resize(Node):
                     outputs={"output": "mask", "result:width": "width", "result:height": "height"},
                     discard_inputs=("keep_proportions", "crop"),
                     warning=(
-                        "A wired size of 0 keeps the aspect ratio. With proportions off, "
-                        "a size of 0 resizes instead of failing."
-                    ),
+                        "A wired size of 0 keeps the aspect ratio."
+                        if keep
+                        else "With proportions off, a size of 0 resizes instead of failing."
+                    )
+                    if show_loss
+                    else "",
                 )
+                for show_loss in (True, False)
             )
         rules.append(
             ReplacementRule(
