@@ -92,6 +92,7 @@ class StringFormat(Node):
             display_name="Format Text",
             category="text",
             body=(
+                Output("STRING", STRING, own_row=True),
                 Group(
                     "values",
                     value=Input("value", TypeExpr.wildcard(), required=False),
@@ -99,7 +100,6 @@ class StringFormat(Node):
                     keys=Named(tuple(string.ascii_lowercase)),
                 ),
                 _text("f_string", default="{a}"),
-                Output("STRING", STRING),
             ),
         )
         schema = with_identity_replacement(schema, "StringFormat")

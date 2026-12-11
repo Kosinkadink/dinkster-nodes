@@ -70,6 +70,12 @@ class ComfyAndNode(Node):
             ),
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
+                Output(
+                    "BOOLEAN",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    mirror=Formula("all(held)"),
+                    own_row=True,
+                ),
                 Group(
                     "values",
                     value=Input("value", TypeExpr.wildcard()),
@@ -78,7 +84,6 @@ class ComfyAndNode(Node):
                     optional_after_minimum=True,
                     keys=Numbered("value", start=0),
                 ),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("all(held)")),
             ),
         )
         return with_identity_replacement(schema, "ComfyAndNode")
@@ -101,6 +106,12 @@ class ComfyOrNode(Node):
             ),
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
+                Output(
+                    "BOOLEAN",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    mirror=Formula("any(held)"),
+                    own_row=True,
+                ),
                 Group(
                     "values",
                     value=Input("value", TypeExpr.wildcard()),
@@ -109,7 +120,6 @@ class ComfyOrNode(Node):
                     optional_after_minimum=True,
                     keys=Numbered("value", start=0),
                 ),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("any(held)")),
             ),
         )
         return with_identity_replacement(schema, "ComfyOrNode")
