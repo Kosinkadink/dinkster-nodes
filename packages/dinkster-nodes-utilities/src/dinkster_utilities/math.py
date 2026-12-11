@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    Preview,
     ReplacementCase,
     ReplacementLink,
     ReplacementMigration,
@@ -233,6 +234,7 @@ class ComfyMathExpression(Node):
                         ),
                     ),
                 ),
+                Preview(),
                 Group(
                     "values",
                     value=Input(
