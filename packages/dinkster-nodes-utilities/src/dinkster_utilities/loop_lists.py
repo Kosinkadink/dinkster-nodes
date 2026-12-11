@@ -32,8 +32,8 @@ class MakeList(Node):
             display_name="Create Nested List",
             category="list",
             body=(
+                Output("list", LIST_T, own_row=True),
                 Group("items", value=Input("value", T), min_members=1, keys=Numbered("", start=0)),
-                Output("list", LIST_T),
             ),
             input_values=True,
         )

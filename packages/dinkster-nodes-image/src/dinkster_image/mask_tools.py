@@ -1119,6 +1119,7 @@ class CombineMasks(Node):
             display_name="Combine Masks",
             category="image/mask",
             body=(
+                Output("mask", MASK, own_row=True),
                 Group(
                     "masks",
                     value=Input("mask", MASK),
@@ -1133,7 +1134,6 @@ class CombineMasks(Node):
                     collapsed=True,
                     rows=(number("x", 0, -16384), number("y", 0, -16384)),
                 ),
-                Output("mask", MASK),
             ),
         )
         cases: list[ReplacementCase] = []

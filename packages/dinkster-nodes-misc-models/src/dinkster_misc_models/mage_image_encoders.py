@@ -57,6 +57,7 @@ class TextEncodeMageFlowEdit(Node):
                 Input("clip", _CLIP),
                 Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
                 Input("vae", _VAE, required=False),
+                Output("latent", _LATENT, own_row=True),
                 Group(
                     "images",
                     value=Input("image", _IMAGE, required=False),
@@ -80,7 +81,6 @@ class TextEncodeMageFlowEdit(Node):
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
             ),
         )
         return with_identity_replacement(schema, "TextEncodeMageFlowEdit")
