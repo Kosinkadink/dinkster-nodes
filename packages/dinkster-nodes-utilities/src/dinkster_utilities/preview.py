@@ -164,7 +164,64 @@ class Preview(Node):
                 "PreviewAudio",
                 "PreviewAny",
             ),
-            replacements=_imports(),
+            replacements=_imports()
+            + tuple(
+                ReplacementRule(
+                    source,
+                    migration=ReplacementMigration(order),
+                    source_body=body,
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.utilities.preview",
+                            inputs={"input": MappingSource.copy(input_id)},
+                            warning=warning,
+                        ),
+                    ),
+                )
+                for source, order, body, input_id, warning in (
+                    (
+                        "FastPreview",
+                        ("image", "format", "max_size"),
+                        (
+                            Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                            Input("format", TypeExpr.concrete(CORE_COMBO), default="JPEG"),
+                            Input("max_size", TypeExpr.concrete(CORE_INT), default=768),
+                        ),
+                        "image",
+                        "",
+                    ),
+                    (
+                        "FastPreviewBatch",
+                        ("input", "max_thumb_size", "crf", "max_grid_frames"),
+                        (
+                            Input("input", TypeExpr.variable("input")),
+                            Input("max_thumb_size", TypeExpr.concrete(CORE_INT), default=512),
+                            Input("crf", TypeExpr.concrete(CORE_INT), default=25),
+                            Input("max_grid_frames", TypeExpr.concrete(CORE_INT), default=1024),
+                        ),
+                        "input",
+                        "The preview's frame-rate setting stays at its default.",
+                    ),
+                    (
+                        "PreviewImageOrMask",
+                        ("input",),
+                        (Input("input", TypeExpr.variable("input")),),
+                        "input",
+                        "",
+                    ),
+                    (
+                        "PreviewAnimation",
+                        ("fps", "images", "masks"),
+                        (
+                            Input("fps", TypeExpr.concrete(CORE_FLOAT), default=8.0),
+                            Input("images", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                            Input("masks", TypeExpr.concrete(MASK_TYPE), required=False),
+                        ),
+                        "images",
+                        "Masks and the frame rate are not kept.",
+                    ),
+                )
+            ),
         )
 
     @classmethod
