@@ -3,10 +3,14 @@
 import pytest
 import torch
 import torch.nn.functional as F
-from dinkster_api.v1 import Item, Members, Record, Region, RegionItem, Regions
+from dinkster_3d.mesh_view_bake import BakeTextureFromViews
+from dinkster_api.v1 import Item, Members, Record, Region, RegionItem, Regions, TriangleMeshBatch
 from dinkster_image.layers_from_bounding_boxes import LayersFromBoundingBoxes
 from dinkster_image.media_batch import Batch
 from dinkster_image.media_lists import ListToBatch
+from dinkster_image.paste import CompositeImages, PasteBack
+from dinkster_image.ported.compositing import PorterDuffImageComposite
+from dinkster_image.ported.image_file_tools import Painter
 from dinkster_image.ported.image_layers import AddLayer
 from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
@@ -111,6 +115,16 @@ def test_missing_alpha_is_solid_and_existing_alpha_is_unchanged() -> None:
             torch.testing.assert_close(output[..., 1], expected_alpha)
     with pytest.raises(ValueError, match="Batch takes grey"):
         match_image_channels([torch.zeros(1, 2, 3, 5)], kind="join", node="Batch")
+    for image in (grey_alpha, grey_alpha[..., :1], rgb, rgba):
+        torch.testing.assert_close(
+            match_image_channels([image], kind="preserve", node="Resize")[0], image
+        )
+    torch.testing.assert_close(
+        match_image_channels(
+            [grey_alpha], kind="preserve", needs_color=True, node="Transfer Color"
+        )[0],
+        grey_rgba,
+    )
 
 
 def test_picture_batches_promote_grey_without_turning_alpha_into_color() -> None:
@@ -164,3 +178,134 @@ def test_layer_builders_match_masks_without_changing_placement_or_frame_identity
                 if node is LayersFromBoundingBoxes
                 else [(7, 2)]
             )
+
+
+def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
+    mesh = TriangleMeshBatch(
+        vertices=torch.tensor(
+            [[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]]]
+        ),
+        faces=torch.tensor([[[0, 1, 2], [0, 2, 3]]]),
+        uvs=torch.tensor([[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]]),
+    )
+    images = torch.eye(3)[:, None, None].expand(3, 17, 23, 3)
+    masks = torch.tensor([1.0, 0.25])[:, None, None].expand(2, 9, 11)
+    camera = {
+        "position": {"x": 0.0, "y": 0.0, "z": 3.0},
+        "target": {"x": 0.0, "y": 0.0, "z": 0.0},
+        "cameraType": "orthographic",
+        "frustum": {"top": 1.5, "bottom": -1.5},
+    }
+    for policy, rgb in (
+        ("repeat the last", [2 / 3, 1 / 6, 1 / 6]),
+        ("cycle", [4 / 9, 1 / 9, 4 / 9]),
+        ("stop at the shorter", [0.8, 0.2, 0.0]),
+    ):
+        result = BakeTextureFromViews.execute(
+            mesh=mesh,
+            images=images,
+            mask=masks,
+            camera_info=[camera] * 3,
+            resolution=16,
+            blend_exponent=0.0,
+            if_counts_differ=policy,
+        )
+        # Identical cameras give equal geometric weight; only the mask weights differ.
+        torch.testing.assert_close(result["IMAGE"][0, 8, 8], torch.tensor(rgb))
+    with pytest.raises(ValueError, match="3 images for 2 cameras"):
+        BakeTextureFromViews.execute(
+            mesh=mesh,
+            images=images,
+            mask=masks,
+            camera_info=[camera] * 2,
+            resolution=16,
+            blend_exponent=0.0,
+            if_counts_differ="stop at the shorter",
+        )
+
+
+def test_placement_combines_grey_alpha_and_rgb_with_last_frame_matching() -> None:
+    background = torch.tensor([0.2, 0.4, 0.6]).expand(3, 3, 5, 3)
+    foreground = torch.tensor([[0.8, 0.25], [0.1, 0.75]])[:, None, None].expand(2, 7, 11, 2)
+    expected = torch.tensor([[0.35, 0.5, 0.65, 1.0], [0.125, 0.175, 0.225, 1.0]])
+    for policy, indexes in (
+        ("repeat the last", [0, 1, 1]),
+        ("cycle", [0, 1, 0]),
+        ("stop at the shorter", [0, 1]),
+    ):
+        composite = CompositeImages.execute(
+            background=background,
+            foreground=foreground,
+            at=Record("position", {"x": 0, "y": 0}),
+            fit="fill",
+            if_counts_differ=policy,
+        )["image"]
+        torch.testing.assert_close(
+            torch.as_tensor(composite), expected[indexes, None, None].expand(-1, 3, 5, -1)
+        )
+        pasted = PasteBack.execute(
+            original=background,
+            crop=foreground,
+            region=Regions(tuple((RegionItem(Region(0, 0, 5, 3)),) for _ in range(3))),
+            if_counts_differ=policy,
+        )["image"]
+        torch.testing.assert_close(
+            torch.as_tensor(pasted), expected[indexes, None, None].expand(-1, 3, 5, -1)
+        )
+
+
+def test_porter_duff_matches_to_destination_size_and_longest_count() -> None:
+    source = torch.tensor([0.9, 0.2])[:, None, None, None].expand(2, 7, 11, 3)
+    destination = torch.full((3, 3, 5, 3), 0.1)
+    source_alpha = torch.full((1, 9, 13), 0.25)
+    destination_alpha = torch.tensor([0.0, 0.5])[:, None, None].expand(2, 1, 2)
+    for policy, colors, transparency in (
+        ("repeat the last", [0.7, 13 / 70, 13 / 70], [0.0, 0.125, 0.125]),
+        ("cycle", [0.7, 13 / 70, 0.7], [0.0, 0.125, 0.0]),
+        ("stop at the shorter", [0.7], [0.0]),
+    ):
+        output = PorterDuffImageComposite.execute(
+            source=source,
+            source_alpha=source_alpha,
+            destination=destination,
+            destination_alpha=destination_alpha,
+            mode="SRC_OVER",
+            if_counts_differ=policy,
+        )
+        torch.testing.assert_close(
+            output["IMAGE"], torch.tensor(colors)[:, None, None, None].expand(-1, 3, 5, 3)
+        )
+        torch.testing.assert_close(
+            output["MASK"], torch.tensor(transparency)[:, None, None].expand(-1, 3, 5)
+        )
+    for source_channels in (3, 4):
+        rgba_source = torch.tensor([0.8, 0.4, 0.2, 0.1])[:source_channels].expand(1, 3, 5, -1)
+        rgba_destination = torch.tensor([0.2, 0.6, 0.8, 0.3]).expand(1, 3, 5, 4)
+        output = PorterDuffImageComposite.execute(
+            source=rgba_source,
+            source_alpha=torch.full((1, 3, 5), 0.5),
+            destination=rgba_destination,
+            destination_alpha=torch.zeros((1, 3, 5)),
+            mode="SRC_OVER",
+        )
+        # Explicit masks control opacity; intrinsic alpha is composited as a channel.
+        alpha = 0.2 if source_channels == 4 else 0.65
+        torch.testing.assert_close(
+            output["IMAGE"], torch.tensor([0.5, 0.5, 0.5, alpha]).expand(1, 3, 5, 4)
+        )
+        torch.testing.assert_close(output["MASK"], torch.zeros((1, 3, 5)))
+
+
+def test_painter_matches_the_first_painting_and_preserves_composited_alpha() -> None:
+    base = torch.tensor([0.2, 0.4, 0.6, 0.5]).expand(3, 3, 5, 4)
+    painting = torch.tensor([[0.8, 0.25], [0.1, 1.0]])[:, None, None].expand(2, 7, 11, 2)
+    for policy, height, width in (
+        (None, 3, 5),
+        (Record("resize to the largest", {"method": "auto", "fit": "stretch"}), 7, 11),
+    ):
+        result = Painter.execute(image=base, mask=painting, if_sizes_differ=policy)
+        torch.testing.assert_close(
+            result["IMAGE"], torch.tensor([0.44, 0.56, 0.68, 0.625]).expand(1, height, width, 4)
+        )
+        torch.testing.assert_close(result["MASK"], torch.full((1, height, width), 0.25))
+    torch.testing.assert_close(Painter.execute(image=base)["IMAGE"], base[:1])

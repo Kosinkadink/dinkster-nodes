@@ -36,7 +36,11 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    match_batch_counts,
+    match_image_channels,
+)
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _INT = TypeExpr.concrete(CORE_INT)
@@ -365,7 +369,12 @@ class ColorTransfer(Node):
             return cls.outputs(image=target)
         torch = importlib.import_module("torch")
         color = importlib.import_module("kornia.color")
-        reference = materialize_image(image_ref)
+        target = match_image_channels(
+            [target], kind="preserve", node="Transfer Color", needs_color=True
+        )[0]
+        reference = match_image_channels(
+            [materialize_image(image_ref)], kind="color", node="Transfer Color"
+        )[0]
         if source_stats.key == "per_frame" or method == "wavelet":
             target, reference = match_batch_counts(
                 [target, reference], if_counts_differ, count=len(target)

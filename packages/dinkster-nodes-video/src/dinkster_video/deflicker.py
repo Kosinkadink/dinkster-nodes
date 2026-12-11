@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -17,10 +18,16 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Section,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    match_batch_counts,
+    match_image_channels,
 )
 
 
@@ -61,6 +68,21 @@ class VideoDeflicker(Node):
                     widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     tooltip="Larger changes are smoothed less. Zero smooths every change alike.",
                 ),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(
+                        replace(
+                            batch_count_input(),
+                            default="stop at the shorter",
+                            tooltip=(
+                                "stop at the shorter: pictures past the end of the guide "
+                                "are passed on unchanged."
+                            ),
+                        ),
+                    ),
+                ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
             ),
         )
@@ -76,18 +98,34 @@ class VideoDeflicker(Node):
         direction: str,
         threshold: float,
         guide: object = None,
+        if_counts_differ: str = "stop at the shorter",
     ) -> Mapping[str, object]:
         images = materialize_image(images)
         if strength == 0:
             return cls.outputs(IMAGE=images)
+        images = match_image_channels(
+            [images], kind="preserve", needs_color=True, node="Video deflicker"
+        )[0]
+        guide_frames = None
+        if guide is not None:
+            guide_frames = match_batch_counts(
+                match_image_channels(
+                    [materialize_image(guide)], kind="color", node="Video deflicker"
+                ),
+                if_counts_differ,
+                count=len(images),
+            )[0]
         initialize_inference_process()
         implementation = importlib.import_module("dinkster_video._deflicker")
         result = implementation.deflicker(
             optical_flow,
-            images,
+            images[..., :3],
             strength,
             direction,
             threshold,
-            materialize_image(guide) if guide is not None else None,
+            guide_frames,
         )
+        if images.shape[-1] == 4:
+            torch = importlib.import_module("torch")
+            result = torch.cat((result, images[..., 3:].to(result)), dim=-1)
         return cls.outputs(IMAGE=result)

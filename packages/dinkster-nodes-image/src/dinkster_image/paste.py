@@ -32,7 +32,12 @@ from dinkster_api.v1 import (
     ValueTransform,
     blend,
 )
-from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
+)
 
 from .mask_tools import BOOL, IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
@@ -326,7 +331,9 @@ class PasteBack(Node):
         feather: int = 0,
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        images, crops = array(original), array(crop)
+        images, crops = match_image_channels(
+            [array(original), array(crop)], kind="alpha", node="Paste Back"
+        )
         images, crops, regions = match_batch_counts(
             [images, crops, region.frames], if_counts_differ, count=len(images)
         )
@@ -576,7 +583,9 @@ class CompositeImages(Node):
         fit: str = "original size",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        images, sources = array(background), array(foreground)
+        images, sources = match_image_channels(
+            [array(background), array(foreground)], kind="alpha", node="Composite Images"
+        )
         masks = array(mask) if mask is not None else None
         paired = match_batch_counts(
             [images, sources, *([masks] if masks is not None else [])],
@@ -588,21 +597,18 @@ class CompositeImages(Node):
         result: list[Any] = []
         for index, image in enumerate(images):
             source = sources[index]
-            if fit == "fill":
-                target_ratio = image.shape[1] / image.shape[0]
-                height, width = source.shape[:2]
-                if width / height > target_ratio:
-                    trim = round((width - height * target_ratio) / 2)
-                    source = source[:, trim : width - trim]
-                else:
-                    trim = round((height - width / target_ratio) / 2)
-                    source = source[trim : height - trim]
             if fit in ("stretch", "fill"):
-                source = cv2.resize(
-                    source,
-                    (image.shape[1], image.shape[0]),
-                    interpolation=cv2.INTER_CUBIC if fit == "fill" else cv2.INTER_LINEAR,
-                )
+                source = match_media_sizes(
+                    [image[None], source[None]],
+                    Record(
+                        "resize to the first",
+                        {
+                            "method": "bicubic" if fit == "fill" else "bilinear",
+                            "fit": "fill and crop" if fit == "fill" else "stretch",
+                            "antialias": False,
+                        },
+                    ),
+                )[1][0]
             h, w = max(1, round(source.shape[0] * scale)), max(1, round(source.shape[1] * scale))
             source = cv2.resize(source, (w, h), interpolation=cv2.INTER_LINEAR)
             selected_mask = None if masks is None else cv2.resize(masks[index], (w, h))

@@ -229,10 +229,8 @@ def bake_views(
         view = images[i, ..., :3].to(device).float()
         keep = _background_rim_keep(view, ~torch.isfinite(depth[i]), edges[i])
         if masks is not None:
-            mask = F.interpolate(
-                masks[i][None, None].to(device).float(), size=(height, width), mode="bilinear"
-            )
-            view = torch.cat([view, mask[0, 0, :, :, None]], dim=-1)
+            mask = masks[i].to(device).float()
+            view = torch.cat([view, mask[..., None]], dim=-1)
         for start in range(0, count, chunk):
             end = min(start + chunk, count)
             relative = positions[start:end] - eye

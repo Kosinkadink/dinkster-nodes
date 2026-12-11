@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Record,
     SourceFilenameSpec,
     TypeExpr,
     materialize_image,
@@ -36,6 +37,12 @@ from dinkster_api.v1 import (
     render_image_png,
     report_preview,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    batch_target_size,
+    match_image_channels,
+    match_media_sizes,
 )
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
@@ -61,10 +68,10 @@ def _check_dimensions(width: int, height: int) -> None:
         raise ValueError("decoded image exceeds the image working-set limit")
 
 
-def image_batch(images: Any) -> Any:
+def image_batch(images: Any, *, channels: tuple[int, ...] = (1, 3, 4)) -> Any:
     batch = materialize_image(images)
-    if batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[3] not in (1, 3, 4):
-        raise ValueError("images must be a nonempty [B,H,W,1|3|4] batch")
+    if batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[3] not in channels:
+        raise ValueError(f"images must be a nonempty [B,H,W,{'|'.join(map(str, channels))}] batch")
     if batch.shape[0] > _MAX_IMAGE_FRAMES:
         raise ValueError("image batch exceeds the frame limit")
     _check_dimensions(int(batch.shape[2]), int(batch.shape[1]))
@@ -379,6 +386,7 @@ class Painter(Node):
                     default="#000000",
                     widget=ColorWidget(),
                 ),
+                batch_resize_section(),
                 Output("IMAGE", _IMAGE),
                 Output("MASK", _MASK),
             ),
@@ -395,11 +403,12 @@ class Painter(Node):
         height: int = 512,
         bg_color: str = "#000000",
         image: object = None,
+        if_sizes_differ: Record | None = None,
     ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         numpy = importlib.import_module("numpy")
         if image is not None:
-            base_image = image_batch(image)[:1]
+            base_image = image_batch(image, channels=(1, 2, 3, 4))[:1]
             height, width = base_image.shape[1:3]
         else:
             _check_dimensions(width, height)
@@ -422,50 +431,54 @@ class Painter(Node):
         if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
             raise ValueError("Painter exceeds the image working-set limit")
         if mask is None:
-            out_image = base_image
+            out_image = match_image_channels([base_image], kind="alpha", node="Painter")[0]
             mask_tensor = torch.zeros((1, height, width), dtype=torch.float32)
-        elif not isinstance(mask, (AssetRef, LocalAssetRef)):
-            painted = image_batch(mask)[:1]
-            if peak_bytes + painted.untyped_storage().nbytes() > IMAGE_WORKING_SET_LIMIT_BYTES:
-                raise ValueError("Painter exceeds the image working-set limit")
-            if painted.shape[1:3] != (height, width):
-                painted = torch.nn.functional.interpolate(
-                    painted.movedim(-1, 1),
-                    size=(height, width),
-                    mode="bilinear",
-                    align_corners=False,
-                ).movedim(1, -1)
-            alpha = (
-                painted[..., 3:4] if painted.shape[-1] == 4 else torch.ones_like(painted[..., :1])
-            )
-            out_image = painted[..., :3] * alpha + base_image.to(painted.device) * (1 - alpha)
-            mask_tensor = alpha[..., 0]
         else:
-            if mask.size > IMAGE_WORKING_SET_LIMIT_BYTES:
-                raise ValueError("Painter mask exceeds the input byte limit")
-            image_module = importlib.import_module("PIL.Image")
-            with mask.open() as handle:
-                source_bytes = os.fstat(handle.fileno()).st_size
-                if source_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+            if not isinstance(mask, (AssetRef, LocalAssetRef)):
+                painted = image_batch(mask, channels=(1, 2, 3, 4))[:1]
+                peak_bytes += painted.untyped_storage().nbytes()
+            else:
+                if mask.size > IMAGE_WORKING_SET_LIMIT_BYTES:
                     raise ValueError("Painter mask exceeds the input byte limit")
-                with image_module.open(handle) as source:
-                    _check_dimensions(*source.size)
-                    # Source decode/conversion can coexist with resized target
-                    # buffers and the retained base; individual raster caps do not suffice.
-                    peak_bytes += source.width * source.height * 96 + max(mask.size, source_bytes)
-                    if source.size != (width, height):
-                        # Separable RGBA resampling also retains a mixed-size intermediate.
-                        peak_bytes += max(width * source.height, source.width * height) * 8
-                    if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
-                        raise ValueError("Painter exceeds the image working-set limit")
-                    painted = source.convert("RGBA")
-                    if painted.size != (width, height):
-                        painted = painted.resize((width, height), image_module.Resampling.LANCZOS)
-                    pixels = numpy.array(painted).astype(numpy.float32) / 255.0
-            alpha = pixels[..., 3:4]
-            composited = pixels[..., :3] * alpha + base_image[0].cpu().numpy() * (1.0 - alpha)
-            out_image = torch.from_numpy(composited).unsqueeze(0)
-            mask_tensor = torch.from_numpy(pixels[..., 3]).unsqueeze(0)
+                image_module = importlib.import_module("PIL.Image")
+                with mask.open() as handle:
+                    source_bytes = os.fstat(handle.fileno()).st_size
+                    if source_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+                        raise ValueError("Painter mask exceeds the input byte limit")
+                    with image_module.open(handle) as source:
+                        _check_dimensions(*source.size)
+                        # Decode/conversion and retained source pixels coexist with output scratch.
+                        peak_bytes += source.width * source.height * 96 + max(
+                            mask.size, source_bytes
+                        )
+                        if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+                            raise ValueError("Painter exceeds the image working-set limit")
+                        pixels = numpy.array(source.convert("RGBA")).astype(numpy.float32) / 255.0
+                painted = torch.from_numpy(pixels).unsqueeze(0)
+            target_height, target_width = batch_target_size(
+                [(height, width), tuple(painted.shape[1:3])], if_sizes_differ, "pictures"
+            )
+            peak_bytes += (
+                max(0, target_height * target_width - height * width)
+                * 48
+                * max(4, base_image.element_size())
+            )
+            if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+                raise ValueError("Painter exceeds the image working-set limit")
+            base_image, painted = match_media_sizes(
+                match_image_channels([base_image, painted], kind="alpha", node="Painter"),
+                if_sizes_differ,
+            )
+            base_image = base_image.to(painted.device)
+            alpha, base_alpha = painted[..., 3:4], base_image[..., 3:4]
+            output_alpha = alpha + base_alpha * (1 - alpha)
+            premultiplied = painted[..., :3] * alpha + base_image[..., :3] * base_alpha * (
+                1 - alpha
+            )
+            rgb = torch.where(output_alpha > 0, premultiplied / output_alpha.clamp_min(1e-12), 0)
+            out_image = torch.cat((rgb, output_alpha), dim=-1)
+            mask_tensor = alpha[..., 0]
+            height, width = target_height, target_width
         report_preview(render_image_png(out_image), mime="image/png", width=width, height=height)
         return cls.outputs(IMAGE=out_image, MASK=mask_tensor)
 

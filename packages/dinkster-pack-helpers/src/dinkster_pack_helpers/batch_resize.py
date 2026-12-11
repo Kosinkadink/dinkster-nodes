@@ -40,7 +40,9 @@ def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
     )
 
 
-def batch_resize_section(*, latent: bool = False, counts: bool = False) -> Section:
+def batch_resize_section(
+    *, latent: bool = False, counts: bool = False, reference: str = "first"
+) -> Section:
     methods = RESIZE_METHODS[:-1] if latent else RESIZE_METHODS
     return Section(
         "advanced",
@@ -50,12 +52,12 @@ def batch_resize_section(*, latent: bool = False, counts: bool = False) -> Secti
             Choice(
                 "if_sizes_differ",
                 label="if sizes differ",
-                default="resize to the first",
+                default=f"resize to the {reference}",
                 options=(
                     *(
                         Option(key, rows=(Use("method"), Use("antialias"), Use("fit")))
                         for key in (
-                            "resize to the first",
+                            f"resize to the {reference}",
                             "resize to the largest",
                             "resize to the smallest",
                         )
@@ -108,10 +110,14 @@ def batch_count_input(*, fixed_count: bool = False) -> Input:
 
 
 def batch_target_size(
-    sizes: Sequence[tuple[int, int]], policy: Record | None, subject: str
+    sizes: Sequence[tuple[int, int]],
+    policy: Record | None,
+    subject: str,
+    *,
+    reference: str = "first",
 ) -> tuple[int, int]:
     """Read height/width pairs; equal-area choices keep their original order."""
-    key = policy.key if policy is not None else "resize to the first"
+    key = policy.key if policy is not None else f"resize to the {reference}"
     if key == "stop":
         first = sizes[0]
         for height, width in sizes[1:]:
@@ -122,7 +128,7 @@ def batch_target_size(
                     f"and {width} x {height}{ending}"
                 )
         return first
-    if key == "resize to the first":
+    if key == f"resize to the {reference}":
         return sizes[0]
     if key == "resize to the largest":
         return max(sizes, key=lambda size: size[0] * size[1])
@@ -195,12 +201,18 @@ def resize_spatial(
 
 
 def match_image_channels(
-    images: Sequence[Any], *, kind: Literal["color", "alpha", "join"], node: str
+    images: Sequence[Any],
+    *,
+    kind: Literal["color", "alpha", "join", "preserve"],
+    node: str,
+    needs_color: bool = False,
 ) -> list[Any]:
     """Normalize grey, grey-alpha, RGB and RGBA for the node's operation."""
     for image in images:
         if image.ndim != 4 or image.shape[-1] not in (1, 2, 3, 4):
             raise ValueError(f"{node} takes grey, grey with alpha, RGB or RGBA pictures.")
+    if kind == "preserve" and not needs_color:
+        return list(images)
     color = kind != "join" or any(image.shape[-1] >= 3 for image in images)
     alpha = kind == "alpha" or (
         kind == "join" and any(image.shape[-1] in (2, 4) for image in images)
@@ -211,7 +223,7 @@ def match_image_channels(
         pixels = image[..., :1] if channels <= 2 else image[..., :3]
         if color and channels <= 2:
             pixels = pixels[..., [0, 0, 0]]
-        if alpha:
+        if alpha or (kind == "preserve" and channels in (2, 4)):
             module = importlib.import_module("torch" if hasattr(image, "new_ones") else "numpy")
             opacity = image[..., -1:] if channels in (2, 4) else module.ones_like(image[..., :1])
             pixels = module.concatenate((pixels, opacity), axis=-1)
@@ -219,11 +231,16 @@ def match_image_channels(
     return result
 
 
-def match_media_sizes(batches: Sequence[Any], policy: Record | None = None) -> list[Any]:
+def match_media_sizes(
+    batches: Sequence[Any], policy: Record | None = None, *, reference: str = "first"
+) -> list[Any]:
     """Fit BHW masks and BHWC pictures to one target while retaining their kind."""
     subject = "masks" if all(batch.ndim == 3 for batch in batches) else "pictures"
     size = batch_target_size(
-        [(batch.shape[1], batch.shape[2]) for batch in batches], policy, subject
+        [(batch.shape[1], batch.shape[2]) for batch in batches],
+        policy,
+        subject,
+        reference=reference,
     )
     result: list[Any] = []
     for batch in batches:
