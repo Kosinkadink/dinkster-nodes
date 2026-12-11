@@ -190,7 +190,8 @@ class PasteBack(Node):
                                     (edges_loss, "The edge switches are not kept."),
                                     (
                                         True,
-                                        "When the crop is resized to fit, a different resize filter is used.",
+                                        "When the crop is resized to fit, "
+                                        "a different resize filter is used.",
                                     ),
                                 )
                                 if changed
@@ -268,11 +269,13 @@ class PasteBack(Node):
                                     ),
                                     (
                                         combined_loss,
-                                        "Each frame is pasted at its own box, not one combined box.",
+                                        "Each frame is pasted at its own box, "
+                                        "not one combined box.",
                                     ),
                                     (
                                         True,
-                                        "When the crop is resized to fit, a different resize filter is used.",
+                                        "When the crop is resized to fit, "
+                                        "a different resize filter is used.",
                                     ),
                                 )
                                 if changed
