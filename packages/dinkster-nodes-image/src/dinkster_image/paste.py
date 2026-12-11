@@ -102,15 +102,18 @@ class PasteBack(Node):
             ReplacementPredicate.input_connected("crop_rescale"),
             ReplacementPredicate.not_(ReplacementPredicate.value_equals("crop_rescale", 1)),
         )
-        edges_changed = ReplacementPredicate.any_of(
-            *(
-                predicate
-                for name in ("border_top", "border_bottom", "border_left", "border_right")
-                for predicate in (
-                    ReplacementPredicate.input_connected(name),
-                    ReplacementPredicate.value_equals(name, False),
+        edges_changed = ReplacementPredicate.all_of(
+            blend_changed,
+            ReplacementPredicate.any_of(
+                *(
+                    predicate
+                    for name in ("border_top", "border_bottom", "border_left", "border_right")
+                    for predicate in (
+                        ReplacementPredicate.input_connected(name),
+                        ReplacementPredicate.value_equals(name, False),
+                    )
                 )
-            )
+            ),
         )
         return replace(
             schema,
@@ -183,7 +186,7 @@ class PasteBack(Node):
                         )
                         for blend_loss in (True, False)
                         for scale_loss in (True, False)
-                        for edges_loss in (True, False)
+                        for edges_loss in ((True, False) if blend_loss else (False,))
                     ),
                 ),
             ),
