@@ -191,6 +191,117 @@ class StringFormat(Node):
                         )
                     ),
                 ),
+                ReplacementRule(
+                    "JoinStringMulti",
+                    migration=ReplacementMigration(
+                        (
+                            "inputcount",
+                            "string_1",
+                            "delimiter",
+                            "return_list",
+                            *(f"string_{index}" for index in range(2, 1001)),
+                        )
+                    ),
+                    source_body=(
+                        Input(
+                            "inputcount",
+                            INT,
+                            default=2,
+                            widget=NumberWidget(min=2, max=1000, step=1),
+                        ),
+                        Input("string_1", STRING, default="", pin_first=True),
+                        _text("delimiter", multiline=False, default=" "),
+                        Input("return_list", BOOLEAN, default=False),
+                        *(
+                            Input(
+                                f"string_{index}",
+                                STRING,
+                                required=False,
+                                default="",
+                                pin_first=True,
+                            )
+                            for index in range(2, 1001)
+                        ),
+                        Output("string", STRING),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.utilities.create_list" if list_mode else schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("inputcount")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("return_list")
+                                ),
+                                ReplacementPredicate.value_equals("inputcount", count),
+                                ReplacementPredicate.value_equals("return_list", list_mode),
+                            )
+                            if count is not None
+                            else None,
+                            inputs={}
+                            if list_mode
+                            else {
+                                "f_string": MappingSource.constant(
+                                    "{z}".join(
+                                        "{" + member + "}"
+                                        for member in string.ascii_lowercase[: count or 2]
+                                    )
+                                ),
+                                "delimiter:value": MappingSource.copy("delimiter"),
+                            },
+                            nodes={}
+                            if list_mode
+                            else {
+                                "delimiter": ReplacementNode.build(
+                                    "dinkster.utilities.primitive_string"
+                                )
+                            },
+                            input_families={
+                                "inputs" if list_mode else "values": (
+                                    InputFamilyMapping.from_members(
+                                        *(
+                                            InputFamilyMember.build(
+                                                f"input{index}"
+                                                if list_mode
+                                                else string.ascii_lowercase[index],
+                                                inputs={
+                                                    "input" if list_mode else "value": (
+                                                        MappingSource.link(f"string_{index + 1}")
+                                                    )
+                                                },
+                                            )
+                                            for index in range(count or 2)
+                                        ),
+                                        *(
+                                            ()
+                                            if list_mode
+                                            else (InputFamilyMember.build("z", inputs={}),)
+                                        ),
+                                    )
+                                )
+                            },
+                            links=()
+                            if list_mode
+                            else (ReplacementLink("delimiter:STRING", "values.z"),),
+                            outputs={"list" if list_mode else "STRING": "string"},
+                            warning=(
+                                "Empty texts are kept instead of skipped. An unwired text "
+                                "adds None, or stops the run when making a list."
+                                + (
+                                    " Only the first two texts are kept, and the output "
+                                    "is text instead of a list."
+                                    if count is None
+                                    else ""
+                                )
+                            ),
+                        )
+                        for count, list_mode in (
+                            *((count, mode) for count in range(2, 26) for mode in (False, True)),
+                            (None, False),
+                        )
+                    ),
+                ),
             ),
         )
 
