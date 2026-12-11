@@ -2,7 +2,7 @@
 
 import importlib
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
@@ -194,17 +194,29 @@ def resize_spatial(
     return result.reshape(*shape, height, width)
 
 
-def match_image_transparency(images: Sequence[Any]) -> list[Any]:
-    """Supply solid alpha to RGB beside RGBA; leave BHW masks unchanged."""
-    if not any(image.ndim == 4 and image.shape[-1] == 4 for image in images):
-        return list(images)
-    torch = importlib.import_module("torch")
-    return [
-        torch.cat((image, torch.ones_like(image[..., :1])), dim=-1)
-        if image.ndim == 4 and image.shape[-1] == 3
-        else image
-        for image in images
-    ]
+def match_image_channels(
+    images: Sequence[Any], *, kind: Literal["color", "alpha", "join"], node: str
+) -> list[Any]:
+    """Normalize grey, grey-alpha, RGB and RGBA for the node's operation."""
+    for image in images:
+        if image.ndim != 4 or image.shape[-1] not in (1, 2, 3, 4):
+            raise ValueError(f"{node} takes grey, grey with alpha, RGB or RGBA pictures.")
+    color = kind != "join" or any(image.shape[-1] >= 3 for image in images)
+    alpha = kind == "alpha" or (
+        kind == "join" and any(image.shape[-1] in (2, 4) for image in images)
+    )
+    result: list[Any] = []
+    for image in images:
+        channels = image.shape[-1]
+        pixels = image[..., :1] if channels <= 2 else image[..., :3]
+        if color and channels <= 2:
+            pixels = pixels[..., [0, 0, 0]]
+        if alpha:
+            module = importlib.import_module("torch" if hasattr(image, "new_ones") else "numpy")
+            opacity = image[..., -1:] if channels in (2, 4) else module.ones_like(image[..., :1])
+            pixels = module.concatenate((pixels, opacity), axis=-1)
+        result.append(pixels)
+    return result
 
 
 def match_media_sizes(batches: Sequence[Any], policy: Record | None = None) -> list[Any]:
@@ -215,8 +227,14 @@ def match_media_sizes(batches: Sequence[Any], policy: Record | None = None) -> l
     )
     result: list[Any] = []
     for batch in batches:
+        numpy = not hasattr(batch, "movedim")
+        if numpy:
+            torch = importlib.import_module("torch")
+            np = importlib.import_module("numpy")
+            batch = torch.as_tensor(np.ascontiguousarray(batch))
         mask = batch.ndim == 3
         planes = batch if mask else batch.movedim(-1, 1)
         planes = resize_spatial(planes, size, policy, mask=mask)
-        result.append(planes if mask else planes.movedim(1, -1))
+        output = planes if mask else planes.movedim(1, -1)
+        result.append(output.numpy() if numpy else output)
     return result

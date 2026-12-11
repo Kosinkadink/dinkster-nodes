@@ -55,7 +55,7 @@ from dinkster_pack_helpers.batch_resize import (
     batch_resize_section,
     batch_size_rule,
     match_batch_counts,
-    match_image_transparency,
+    match_image_channels,
     match_media_sizes,
 )
 
@@ -393,14 +393,8 @@ class Batch(Node):
         if first.ndim not in (3, 4):
             raise ValueError("a batch needs images or masks")
         if first.ndim == 4:
-            arrays = match_image_transparency(arrays)
-        channels = max(array.shape[-1] for array in arrays) if first.ndim == 4 else 0
-        normalized: list[Any] = []
-        for array in arrays:
-            if channels and array.shape[-1] < channels:
-                array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            normalized.append(array)
-        return cls.outputs(batch=torch.cat(match_media_sizes(normalized, if_sizes_differ), dim=0))
+            arrays = match_image_channels(arrays, kind="join", node="Batch")
+        return cls.outputs(batch=torch.cat(match_media_sizes(arrays, if_sizes_differ), dim=0))
 
 
 class PickFromBatch(Node):
@@ -1527,9 +1521,9 @@ class EditBatch(Node):
                 raise ValueError("inserted frames must have the same kind")
             value, insert = match_media_sizes([value, insert], if_sizes_differ)
             if value.ndim == 4:
-                value, insert = match_image_transparency([value, insert])
-            if insert.shape[-1] != value.shape[-1]:
-                raise ValueError("inserted frames must have the same number of channels")
+                value, insert = match_image_channels(
+                    [value, insert], kind="join", node="Edit Batch"
+                )
             indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
             count = size + len(indexes)
             indexes = [index + count if index < 0 else index for index in indexes]
@@ -1551,10 +1545,8 @@ class EditBatch(Node):
                 raise ValueError("input 'do.replacement': frames must have the same kind")
             value, replacement = match_media_sizes([value, replacement], if_sizes_differ)
             if value.ndim == 4:
-                value, replacement = match_image_transparency([value, replacement])
-            if replacement.shape[-1] != value.shape[-1]:
-                raise ValueError(
-                    "input 'do.replacement': frames must have the same number of channels"
+                value, replacement = match_image_channels(
+                    [value, replacement], kind="join", node="Edit Batch"
                 )
             try:
                 indexes = _parse_indexes(cast(str | list[int], do["indexes"]))

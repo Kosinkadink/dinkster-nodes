@@ -23,11 +23,19 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Record,
     Regions,
     ReplacementCase,
     ReplacementRule,
     SlotValue,
     TypeExpr,
+    materialize_image,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 from .bounding_boxes import boxes_from_input
@@ -160,6 +168,7 @@ class LayersFromBoundingBoxes(Node):
                     widget=NumberWidget(min=0, max=16_384),
                     tooltip="Document canvas height. 0 derives it from the placed layers.",
                 ),
+                batch_resize_section(counts=True),
                 Output(
                     "LAYERS",
                     TypeExpr.concrete(LAYERS_TYPE),
@@ -194,12 +203,23 @@ class LayersFromBoundingBoxes(Node):
         crop_to_content: bool = True,
         canvas_width: int = 0,
         canvas_height: int = 0,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
+        image = match_image_channels(
+            [materialize_image(image)], kind="alpha", node="Layers From Bounding Boxes"
+        )[0]
+        source_count = len(image)
+        if mask is not None:
+            image, mask = match_batch_counts(
+                [image, materialize_image(mask)], if_counts_differ, count=len(image)
+            )
+            image, mask = match_media_sizes([image, mask], if_sizes_differ)
         if isinstance(bboxes, SlotValue):
             bboxes = bboxes.value
         placements: list[tuple[int, dict[str, Any]]] = []
         if isinstance(bboxes, Regions):
-            if len(bboxes.frames) not in (0, 1, image.shape[0]):
+            if len(bboxes.frames) not in (0, 1, source_count):
                 raise ValueError("regions must have one frame or match the image count")
             for index in range(image.shape[0]):
                 for area in bboxes.frames[index % len(bboxes.frames)] if bboxes.frames else ():
@@ -228,12 +248,7 @@ class LayersFromBoundingBoxes(Node):
             meta = box.get("metadata")
             meta = cast("dict[str, Any]", meta) if isinstance(meta, dict) else {}
             frame = image[index : index + 1]
-            frame_mask = None
-            if mask is not None:
-                if mask.shape[0] == 1:
-                    frame_mask = mask[:1]
-                elif index < mask.shape[0]:
-                    frame_mask = mask[index : index + 1]
+            frame_mask = None if mask is None else mask[index : index + 1]
             if box.get("coverage") is not None:
                 coverage = box["coverage"][None]
                 if hasattr(image, "new_tensor"):

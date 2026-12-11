@@ -21,7 +21,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_section,
     batch_size_rule,
-    match_image_transparency,
+    match_image_channels,
     match_media_sizes,
 )
 
@@ -58,16 +58,14 @@ class ListToBatch(Node):
         if not list:
             raise ValueError("The list is empty.")
         arrays = [tensor(item) for item in list]
-        first, mask = arrays[0]
+        _, mask = arrays[0]
         if any(is_mask != mask for _, is_mask in arrays):
             raise ValueError("A list cannot mix pictures and masks.")
         if any(array.ndim != 4 for array, _ in arrays):
             raise ValueError("The list needs pictures or masks.")
         values = [array.squeeze(-1) if mask else array for array, _ in arrays]
         if not mask:
-            values = match_image_transparency(values)
-        if not mask and any(array.shape[-1] != values[0].shape[-1] for array in values):
-            raise ValueError("The pictures have different numbers of channels.")
+            values = match_image_channels(values, kind="join", node="List to Batch")
         normalized = match_media_sizes(values, if_sizes_differ)
         torch = importlib.import_module("torch")
         return cls.outputs(batch=torch.cat(normalized))

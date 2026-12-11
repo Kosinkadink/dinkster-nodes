@@ -44,7 +44,7 @@ from dinkster_pack_helpers.batch_resize import (
     RESIZE_METHODS,
     batch_count_input,
     match_batch_counts,
-    match_image_transparency,
+    match_image_channels,
     resize_spatial,
 )
 
@@ -373,7 +373,12 @@ class ImageStitch(Node):
         horizontal = direction in ("left", "right")
         batch_size = first.shape[0]
         if not output_is_mask:
-            arrays = match_image_transparency(arrays)
+            pictures = iter(
+                match_image_channels(
+                    [array for array in arrays if array.ndim == 4], kind="join", node="Stitch"
+                )
+            )
+            arrays = [next(pictures) if array.ndim == 4 else array for array in arrays]
         channels = (
             1
             if output_is_mask
@@ -387,8 +392,6 @@ class ImageStitch(Node):
                 array = array.unsqueeze(-1)
             elif array.ndim == 3:
                 array = array.unsqueeze(-1).expand(-1, -1, -1, channels)
-            if array.shape[-1] < channels:
-                array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
             if match_image_size and index:
                 height, width = array.shape[1:3]
                 target_height = (
