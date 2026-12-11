@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -15,12 +16,19 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Option,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -270,7 +278,90 @@ class ImageColorSpace(Node):
                 Output("IMAGE", _IMAGE),
             ),
         )
-        return with_identity_replacement(schema, "ImageColorSpace")
+        schema = with_identity_replacement(schema, "ImageColorSpace")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "HDRPreviewKJ",
+                    migration=ReplacementMigration(
+                        ("image", "exposure", "saturation", "fps", "input_space")
+                    ),
+                    source_body=(
+                        Input("image", _IMAGE),
+                        Input("exposure", _FLOAT, default=0.0),
+                        Input("saturation", _FLOAT, default=1.0),
+                        Input("fps", _FLOAT, default=24.0, required=False),
+                        Input("input_space", _COMBO, default="logc3", required=False),
+                        Output("image", _IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals("input_space", source),
+                                *(
+                                    ReplacementPredicate.input_connected(field)
+                                    if wired
+                                    else ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(field)
+                                    )
+                                    for field, wired in (
+                                        ("input_space", space_wired),
+                                        ("fps", rate_wired),
+                                    )
+                                ),
+                            )
+                            if source != "logc3" or space_wired or rate_wired
+                            else None,
+                            nodes={"preview": ReplacementNode("dinkster.utilities.preview")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "source": MappingSource.constant(target),
+                                "destination": MappingSource.constant("sRGB"),
+                                "preview:frame_rate": MappingSource.from_value("fps"),
+                            },
+                            links=(ReplacementLink("IMAGE", "preview:input"),),
+                            outputs={"IMAGE": "image"},
+                            warning=" ".join(
+                                sentence
+                                for enabled, sentence in (
+                                    (True, "Exposure and saturation controls are not kept."),
+                                    (
+                                        source != "srgb",
+                                        "For HDR input the output image "
+                                        "is tone mapped differently.",
+                                    ),
+                                    (
+                                        space_wired,
+                                        "The input space could not be read from its wire; "
+                                        "the saved input space was used.",
+                                    ),
+                                    (
+                                        rate_wired,
+                                        "The frame rate could not be read from its wire; "
+                                        "the saved frame rate was used.",
+                                    ),
+                                )
+                                if enabled
+                            ),
+                        )
+                        for source, target in (
+                            ("linear", "linear"),
+                            ("srgb", "sRGB"),
+                            ("logc3", "HDR LogC3"),
+                        )
+                        for space_wired, rate_wired in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, image: Any, source: str, destination: str) -> Mapping[str, object]:
