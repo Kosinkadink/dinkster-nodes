@@ -63,6 +63,7 @@ from dinkster_pack_helpers.batch_resize import (
     batch_count_input,
     batch_resize_section,
     match_batch_counts,
+    match_image_channels,
     match_media_sizes,
 )
 from PIL import Image, ImageDraw, ImageFont
@@ -1097,11 +1098,13 @@ class MaskFromImage(Node):
     ) -> Mapping[str, object]:
         selected = source
         fields = dict[str, Any](source)
-        pixels = array(image)
+        pixels: np.ndarray = match_image_channels(
+            [array(image)], kind="alpha", node="Mask from Image"
+        )[0]
         rgb = pixels[..., :3]
         if selected.key == "channel":
             channel = ("red", "green", "blue", "alpha").index(str(selected["channel"]))
-            mask = pixels[..., channel] if channel < pixels.shape[-1] else np.ones(pixels.shape[:3])
+            mask = pixels[..., channel]
         elif selected.key == "brightness":
             mask = rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
         elif selected.key == "color":
@@ -1119,7 +1122,11 @@ class MaskFromImage(Node):
         elif selected.key == "difference":
             torch = importlib.import_module("torch")
             paired = match_media_sizes(
-                [torch.as_tensor(rgb), torch.as_tensor(array(selected["second"])[..., :3])],
+                match_image_channels(
+                    [torch.as_tensor(rgb), torch.as_tensor(array(selected["second"]))],
+                    kind="color",
+                    node="Mask from Image",
+                ),
                 if_sizes_differ,
             )
             first, second = match_batch_counts(paired, if_counts_differ, count=len(rgb))

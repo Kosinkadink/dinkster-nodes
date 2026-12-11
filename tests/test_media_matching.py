@@ -1,5 +1,7 @@
 """Shared matching preserves frame identity, image planes and mask coverage."""
 
+from typing import Any
+
 import pytest
 import torch
 import torch.nn.functional as F
@@ -138,7 +140,7 @@ def test_picture_batches_promote_grey_without_turning_alpha_into_color() -> None
     )
     for node in (Batch, ListToBatch):
         for values in ([grey, rgb], [rgb, grey]):
-            inputs = (
+            inputs: dict[str, Any] = (
                 {"list": values}
                 if node is ListToBatch
                 else {
@@ -159,10 +161,12 @@ def test_layer_builders_match_masks_without_changing_placement_or_frame_identity
         ("stop at the shorter", [0.1, 0.8]),
     ):
         for node in (AddLayer, LayersFromBoundingBoxes):
-            extra = {"bboxes": regions} if node is LayersFromBoundingBoxes else {"x": 7, "y": 2}
-            document = node.execute(image=pictures, mask=masks, if_counts_differ=policy, **extra)[
-                "LAYERS"
-            ]
+            extra: dict[str, Any] = (
+                {"bboxes": regions} if node is LayersFromBoundingBoxes else {"x": 7, "y": 2}
+            )
+            document: Any = node.execute(
+                image=pictures, mask=masks, if_counts_differ=policy, **extra
+            )["LAYERS"]
             layers = document["layers"]
             output_images = torch.cat([layer["image"] for layer in layers])
             output_masks = torch.cat([layer["mask"] for layer in layers])
@@ -201,7 +205,7 @@ def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
         ("cycle", [4 / 9, 1 / 9, 4 / 9]),
         ("stop at the shorter", [0.8, 0.2, 0.0]),
     ):
-        result = BakeTextureFromViews.execute(
+        result: Any = BakeTextureFromViews.execute(
             mesh=mesh,
             images=images,
             mask=masks,

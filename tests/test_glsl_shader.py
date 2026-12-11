@@ -273,4 +273,4 @@ def test_angle_child_expands_single_channel_images_to_grayscale(tmp_path: Path) 
         )["IMAGE0"]
         expected = np.ones((len(levels), 1, 2, 4), dtype=np.float32)
         expected[..., :3] = np.array(levels)[:, None, None, None]
-        np.testing.assert_allclose(result, expected, rtol=0, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(result), expected, rtol=0, atol=1e-6)

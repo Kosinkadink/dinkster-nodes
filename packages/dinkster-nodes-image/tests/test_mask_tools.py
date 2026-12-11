@@ -157,6 +157,13 @@ def test_mask_from_image_selects_color_and_wrapped_hue() -> None:
     )["mask"]
     np.testing.assert_array_equal(hue, [[[1, 0, 1]]])
 
+    grey_alpha = np.array([[[[0.2, 0.7], [0.6, 0.1]]]], dtype="f")
+    for name, expected_channel in (("green", 0), ("alpha", 1)):
+        mask = MaskFromImage.execute(image=grey_alpha, source=Record("channel", {"channel": name}))[
+            "mask"
+        ]
+        np.testing.assert_array_equal(mask, grey_alpha[..., expected_channel])
+
     first = np.broadcast_to(np.array([0.1, 0.8, 0.9], dtype="f")[:, None, None, None], (3, 3, 5, 3))
     second = np.broadcast_to(np.array([0.2, 0.3], dtype="f")[:, None, None, None], (2, 7, 11, 3))
     for policy, values in (

@@ -21,7 +21,11 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.batch_resize import match_batch_counts, resize_spatial
+from dinkster_pack_helpers.batch_resize import (
+    match_batch_counts,
+    match_image_channels,
+    resize_spatial,
+)
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -183,7 +187,12 @@ class RebatchImages(Node):
         ]
         return cls.outputs(
             IMAGE=[
-                torch.cat(frames[index : index + size], dim=0)
+                torch.cat(
+                    match_image_channels(
+                        frames[index : index + size], kind="join", node="Rebatch Images"
+                    ),
+                    dim=0,
+                )
                 for index in range(0, len(frames), size)
             ]
         )

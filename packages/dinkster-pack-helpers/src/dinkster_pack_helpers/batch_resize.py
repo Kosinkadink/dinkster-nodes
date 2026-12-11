@@ -41,7 +41,12 @@ def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
 
 
 def batch_resize_section(
-    *, latent: bool = False, counts: bool = False, reference: str = "first"
+    *,
+    latent: bool = False,
+    counts: bool = False,
+    reference: str = "first",
+    fixed_size: bool = False,
+    fixed_count: bool = False,
 ) -> Section:
     methods = RESIZE_METHODS[:-1] if latent else RESIZE_METHODS
     return Section(
@@ -58,8 +63,11 @@ def batch_resize_section(
                         Option(key, rows=(Use("method"), Use("antialias"), Use("fit")))
                         for key in (
                             f"resize to the {reference}",
-                            "resize to the largest",
-                            "resize to the smallest",
+                            *(
+                                ()
+                                if fixed_size
+                                else ("resize to the largest", "resize to the smallest")
+                            ),
                         )
                     ),
                     Option("stop"),
@@ -89,7 +97,7 @@ def batch_resize_section(
                     ),
                 ),
             ),
-            *((batch_count_input(),) if counts else ()),
+            *((batch_count_input(fixed_count=fixed_count),) if counts else ()),
         ),
     )
 
@@ -232,12 +240,22 @@ def match_image_channels(
 
 
 def match_media_sizes(
-    batches: Sequence[Any], policy: Record | None = None, *, reference: str = "first"
+    batches: Sequence[Any],
+    policy: Record | None = None,
+    *,
+    reference: str = "first",
+    target_size: tuple[int, int] | None = None,
 ) -> list[Any]:
     """Fit BHW masks and BHWC pictures to one target while retaining their kind."""
     subject = "masks" if all(batch.ndim == 3 for batch in batches) else "pictures"
+    if target_size is not None and policy is not None:
+        if policy.key not in (f"resize to the {reference}", "stop"):
+            raise ValueError("The input canvas has a fixed size.")
     size = batch_target_size(
-        [(batch.shape[1], batch.shape[2]) for batch in batches],
+        [
+            *([target_size] if target_size is not None else []),
+            *((batch.shape[1], batch.shape[2]) for batch in batches),
+        ],
         policy,
         subject,
         reference=reference,

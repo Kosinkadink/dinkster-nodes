@@ -62,6 +62,11 @@ from dinkster_api.v1 import (
     materialize_image,
     resolver_from_env,
 )
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    match_batch_counts,
+    match_media_sizes,
+)
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
@@ -650,6 +655,9 @@ class Crop(Node):
                                     "or skip this node and the nodes after it.",
                                 ),
                                 Use("box"),
+                                batch_resize_section(
+                                    counts=True, fixed_size=True, fixed_count=True
+                                ),
                                 Output("mask", _MASK, tooltip="The mask cut the same way."),
                             ),
                         ),
@@ -757,6 +765,7 @@ class Crop(Node):
         else:
             frame_count, height, width, _ = media_dimensions(value, is_mask=(kind == "mask"))
         mask_out: object = ABSENT
+        masks: Any = None
         if set_by.key == "region":
             return _crop_regions(cls, value, kind, set_by, width, height, frame_count, multiple_of)
         if set_by.key in ("rectangle", "edges"):
@@ -769,13 +778,18 @@ class Crop(Node):
                 )
             ]
         else:
-            masks = _mask_frames(set_by["mask"])
-            if masks.shape[1:] != (height, width):
-                raise ValueError(
-                    f"the mask is {masks.shape[2]} x {masks.shape[1]} and the picture is "
-                    f"{width} x {height}"
-                )
-            found = [_mask_box(frame) for frame in masks]
+            masks = materialize_image(set_by["mask"])
+            masks = masks.reshape((-1, masks.shape[-2], masks.shape[-1]))
+            masks = match_media_sizes(
+                match_batch_counts(
+                    [masks],
+                    str(set_by.get("if_counts_differ", "repeat the last")),
+                    count=frame_count,
+                ),
+                cast(Record | None, set_by.get("if_sizes_differ")),
+                target_size=(height, width),
+            )[0]
+            found = [_mask_box(frame) for frame in _mask_frames(masks)]
             if all(box is None for box in found):
                 choice = str(set_by.get("if_empty", "stop"))
                 if choice == "skip":
@@ -816,7 +830,7 @@ class Crop(Node):
         if kind == "video" and len(boxes) == 1:
             boxes = [_even_video_box(boxes[0], width, height)]
         if set_by.key == "mask":
-            mask_out = _cut_media(set_by["mask"], boxes, is_mask=True)
+            mask_out = _cut_media(masks, boxes, is_mask=True)
         if kind == "video":
             result = _crop_video(value, boxes)
         else:
