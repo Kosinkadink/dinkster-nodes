@@ -1071,6 +1071,149 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                 ("image", "bboxes", "output_width", "output_height", "padding", "keep_aspect")
             ),
         ),
+        ReplacementRule(
+            from_type="BatchCropFromMask",
+            source_body=(
+                Input("original_images", _IMAGE),
+                Input("masks", _MASK),
+                Input(
+                    "crop_size_mult",
+                    _FLOAT,
+                    default=1.0,
+                    widget=NumberWidget(min=0.0, max=10.0, step=0.001),
+                ),
+                Input(
+                    "bbox_smooth_alpha",
+                    _FLOAT,
+                    default=0.5,
+                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                ),
+                Output("original_images", _IMAGE),
+                Output("cropped_images", _IMAGE),
+                Output("bboxes", _REGIONS),
+                Output("width", _INT),
+                Output("height", _INT),
+            ),
+            migration=ReplacementMigration(
+                ("original_images", "masks", "crop_size_mult", "bbox_smooth_alpha")
+            ),
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    nodes={
+                        "original": ReplacementNode("dinkster.image.info"),
+                        "cropped": ReplacementNode("dinkster.image.info"),
+                    },
+                    inputs={
+                        "original:image": MappingSource.copy("original_images"),
+                        "set_by.mask": MappingSource.copy("masks"),
+                        "set_by.grow": MappingSource.copy("crop_size_mult"),
+                        "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
+                    },
+                    links=(
+                        ReplacementLink("original:image", "input"),
+                        ReplacementLink("result_kind.result", "cropped:image"),
+                    ),
+                    outputs={
+                        "original:image": "original_images",
+                        "result_kind.result": "cropped_images",
+                        "regions": "bboxes",
+                        "cropped:width": "width",
+                        "cropped:height": "height",
+                    },
+                    slot_variants={
+                        "input": "image",
+                        "set_by": "mask",
+                        "set_by.box": "follow",
+                        "result_kind": "batch",
+                    },
+                    warning="With several frames, the crop box moves and sizes differently.",
+                ),
+            ),
+        ),
+        ReplacementRule(
+            from_type="BatchCropFromMaskAdvanced",
+            source_body=(
+                Input("original_images", _IMAGE),
+                Input("masks", _MASK),
+                Input(
+                    "crop_size_mult",
+                    _FLOAT,
+                    default=1.0,
+                    widget=NumberWidget(min=0.0, max=10.0, step=0.01),
+                ),
+                Input(
+                    "bbox_smooth_alpha",
+                    _FLOAT,
+                    default=0.5,
+                    widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                ),
+                Output("original_images", _IMAGE),
+                Output("cropped_images", _IMAGE),
+                Output("cropped_masks", _MASK),
+                Output("combined_crop_image", _IMAGE),
+                Output("combined_crop_masks", _MASK),
+                Output("bboxes", _REGIONS),
+                Output("combined_bounding_box", _REGIONS),
+                Output("bbox_width", _INT),
+                Output("bbox_height", _INT),
+            ),
+            migration=ReplacementMigration(
+                ("original_images", "masks", "crop_size_mult", "bbox_smooth_alpha")
+            ),
+            cases=tuple(
+                ReplacementCase.build(
+                    target,
+                    when=(
+                        ReplacementPredicate.any_of(
+                            *(
+                                ReplacementPredicate.output_connected(name)
+                                for name in (
+                                    "combined_crop_image",
+                                    "combined_crop_masks",
+                                    "combined_bounding_box",
+                                )
+                            )
+                        )
+                        if combined
+                        else None
+                    ),
+                    nodes={
+                        "original": ReplacementNode("dinkster.image.info"),
+                        "cropped": ReplacementNode("dinkster.image.info"),
+                    },
+                    inputs={
+                        "original:image": MappingSource.copy("original_images"),
+                        "set_by.mask": MappingSource.copy("masks"),
+                        "set_by.grow": MappingSource.copy("crop_size_mult"),
+                        "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
+                        "set_by.ratio": MappingSource.constant("1:1"),
+                    },
+                    links=(
+                        ReplacementLink("original:image", "input"),
+                        ReplacementLink("result_kind.result", "cropped:image"),
+                    ),
+                    outputs={
+                        "original:image": "original_images",
+                        "result_kind.result": "cropped_images",
+                        "set_by.mask": "cropped_masks",
+                        "regions": "bboxes",
+                        "cropped:width": "bbox_width",
+                        "cropped:height": "bbox_height",
+                    },
+                    slot_variants={
+                        "input": "image",
+                        "set_by": "mask",
+                        "set_by.box": "follow",
+                        "result_kind": "batch",
+                    },
+                    warning="With several frames, the crop box moves and sizes differently. "
+                    "The square crop is not rounded up to a multiple of 16 pixels."
+                    + (" The combined crop outputs are not kept." if combined else ""),
+                )
+                for combined in (True, False)
+            ),
+        ),
     )
     return replace(schema, replacements=rules)
 

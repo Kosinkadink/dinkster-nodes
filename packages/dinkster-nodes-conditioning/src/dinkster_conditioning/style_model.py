@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -14,10 +15,14 @@ from dinkster_api.v1 import (
     STYLE_MODEL_TYPE,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     TypeExpr,
     materialize_clip_vision_output,
     with_identity_replacement,
@@ -27,7 +32,7 @@ from dinkster_api.v1 import (
 class StyleModelApply(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.conditioning.style_model_apply",
                 display_name="Apply Style Model",
@@ -53,6 +58,52 @@ class StyleModelApply(Node):
                 ),
             ),
             "StyleModelApply",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "StyleModelApplyAdvanced",
+                    migration=ReplacementMigration(
+                        ("conditioning", "style_model", "clip_vision_output", "strength")
+                    ),
+                    source_body=(
+                        Input("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),
+                        Input("style_model", TypeExpr.concrete(STYLE_MODEL_TYPE)),
+                        Input("clip_vision_output", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)),
+                        Input(
+                            "strength",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=-10.0, max=10.0, step=0.001),
+                        ),
+                        Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                **{
+                                    name: MappingSource.copy(name)
+                                    for name in (
+                                        "conditioning",
+                                        "style_model",
+                                        "clip_vision_output",
+                                        "strength",
+                                    )
+                                },
+                                "strength_type": MappingSource.constant("multiply"),
+                            },
+                            outputs={"CONDITIONING": "CONDITIONING"},
+                            warning=(
+                                "When present, the attention mask is widened "
+                                "around the style tokens."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod

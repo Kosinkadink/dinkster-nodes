@@ -291,6 +291,165 @@ class AdjustMask(Node):
                         ),
                     ),
                 ),
+                ReplacementRule(
+                    "GrowMaskWithBlur",
+                    migration=ReplacementMigration(
+                        (
+                            "mask",
+                            "expand",
+                            "incremental_expandrate",
+                            "tapered_corners",
+                            "flip_input",
+                            "blur_radius",
+                            "lerp_alpha",
+                            "decay_factor",
+                            "fill_holes",
+                        )
+                    ),
+                    source_body=(
+                        Input("mask", MASK),
+                        number("expand", 0, -16384),
+                        number("incremental_expandrate", 0.0, 0, 100),
+                        Input("tapered_corners", BOOL, default=True),
+                        Input("flip_input", BOOL, default=False),
+                        number("blur_radius", 0.0, 0, 100),
+                        number("lerp_alpha", 1.0, 0, 1),
+                        number("decay_factor", 1.0, 0, 1),
+                        Input("fill_holes", BOOL, default=False, required=False),
+                        Output("mask", MASK),
+                        Output("mask_inverted", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("fill_holes")
+                                        ),
+                                        ReplacementPredicate.value_equals("fill_holes", True),
+                                    )
+                                    if fill == "saved"
+                                    else (ReplacementPredicate.input_connected("fill_holes"),)
+                                    if fill == "wired"
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            *(
+                                                ReplacementPredicate.any_of(
+                                                    ReplacementPredicate.input_connected(name),
+                                                    ReplacementPredicate.not_(
+                                                        ReplacementPredicate.value_equals(
+                                                            name, default
+                                                        )
+                                                    ),
+                                                )
+                                                for name, default in (
+                                                    ("incremental_expandrate", 0.0),
+                                                    ("lerp_alpha", 1.0),
+                                                    ("decay_factor", 1.0),
+                                                )
+                                            )
+                                        ),
+                                    )
+                                    if temporal
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.input_connected("flip_input"),
+                                            ReplacementPredicate.value_equals("flip_input", True),
+                                        ),
+                                    )
+                                    if flip
+                                    else ()
+                                ),
+                            )
+                            if fill != "off" or temporal or flip
+                            else None,
+                            nodes={
+                                "inverted": ReplacementNode("dinkster.image.invert_mask"),
+                                **(
+                                    {"blur": ReplacementNode(schema.node_type)}
+                                    if fill == "saved"
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "threshold": "on" if fill == "saved" else "off",
+                                "snap": "off",
+                                **(
+                                    {"blur:threshold": "off", "blur:snap": "off"}
+                                    if fill == "saved"
+                                    else {}
+                                ),
+                            },
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "grow": MappingSource.copy("expand"),
+                                "tapered_corners": MappingSource.copy("tapered_corners"),
+                                "blur:blur" if fill == "saved" else "blur": MappingSource.copy(
+                                    "blur_radius"
+                                ),
+                                "fill_holes": MappingSource.constant(True)
+                                if fill == "saved"
+                                else MappingSource.copy("fill_holes"),
+                                **(
+                                    {"threshold.level": MappingSource.constant(0.0)}
+                                    if fill == "saved"
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                *(
+                                    (ReplacementLink("mask", "blur:mask"),)
+                                    if fill == "saved"
+                                    else ()
+                                ),
+                                ReplacementLink(
+                                    "blur:mask" if fill == "saved" else "mask", "inverted:mask"
+                                ),
+                            ),
+                            outputs={
+                                "blur:mask" if fill == "saved" else "mask": "mask",
+                                "inverted:MASK": "mask_inverted",
+                            },
+                            discard_inputs=(
+                                "incremental_expandrate",
+                                "flip_input",
+                                "lerp_alpha",
+                                "decay_factor",
+                            ),
+                            warning=" ".join(
+                                text
+                                for show, text in (
+                                    (
+                                        temporal,
+                                        "Per-frame growth, blending and decay are not preserved.",
+                                    ),
+                                    (flip, "Inverting the input before growing is not preserved."),
+                                    (
+                                        fill == "wired",
+                                        "When fill holes is wired on, grey pixels stay grey "
+                                        "instead of becoming white.",
+                                    ),
+                                )
+                                if show
+                            ),
+                        )
+                        for fill in ("saved", "wired", "off")
+                        for temporal, flip in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                ),
             ),
         )
 
@@ -508,7 +667,7 @@ class CreateMask(Node):
                 Output("mask", MASK),
             ),
         )
-        return replacement(
+        schema = replacement(
             schema,
             "SolidMask",
             {
@@ -520,6 +679,203 @@ class CreateMask(Node):
             size="typed",
             shape="solid",
             level="curve",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "FloatToMask",
+                    migration=ReplacementMigration(("input_values", "width", "height")),
+                    source_body=(
+                        Input(
+                            "input_values", FLOAT, default=0.0, accepts_list=True, pin_first=True
+                        ),
+                        number("width", 100, 1),
+                        number("height", 100, 1),
+                        Output("MASK", MASK),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            slot_variants={"size": "typed", "shape": "solid", "level": "values"},
+                            inputs={
+                                "size.width": MappingSource.copy("width"),
+                                "size.height": MappingSource.copy("height"),
+                                "shape.value": MappingSource.constant(1.0),
+                                "level.values": MappingSource.copy("input_values"),
+                            },
+                            outputs={"mask": "MASK"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "CreateTextMask",
+                    migration=ReplacementMigration(
+                        (
+                            "invert",
+                            "frames",
+                            "text_x",
+                            "text_y",
+                            "font_size",
+                            "font_color",
+                            "text",
+                            "font",
+                            "width",
+                            "height",
+                            "start_rotation",
+                            "end_rotation",
+                        )
+                    ),
+                    source_body=(
+                        Input("invert", BOOL, default=False),
+                        number("frames", 1, 1, 4096),
+                        number("text_x", 0, 0, 4096),
+                        number("text_y", 0, 0, 4096),
+                        number("font_size", 32, 8, 4096),
+                        Input("font_color", STRING, default="white"),
+                        Input("text", STRING, default="HELLO!"),
+                        Input("font", TypeExpr.concrete(CORE_COMBO), widget=ComboWidget()),
+                        number("width", 512, 16, 4096),
+                        number("height", 512, 16, 4096),
+                        number("start_rotation", 0, 0, 359),
+                        number("end_rotation", 0, -359, 359),
+                        Output("IMAGE", IMAGE),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected("font_color")
+                            if colour == "wired"
+                            else ReplacementPredicate.not_(
+                                ReplacementPredicate.value_equals("font_color", "white")
+                            )
+                            if colour == "saved"
+                            else None,
+                            nodes={
+                                "adjust": ReplacementNode("dinkster.image.adjust_mask"),
+                                "image": ReplacementNode("dinkster.image.mask_to_image"),
+                            },
+                            slot_variants={
+                                "size": "typed",
+                                "shape": "text",
+                                "level": "curve",
+                                "adjust:threshold": "off",
+                                "adjust:snap": "off",
+                            },
+                            inputs={
+                                "size.width": MappingSource.copy("width"),
+                                "size.height": MappingSource.copy("height"),
+                                "frames": MappingSource.copy("frames"),
+                                "shape.text": MappingSource.copy("text"),
+                                "shape.font_size": MappingSource.copy("font_size"),
+                                "shape.x": MappingSource.copy("text_x"),
+                                "shape.y": MappingSource.copy("text_y"),
+                                "adjust:invert": MappingSource.copy("invert"),
+                            },
+                            links=(
+                                ReplacementLink("mask", "adjust:mask"),
+                                ReplacementLink("adjust:mask", "image:mask"),
+                            ),
+                            outputs={"adjust:mask": "MASK", "image:IMAGE": "IMAGE"},
+                            warning=(
+                                "Font and word wrap are not preserved. "
+                                + (
+                                    "If the wired colour is not white, colour is not preserved. "
+                                    if colour == "wired"
+                                    else "Colour is not preserved. "
+                                    if colour == "saved"
+                                    else ""
+                                )
+                                + (
+                                    "If the start and end rotations differ, "
+                                    "rotation is not preserved."
+                                )
+                            ),
+                        )
+                        for colour in ("wired", "saved", "white")
+                    ),
+                ),
+                ReplacementRule(
+                    "CreateGradientMask",
+                    migration=ReplacementMigration(("invert", "frames", "width", "height")),
+                    source_body=(
+                        Input("invert", BOOL, default=False),
+                        number("frames", 0, 0, 255),
+                        number("width", 256, 16, 4096),
+                        number("height", 256, 16, 4096),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=when,
+                            nodes={
+                                "adjust": ReplacementNode("dinkster.image.adjust_mask"),
+                                **(
+                                    {"empty": ReplacementNode("dinkster.image.pick_from_batch")}
+                                    if empty
+                                    else {}
+                                ),
+                            },
+                            slot_variants={
+                                "size": "typed",
+                                "shape": "gradient",
+                                "level": "curve",
+                                "adjust:threshold": "off",
+                                "adjust:snap": "off",
+                                **({"empty:pick": "indexes"} if empty else {}),
+                            },
+                            inputs={
+                                "size.width": MappingSource.copy("width"),
+                                "size.height": MappingSource.copy("height"),
+                                "frames": (
+                                    MappingSource.constant(1)
+                                    if empty
+                                    else MappingSource.copy("frames")
+                                ),
+                                "adjust:invert": MappingSource.copy("invert"),
+                                **(
+                                    {"empty:pick.indexes": MappingSource.constant("")}
+                                    if empty
+                                    else {}
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("mask", "adjust:mask"),
+                                *(
+                                    (ReplacementLink("adjust:mask", "empty:batch"),)
+                                    if empty
+                                    else ()
+                                ),
+                            ),
+                            outputs={"empty:batch" if empty else "adjust:mask": "MASK"},
+                            warning=warning,
+                        )
+                        for when, empty, warning in (
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("frames")
+                                    ),
+                                    ReplacementPredicate.value_equals("frames", 0),
+                                ),
+                                True,
+                                "",
+                            ),
+                            (
+                                ReplacementPredicate.input_connected("frames"),
+                                False,
+                                "The gradient and its animation are different. "
+                                "A wired zero frame count gives one frame or stops the run "
+                                "instead of an empty mask.",
+                            ),
+                            (None, False, "The gradient and its animation are different."),
+                        )
+                    ),
+                ),
+            ),
         )
 
     @classmethod

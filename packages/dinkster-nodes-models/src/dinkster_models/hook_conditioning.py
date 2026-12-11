@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -18,10 +19,17 @@ from dinkster_api.v1 import (
     BooleanWidget,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
     TypeExpr,
     initialize_inference_process,
@@ -116,7 +124,7 @@ def _properties(
 class ConditioningSetProperties(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.conditioning_set_properties",
                 display_name="Cond Set Props",
@@ -127,6 +135,153 @@ class ConditioningSetProperties(Node):
                 ),
             ),
             "ConditioningSetProperties",
+        )
+        combine = "dinkster.models.conditioning_set_properties_and_combine"
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                *(
+                    ReplacementRule(
+                        "ConditioningSetMaskAndCombine" + (str(count) if count > 2 else ""),
+                        migration=ReplacementMigration(
+                            (*(f"mask_{i}_strength" for i in range(1, count + 1)), "set_cond_area")
+                        ),
+                        source_body=(
+                            *(
+                                Input(f"{side}_{i}", _CONDITIONING)
+                                for i in range(1, count + 1)
+                                for side in ("positive", "negative")
+                            ),
+                            *(Input(f"mask_{i}", _MASK) for i in range(1, count + 1)),
+                            *(
+                                Input(
+                                    f"mask_{i}_strength",
+                                    _FLOAT,
+                                    default=1.0,
+                                    widget=NumberWidget(min=0.0, max=10.0, step=0.01),
+                                )
+                                for i in range(1, count + 1)
+                            ),
+                            Input(
+                                "set_cond_area",
+                                _COMBO,
+                                default="default",
+                                widget=ComboWidget(("default", "mask bounds")),
+                            ),
+                            Output("combined_positive", _CONDITIONING),
+                            Output("combined_negative", _CONDITIONING),
+                        ),
+                        cases=tuple(
+                            ReplacementCase.build(
+                                combine,
+                                when=(
+                                    ReplacementPredicate.all_of(
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("set_cond_area")
+                                        ),
+                                        ReplacementPredicate.value_equals("set_cond_area", area),
+                                    )
+                                    if area is not None
+                                    else None
+                                ),
+                                nodes={
+                                    **{
+                                        f"{side}{i}": ReplacementNode(
+                                            schema.node_type if i == 1 else combine
+                                        )
+                                        for i in range(1, count + 1)
+                                        for side in ("positive", "negative")
+                                        if (side, i) != ("positive", count)
+                                    },
+                                    **{
+                                        f"mask{i}": ReplacementNode("dinkster.image.info")
+                                        for i in range(1, count + 1)
+                                    },
+                                    **{
+                                        f"strength{i}": ReplacementNode(
+                                            "dinkster.utilities.primitive_float"
+                                        )
+                                        for i in range(1, count + 1)
+                                    },
+                                },
+                                inputs={
+                                    **{
+                                        f"{prefix}cond_NEW": MappingSource.copy(f"{side}_{i}")
+                                        for i in range(1, count + 1)
+                                        for side in ("positive", "negative")
+                                        for prefix in (
+                                            f"{side}{i}:"
+                                            if (side, i) != ("positive", count)
+                                            else "",
+                                        )
+                                    },
+                                    **{
+                                        f"mask{i}:image": MappingSource.copy(f"mask_{i}")
+                                        for i in range(1, count + 1)
+                                    },
+                                    **{
+                                        f"strength{i}:value": MappingSource.copy(
+                                            f"mask_{i}_strength"
+                                        )
+                                        for i in range(1, count + 1)
+                                    },
+                                    **{
+                                        f"{prefix}set_cond_area": MappingSource.constant(
+                                            area if area is not None else "default"
+                                        )
+                                        for prefix in (
+                                            "",
+                                            *(f"positive{i}:" for i in range(1, count)),
+                                            *(f"negative{i}:" for i in range(1, count + 1)),
+                                        )
+                                    },
+                                },
+                                links=(
+                                    *(
+                                        ReplacementLink(
+                                            f"{helper}{i}:{output}", f"{prefix}{input_}"
+                                        )
+                                        for i in range(1, count + 1)
+                                        for helper, output, input_ in (
+                                            ("mask", "image", "mask"),
+                                            ("strength", "FLOAT", "strength"),
+                                        )
+                                        for prefix in (
+                                            f"positive{i}:" if i < count else "",
+                                            f"negative{i}:",
+                                        )
+                                    ),
+                                    *(
+                                        ReplacementLink(
+                                            f"{side}{i}:conditioning",
+                                            f"{prefix}cond",
+                                        )
+                                        for i in range(1, count)
+                                        for side in ("positive", "negative")
+                                        for prefix in (
+                                            f"{side}{i + 1}:"
+                                            if (side, i + 1) != ("positive", count)
+                                            else "",
+                                        )
+                                    ),
+                                ),
+                                outputs={
+                                    "conditioning": "combined_positive",
+                                    f"negative{count}:conditioning": "combined_negative",
+                                },
+                                warning=(
+                                    "The area choice could not be read; default was used."
+                                    if area is None
+                                    else ""
+                                ),
+                            )
+                            for area in ("default", "mask bounds", None)
+                        ),
+                    )
+                    for count in range(2, 6)
+                ),
+            ),
         )
 
     @classmethod

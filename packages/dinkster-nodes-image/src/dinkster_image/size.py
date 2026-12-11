@@ -6,19 +6,24 @@ import importlib
 import math
 from collections.abc import Mapping
 from dataclasses import replace
+from itertools import product
 from typing import Any, cast
 
 from dinkster_api.v1 import (
     COLOR_TYPE,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
+    BooleanWidget,
     Choice,
     ColorWidget,
     ComboWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -331,6 +336,105 @@ class Resize(Node):
                         outputs={"output": "IMAGE"},
                     )
                     for crop, fit in (("center", "fill and crop"), ("disabled", "stretch"))
+                ),
+            )
+        )
+        resize_mask_cases: list[ReplacementCase] = []
+        for keep, zero_sides, fit in (
+            (True, ("width", "height"), "fit inside"),
+            (True, ("width",), "fit inside"),
+            (True, ("height",), "fit inside"),
+            (True, (), "fit inside"),
+            (False, (), "fill and crop"),
+            (False, (), "stretch"),
+        ):
+            predicates = (
+                [ReplacementPredicate.value_equals("keep_proportions", True)]
+                if keep
+                else [ReplacementPredicate.value_equals("crop", "center")]
+                if fit == "fill and crop"
+                else []
+            )
+            for side in zero_sides:
+                predicates.extend(
+                    (
+                        ReplacementPredicate.value_equals(side, 0),
+                        ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
+                    )
+                )
+            loss_condition = ReplacementPredicate.any_of(
+                *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
+                *(
+                    (ReplacementPredicate.value_equals(side, 0) for side in ("width", "height"))
+                    if not keep
+                    else ()
+                ),
+            )
+            resize_mask_cases.extend(
+                ReplacementCase.build(
+                    schema.node_type,
+                    when=ReplacementPredicate.all_of(
+                        *predicates, *((loss_condition,) if show_loss else ())
+                    )
+                    if predicates or show_loss
+                    else None,
+                    slot_variants={"to": "size", "to.fit": fit},
+                    inputs={
+                        "original:image": MappingSource.copy("mask"),
+                        "method": MappingSource.copy("upscale_method"),
+                        **{
+                            f"to.{side}": MappingSource.copy(side)
+                            for side in ("width", "height")
+                            if side not in zero_sides
+                        },
+                    },
+                    nodes={
+                        name: ReplacementNode.build("dinkster.image.info")
+                        for name in ("original", "result")
+                    },
+                    links=(
+                        ReplacementLink("original:image", "input"),
+                        ReplacementLink("output", "result:image"),
+                        *(ReplacementLink(f"original:{side}", f"to.{side}") for side in zero_sides),
+                    ),
+                    outputs={"output": "mask", "result:width": "width", "result:height": "height"},
+                    discard_inputs=("keep_proportions", "crop"),
+                    warning=(
+                        "A wired size of 0 keeps the aspect ratio."
+                        if keep
+                        else "With proportions off, a size of 0 resizes instead of failing."
+                    )
+                    if show_loss
+                    else "",
+                )
+                for show_loss in (True, False)
+            )
+        rules.append(
+            ReplacementRule(
+                "ResizeMask",
+                cases=tuple(resize_mask_cases),
+                migration=ReplacementMigration(
+                    ("mask", "width", "height", "keep_proportions", "upscale_method", "crop")
+                ),
+                source_body=(
+                    Input("mask", MASK),
+                    number("width", 512),
+                    number("height", 512),
+                    Input(
+                        "keep_proportions",
+                        TypeExpr.concrete(CORE_BOOLEAN),
+                        default=False,
+                        widget=BooleanWidget(label_on="true", label_off="false"),
+                    ),
+                    combo(
+                        "upscale_method",
+                        ("nearest-exact", "bilinear", "area", "bicubic", "lanczos"),
+                        "nearest-exact",
+                    ),
+                    combo("crop", ("disabled", "center"), "disabled"),
+                    Output("mask", MASK),
+                    Output("width", INT),
+                    Output("height", INT),
                 ),
             )
         )
@@ -703,6 +807,195 @@ class Pad(Node):
             replacements=(
                 outpaint,
                 ReplacementRule(
+                    from_type="ImagePadForOutpaintMasked",
+                    migration=ReplacementMigration(
+                        ("image", "left", "top", "right", "bottom", "feathering", "mask")
+                    ),
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        *(number(side, 0) for side in ("left", "top", "right", "bottom")),
+                        number("feathering", 0),
+                        Input("mask", MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        replace(
+                            outpaint.cases[0],
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.input_connected("mask"),)
+                                    if masked
+                                    else ()
+                                ),
+                                *(
+                                    (
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.input_connected("feathering"),
+                                            ReplacementPredicate.not_(
+                                                ReplacementPredicate.value_equals("feathering", 0)
+                                            ),
+                                        ),
+                                    )
+                                    if feathered
+                                    else ()
+                                ),
+                            )
+                            if masked or feathered
+                            else None,
+                            discard_inputs=("mask",),
+                            warning=" ".join(
+                                sentence
+                                for enabled, sentence in (
+                                    (
+                                        masked,
+                                        "The input mask is not joined to the new padding mask.",
+                                    ),
+                                    (
+                                        feathered,
+                                        "Nonzero feathering also softens the picture's edge "
+                                        "and changes how the mask fades.",
+                                    ),
+                                )
+                                if enabled
+                            ),
+                        )
+                        for masked, feathered in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                    ),
+                ),
+                ReplacementRule(
+                    from_type="ImagePadForOutpaintTargetSize",
+                    migration=ReplacementMigration(
+                        (
+                            "image",
+                            "target_width",
+                            "target_height",
+                            "feathering",
+                            "upscale_method",
+                            "mask",
+                        )
+                    ),
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        number("target_width", 0),
+                        number("target_height", 0),
+                        number("feathering", 0),
+                        combo(
+                            "upscale_method",
+                            ("nearest-exact", "bilinear", "area", "bicubic", "lanczos"),
+                            "nearest-exact",
+                        ),
+                        Input("mask", MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=when,
+                            slot_variants={
+                                "pad": "to a size",
+                                "fill": "color",
+                                "resize:to": "size",
+                                "resize:to.fit": "stretch",
+                            },
+                            inputs={
+                                "original:image": MappingSource.copy("image"),
+                                "resize:method": MappingSource.copy("upscale_method"),
+                                "resize:only_when": MappingSource.constant("always"),
+                                "width:value": MappingSource.copy("target_width"),
+                                "height:value": MappingSource.copy("target_height"),
+                                "feather": MappingSource.copy("feathering"),
+                                "fill.color": MappingSource.constant("#808080"),
+                                **{
+                                    f"{axis}:expression": MappingSource.constant(
+                                        f"{dimension} * min(1, c / a, d / b)"
+                                    )
+                                    for axis, dimension in (("fit_width", "a"), ("fit_height", "b"))
+                                },
+                            },
+                            nodes={
+                                "original": ReplacementNode.build("dinkster.image.info"),
+                                "resize": ReplacementNode.build("dinkster.image.resize"),
+                                "width": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                "height": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                **{
+                                    axis: ReplacementNode.build(
+                                        "dinkster.utilities.math_expression"
+                                    )
+                                    for axis in ("fit_width", "fit_height")
+                                },
+                            },
+                            input_families={
+                                f"{axis}:values": InputFamilyMapping.from_members(
+                                    *(InputFamilyMember.build(name, inputs={}) for name in "abcd")
+                                )
+                                for axis in ("fit_width", "fit_height")
+                            },
+                            links=(
+                                ReplacementLink("original:image", "resize:input"),
+                                ReplacementLink("resize:output", "input"),
+                                ReplacementLink("fit_width:INT", "resize:to.width"),
+                                ReplacementLink("fit_height:INT", "resize:to.height"),
+                                ReplacementLink("width:INT", "pad.width"),
+                                ReplacementLink("height:INT", "pad.height"),
+                                *(
+                                    ReplacementLink(source, f"{axis}:values.{name}")
+                                    for axis in ("fit_width", "fit_height")
+                                    for source, name in (
+                                        ("original:width", "a"),
+                                        ("original:height", "b"),
+                                        ("width:INT", "c"),
+                                        ("height:INT", "d"),
+                                    )
+                                ),
+                            ),
+                            outputs={"output": "IMAGE", "mask": "MASK"},
+                            discard_inputs=("mask",),
+                            warning=warning,
+                        )
+                        for when, warning in (
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.input_connected("mask"),
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("feathering"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("feathering", 0)
+                                        ),
+                                    ),
+                                ),
+                                "The input mask is not joined to the new padding mask. "
+                                "Nonzero feathering also softens the picture's edge "
+                                "and changes how the mask fades.",
+                            ),
+                            (
+                                ReplacementPredicate.input_connected("mask"),
+                                "The input mask is not joined to the new padding mask.",
+                            ),
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("feathering")
+                                    ),
+                                    ReplacementPredicate.value_equals("feathering", 0),
+                                ),
+                                "",
+                            ),
+                            (
+                                None,
+                                "Nonzero feathering also softens the picture's edge "
+                                "and changes how the mask fades.",
+                            ),
+                        )
+                    ),
+                ),
+                ReplacementRule(
                     from_type="PadImageNode",
                     source_body=(
                         Input("image", TypeExpr.concrete(IMAGE_TYPE)),
@@ -767,6 +1060,136 @@ class Pad(Node):
             sides = (dx // 2, dy // 2, dx - dx // 2, dy - dy // 2)
         value, added = pad_media(value, sides, fill, feather)
         return cls.outputs(output=value[..., 0] if mask else value, mask=added)
+
+
+def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
+    predicate = ReplacementPredicate
+
+    def saved(input_id: str, value: object) -> ReplacementPredicate:
+        return predicate.all_of(
+            predicate.not_(predicate.input_connected(input_id)),
+            predicate.value_equals(input_id, value),
+        )
+
+    shifted = predicate.any_of(*(predicate.not_(saved(axis, 0)) for axis in ("x", "y")))
+    rotated = predicate.any_of(
+        predicate.input_connected("angle"),
+        predicate.not_(
+            predicate.any_of(
+                *(predicate.value_equals("angle", angle) for angle in (*range(-360, 1), 360))
+            )
+        ),
+    )
+    rendered_rotation = predicate.all_of(
+        rotated,
+        predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
+    )
+    losses = (
+        (
+            predicate.not_(saved("duplication_factor", 1)),
+            "Mask copies are not kept.",
+        ),
+        (
+            predicate.all_of(
+                shifted,
+                predicate.any_of(
+                    predicate.value_equals("roll", True), predicate.input_connected("roll")
+                ),
+            ),
+            "Shifted edges no longer wrap around.",
+        ),
+        (
+            predicate.all_of(
+                predicate.not_(saved("incremental", False)),
+                predicate.any_of(shifted, predicate.not_(saved("angle", 0))),
+            ),
+            "Movement no longer increases for each frame.",
+        ),
+        (
+            predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
+            "Rotation no longer crops to the original canvas.",
+        ),
+    )
+    routes = (
+        (saved("roll", True), True),
+        (saved("padding_mode", "empty"), True),
+        (None, False),
+    )
+    cases: list[ReplacementCase] = []
+    for route, copy_offsets in routes:
+        route_losses = (
+            *losses,
+            (
+                predicate.any_of(rendered_rotation, shifted) if copy_offsets else rendered_rotation,
+                "Mask values may be rounded.",
+            ),
+            *(
+                (
+                    (
+                        shifted,
+                        "Offsets are no longer limited by the mask size.",
+                    ),
+                )
+                if copy_offsets
+                else (
+                    (
+                        predicate.all_of(
+                            shifted,
+                            predicate.any_of(
+                                predicate.input_connected("padding_mode"),
+                                predicate.input_connected("roll"),
+                            ),
+                        ),
+                        "Offsets were not kept because a movement setting is wired.",
+                    ),
+                )
+            ),
+        )
+        for enabled in product((True, False), repeat=len(route_losses)):
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.image.transform",
+                    when=None
+                    if route is None and not any(enabled)
+                    else predicate.all_of(
+                        *((route,) if route is not None else ()),
+                        *(
+                            condition if keep else predicate.not_(condition)
+                            for keep, (condition, _) in zip(enabled, route_losses, strict=True)
+                        ),
+                    ),
+                    nodes={
+                        "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                        "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
+                    },
+                    inputs={
+                        "input": MappingSource.link("mask"),
+                        "angle:value": MappingSource.copy("angle"),
+                        "rotation:expression": MappingSource.constant("-max(0, a)"),
+                        **(
+                            {axis: MappingSource.copy(axis) for axis in ("x", "y")}
+                            if copy_offsets
+                            else {}
+                        ),
+                    },
+                    input_families={
+                        "rotation:values": InputFamilyMapping.from_members(
+                            InputFamilyMember.build("a", inputs={})
+                        )
+                    },
+                    links=(
+                        ReplacementLink("angle:INT", "rotation:values.a"),
+                        ReplacementLink("rotation:FLOAT", "rotate"),
+                    ),
+                    outputs={"output": "mask"},
+                    warning=" ".join(
+                        sentence
+                        for keep, (_, sentence) in zip(enabled, route_losses, strict=True)
+                        if keep
+                    ),
+                )
+            )
+    return tuple(cases)
 
 
 class Transform(Node):
@@ -834,6 +1257,45 @@ class Transform(Node):
                             outputs={"output": "IMAGE"},
                         ),
                     ),
+                ),
+                ReplacementRule(
+                    "OffsetMask",
+                    migration=ReplacementMigration(
+                        (
+                            "mask",
+                            "x",
+                            "y",
+                            "angle",
+                            "duplication_factor",
+                            "roll",
+                            "incremental",
+                            "padding_mode",
+                        )
+                    ),
+                    source_body=(
+                        Input("mask", MASK),
+                        number("x", 0, -4096),
+                        number("y", 0, -4096),
+                        Input("angle", INT, default=0, widget=NumberWidget(min=-360, max=360)),
+                        Input(
+                            "duplication_factor",
+                            INT,
+                            default=1,
+                            widget=NumberWidget(min=1, max=1000),
+                        ),
+                        *(
+                            Input(
+                                name,
+                                TypeExpr.concrete(CORE_BOOLEAN),
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            )
+                            for name in ("roll", "incremental")
+                        ),
+                        combo("padding_mode", ("empty", "border", "reflection"), "empty"),
+                        Output("mask", MASK),
+                    ),
+                    cases=_offset_mask_cases(),
                 ),
             ),
         )

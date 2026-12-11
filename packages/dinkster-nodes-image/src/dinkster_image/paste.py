@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
+    CORE_STRING,
     REGION_TYPE,
     Choice,
     Input,
@@ -21,16 +22,18 @@ from dinkster_api.v1 import (
     Regions,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
     Section,
+    StringWidget,
     TypeExpr,
     ValueTransform,
     blend,
 )
 
-from .mask_tools import IMAGE, MASK, array, combo, feather_mask, number, replacement
+from .mask_tools import BOOL, IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
 
 cv2: Any = importlib.import_module("cv2")
@@ -78,7 +81,7 @@ def place(
 class PasteBack(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
+        schema = NodeSchema(
             "dinkster.image.paste_back",
             display_name="Paste Back",
             category="image/compositing",
@@ -89,6 +92,225 @@ class PasteBack(Node):
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 number("feather", 0),
                 Output("image", IMAGE),
+            ),
+        )
+        blend_changed = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("border_blending"),
+            ReplacementPredicate.not_(ReplacementPredicate.value_equals("border_blending", 0)),
+        )
+        scale_changed = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("crop_rescale"),
+            ReplacementPredicate.not_(ReplacementPredicate.value_equals("crop_rescale", 1)),
+        )
+        edges_changed = ReplacementPredicate.all_of(
+            blend_changed,
+            ReplacementPredicate.any_of(
+                *(
+                    predicate
+                    for name in ("border_top", "border_bottom", "border_left", "border_right")
+                    for predicate in (
+                        ReplacementPredicate.input_connected(name),
+                        ReplacementPredicate.value_equals(name, False),
+                    )
+                )
+            ),
+        )
+        mask_shape_changed = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("use_square_mask"),
+            ReplacementPredicate.value_equals("use_square_mask", False),
+        )
+        combined_box_changed = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("use_combined_mask"),
+            ReplacementPredicate.value_equals("use_combined_mask", True),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    "BatchUncrop",
+                    migration=ReplacementMigration(
+                        (
+                            "original_images",
+                            "cropped_images",
+                            "bboxes",
+                            "border_blending",
+                            "crop_rescale",
+                            "border_top",
+                            "border_bottom",
+                            "border_left",
+                            "border_right",
+                        )
+                    ),
+                    source_body=(
+                        Input("original_images", IMAGE),
+                        Input("cropped_images", IMAGE),
+                        Input("bboxes", TypeExpr.concrete(REGION_TYPE)),
+                        number("border_blending", 0.25, 0, 1),
+                        number("crop_rescale", 1.0, 0, 10),
+                        *(
+                            Input(name, BOOL, default=True)
+                            for name in (
+                                "border_top",
+                                "border_bottom",
+                                "border_left",
+                                "border_right",
+                            )
+                        ),
+                        Output("IMAGE", IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=(
+                                ReplacementPredicate.all_of(
+                                    *(
+                                        predicate
+                                        for changed, predicate in (
+                                            (blend_loss, blend_changed),
+                                            (scale_loss, scale_changed),
+                                            (edges_loss, edges_changed),
+                                        )
+                                        if changed
+                                    )
+                                )
+                                if blend_loss or scale_loss or edges_loss
+                                else None
+                            ),
+                            inputs={
+                                "original": MappingSource.copy("original_images"),
+                                "crop": MappingSource.copy("cropped_images"),
+                                "region": MappingSource.copy("bboxes"),
+                            },
+                            outputs={"image": "IMAGE"},
+                            warning=" ".join(
+                                sentence
+                                for changed, sentence in (
+                                    (blend_loss, "Edge blending is not kept."),
+                                    (scale_loss, "The crop is not rescaled."),
+                                    (edges_loss, "The edge switches are not kept."),
+                                    (
+                                        True,
+                                        "When the crop is resized to fit, "
+                                        "a different resize filter is used.",
+                                    ),
+                                )
+                                if changed
+                            ),
+                        )
+                        for blend_loss in (True, False)
+                        for scale_loss in (True, False)
+                        for edges_loss in ((True, False) if blend_loss else (False,))
+                    ),
+                ),
+                ReplacementRule(
+                    "BatchUncropAdvanced",
+                    migration=ReplacementMigration(
+                        (
+                            "original_images",
+                            "cropped_images",
+                            "cropped_masks",
+                            "combined_crop_mask",
+                            "bboxes",
+                            "border_blending",
+                            "crop_rescale",
+                            "use_combined_mask",
+                            "use_square_mask",
+                            "combined_bounding_box",
+                        )
+                    ),
+                    source_body=(
+                        Input("original_images", IMAGE),
+                        Input("cropped_images", IMAGE),
+                        Input("cropped_masks", MASK),
+                        Input("combined_crop_mask", MASK),
+                        Input("bboxes", TypeExpr.concrete(REGION_TYPE)),
+                        number("border_blending", 0.25, 0, 1),
+                        number("crop_rescale", 1.0, 0, 10),
+                        Input("use_combined_mask", BOOL, default=False),
+                        Input("use_square_mask", BOOL, default=True),
+                        Input(
+                            "combined_bounding_box", TypeExpr.concrete(REGION_TYPE), required=False
+                        ),
+                        Output("IMAGE", IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=(
+                                ReplacementPredicate.all_of(
+                                    *(
+                                        predicate
+                                        for changed, predicate in (
+                                            (blend_loss, blend_changed),
+                                            (scale_loss, scale_changed),
+                                            (mask_loss, mask_shape_changed),
+                                            (combined_loss, combined_box_changed),
+                                        )
+                                        if changed
+                                    )
+                                )
+                                if blend_loss or scale_loss or mask_loss or combined_loss
+                                else None
+                            ),
+                            inputs={
+                                "original": MappingSource.copy("original_images"),
+                                "crop": MappingSource.copy("cropped_images"),
+                                "region": MappingSource.copy("bboxes"),
+                            },
+                            outputs={"image": "IMAGE"},
+                            warning=" ".join(
+                                sentence
+                                for changed, sentence in (
+                                    (blend_loss, "Edge blending is not kept."),
+                                    (scale_loss, "The crop is not rescaled."),
+                                    (
+                                        mask_loss,
+                                        "The mask shape is not used; the whole box is pasted.",
+                                    ),
+                                    (
+                                        combined_loss,
+                                        "Each frame is pasted at its own box, "
+                                        "not one combined box.",
+                                    ),
+                                    (
+                                        True,
+                                        "When the crop is resized to fit, "
+                                        "a different resize filter is used.",
+                                    ),
+                                )
+                                if changed
+                            ),
+                        )
+                        for blend_loss in (True, False)
+                        for scale_loss in (True, False)
+                        for mask_loss in (True, False)
+                        for combined_loss in (True, False)
+                    ),
+                ),
+                ReplacementRule(
+                    "ImageUncropByMask",
+                    migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
+                    source_body=(
+                        Input("destination", IMAGE),
+                        Input("source", IMAGE),
+                        Input("mask", MASK),
+                        Input("bbox", TypeExpr.concrete(REGION_TYPE)),
+                        Output("image", IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "original": MappingSource.copy("destination"),
+                                "crop": MappingSource.copy("source"),
+                                "region": MappingSource.copy("bbox"),
+                            },
+                            outputs={"image": "image"},
+                            warning="The mask shape is not used; the whole box is pasted. "
+                            "When the crop is resized to fit, a different resize filter is used.",
+                        ),
+                    ),
+                ),
             ),
         )
 
@@ -187,6 +409,76 @@ class CompositeImages(Node):
             schema,
             replacements=(
                 ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
+                ReplacementRule(
+                    "DrawMaskOnImage",
+                    migration=ReplacementMigration(("image", "mask", "color", "device")),
+                    source_body=(
+                        Input("image", IMAGE),
+                        Input("mask", MASK),
+                        Input(
+                            "color",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="0, 0, 0",
+                            widget=StringWidget(),
+                        ),
+                        combo("device", ("cpu", "gpu")),
+                        Output("images", IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=(
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("color")
+                                    ),
+                                    ReplacementPredicate.any_of(
+                                        *(
+                                            ReplacementPredicate.value_equals("color", black)
+                                            for black in (
+                                                "0, 0, 0",
+                                                "#000",
+                                                "#000000",
+                                                "#000f",
+                                                "#000F",
+                                                "#000000ff",
+                                                "#000000fF",
+                                                "#000000Ff",
+                                                "#000000FF",
+                                            )
+                                        )
+                                    ),
+                                )
+                                if default_color
+                                else None
+                            ),
+                            nodes={
+                                "info": ReplacementNode("dinkster.image.info"),
+                                "black": ReplacementNode("dinkster.image.empty_image"),
+                            },
+                            slot_variants={"at": "position"},
+                            inputs={
+                                "mask": MappingSource.copy("mask"),
+                                "info:image": MappingSource.copy("image"),
+                                "black:color": MappingSource.constant(0),
+                            },
+                            links=(
+                                ReplacementLink("info:image", "background"),
+                                ReplacementLink("info:width", "black:width"),
+                                ReplacementLink("info:height", "black:height"),
+                                ReplacementLink("black:IMAGE", "foreground"),
+                            ),
+                            outputs={"image": "images"},
+                            warning=(
+                                ("" if default_color else "The fill color is now black. ")
+                                + "Masks with a different size are smoothed. "
+                                "A mask count other than one or the image count stops the run. "
+                                "Images with alpha blend differently."
+                            ),
+                        )
+                        for default_color in (True, False)
+                    ),
+                ),
                 ReplacementRule(
                     "ImageBlend",
                     source_body=(

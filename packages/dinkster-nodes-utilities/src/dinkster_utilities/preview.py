@@ -8,7 +8,11 @@ from typing import Any
 
 from dinkster_api.v1 import (
     ABSENT,
+    CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
+    CORE_INT,
+    CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
     Formula,
@@ -20,7 +24,9 @@ from dinkster_api.v1 import (
     Output,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     State,
     TypeExpr,
@@ -68,6 +74,89 @@ def _imports() -> tuple[ReplacementRule, ...]:
         ReplacementRule("PreviewImage", cases=(case("images", output="images"),)),
         ReplacementRule("MaskPreview", cases=(case("mask", output="mask"),)),
         ReplacementRule("PreviewAudio", cases=(case("audio", output="audio"),)),
+        ReplacementRule(
+            "FastPreview",
+            migration=ReplacementMigration(("image", "format", "max_size")),
+            source_body=(
+                Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                Input("format", TypeExpr.concrete(CORE_COMBO), default="JPEG"),
+                Input("max_size", TypeExpr.concrete(CORE_INT), default=768),
+            ),
+            cases=(case("image"),),
+        ),
+        ReplacementRule(
+            "FastPreviewBatch",
+            migration=ReplacementMigration(("input", "max_thumb_size", "crf", "max_grid_frames")),
+            source_body=(
+                Input("input", TypeExpr.variable("input")),
+                Input("max_thumb_size", TypeExpr.concrete(CORE_INT), default=512),
+                Input("crf", TypeExpr.concrete(CORE_INT), default=25),
+                Input("max_grid_frames", TypeExpr.concrete(CORE_INT), default=1024),
+            ),
+            cases=(case("input"),),
+        ),
+        ReplacementRule(
+            "PreviewImageOrMask",
+            migration=ReplacementMigration(("input",)),
+            source_body=(Input("input", TypeExpr.variable("input")),),
+            cases=(case("input"),),
+        ),
+        ReplacementRule(
+            "ImageAndMaskPreview",
+            migration=ReplacementMigration(("mask_opacity", "mask_color", "pass_through")),
+            source_body=(
+                Input("mask_opacity", TypeExpr.concrete(CORE_FLOAT), default=1.0),
+                Input("mask_color", TypeExpr.concrete(CORE_STRING), default="255, 255, 255"),
+                Input("pass_through", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                Input("image", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                Input("mask", TypeExpr.concrete(MASK_TYPE), required=False),
+                Output("composite", TypeExpr.concrete(IMAGE_TYPE)),
+            ),
+            cases=tuple(
+                ReplacementCase.build(
+                    node,
+                    when=(
+                        ReplacementPredicate.all_of(
+                            *predicates,
+                            ReplacementPredicate.output_connected("composite"),
+                        )
+                        if composite_wired
+                        else ReplacementPredicate.all_of(*predicates)
+                        if predicates
+                        else None
+                    ),
+                    inputs=inputs,
+                    warning=" ".join(
+                        sentence
+                        for sentence in (
+                            "The combined image output is not kept." if composite_wired else "",
+                            overlay_warning,
+                        )
+                        if sentence
+                    ),
+                )
+                for inputs, predicates, overlay_warning in (
+                    (
+                        {
+                            "input": MappingSource.copy("mask"),
+                            "background": MappingSource.copy("image"),
+                        },
+                        (
+                            ReplacementPredicate.input_connected("image"),
+                            ReplacementPredicate.input_connected("mask"),
+                        ),
+                        "The mask uses a fixed overlay look.",
+                    ),
+                    (
+                        {"input": MappingSource.copy("mask")},
+                        (ReplacementPredicate.input_connected("mask"),),
+                        "",
+                    ),
+                    ({"input": MappingSource.copy("image")}, (), ""),
+                )
+                for composite_wired in (True, False)
+            ),
+        ),
         ReplacementRule(
             "PreviewAny",
             cases=(
