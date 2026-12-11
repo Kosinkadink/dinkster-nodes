@@ -15,9 +15,10 @@ from dinkster_latent.latent import (
     LatentCrop,
     PickFromLatentBatch,
     ResizeLatent,
+    SetLatentNoiseMask,
     TransformLatent,
 )
-from dinkster_latent.latent_advanced import CombineLatents
+from dinkster_latent.latent_advanced import CombineLatents, LatentConcat
 from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_schema.nest import nest_inputs
 
@@ -86,7 +87,7 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         ]
         torch.testing.assert_close(result["samples"], latent["samples"][indices])
         torch.testing.assert_close(
-            result["noise_mask"], latent["noise_mask"][[i % 2 for i in indices]]
+            result["noise_mask"], latent["noise_mask"][[min(i, 1) for i in indices]]
         )
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
     for text, problem in (
@@ -96,6 +97,16 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     ):
         with pytest.raises(ValueError, match=f"input 'pick.indexes': .*{problem}"):
             PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": text}))
+    mask = torch.tensor([0.25, 0.75]).reshape(2, 1, 1)
+    for policy, expected in (
+        ("repeat the last", [0.25, 0.75, 0.75, 0.75]),
+        ("cycle", [0.25, 0.75, 0.25, 0.75]),
+    ):
+        masked = SetLatentNoiseMask.execute(samples=latent, mask=mask, if_counts_differ=policy)[
+            "LATENT"
+        ]
+        torch.testing.assert_close(masked["noise_mask"].flatten(), torch.tensor(expected))
+        torch.testing.assert_close(masked["samples"], latent["samples"])
 
 
 def test_transform_rotates_and_flips_samples_and_masks_together() -> None:
@@ -139,6 +150,10 @@ def test_combine_imports_arithmetic_and_blend_values() -> None:
     )
     torch.testing.assert_close(
         result["LATENT"]["samples"].flatten(), torch.tensor([12.0, 27.0, 32.0])
+    )
+    joined = LatentConcat.execute(samples1=a, samples2=b, dim="-x")["LATENT"]
+    torch.testing.assert_close(
+        joined["samples"], torch.tensor([[2.0, 10.0], [7.0, 20.0], [7.0, 30.0]]).reshape(3, 1, 1, 2)
     )
 
 

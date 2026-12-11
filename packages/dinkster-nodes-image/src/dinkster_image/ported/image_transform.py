@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     Numbered,
     NumberWidget,
     Output,
+    Record,
     ReplacementCase,
     ReplacementLink,
     ReplacementMigration,
@@ -39,7 +40,13 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.batch_resize import (
+    RESIZE_METHODS,
+    batch_count_input,
+    match_batch_counts,
+    match_image_transparency,
+    resize_spatial,
+)
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -207,6 +214,7 @@ class ImageStitch(Node):
                             ("white", "black", "red", "green", "blue"),
                             default="white",
                         ),
+                        batch_count_input(),
                     ),
                 ),
                 Output("IMAGE", media),
@@ -349,6 +357,7 @@ class ImageStitch(Node):
         spacing_width: int,
         spacing_color: str,
         method: str = "lanczos",
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         values = [member.value for member in items if member.value is not None]
         if not values:
@@ -356,12 +365,15 @@ class ImageStitch(Node):
         if len(values) == 1:
             return cls.outputs(IMAGE=values[0])
         torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        arrays = [materialize_image(value) for value in values]
+        arrays = match_batch_counts(
+            [materialize_image(value) for value in values], if_counts_differ
+        )
         first = arrays[0]
         output_is_mask = first.ndim == 3
         horizontal = direction in ("left", "right")
-        batch_size = max(array.shape[0] for array in arrays)
+        batch_size = first.shape[0]
+        if not output_is_mask:
+            arrays = match_image_transparency(arrays)
         channels = (
             1
             if output_is_mask
@@ -377,8 +389,6 @@ class ImageStitch(Node):
                 array = array.unsqueeze(-1).expand(-1, -1, -1, channels)
             if array.shape[-1] < channels:
                 array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            if array.shape[0] < batch_size:
-                array = torch.cat([array, array[-1:].repeat(batch_size - array.shape[0], 1, 1, 1)])
             if match_image_size and index:
                 height, width = array.shape[1:3]
                 target_height = (
@@ -387,10 +397,20 @@ class ImageStitch(Node):
                 target_width = (
                     int(first.shape[1] * width / height) if horizontal else first.shape[2]
                 )
-                resized = utils.common_upscale(
-                    array.movedim(-1, 1), target_width, target_height, method, "disabled"
+                resized = resize_spatial(
+                    array.movedim(-1, 1),
+                    (max(1, target_height), max(1, target_width)),
+                    Record(
+                        "resize to the first",
+                        {
+                            "method": method,
+                            "fit": "stretch",
+                            "antialias": False,
+                        },
+                    ),
+                    mask=output_is_mask,
                 )
-                array = resized.unsqueeze(-1) if resized.ndim == 3 else resized.movedim(1, -1)
+                array = resized.movedim(1, -1)
             normalized.append(array)
         colors: dict[str, float | tuple[float, float, float]] = {
             "white": 1.0,

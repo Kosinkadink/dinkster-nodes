@@ -87,3 +87,7 @@ def test_missing_alpha_is_solid_and_existing_alpha_is_unchanged() -> None:
             else:
                 torch.testing.assert_close(output, rgba)
     torch.testing.assert_close(match_image_transparency([rgb])[0], rgb)
+    for width in (3, 4):
+        mask = torch.arange(width, dtype=torch.float32).reshape(1, 1, width)
+        torch.testing.assert_close(match_image_transparency([rgba, mask])[1], mask)
+        torch.testing.assert_close(match_image_transparency([rgb, mask])[0], rgb)

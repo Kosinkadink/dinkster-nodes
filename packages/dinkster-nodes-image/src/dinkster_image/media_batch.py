@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -18,6 +19,7 @@ from dinkster_api.v1 import (
     Choice,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     IndexedInputChain,
     Input,
@@ -1144,6 +1146,11 @@ class EditBatch(Node):
                     shared=(_indexes(),),
                     default="reverse",
                 ),
+                replace(
+                    batch_resize_section(),
+                    label="Details",
+                    visible=Formula("do in ['insert at indexes', 'replace']"),
+                ),
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
@@ -1490,7 +1497,9 @@ class EditBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, do: Record) -> Mapping[str, object]:
+    def execute(
+        cls, *, batch: Any, do: Record, if_sizes_differ: Record | None = None
+    ) -> Mapping[str, object]:
         if not is_non_cpu_tensor(batch):
             if do.key == "reverse":
                 _, _, _, mask = media_dimensions(batch)
@@ -1514,8 +1523,13 @@ class EditBatch(Node):
         size = len(value)
         if do.key == "insert at indexes":
             insert = materialize_image(do["insert"])
-            if insert.shape[1:] != value.shape[1:]:
-                raise ValueError("inserted frames must have the same kind and dimensions")
+            if insert.ndim != value.ndim:
+                raise ValueError("inserted frames must have the same kind")
+            value, insert = match_media_sizes([value, insert], if_sizes_differ)
+            if value.ndim == 4:
+                value, insert = match_image_transparency([value, insert])
+            if insert.shape[-1] != value.shape[-1]:
+                raise ValueError("inserted frames must have the same number of channels")
             indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
             count = size + len(indexes)
             indexes = [index + count if index < 0 else index for index in indexes]
@@ -1533,9 +1547,14 @@ class EditBatch(Node):
                 result[indexes] = match_batch_counts([insert], count=len(indexes))[0]
         elif do.key == "replace":
             replacement = materialize_image(do["replacement"])
-            if replacement.shape[1:] != value.shape[1:]:
+            if replacement.ndim != value.ndim:
+                raise ValueError("input 'do.replacement': frames must have the same kind")
+            value, replacement = match_media_sizes([value, replacement], if_sizes_differ)
+            if value.ndim == 4:
+                value, replacement = match_image_transparency([value, replacement])
+            if replacement.shape[-1] != value.shape[-1]:
                 raise ValueError(
-                    "input 'do.replacement': frames must have the same kind and dimensions"
+                    "input 'do.replacement': frames must have the same number of channels"
                 )
             try:
                 indexes = _parse_indexes(cast(str | list[int], do["indexes"]))

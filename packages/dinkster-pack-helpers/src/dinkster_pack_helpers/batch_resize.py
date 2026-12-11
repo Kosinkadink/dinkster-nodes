@@ -149,14 +149,15 @@ def match_batch_counts(
         elif not len(batch):
             raise ValueError("An empty batch has no frame to repeat.")
         else:
-            torch = importlib.import_module("torch")
-            indexes = torch.arange(count, device=batch.device)
-            indexes = (
-                indexes.remainder(len(batch))
-                if policy == "cycle"
-                else indexes.clamp_max(len(batch) - 1)
+            indexes = [
+                index % len(batch) if policy == "cycle" else min(index, len(batch) - 1)
+                for index in range(count)
+            ]
+            matched.append(
+                [batch[index] for index in indexes]
+                if isinstance(batch, (tuple, list))
+                else batch[indexes]
             )
-            matched.append(batch[indexes])
     return matched
 
 
@@ -194,13 +195,13 @@ def resize_spatial(
 
 
 def match_image_transparency(images: Sequence[Any]) -> list[Any]:
-    """Supply solid alpha to RGB pictures paired with RGBA pictures."""
-    if not any(image.shape[-1] == 4 for image in images):
+    """Supply solid alpha to RGB beside RGBA; leave BHW masks unchanged."""
+    if not any(image.ndim == 4 and image.shape[-1] == 4 for image in images):
         return list(images)
     torch = importlib.import_module("torch")
     return [
         torch.cat((image, torch.ones_like(image[..., :1])), dim=-1)
-        if image.shape[-1] == 3
+        if image.ndim == 4 and image.shape[-1] == 3
         else image
         for image in images
     ]

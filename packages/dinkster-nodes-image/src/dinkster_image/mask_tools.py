@@ -1312,13 +1312,7 @@ class CombineMasks(Node):
         y: int = 0,
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        values = [
-            value.numpy()
-            for value in match_batch_counts(
-                [torch.as_tensor(array(item.value)) for item in masks], if_counts_differ
-            )
-        ]
+        values = match_batch_counts([array(item.value) for item in masks], if_counts_differ)
         result = values[0].copy()
         for value in values[1:]:
             left, top = max(0, x), max(0, y)

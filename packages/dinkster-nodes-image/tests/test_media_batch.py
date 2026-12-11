@@ -131,6 +131,23 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
             EditBatch.execute(
                 batch=source, do=Record("replace", {"replacement": insert, "indexes": "3"})
             )
+    rgb = torch.full((2, 3, 5, 3), 0.2)
+    rgba = torch.tensor([0.8, 0.4, 0.1, 0.25]).reshape(1, 1, 1, 4).expand(1, 7, 11, 4)
+    solid = torch.cat((rgb, torch.ones(2, 3, 5, 1)), dim=-1)
+    for operation, field, expected in (
+        ("insert at indexes", "insert", torch.cat((solid[:1], rgba[:, :3, :5], solid[1:]))),
+        ("replace", "replacement", torch.cat((solid[:1], rgba[:, :3, :5]))),
+    ):
+        result = EditBatch.execute(batch=rgb, do=Record(operation, {field: rgba, "indexes": "1"}))[
+            "batch"
+        ]
+        torch.testing.assert_close(result, expected)
+        with pytest.raises(ValueError, match="differ in size"):
+            EditBatch.execute(
+                batch=rgb,
+                do=Record(operation, {field: rgba, "indexes": "1"}),
+                if_sizes_differ=Record("stop", {}),
+            )
 
 
 @pytest.mark.parametrize("empty_positions", ([0, 2, 5], [], list(range(6))))

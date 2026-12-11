@@ -239,6 +239,20 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
     np.testing.assert_array_equal(placed, expected)
     empty = PasteBack.execute(original=original, crop=crop, region=Regions(((),)))["image"]
     np.testing.assert_array_equal(empty, original)
+    three = np.zeros((3, 4, 7, 3), dtype="f")
+    for policy, last_box, last_value, count in (
+        ("repeat the last", (slice(0, 3), slice(4, 6)), 0.5, 3),
+        ("cycle", (slice(1, 3), slice(1, 4)), 1.0, 3),
+        ("stop at the shorter", (slice(0, 3), slice(4, 6)), 0.5, 2),
+    ):
+        actual = PasteBack.execute(
+            original=three, crop=crop, region=boxes, if_counts_differ=policy
+        )["image"]
+        expected = three[:count].copy()
+        expected[0, 1:3, 1:4] = 1
+        expected[1, :3, 4:6] = 0.5
+        expected[-1, last_box[0], last_box[1]] = last_value
+        np.testing.assert_array_equal(actual, expected)
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
@@ -253,6 +267,21 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
     expected = background.copy()
     expected[0, 2, 4] = 0.6
     np.testing.assert_allclose(result, expected)
+    for policy, expected_values in (
+        ("repeat the last", [0.1, 0.6, 0.6]),
+        ("cycle", [0.1, 0.6, 0.1]),
+        ("stop at the shorter", [0.1, 0.6]),
+    ):
+        actual = CompositeImages.execute(
+            background=np.zeros((3, 1, 1, 3), dtype="f"),
+            foreground=np.array([0.4, 0.8], dtype="f").reshape(2, 1, 1, 1).repeat(3, axis=-1),
+            mask=np.array([0.25, 0.75], dtype="f").reshape(2, 1, 1),
+            at=Record("position", {"x": 0, "y": 0}),
+            if_counts_differ=policy,
+        )["image"]
+        np.testing.assert_allclose(
+            actual[:, 0, 0], np.array(expected_values)[:, None].repeat(3, axis=-1)
+        )
 
     class Source(Node):
         @classmethod

@@ -734,9 +734,8 @@ class PickFromLatentBatch(Node):
         result = latent.copy()
         result["samples"] = source[indices].clone()
         if "noise_mask" in latent:
-            mask = latent["noise_mask"]
-            mask_indices = [index % mask.shape[0] for index in indices]
-            result["noise_mask"] = mask[mask_indices].clone()
+            mask = match_batch_counts([latent["noise_mask"]], count=size)[0]
+            result["noise_mask"] = mask[indices].clone()
         batch = latent.get("batch_index", list(range(size)))
         result["batch_index"] = [batch[index] for index in indices]
         return cls.outputs(LATENT=result)
@@ -917,15 +916,28 @@ class SetLatentNoiseMask(Node):
             _schema(
                 "dinkster.latent.set_latent_noise_mask",
                 "Set Latent Noise Mask",
-                (_SAMPLES, Input("mask", TypeExpr.concrete(MASK_TYPE))),
+                (
+                    _SAMPLES,
+                    Input("mask", TypeExpr.concrete(MASK_TYPE)),
+                    Section(
+                        "details",
+                        label="Details",
+                        collapsed=True,
+                        rows=(batch_count_input(fixed_count=True),),
+                    ),
+                ),
             ),
             "SetLatentNoiseMask",
         )
 
     @classmethod
-    def execute(cls, *, samples: dict[str, Any], mask: Any) -> Mapping[str, object]:
+    def execute(
+        cls, *, samples: dict[str, Any], mask: Any, if_counts_differ: str = "repeat the last"
+    ) -> Mapping[str, object]:
+        samples = materialize_latent(samples)
         mask = materialize_image(mask)
         result = samples.copy()
+        mask = match_batch_counts([mask], if_counts_differ, count=samples["samples"].shape[0])[0]
         result["noise_mask"] = mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1]))
         return cls.outputs(LATENT=result)
 
