@@ -293,7 +293,15 @@ class ImageColorSpace(Node):
                         Input("exposure", _FLOAT, default=0.0),
                         Input("saturation", _FLOAT, default=1.0),
                         Input("fps", _FLOAT, default=24.0, required=False),
-                        Input("input_space", _COMBO, default="logc3", required=False),
+                        Input(
+                            "input_space",
+                            _COMBO,
+                            default="logc3",
+                            required=False,
+                            widget=ComboWidget(
+                                tuple(ComboOption(space) for space in ("logc3", "linear", "srgb"))
+                            ),
+                        ),
                         Output("image", _IMAGE),
                     ),
                     cases=tuple(
