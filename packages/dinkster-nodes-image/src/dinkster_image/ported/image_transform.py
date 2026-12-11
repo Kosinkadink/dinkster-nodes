@@ -217,6 +217,7 @@ class ImageStitch(Node):
         schema = replace(
             schema,
             body=(
+                Output("IMAGE", media, type_from_first="items", own_row=True),
                 Group(
                     "items",
                     value=Input("item", media),
@@ -226,7 +227,6 @@ class ImageStitch(Node):
                     independent_types=True,
                     optional_after_minimum=True,
                 ),
-                Output("IMAGE", media, type_from_first="items"),
                 *previous_body[1:3],
                 previous_body[4],
             ),
