@@ -5,7 +5,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
+    CORE_BOOLEAN,
     CORE_COMBO,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Formula,
@@ -38,7 +40,7 @@ def batch_size_rule(source: str, *, latent: bool = False) -> Rule:
     )
 
 
-def batch_resize_section(*, latent: bool = False) -> Section:
+def batch_resize_section(*, latent: bool = False, counts: bool = False) -> Section:
     methods = RESIZE_METHODS[:-1] if latent else RESIZE_METHODS
     return Section(
         "advanced",
@@ -51,7 +53,7 @@ def batch_resize_section(*, latent: bool = False) -> Section:
                 default="resize to the first",
                 options=(
                     *(
-                        Option(key, rows=(Use("method"), Use("fit")))
+                        Option(key, rows=(Use("method"), Use("antialias"), Use("fit")))
                         for key in (
                             "resize to the first",
                             "resize to the largest",
@@ -64,8 +66,18 @@ def batch_resize_section(*, latent: bool = False) -> Section:
                     Input(
                         "method",
                         TypeExpr.concrete(CORE_COMBO),
-                        default="bicubic",
-                        widget=ComboWidget(methods),
+                        default="auto",
+                        widget=ComboWidget(("auto", *methods)),
+                        tooltip="auto uses bicubic for a picture and bilinear for a mask.",
+                    ),
+                    Input(
+                        "antialias",
+                        TypeExpr.concrete(CORE_BOOLEAN),
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                        disabled=Formula(
+                            "if_sizes_differ.method not in ['auto', 'bilinear', 'bicubic']"
+                        ),
                     ),
                     Input(
                         "fit",
@@ -75,7 +87,23 @@ def batch_resize_section(*, latent: bool = False) -> Section:
                     ),
                 ),
             ),
+            *((batch_count_input(),) if counts else ()),
         ),
+    )
+
+
+def batch_count_input(*, fixed_count: bool = False) -> Input:
+    options = (
+        ("repeat the last", "cycle")
+        if fixed_count
+        else ("repeat the last", "stop at the shorter", "cycle")
+    )
+    return Input(
+        "if_counts_differ",
+        TypeExpr.concrete(CORE_COMBO),
+        label="if counts differ",
+        default="repeat the last",
+        widget=ComboWidget(options, fit_options=True),
     )
 
 
@@ -101,12 +129,6 @@ def batch_target_size(
     if key == "resize to the smallest":
         return min(sizes, key=lambda size: size[0] * size[1])
     raise ValueError("Unknown size policy.")
-
-
-def batch_resize_options(policy: Record | None) -> tuple[str, str]:
-    method = str(policy["method"]) if policy is not None else "bicubic"
-    fit = str(policy["fit"]) if policy is not None else "fill and crop"
-    return method, "center" if fit == "fill and crop" else "disabled"
 
 
 def match_batch_counts(
@@ -145,13 +167,15 @@ def resize_spatial(
     height, width = size
     if planes.shape[-2:] == size:
         return planes
-    method = str(policy["method"]) if policy is not None else "bilinear" if mask else "bicubic"
+    method = str(policy["method"]) if policy is not None else "auto"
+    if method == "auto":
+        method = "bilinear" if mask else "bicubic"
     fit = str(policy["fit"]) if policy is not None else "fill and crop"
     antialias = bool(policy.get("antialias", True)) if policy is not None else True
     if fit == "fill and crop":
         old_height, old_width = planes.shape[-2:]
-        x = max(0, round((old_width - old_height * width / height) / 2))
-        y = max(0, round((old_height - old_width * height / width) / 2))
+        x = min((old_width - 1) // 2, max(0, round((old_width - old_height * width / height) / 2)))
+        y = min((old_height - 1) // 2, max(0, round((old_height - old_width * height / width) / 2)))
         planes = planes[..., y : old_height - y, x : old_width - x]
     shape = planes.shape[:-2]
     planes = planes.reshape(-1, 1, *planes.shape[-2:])
@@ -184,8 +208,9 @@ def match_image_transparency(images: Sequence[Any]) -> list[Any]:
 
 def match_media_sizes(batches: Sequence[Any], policy: Record | None = None) -> list[Any]:
     """Fit BHW masks and BHWC pictures to one target while retaining their kind."""
+    subject = "masks" if all(batch.ndim == 3 for batch in batches) else "pictures"
     size = batch_target_size(
-        [(batch.shape[1], batch.shape[2]) for batch in batches], policy, "media"
+        [(batch.shape[1], batch.shape[2]) for batch in batches], policy, subject
     )
     result: list[Any] = []
     for batch in batches:

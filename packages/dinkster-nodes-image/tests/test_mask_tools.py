@@ -157,6 +157,24 @@ def test_mask_from_image_selects_color_and_wrapped_hue() -> None:
     )["mask"]
     np.testing.assert_array_equal(hue, [[[1, 0, 1]]])
 
+    first = np.broadcast_to(np.array([0.1, 0.8, 0.9], dtype="f")[:, None, None, None], (3, 3, 5, 3))
+    second = np.broadcast_to(np.array([0.2, 0.3], dtype="f")[:, None, None, None], (2, 7, 11, 3))
+    for policy, values in (
+        ("repeat the last", [0.1, 0.5, 0.6]),
+        ("cycle", [0.1, 0.5, 0.7]),
+        ("stop at the shorter", [0.1, 0.5]),
+    ):
+        difference = MaskFromImage.execute(
+            image=first.copy(),
+            source=Record("difference", {"second": second.copy()}),
+            if_sizes_differ=Record(
+                "resize to the first", {"method": "nearest-exact", "fit": "stretch"}
+            ),
+            if_counts_differ=policy,
+        )["mask"]
+        expected = np.broadcast_to(np.array(values)[:, None, None], (len(values), 3, 5))
+        np.testing.assert_allclose(difference, expected, atol=1e-7)
+
 
 def test_combine_masks_subtracts_all_inputs_in_order() -> None:
     masks = Members(
@@ -165,6 +183,15 @@ def test_combine_masks_subtracts_all_inputs_in_order() -> None:
     )
     result = CombineMasks.execute(masks=masks, operation="subtract")["mask"]
     np.testing.assert_allclose(result, [[[0.4, 0]]], atol=1e-7)
+
+    first = np.broadcast_to(np.array([0.5, 0.8], dtype="f")[:, None, None], (2, 2, 3)).copy()
+    second = np.array([0.1, 0.2, 0.3], dtype="f")[:, None, None]
+    paired = Members((Item("first", first), Item("second", second)))
+    result = CombineMasks.execute(masks=paired, operation="subtract", x=1)["mask"]
+    expected = first[[0, 1, 1]].copy()
+    expected[:, 0, 1] = [0.4, 0.6, 0.5]
+    np.testing.assert_allclose(result, expected, atol=1e-7)
+    np.testing.assert_array_equal(first[:, 0, 1], np.array([0.5, 0.8], dtype="f"))
 
 
 def test_mask_info_reports_each_frame_region_and_empty_frame() -> None:

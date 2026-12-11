@@ -50,10 +50,11 @@ from dinkster_api.v1 import (
     select_range_edit,
 )
 from dinkster_pack_helpers.batch_resize import (
-    batch_resize_options,
     batch_resize_section,
     batch_size_rule,
-    batch_target_size,
+    match_batch_counts,
+    match_image_transparency,
+    match_media_sizes,
 )
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
@@ -389,27 +390,15 @@ class Batch(Node):
             raise ValueError("a batch cannot mix images and masks")
         if first.ndim not in (3, 4):
             raise ValueError("a batch needs images or masks")
+        if first.ndim == 4:
+            arrays = match_image_transparency(arrays)
         channels = max(array.shape[-1] for array in arrays) if first.ndim == 4 else 0
-        height, width = batch_target_size(
-            [(array.shape[1], array.shape[2]) for array in arrays],
-            if_sizes_differ,
-            "pictures" if channels else "masks",
-        )
         normalized: list[Any] = []
         for array in arrays:
             if channels and array.shape[-1] < channels:
                 array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            if array.shape[1:3] != (height, width):
-                utils = importlib.import_module("dinkster_inference.utils")
-                planes = array.movedim(-1, 1) if channels else array.unsqueeze(1)
-                planes = utils.common_upscale(
-                    planes, width, height, *batch_resize_options(if_sizes_differ)
-                )
-                if planes.ndim == 3:
-                    planes = planes.unsqueeze(1)
-                array = planes.movedim(1, -1) if channels else planes.squeeze(1)
             normalized.append(array)
-        return cls.outputs(batch=torch.cat(normalized, dim=0))
+        return cls.outputs(batch=torch.cat(match_media_sizes(normalized, if_sizes_differ), dim=0))
 
 
 class PickFromBatch(Node):
@@ -1541,9 +1530,7 @@ class EditBatch(Node):
             keep[indexes] = False
             result[keep] = value
             if indexes:
-                result[indexes] = insert[
-                    torch.arange(len(indexes), device=insert.device) % len(insert)
-                ]
+                result[indexes] = match_batch_counts([insert], count=len(indexes))[0]
         elif do.key == "replace":
             replacement = materialize_image(do["replacement"])
             if replacement.shape[1:] != value.shape[1:]:
@@ -1563,9 +1550,7 @@ class EditBatch(Node):
                 raise ValueError("input 'do.replacement': replacement needs at least one frame")
             result = value.clone()
             if indexes:
-                result[indexes] = replacement[
-                    torch.arange(len(indexes), device=replacement.device) % len(replacement)
-                ]
+                result[indexes] = match_batch_counts([replacement], count=len(indexes))[0]
         elif do.key == "reverse":
             result = value.flip(0)
         elif do.key == "shuffle":

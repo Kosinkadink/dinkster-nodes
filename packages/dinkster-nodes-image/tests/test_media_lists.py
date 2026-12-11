@@ -27,6 +27,12 @@ def test_list_batch_round_trip_keeps_every_frame_and_media_kind() -> None:
             torch.testing.assert_close(frame, joined[index : index + 1])
         replay = ListToBatch.execute(list=split, if_sizes_differ=Record("stop", {}))["batch"]
         torch.testing.assert_close(replay, joined)
+    rgb = torch.tensor([[[[0.2, 0.4, 0.7]]]])
+    rgba = torch.tensor([[[[0.8, 0.3, 0.6, 0.25]]]])
+    solid = torch.tensor([[[[0.2, 0.4, 0.7, 1.0]]]])
+    for values, expected in (([rgb, rgba], [solid, rgba]), ([rgba, rgb], [rgba, solid])):
+        joined = ListToBatch.execute(list=values)["batch"]
+        torch.testing.assert_close(joined, torch.cat(expected))
 
 
 def test_list_batch_stops_for_sizes_or_resizes_to_first_without_reordering() -> None:

@@ -69,6 +69,10 @@ def test_sizes_crop_before_filtering_and_keep_mask_and_picture_filters_distinct(
         torch.testing.assert_close(actual, expected.squeeze(1))
     with pytest.raises(ValueError, match="differ in size"):
         match_media_sizes([first, pattern], Record("stop", {}))
+    for size in ((1, 100), (100, 1)):
+        # A center crop must retain pixels even when rounding would remove both halves.
+        actual = resize_spatial(torch.full((1, 4, 4), 0.75), size)
+        torch.testing.assert_close(actual, torch.full((1, *size), 0.75))
 
 
 def test_missing_alpha_is_solid_and_existing_alpha_is_unchanged() -> None:

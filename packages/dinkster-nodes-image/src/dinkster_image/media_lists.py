@@ -19,10 +19,10 @@ from dinkster_api.v1 import (
     TypeExpr,
 )
 from dinkster_pack_helpers.batch_resize import (
-    batch_resize_options,
     batch_resize_section,
     batch_size_rule,
-    batch_target_size,
+    match_image_transparency,
+    match_media_sizes,
 )
 
 from .size import tensor
@@ -63,30 +63,14 @@ class ListToBatch(Node):
             raise ValueError("A list cannot mix pictures and masks.")
         if any(array.ndim != 4 for array, _ in arrays):
             raise ValueError("The list needs pictures or masks.")
-        if any(array.shape[-1] != first.shape[-1] for array, _ in arrays):
+        values = [array.squeeze(-1) if mask else array for array, _ in arrays]
+        if not mask:
+            values = match_image_transparency(values)
+        if not mask and any(array.shape[-1] != values[0].shape[-1] for array in values):
             raise ValueError("The pictures have different numbers of channels.")
-        height, width = batch_target_size(
-            [(array.shape[1], array.shape[2]) for array, _ in arrays],
-            if_sizes_differ,
-            "masks" if mask else "pictures",
-        )
-        normalized: list[Any] = []
-        for array, _ in arrays:
-            if array.shape[1:3] != (height, width):
-                utils = importlib.import_module("dinkster_inference.utils")
-                array = utils.common_upscale(
-                    array.movedim(-1, 1),
-                    width,
-                    height,
-                    *batch_resize_options(if_sizes_differ),
-                )
-                if array.ndim == 3:
-                    array = array.unsqueeze(1)
-                array = array.movedim(1, -1)
-            normalized.append(array)
+        normalized = match_media_sizes(values, if_sizes_differ)
         torch = importlib.import_module("torch")
-        batch = torch.cat(normalized)
-        return cls.outputs(batch=batch.squeeze(-1) if mask else batch)
+        return cls.outputs(batch=torch.cat(normalized))
 
 
 class BatchToList(Node):

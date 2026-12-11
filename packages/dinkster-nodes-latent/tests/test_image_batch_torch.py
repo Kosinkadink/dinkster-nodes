@@ -43,6 +43,15 @@ def test_rebatch_preserves_frame_order_and_latent_indices() -> None:
     assert torch.equal(masked[0]["noise_mask"], mask.repeat(2, 1, 1, 1))
     assert mask.shape == (1, 1, 2, 3)
 
+    unequal_masks = torch.tensor([0.25, 0.75]).reshape(2, 1, 1, 1).expand(2, 1, 2, 5)
+    masked = RebatchLatents.execute(
+        latents=[{"samples": samples, "noise_mask": unequal_masks, "batch_index": [8, 3, 11]}],
+        batch_size=2,
+    )["LATENT"]
+    torch.testing.assert_close(masked[0]["noise_mask"], unequal_masks)
+    torch.testing.assert_close(masked[1]["noise_mask"], unequal_masks[1:])
+    assert [item["batch_index"] for item in masked] == [[8, 3], [11]]
+
 
 class DimensionSource(Node):
     @classmethod

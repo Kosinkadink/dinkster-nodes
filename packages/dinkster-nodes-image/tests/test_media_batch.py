@@ -100,9 +100,10 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
         mask = torch.tensor([0, 1, 0], dtype=torch.float32).reshape(3, 1, 1)
         for key, fields, expected in (
             ("insert at indexes", {"insert": insert, "indexes": "1, -1"}, [2, 8, 4, 6, 9]),
+            ("insert at indexes", {"insert": insert, "indexes": "1, 3, 5"}, [2, 8, 4, 9, 6, 9]),
             ("replace", {"replacement": insert[:1], "indexes": "-1, 0"}, [8, 4, 8]),
             ("replace", {"replacement": insert[:1], "indexes": [-1, 0]}, [8, 4, 8]),
-            ("replace", {"replacement": insert, "indexes": "2, 0, 1"}, [9, 8, 8]),
+            ("replace", {"replacement": insert, "indexes": "2, 0, 1"}, [9, 9, 8]),
             ("reverse", {}, [6, 4, 2]),
             ("repeat", {"times": 2, "order": "each frame"}, [2, 2, 4, 4, 6, 6]),
             ("repeat", {"times": 2, "order": "whole batch"}, [2, 4, 6, 2, 4, 6]),

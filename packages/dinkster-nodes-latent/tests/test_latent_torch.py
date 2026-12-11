@@ -129,6 +129,17 @@ def test_combine_imports_arithmetic_and_blend_values() -> None:
         samples1=a, samples2=b, how=Record("blend", {"factor": 0.25, "mode": "multiply"})
     )["LATENT"]
     torch.testing.assert_close(multiplied["samples"].flatten(), torch.tensor([0.75, 0.0]))
+    a = {"samples": torch.tensor([10.0, 20.0, 30.0]).reshape(3, 1, 1, 1)}
+    b = {"samples": torch.tensor([2.0, 7.0]).reshape(2, 1, 1, 1)}
+    for first, second, expected in ((a, b, [12.0, 27.0, 37.0]), (b, a, [12.0, 27.0])):
+        result = CombineLatents.execute(samples1=first, samples2=second, how=Record("add", {}))
+        torch.testing.assert_close(result["LATENT"]["samples"].flatten(), torch.tensor(expected))
+    result = CombineLatents.execute(
+        samples1=a, samples2=b, how=Record("add", {}), if_counts_differ="cycle"
+    )
+    torch.testing.assert_close(
+        result["LATENT"]["samples"].flatten(), torch.tensor([12.0, 27.0, 32.0])
+    )
 
 
 def test_crop_resolves_non_eight_pixel_scale() -> None:
@@ -162,6 +173,17 @@ def test_composite_uses_optional_mask_at_pixel_offset() -> None:
     expected[0, 0, 1, 1:3] = torch.tensor([1.0, 3.0])
     torch.testing.assert_close(result["samples"], expected)
     torch.testing.assert_close(target["samples"], torch.zeros_like(expected))
+    target = {"samples": torch.zeros(3, 1, 1, 1), "downscale_ratio_spacial": 8}
+    source = {"samples": torch.tensor([4.0, 8.0]).reshape(2, 1, 1, 1)}
+    mask = torch.tensor([0.25, 0.75]).reshape(2, 1, 1)
+    for policy, expected_values in (
+        ("repeat the last", [1.0, 6.0, 6.0]),
+        ("cycle", [1.0, 6.0, 1.0]),
+    ):
+        result = LatentComposite.execute(
+            samples_to=target, samples_from=source, mask=mask, if_counts_differ=policy
+        )["LATENT"]
+        torch.testing.assert_close(result["samples"].flatten(), torch.tensor(expected_values))
 
 
 def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:

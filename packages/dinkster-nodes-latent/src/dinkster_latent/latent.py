@@ -46,6 +46,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
 
 from .scale import latent_scale
 
@@ -985,6 +986,7 @@ class LatentComposite(Node):
                         label="Details",
                         collapsed=True,
                         rows=(
+                            batch_count_input(fixed_count=True),
                             _integer("feather", 0, 0, 16384),
                             Input(
                                 "resize_source",
@@ -1023,6 +1025,7 @@ class LatentComposite(Node):
         feather: int = 0,
         resize_source: bool = False,
         vae: Any = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         destination, source = materialize_latent(samples_to), materialize_latent(samples_from)
@@ -1032,8 +1035,17 @@ class LatentComposite(Node):
         if target.shape[1:-2] != tensor.shape[1:-2]:
             raise ValueError("Latent channels and frame counts must match to composite them.")
         if resize_source:
-            tensor = importlib.import_module("dinkster_inference.utils").common_upscale(
-                tensor, target.shape[-1], target.shape[-2], "bilinear", "center"
+            tensor = resize_spatial(
+                tensor,
+                target.shape[-2:],
+                Record(
+                    "resize to the first",
+                    {
+                        "method": "bilinear",
+                        "fit": "fill and crop",
+                        "antialias": False,
+                    },
+                ),
             )
         x, y = x // spatial, y // spatial
         width, height = (
@@ -1046,17 +1058,27 @@ class LatentComposite(Node):
         if width <= 0 or height <= 0:
             return cls.outputs(LATENT=result)
         batch = target.shape[0]
-        tensor = tensor[[index % tensor.shape[0] for index in range(batch)]].to(target)
+        tensor = match_batch_counts([tensor], if_counts_differ, count=batch)[0].to(target)
         if mask is None:
             alpha = torch.ones(
                 (batch, 1, *tensor.shape[-2:]), device=target.device, dtype=target.dtype
             )
         else:
             alpha = materialize_image(mask).to(target)
-            alpha = torch.nn.functional.interpolate(
-                alpha.reshape(-1, 1, *alpha.shape[-2:]), size=tensor.shape[-2:], mode="bilinear"
+            alpha = resize_spatial(
+                alpha.reshape(-1, 1, *alpha.shape[-2:]),
+                tensor.shape[-2:],
+                Record(
+                    "resize to the first",
+                    {
+                        "method": "bilinear",
+                        "fit": "stretch",
+                        "antialias": False,
+                    },
+                ),
+                mask=True,
             )
-            alpha = alpha[[index % alpha.shape[0] for index in range(batch)]]
+            alpha = match_batch_counts([alpha], if_counts_differ, count=batch)[0]
         alpha = alpha[..., :height, :width].clone()
         feather = min(feather // spatial, width, height)
         for i in range(feather):

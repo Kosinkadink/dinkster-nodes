@@ -23,10 +23,12 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Section,
     TypeExpr,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
 
 from .latent import float_input, replacement
 
@@ -78,18 +80,6 @@ def _schema(
             Output("LATENT", _LATENT),
         ),
     )
-
-
-def _reshape_latent_to(
-    target_shape: tuple[int, ...],
-    latent: Any,
-    repeat_batch: bool = True,
-    method: str = "bilinear",
-) -> Any:
-    utils = importlib.import_module("dinkster_inference.utils")
-    if latent.shape[1:] != target_shape[1:]:
-        latent = utils.common_upscale(latent, target_shape[-1], target_shape[-2], method, "center")
-    return utils.repeat_to_batch_size(latent, target_shape[0]) if repeat_batch else latent
 
 
 class LatentMultiply(Node):
@@ -151,6 +141,12 @@ class CombineLatents(Node):
                         ),
                     ),
                 ),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(batch_count_input(fixed_count=True),),
+                ),
                 Output("LATENT", _LATENT),
             ),
         )
@@ -179,6 +175,7 @@ class CombineLatents(Node):
         samples1: dict[str, Any],
         samples2: dict[str, Any],
         how: Record,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
         torch = importlib.import_module("torch")
@@ -186,9 +183,19 @@ class CombineLatents(Node):
         first = samples1["samples"]
         if first.shape[1:-2] != samples2["samples"].shape[1:-2]:
             raise ValueError("Latent channels and frame counts must match to combine them.")
-        second = _reshape_latent_to(
-            first.shape, samples2["samples"], method="bicubic" if how.key == "blend" else "bilinear"
+        second = resize_spatial(
+            samples2["samples"],
+            first.shape[-2:],
+            Record(
+                "resize to the first",
+                {
+                    "method": "bicubic" if how.key == "blend" else "bilinear",
+                    "fit": "fill and crop",
+                    "antialias": False,
+                },
+            ),
         )
+        second = match_batch_counts([second], if_counts_differ, count=first.shape[0])[0]
         values = cast(Mapping[str, Any], how)
         if how.key == "add":
             combined = first + second
@@ -249,9 +256,7 @@ class LatentConcat(Node):
         torch = importlib.import_module("torch")
         result = samples1.copy()
         first, second = samples1["samples"], samples2["samples"]
-        second = importlib.import_module("dinkster_inference.utils").repeat_to_batch_size(
-            second, first.shape[0]
-        )
+        second = match_batch_counts([second], count=first.shape[0])[0]
         if "-" in dim:
             first, second = second, first
         axis = -1 if "x" in dim else -2 if "y" in dim else -3
