@@ -146,14 +146,23 @@ def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
     with pytest.raises(RuntimeError, match="Input and output sizes should be greater than 0"):
         Resize.execute(input=source, to=Record("scale", {"scale": 0.01}), method="nearest-exact")
 
-    expected = (source * 255).clamp(0, 255).to(torch.uint8).float() / 255
-    for fit in (Record("stretch", {}), Record("pad", {"fill": Record("edge", {})})):
-        result = Resize.execute(
-            input=source,
-            to=Record("size", {"width": 11, "height": 7, "fit": fit}),
-            method="lanczos",
-        )["output"]
-        torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+    for method in ("nearest-exact", "bilinear", "area", "bicubic", "lanczos"):
+        for fit in (
+            Record("stretch", {}),
+            Record("fill and crop", {}),
+            Record("fit inside", {}),
+            Record("pad", {"fill": Record("edge", {})}),
+        ):
+            result = Resize.execute(
+                input=source,
+                to=Record("size", {"width": 11, "height": 7, "fit": fit}),
+                method=method,
+            )
+            torch.testing.assert_close(materialize_image(result["output"]), source, atol=0, rtol=0)
+            if fit.key == "pad":
+                torch.testing.assert_close(
+                    result["to"]["fit"]["mask"], torch.zeros(1, 7, 11), atol=0, rtol=0
+                )
     unchanged = Resize.execute(
         input=source,
         to=Record("size", {"width": 0, "height": 0, "fit": Record("stretch", {})}),

@@ -732,6 +732,14 @@ class Resize(Node):
             or (only_when == "bigger" and width * height > target_width * target_height)
             or (only_when == "smaller" and width * height < target_width * target_height)
         )
+        if (target_width, target_height) == (width, height):
+            if fit != "pad":
+                return cls.outputs(output=input)
+            value, _ = tensor(input)
+            added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
+            return cls.outputs(
+                output=input, to=Record("size", {"fit": Record("pad", {"mask": added})})
+            )
         left = top = 0
         if fit == "fill and crop" and not crop_multiple:
             old_aspect = width / height
@@ -741,11 +749,8 @@ class Resize(Node):
             elif old_aspect < new_aspect:
                 top = round((height - height * (old_aspect / new_aspect)) / 2)
         cropped_width, cropped_height = width - 2 * left, height - 2 * top
-        # Lanczos quantizes even unchanged sizes, except a no-op multiple adjustment.
         needs_resize = (out_width, out_height) != (cropped_width, cropped_height) or (
-            method == "lanczos"
-            and (multiple == 1 or multiple_by == "nearest, stretch")
-            and (to.key != "size" or to["width"] or to["height"])
+            method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch")
         )
         if fit != "pad" and target_width > 0 and target_height > 0 and not is_non_cpu_tensor(input):
             if not allowed:
