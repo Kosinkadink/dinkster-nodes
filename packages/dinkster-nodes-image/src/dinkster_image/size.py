@@ -591,9 +591,9 @@ class Resize(Node):
             if not target_width and not target_height:
                 target_width, target_height = width, height
             elif not target_width:
-                target_width = round(width * target_height / height)
+                target_width = max(1, round(width * target_height / height))
             elif not target_height:
-                target_height = round(height * target_width / width)
+                target_height = max(1, round(height * target_width / width))
             fit = to["fit"].key
         elif to.key == "match":
             _, target_height, target_width, _ = media_dimensions(to["match"])
@@ -607,8 +607,8 @@ class Resize(Node):
                 / (max(width, height) if to.key == "longest side" else min(width, height))
             )
             target_width, target_height = width * factor, height * factor
-        target_width = max(multiple, round(target_width / multiple) * multiple)
-        target_height = max(multiple, round(target_height / multiple) * multiple)
+        target_width = round(target_width / multiple) * multiple
+        target_height = round(target_height / multiple) * multiple
         allowed = (
             only_when == "always"
             or (only_when == "bigger" and width * height > target_width * target_height)
@@ -623,7 +623,7 @@ class Resize(Node):
             elif old_aspect < new_aspect:
                 top = round((height - height * (old_aspect / new_aspect)) / 2)
         cropped_width, cropped_height = width - 2 * left, height - 2 * top
-        if fit != "pad" and not is_non_cpu_tensor(input):
+        if fit != "pad" and target_width > 0 and target_height > 0 and not is_non_cpu_tensor(input):
             if not allowed:
                 return cls.outputs(output=input)
             out_width, out_height = target_width, target_height

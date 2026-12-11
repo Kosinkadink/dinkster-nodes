@@ -1,5 +1,6 @@
 """Observable size operations on asymmetric image and mask inputs."""
 
+import pytest
 import torch
 from dinkster_api.v1 import Record, is_edited_media, materialize_image
 from dinkster_image.size import ImageInfo, Pad, Resize, Transform
@@ -101,6 +102,13 @@ def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
         method="nearest-exact",
     )["output"]
     torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+
+    result = Resize.execute(input=source, to=Record("scale", {"scale": 0.01}), method="area")[
+        "output"
+    ]
+    torch.testing.assert_close(result, torch.empty(1, 0, 0, 3), atol=0, rtol=0)
+    with pytest.raises(RuntimeError, match="Input and output sizes should be greater than 0"):
+        Resize.execute(input=source, to=Record("scale", {"scale": 0.01}), method="nearest-exact")
 
 
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:
