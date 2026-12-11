@@ -93,13 +93,7 @@ def _imports() -> tuple[ReplacementRule, ...]:
                 Input("crf", TypeExpr.concrete(CORE_INT), default=25),
                 Input("max_grid_frames", TypeExpr.concrete(CORE_INT), default=1024),
             ),
-            cases=(
-                ReplacementCase.build(
-                    node,
-                    inputs={"input": MappingSource.copy("input")},
-                    warning="The preview's frame-rate setting stays at its default.",
-                ),
-            ),
+            cases=(case("input"),),
         ),
         ReplacementRule(
             "PreviewImageOrMask",
