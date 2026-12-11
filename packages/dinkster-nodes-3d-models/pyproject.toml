@@ -5,10 +5,14 @@ description = "ComfyUI-origin 3d-models nodes"
 requires-python = ">=3.12"
 dependencies = [
     "dinkster-api",
+    "dinkster-pack-helpers>=0.0.2,<1",
     "torch",
     "dinkster-inference",
     "pillow>=10",
 ]
+
+[tool.uv.sources]
+dinkster-pack-helpers = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

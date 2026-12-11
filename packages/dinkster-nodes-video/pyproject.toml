@@ -11,7 +11,6 @@ dependencies = [
     "torchvision",
     "dinkster-inference",
     "dinkster-image>=0.0.1,<1",
-    "dinkster-pack-helpers>=0.0.2,<1",
 ]
 
 [build-system]
@@ -28,4 +27,3 @@ packages = ["src/dinkster_video"]
 
 [tool.uv.sources]
 dinkster-image = { workspace = true }
-dinkster-pack-helpers = { workspace = true }
