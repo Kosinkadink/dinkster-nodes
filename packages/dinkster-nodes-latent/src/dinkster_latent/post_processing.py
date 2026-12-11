@@ -184,6 +184,7 @@ class BatchLatentsNode(Node):
                 display_name="Batch Latents",
                 category="model/latent/batch",
                 body=(
+                    Output("LATENT", _LATENT, own_row=True),
                     Input(
                         "video_latents",
                         TypeExpr.concrete(CORE_COMBO),
@@ -205,7 +206,6 @@ class BatchLatentsNode(Node):
                         keys=Numbered("latent", start=0),
                     ),
                     batch_resize_section(latent=True),
-                    Output("LATENT", _LATENT),
                 ),
                 validate=(batch_size_rule("latents", latent=True),),
             ),

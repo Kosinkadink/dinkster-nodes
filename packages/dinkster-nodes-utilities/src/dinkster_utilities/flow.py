@@ -65,6 +65,7 @@ class OrElse(Node):
             description="Gives the first input, top to bottom, that has a value.",
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
+                Output("value", T, optional=True, mirror=Formula("held[0]"), own_row=True),
                 Group(
                     "values",
                     value=Input("value", T, required=False, on_absent="accept", lazy=True),
@@ -76,7 +77,6 @@ class OrElse(Node):
                     member_label=Formula('"first" if index() == 0 else "next"'),
                     open_name=False,
                 ),
-                Output("value", T, optional=True, mirror=Formula("held[0]")),
             ),
             search_terms=("coalesce", "fallback", "first non-empty", "default"),
             input_values=True,

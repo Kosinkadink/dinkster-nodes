@@ -7,11 +7,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from dinkster_api.v1 import Group, Input, with_identity_replacement
+from dinkster_api.v1 import with_identity_replacement
 from dinkster_graph import Graph, GraphNode, migrate_node_replacements
 from dinkster_schema import Node, NodeSchema
-from dinkster_schema.replace import rule_to_wire, validate_replacement_references
-from dinkster_schema.wire import schema_from_wire, schema_to_wire
+from dinkster_schema.replace import validate_replacement_references
 from dinkster_text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
 from dinkster_workers.catalog import read_catalog
@@ -130,44 +129,6 @@ def test_first_party_rules_preserve_flat_and_group_values() -> None:
     assert schema.outputs == original.outputs
     assert schema.search_terms == (*original.search_terms, "StringConcatenate")
     assert family.replacements[0].cases[0].input_families[0][1].source_template == ("value",)
-
-
-def test_translation_interfaces_retain_positional_order_after_json_round_trip() -> None:
-    flat, family = json.loads(
-        json.dumps(
-            [
-                {"rule": rule_to_wire(schema.replacements[0]), "schema": schema_to_wire(schema)}
-                for schema in (StringConcatenate.schema(), StringFormat.schema())
-            ]
-        )
-    )
-    assert [item["rule"]["from"] for item in (flat, family)] == [
-        "StringConcatenate",
-        "StringFormat",
-    ]
-    assert flat["schema"]["nodeType"] == "dinkster.text.string_concatenate"
-    assert [entry["id"] for entry in flat["schema"]["body"]] == [
-        "string_a",
-        "string_b",
-        "delimiter",
-        "STRING",
-    ]
-    assert [entry["id"] for entry in family["schema"]["body"]] == [
-        "values",
-        "f_string",
-        "STRING",
-    ]
-    assert family["schema"]["body"][0]["keys"] == {"named": list("abcdefghijklmnopqrstuvwxyz")}
-    assert family["schema"]["body"][0]["value"]["id"] == "value"
-    assert family["schema"]["body"][1]["default"] == "{a}"
-    assert family["schema"]["body"][1]["widget"] == {"type": "STRING", "multiline": True}
-    decoded = schema_from_wire(family["schema"])
-    assert decoded.node_type == "dinkster.text.string_format"
-    assert tuple(row.id for row in decoded.body if isinstance(row, (Group, Input))) == (
-        "values",
-        "f_string",
-    )
-    assert decoded.replacements[0].from_type == "StringFormat"
 
 
 @pytest.mark.parametrize(

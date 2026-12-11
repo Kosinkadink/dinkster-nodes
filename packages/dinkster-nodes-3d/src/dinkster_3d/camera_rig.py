@@ -177,6 +177,7 @@ class BatchCameras(Node):
                 category="3d",
                 description="Join cameras and orbits into one camera list, in input order.",
                 body=(
+                    Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE), own_row=True),
                     Group(
                         "cameras",
                         value=Input("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE)),
@@ -184,7 +185,6 @@ class BatchCameras(Node):
                         min_members=1,
                         max_members=50,
                     ),
-                    Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE)),
                 ),
             ),
             "BatchCameras",
