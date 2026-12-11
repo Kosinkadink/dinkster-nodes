@@ -2,6 +2,7 @@
 
 import numpy as np
 import torch
+from dinkster_api.v1 import Item, Members
 from dinkster_image.ported.image_core import (
     ImageInvert,
 )
@@ -26,8 +27,7 @@ def test_stitch_uses_selected_resize_method_only_when_matching_sizes() -> None:
     first = torch.full((1, 2, 4, 3), 0.25)
     second = torch.tensor([0.0, 1.0]).reshape(1, 1, 2, 1).expand(-1, -1, -1, 3)
     arguments = dict(
-        image1=first,
-        image2=second,
+        items=Members((Item("item0", first), Item("item1", second))),
         direction="right",
         spacing_width=0,
         spacing_color="black",
@@ -46,8 +46,7 @@ def test_stitch_uses_selected_resize_method_only_when_matching_sizes() -> None:
         small_mask = torch.full((1, 4, 6), 0.75)
         for second_input in (small_mask, small_mask.unsqueeze(-1).repeat(1, 1, 1, 3)):
             matched_mask = ImageStitch.execute(
-                image1=mask,
-                image2=second_input,
+                items=Members((Item("item0", mask), Item("item1", second_input))),
                 direction="right",
                 match_image_size=True,
                 spacing_width=2,
@@ -69,9 +68,9 @@ def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:
     mask = torch.tensor([[[0.2, 0.7]], [[0.4, 0.9]]])
     original_picture, original_mask = picture.clone(), mask.clone()
     settings = dict(match_image_size=False, spacing_width=2, spacing_color="white")
-    picture_result = ImageStitch.execute(image1=picture, image2=mask, direction="left", **settings)[
-        "IMAGE"
-    ]
+    picture_result = ImageStitch.execute(
+        items=Members((Item("a", picture), Item("b", mask))), direction="left", **settings
+    )["IMAGE"]
     expected_picture = torch.tensor(
         [
             [
@@ -97,9 +96,9 @@ def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:
         ]
     )
     torch.testing.assert_close(picture_result, expected_picture)
-    mask_result = ImageStitch.execute(image1=mask, image2=picture, direction="down", **settings)[
-        "IMAGE"
-    ]
+    mask_result = ImageStitch.execute(
+        items=Members((Item("b", mask), Item("a", picture))), direction="down", **settings
+    )["IMAGE"]
     expected_mask = torch.tensor(
         [
             [[0.2, 0.7], [1.0, 1.0], [1.0, 1.0], [0.4, 0.3]],
@@ -109,8 +108,7 @@ def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:
     torch.testing.assert_close(mask_result, expected_mask)
     for color in ("red", "green", "blue"):
         colored_mask = ImageStitch.execute(
-            image1=mask,
-            image2=picture,
+            items=Members((Item("b", mask), Item("a", picture))),
             direction="down",
             **{**settings, "spacing_color": color},
         )["IMAGE"]
@@ -123,3 +121,62 @@ def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:
         torch.testing.assert_close(colored_mask, expected_colored_mask)
     torch.testing.assert_close(picture, original_picture, atol=0, rtol=0)
     torch.testing.assert_close(mask, original_mask, atol=0, rtol=0)
+
+
+def test_stitch_growing_items_match_first_and_space_each_pair() -> None:
+    first = torch.tensor([[[0.1, 0.2]]])
+    picture = torch.tensor([[[[0.0, 0.3, 0.9, 1.0]]]])
+    third = torch.tensor([[[0.6]], [[0.8]]])
+    items = Members(
+        (Item("item7", first), Item("item9", picture), Item("item10", None), Item("item12", third))
+    )
+    for direction, rows in (
+        (
+            "down",
+            [
+                [0.1, 0.2],
+                [1.0, 1.0],
+                [1.0, 1.0],
+                [0.4, 0.4],
+                [0.4, 0.4],
+                [1.0, 1.0],
+                [1.0, 1.0],
+                [0.6, 0.6],
+                [0.6, 0.6],
+            ],
+        ),
+        (
+            "up",
+            [
+                [0.6, 0.6],
+                [0.6, 0.6],
+                [1.0, 1.0],
+                [1.0, 1.0],
+                [0.4, 0.4],
+                [0.4, 0.4],
+                [1.0, 1.0],
+                [1.0, 1.0],
+                [0.1, 0.2],
+            ],
+        ),
+    ):
+        result = ImageStitch.execute(
+            items=items,
+            direction=direction,
+            match_image_size=True,
+            method="nearest-exact",
+            spacing_width=2,
+            spacing_color="white",
+        )["IMAGE"]
+        expected = torch.tensor(
+            [rows, [[0.8 if value == 0.6 else value for value in row] for row in rows]]
+        )
+        torch.testing.assert_close(result, expected)
+    single = ImageStitch.execute(
+        items=Members((Item("item7", first), Item("item8", None))),
+        direction="right",
+        match_image_size=True,
+        spacing_width=2,
+        spacing_color="white",
+    )["IMAGE"]
+    torch.testing.assert_close(single, first)

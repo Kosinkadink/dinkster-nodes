@@ -219,6 +219,7 @@ class JoinAudio(Node):
             category="audio",
             search_terms=("Concatenate Audio",),
             body=(
+                Output("audio", _AUDIO, own_row=True),
                 Group(
                     "clips",
                     value=Input("audio", _AUDIO),
@@ -227,7 +228,6 @@ class JoinAudio(Node):
                 ),
                 _number("gap", 0),
                 _number("crossfade", 0),
-                Output("audio", _AUDIO),
             ),
         )
         rules: list[ReplacementRule] = []

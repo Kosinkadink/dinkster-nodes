@@ -185,6 +185,7 @@ class TextEncodeQwenImage21(Node):
                 _text("prompt"),
                 _text("negative_prompt"),
                 Input("vae", _VAE, required=False),
+                Output("latent", _LATENT, own_row=True),
                 Input(
                     "resolution", _INT, default=1024, widget=NumberWidget(min=0, max=4096, step=32)
                 ),
@@ -196,7 +197,6 @@ class TextEncodeQwenImage21(Node):
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
             ),
         )
         return with_identity_replacement(schema, "TextEncodeQwenImage21")

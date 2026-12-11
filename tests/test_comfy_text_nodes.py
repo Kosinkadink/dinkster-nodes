@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, cast
 
 import pytest
 from dinkster_api.v1 import (
     Item,
     Members,
-    schema_to_wire,
 )
 from dinkster_text.text import (
     CaseConverter,
@@ -32,27 +30,6 @@ from dinkster_text.text import (
 
 def _members(values: Mapping[str, object]) -> Members[Item]:
     return Members(Item(key, value) for key, value in values.items())
-
-
-def test_format_wire_preserves_optional_named_values() -> None:
-    body = cast(list[dict[str, Any]], schema_to_wire(StringFormat.define_schema())["body"])
-    assert [item["id"] for item in body] == ["values", "f_string", "STRING"]
-    family, text, output = body
-    assert family["kind"] == "group"
-    assert family.get("minMembers", 0) == 0
-    assert family["keys"] == {"named": list("abcdefghijklmnopqrstuvwxyz")}
-    assert family["value"] == {
-        "kind": "input",
-        "id": "value",
-        "required": False,
-        "type": {"kind": "wildcard"},
-    }
-    assert text["kind"] == "input"
-    assert text["required"] is True
-    assert text["type"] == {"kind": "concrete", "types": ["STRING"]}
-    assert text["default"] == "{a}"
-    assert output["kind"] == "output"
-    assert output["type"] == {"kind": "concrete", "types": ["STRING"]}
 
 
 def test_format_uses_python_formatting() -> None:

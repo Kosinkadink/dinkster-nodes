@@ -564,11 +564,13 @@ class NativeGlslShader(Node):
                 )
             elif isinstance(row, Output):
                 index = len(outputs)
-                outputs.append(replace(row, id=f"IMAGE{index}", label=f"image{index}"))
+                outputs.append(
+                    replace(row, id=f"IMAGE{index}", label=f"image{index}", own_row=True)
+                )
         assert fragment is not None and size_mode is not None
         schema = replace(
             schema,
-            body=(fragment, size_mode, *groups, *outputs),
+            body=(*outputs, fragment, size_mode, *groups),
             output_node=False,
         )
         return with_identity_replacement(schema, "GLSLShader")

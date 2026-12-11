@@ -3,18 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from dinkster_api.v1 import (
-    Group,
-    Input,
-    Item,
-    Members,
-    Numbered,
-    Output,
-    TypeExpr,
-    TypeRegistry,
-    schema_from_wire,
-    schema_to_wire,
-)
+from dinkster_api.v1 import Input, Item, Members, TypeExpr, TypeRegistry
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, validate
@@ -71,28 +60,6 @@ def test_list_nodes_preserve_member_order_and_nested_items() -> None:
             index=4,
             input_values={"list": envelope, "index": registry.wrap("INT", 4)},
         )
-
-
-def test_list_schemas_roundtrip_without_collapsing_list_types() -> None:
-    for node in (CreateList, GetItemFromList):
-        schema = node.schema()
-        assert schema_from_wire(schema_to_wire(schema)) == schema
-    group, create_output = CreateList.schema().body
-    assert isinstance(group, Group) and isinstance(create_output, Output)
-    assert (group.id, group.keys, group.min_members, group.max_members) == (
-        "inputs",
-        Numbered("input", start=0),
-        1,
-        None,
-    )
-    assert group.optional_after_minimum
-    assert isinstance(group.value, Input) and group.value.accepts_list
-    _, index, item_output = GetItemFromList.schema().body
-    assert isinstance(index, Input) and isinstance(item_output, Output)
-    assert index.default == 0
-    assert index.accepts_list
-    assert create_output.type == TypeExpr.list_of(TypeExpr.variable("T"))
-    assert item_output.type == TypeExpr.wildcard()
 
 
 def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() -> None:

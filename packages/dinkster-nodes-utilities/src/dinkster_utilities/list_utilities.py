@@ -62,18 +62,19 @@ class CreateList(Node):
             category="utilities",
             mirror_bindings={"held": MirrorBinding("inputs", shape="list", members=True)},
             body=(
+                Output(
+                    "list",
+                    TypeExpr.list_of(_JOINED),
+                    mirror=Formula("held"),
+                    list_count=OutputListCount(input="input", group="inputs"),
+                    own_row=True,
+                ),
                 Group(
                     "inputs",
                     value=Input("input", _JOINED, accepts_list=True),
                     min_members=1,
                     optional_after_minimum=True,
                     keys=Numbered("input", start=0),
-                ),
-                Output(
-                    "list",
-                    TypeExpr.list_of(_JOINED),
-                    mirror=Formula("held"),
-                    list_count=OutputListCount(input="input", group="inputs"),
                 ),
             ),
             search_terms=(

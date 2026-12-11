@@ -243,6 +243,7 @@ class ConcatenateVideo(Node):
             category="video",
             description="Concatenates videos in order without decoding compatible encoded inputs.",
             body=(
+                Output("video", _VIDEO, own_row=True),
                 Group(
                     "videos",
                     value=Input(
@@ -273,7 +274,6 @@ class ConcatenateVideo(Node):
                         ),
                     ),
                 ),
-                Output("video", _VIDEO),
             ),
         )
         return with_identity_replacement(schema, "ConcatenateVideo")

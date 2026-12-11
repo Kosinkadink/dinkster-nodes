@@ -214,6 +214,9 @@ class ComfyMathExpression(Node):
                 tolerance=MirrorTolerance(relative=1e-12),
             ),
             body=(
+                Output("FLOAT", TypeExpr.concrete(CORE_FLOAT), own_row=True),
+                Output("INT", TypeExpr.concrete(CORE_INT), own_row=True),
+                Output("BOOL", TypeExpr.concrete(CORE_BOOLEAN), own_row=True),
                 Input(
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
@@ -244,9 +247,6 @@ class ComfyMathExpression(Node):
                     optional_after_minimum=True,
                     keys=Named(tuple(string.ascii_lowercase)),
                 ),
-                Output("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
-                Output("INT", TypeExpr.concrete(CORE_INT)),
-                Output("BOOL", TypeExpr.concrete(CORE_BOOLEAN)),
             ),
         )
         declared = with_identity_replacement(schema, "ComfyMathExpression")

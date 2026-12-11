@@ -360,6 +360,7 @@ class Batch(Node):
             display_name="Batch",
             category="image/batch",
             body=(
+                Output("batch", _MEDIA, own_row=True),
                 Group(
                     "items",
                     value=Input("item", _MEDIA),
@@ -369,7 +370,6 @@ class Batch(Node):
                     keys=Numbered("item", start=0),
                 ),
                 batch_resize_section(),
-                Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Batch Images", "Batch Masks", "ImageBatch"),
             validate=(batch_size_rule("items"),),
