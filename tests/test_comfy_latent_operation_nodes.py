@@ -20,7 +20,6 @@ from dinkster_latent.latent_operations import (
     LatentOperationTonemapReinhard,
     ReplaceVideoLatentFrames,
 )
-from test_comfy_latent_nodes import ArrayTensor
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -230,18 +229,24 @@ def test_cfg_operation_applies_to_conditional_delta_inside_inclusive_schedule(
 
 
 def test_video_replacement_uses_source_metadata_and_copies_destination_storage() -> None:
-    destination = {"samples": ArrayTensor(np.arange(7).reshape(1, 1, 7, 1, 1)), "note": "dest"}
-    source = {"samples": ArrayTensor(np.array([-2, -9]).reshape(1, 1, 2, 1, 1)), "note": "source"}
+    import torch
+
+    original = torch.arange(21).reshape(3, 1, 7, 1, 1)
+    destination = {"samples": original, "note": "dest"}
+    source = {"samples": torch.tensor([-2, -9, -5, -4]).reshape(2, 1, 2, 1, 1), "note": "source"}
     result = cast(
         dict[str, Any],
         ReplaceVideoLatentFrames.execute(destination=destination, source=source, index=-2)[
             "LATENT"
         ],
     )
-    np.testing.assert_array_equal(result["samples"].array.flatten(), [0, 1, 2, 3, 4, -2, -9])
-    np.testing.assert_array_equal(
-        cast(ArrayTensor, destination["samples"]).array.flatten(), np.arange(7)
+    torch.testing.assert_close(
+        result["samples"].reshape(3, 7),
+        torch.tensor(
+            [[0, 1, 2, 3, 4, -2, -9], [7, 8, 9, 10, 11, -5, -4], [14, 15, 16, 17, 18, -5, -4]]
+        ),
     )
+    torch.testing.assert_close(original, torch.arange(21).reshape(3, 1, 7, 1, 1))
     assert result["note"] == "source"
     assert (
         ReplaceVideoLatentFrames.execute(destination=destination, source=source, index=6)["LATENT"]

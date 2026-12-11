@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -302,6 +303,8 @@ class ReplaceVideoLatentFrames(Node):
             return cls.outputs(LATENT=destination)
         result = materialized_source.copy()
         samples = destination["samples"].clone()
-        samples[:, :, index : index + source_frames] = materialized_source["samples"]
+        samples[:, :, index : index + source_frames] = match_batch_counts(
+            [materialized_source["samples"]], count=len(samples)
+        )[0]
         result["samples"] = samples
         return cls.outputs(LATENT=result)

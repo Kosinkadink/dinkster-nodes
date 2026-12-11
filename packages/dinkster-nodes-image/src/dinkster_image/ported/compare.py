@@ -154,6 +154,8 @@ class NativeImageCompare(Node):
             batch = image_array(value, subject=name)
             for index in range(batch.shape[0]):
                 raster = np.clip(batch[index] * 255.0, 0, 255).astype(np.uint8)
+                if raster.shape[-1] == 1:
+                    raster = raster[..., 0]
                 encoded = BytesIO()
                 Image.fromarray(raster).save(encoded, format="PNG")
                 report_preview(
