@@ -489,28 +489,48 @@ class Resize(Node):
                     for condition, warning in (
                         tuple(
                             (
-                                ReplacementPredicate.value_equals("crop", "center")
-                                if center
+                                ReplacementPredicate.all_of(
+                                    *(
+                                        predicate
+                                        for applies, predicate in (
+                                            (
+                                                center,
+                                                ReplacementPredicate.value_equals("crop", "center"),
+                                            ),
+                                            (
+                                                lanczos,
+                                                ReplacementPredicate.value_equals(
+                                                    "upscale_method", "lanczos"
+                                                ),
+                                            ),
+                                        )
+                                        if applies
+                                    )
+                                )
+                                if center or lanczos
                                 else None,
-                                " ".join(
+                                "\n".join(
                                     text
                                     for applies, text in (
                                         (
                                             center,
-                                            "Fit inside replaces center crop; "
-                                            "mask edges may differ.",
+                                            "The original also cropped from the centre. "
+                                            "Resize fits inside instead, so the mask's edges "
+                                            "can differ by less than a pixel.",
                                         ),
                                         (
-                                            "zero" in states,
-                                            "A typed 0 uses auto and only resizes larger masks; "
-                                            "unchanged Lanczos values may differ "
-                                            "by one step in 255.",
+                                            lanczos,
+                                            "With Lanczos, a mask that does not need resizing "
+                                            "is left exactly as it came. The original changed "
+                                            "its values by up to one step in 255.",
                                         ),
                                     )
                                     if applies
                                 ),
                             )
-                            for center in (True, False)
+                            for center, lanczos in product(
+                                (True, False), (True, False) if "zero" in states else (False,)
+                            )
                         )
                         if keep
                         else (
