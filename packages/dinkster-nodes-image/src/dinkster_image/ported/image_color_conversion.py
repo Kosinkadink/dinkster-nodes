@@ -365,8 +365,7 @@ class ImageColorSpace(Node):
                                     ),
                                 )
                                 if enabled
-                            )
-                            or None,
+                            ),
                         )
                         for source, target in (
                             ("linear", "linear"),
