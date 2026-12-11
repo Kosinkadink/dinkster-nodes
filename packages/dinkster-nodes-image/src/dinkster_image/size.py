@@ -107,7 +107,7 @@ def tensor(value: Any) -> tuple[Any, bool]:
     return (value.unsqueeze(-1) if mask else value), mask
 
 
-def resize(value: Any, width: int, height: int, method: str) -> Any:
+def resize(value: Any, width: int, height: int, method: str, *, antialias: bool = True) -> Any:
     import torch.nn.functional as F
 
     if value.shape[1:3] == (height, width):
@@ -118,7 +118,7 @@ def resize(value: Any, width: int, height: int, method: str) -> Any:
         return utils.common_upscale(planes, width, height, method, "disabled").movedim(1, -1)
     options: dict[str, Any] = {}
     if method in ("bilinear", "bicubic"):
-        options = {"align_corners": False, "antialias": True}
+        options = {"align_corners": False, "antialias": antialias}
     return F.interpolate(planes, size=(height, width), mode=method, **options).movedim(1, -1)
 
 
@@ -579,6 +579,7 @@ class Resize(Node):
         multiple: int = 1,
         only_when: str = "always",
         method: str = "bicubic",
+        antialias: bool = True,
     ) -> Mapping[str, object]:
         import torch
 
@@ -613,50 +614,55 @@ class Resize(Node):
             or (only_when == "bigger" and width * height > target_width * target_height)
             or (only_when == "smaller" and width * height < target_width * target_height)
         )
+        left = top = 0
+        if fit == "fill and crop":
+            old_aspect = width / height
+            new_aspect = target_width / target_height
+            if old_aspect > new_aspect:
+                left = round((width - width * (new_aspect / old_aspect)) / 2)
+            elif old_aspect < new_aspect:
+                top = round((height - height * (old_aspect / new_aspect)) / 2)
+        cropped_width, cropped_height = width - 2 * left, height - 2 * top
         if fit != "pad" and not is_non_cpu_tensor(input):
             if not allowed:
                 return cls.outputs(output=input)
             out_width, out_height = target_width, target_height
-            if fit != "stretch":
-                factor = (max if fit == "fill and crop" else min)(
-                    target_width / width, target_height / height
-                )
+            if fit == "fit inside":
+                factor = min(target_width / width, target_height / height)
                 out_width, out_height = (
                     max(1, round(width * factor)),
                     max(1, round(height * factor)),
                 )
-                if fit == "fit inside":
-                    out_width = max(multiple, round(out_width / multiple) * multiple)
-                    out_height = max(multiple, round(out_height / multiple) * multiple)
+                out_width = max(multiple, round(out_width / multiple) * multiple)
+                out_height = max(multiple, round(out_height / multiple) * multiple)
             edits: list[dict[str, object]] = []
-            if (out_width, out_height) != (width, height):
-                antialias = method in ("bilinear", "bicubic")
-                align_corners = False if antialias else None
+            if left or top:
+                edits.append(crop_edit(left, top, cropped_width, cropped_height))
+            if (out_width, out_height) != (cropped_width, cropped_height):
+                supports_antialias = method in ("bilinear", "bicubic")
+                align_corners = False if supports_antialias else None
                 edits.append(
                     resize_edit(
                         out_width,
                         out_height,
                         method=method,
                         kernel="torch",
-                        antialias=antialias,
+                        antialias=antialias and supports_antialias,
                         align_corners=align_corners,
                         fit="stretch",
                     )
                 )
-            if fit == "fill and crop" and (out_width, out_height) != (target_width, target_height):
-                left, top = (out_width - target_width) // 2, (out_height - target_height) // 2
-                edits.append(crop_edit(left, top, target_width, target_height))
             output = record_media_edits(input, edits, is_mask=mask) if edits else input
             return cls.outputs(output=output)
 
         value, mask = tensor(input)
         added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
         if allowed:
+            if left or top:
+                value = value[:, top : top + cropped_height, left : left + cropped_width]
             out_width, out_height = target_width, target_height
-            if fit != "stretch":
-                factor = (max if fit == "fill and crop" else min)(
-                    target_width / width, target_height / height
-                )
+            if fit in ("fit inside", "pad"):
+                factor = min(target_width / width, target_height / height)
                 out_width, out_height = (
                     max(1, round(width * factor)),
                     max(1, round(height * factor)),
@@ -664,12 +670,9 @@ class Resize(Node):
                 if fit == "fit inside":
                     out_width = max(multiple, round(out_width / multiple) * multiple)
                     out_height = max(multiple, round(out_height / multiple) * multiple)
-            value = resize(value, out_width, out_height, method)
+            value = resize(value, out_width, out_height, method, antialias=antialias)
             added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
-            if fit == "fill and crop":
-                left, top = (out_width - target_width) // 2, (out_height - target_height) // 2
-                value = value[:, top : top + target_height, left : left + target_width]
-            elif fit == "pad":
+            if fit == "pad":
                 dx, dy = target_width - out_width, target_height - out_height
                 value, added = pad_media(
                     value, (dx // 2, dy // 2, dx - dx // 2, dy - dy // 2), to["fit"]["fill"]

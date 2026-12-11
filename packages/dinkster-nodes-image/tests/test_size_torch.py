@@ -34,6 +34,44 @@ def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
         torch.testing.assert_close(materialize_image(inside), expected_inside)
 
 
+def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
+    source = (torch.arange(360).reshape(2, 6, 10, 3) % 17).float() / 16
+    for method in ("bilinear", "bicubic"):
+        for antialias in (False, True):
+            expected = torch.nn.functional.interpolate(
+                source.movedim(-1, 1),
+                size=(3, 5),
+                mode=method,
+                align_corners=False,
+                antialias=antialias,
+            ).movedim(1, -1)
+            for fit in (Record("stretch", {}), Record("pad", {"fill": Record("edge", {})})):
+                result = Resize.execute(
+                    input=source,
+                    to=Record("size", {"width": 5, "height": 3, "fit": fit}),
+                    method=method,
+                    antialias=antialias,
+                )["output"]
+                torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+
+    source = (torch.arange(462).reshape(2, 7, 11, 3) % 29).float() / 28
+    for transpose in (False, True):
+        image = source.transpose(1, 2) if transpose else source
+        cropped = image[:, 1:-1] if transpose else image[:, :, 1:-1]
+        width, height = (13, 17) if transpose else (17, 13)
+        expected = torch.nn.functional.interpolate(
+            cropped.movedim(-1, 1), size=(height, width), mode="nearest-exact"
+        ).movedim(1, -1)
+        result = Resize.execute(
+            input=image,
+            to=Record(
+                "size", {"width": width, "height": height, "fit": Record("fill and crop", {})}
+            ),
+            method="nearest-exact",
+        )["output"]
+        torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+
+
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:
     source = torch.tensor([[[0.0, 0.25, 1.0]]])
     result = Pad.execute(
