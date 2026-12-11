@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     Choice,
     ColorWidget,
     ComboWidget,
+    Formula,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -203,10 +204,26 @@ class Resize(Node):
                         Option(
                             "size",
                             rows=(
-                                number("width", 512),
-                                number("height", 512),
+                                *(
+                                    replace(
+                                        number(side, 512),
+                                        widget=NumberWidget(
+                                            min=0,
+                                            max=65536,
+                                            special={0: "auto"},
+                                            shape_pair=other,
+                                            auto_value=Formula(
+                                                f"{side}(input) if {other} == 0 else "
+                                                f"max(1, round({side}(input) * {other} / "
+                                                f"{other}(input)))"
+                                            ),
+                                        ),
+                                    )
+                                    for side, other in (("width", "height"), ("height", "width"))
+                                ),
                                 Choice(
                                     "fit",
+                                    disabled=Formula("(width == 0) != (height == 0)"),
                                     options=(
                                         Option("stretch"),
                                         Option("fit inside"),
