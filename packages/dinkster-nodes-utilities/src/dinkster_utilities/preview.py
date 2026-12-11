@@ -8,9 +8,11 @@ from typing import Any
 
 from dinkster_api.v1 import (
     ABSENT,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
+    CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
     Formula,
@@ -24,6 +26,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     State,
     TypeExpr,
@@ -86,6 +89,45 @@ def _imports() -> tuple[ReplacementRule, ...]:
             migration=ReplacementMigration(("input",)),
             source_body=(Input("input", TypeExpr.variable("input")),),
             cases=(case("input"),),
+        ),
+        ReplacementRule(
+            "ImageAndMaskPreview",
+            migration=ReplacementMigration(("mask_opacity", "mask_color", "pass_through")),
+            source_body=(
+                Input("mask_opacity", TypeExpr.concrete(CORE_FLOAT), default=1.0),
+                Input("mask_color", TypeExpr.concrete(CORE_STRING), default="255, 255, 255"),
+                Input("pass_through", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                Input("image", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                Input("mask", TypeExpr.concrete(MASK_TYPE), required=False),
+                Output("composite", TypeExpr.concrete(IMAGE_TYPE)),
+            ),
+            cases=(
+                ReplacementCase.build(
+                    node,
+                    when=ReplacementPredicate.all_of(
+                        ReplacementPredicate.input_connected("image"),
+                        ReplacementPredicate.input_connected("mask"),
+                    ),
+                    inputs={
+                        "input": MappingSource.copy("mask"),
+                        "background": MappingSource.copy("image"),
+                    },
+                    warning=(
+                        "The combined image output is not kept. The mask uses a fixed overlay look."
+                    ),
+                ),
+                ReplacementCase.build(
+                    node,
+                    when=ReplacementPredicate.input_connected("mask"),
+                    inputs={"input": MappingSource.copy("mask")},
+                    warning="The combined image output is not kept.",
+                ),
+                ReplacementCase.build(
+                    node,
+                    inputs={"input": MappingSource.copy("image")},
+                    warning="The combined image output is not kept.",
+                ),
+            ),
         ),
         ReplacementRule(
             "PreviewAny",
