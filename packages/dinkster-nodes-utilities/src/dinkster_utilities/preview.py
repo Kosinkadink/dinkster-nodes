@@ -101,32 +101,49 @@ def _imports() -> tuple[ReplacementRule, ...]:
                 Input("mask", TypeExpr.concrete(MASK_TYPE), required=False),
                 Output("composite", TypeExpr.concrete(IMAGE_TYPE)),
             ),
-            cases=(
+            cases=tuple(
                 ReplacementCase.build(
                     node,
-                    when=ReplacementPredicate.all_of(
-                        ReplacementPredicate.input_connected("image"),
-                        ReplacementPredicate.input_connected("mask"),
+                    when=(
+                        ReplacementPredicate.all_of(
+                            *predicates,
+                            ReplacementPredicate.output_connected("composite"),
+                        )
+                        if composite_wired
+                        else ReplacementPredicate.all_of(*predicates)
+                        if predicates
+                        else None
                     ),
-                    inputs={
-                        "input": MappingSource.copy("mask"),
-                        "background": MappingSource.copy("image"),
-                    },
-                    warning=(
-                        "The combined image output is not kept. The mask uses a fixed overlay look."
+                    inputs=inputs,
+                    warning=" ".join(
+                        sentence
+                        for sentence in (
+                            "The combined image output is not kept." if composite_wired else "",
+                            overlay_warning,
+                        )
+                        if sentence
                     ),
-                ),
-                ReplacementCase.build(
-                    node,
-                    when=ReplacementPredicate.input_connected("mask"),
-                    inputs={"input": MappingSource.copy("mask")},
-                    warning="The combined image output is not kept.",
-                ),
-                ReplacementCase.build(
-                    node,
-                    inputs={"input": MappingSource.copy("image")},
-                    warning="The combined image output is not kept.",
-                ),
+                )
+                for inputs, predicates, overlay_warning in (
+                    (
+                        {
+                            "input": MappingSource.copy("mask"),
+                            "background": MappingSource.copy("image"),
+                        },
+                        (
+                            ReplacementPredicate.input_connected("image"),
+                            ReplacementPredicate.input_connected("mask"),
+                        ),
+                        "The mask uses a fixed overlay look.",
+                    ),
+                    (
+                        {"input": MappingSource.copy("mask")},
+                        (ReplacementPredicate.input_connected("mask"),),
+                        "",
+                    ),
+                    ({"input": MappingSource.copy("image")}, (), ""),
+                )
+                for composite_wired in (True, False)
             ),
         ),
         ReplacementRule(
