@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     Choice,
     ColorWidget,
     ComboWidget,
+    Formula,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -258,6 +259,13 @@ class Resize(Node):
                             RESIZE_METHODS,
                             "bicubic",
                         ),
+                        Input(
+                            "antialias",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
+                        ),
                     ),
                 ),
                 Output("output", MEDIA),
@@ -305,6 +313,7 @@ class Resize(Node):
                                 "method": MappingSource.constant("lanczos")
                                 if source == "ResizeImagesByLongerEdge"
                                 else MappingSource.copy("upscale_method"),
+                                "antialias": MappingSource.constant(False),
                                 **{
                                     target: MappingSource.copy(old)
                                     for target, old in fields.items()
@@ -335,6 +344,7 @@ class Resize(Node):
                         inputs={
                             "input": MappingSource.copy("image"),
                             "method": MappingSource.copy("upscale_method"),
+                            "antialias": MappingSource.constant(False),
                             "to.width": MappingSource.copy("width"),
                             "to.height": MappingSource.copy("height"),
                         },
@@ -387,6 +397,7 @@ class Resize(Node):
                     inputs={
                         "original:image": MappingSource.copy("mask"),
                         "method": MappingSource.copy("upscale_method"),
+                        "antialias": MappingSource.constant(False),
                         **{
                             f"to.{side}": MappingSource.copy(side)
                             for side in ("width", "height")
@@ -459,6 +470,7 @@ class Resize(Node):
                         inputs={
                             "input": MappingSource.copy("image"),
                             "method": MappingSource.copy("interpolation"),
+                            "antialias": MappingSource.constant(False),
                             "to.width": MappingSource.copy("target_width"),
                             "to.height": MappingSource.copy("target_height"),
                             "to.fit.fill.color": MappingSource.constant(hex_value),
@@ -496,6 +508,7 @@ class Resize(Node):
                 inputs = {
                     "input": MappingSource.copy("input"),
                     "method": MappingSource.copy("scale_method"),
+                    "antialias": MappingSource.constant(False),
                     **{
                         name: MappingSource.copy(f"resize_type.{old}")
                         for name, old in fields.items()
