@@ -429,13 +429,22 @@ class Resize(Node):
                     *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
                     *(ReplacementPredicate.value_equals(side, 0) for side in ("width", "height")),
                 )
+                typed_zero = ReplacementPredicate.any_of(
+                    *(
+                        ReplacementPredicate.all_of(
+                            ReplacementPredicate.value_equals(side, 0),
+                            ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
+                        )
+                        for side in ("width", "height")
+                    )
+                )
                 resize_mask_cases.extend(
                     ReplacementCase.build(
                         schema.node_type,
                         when=ReplacementPredicate.all_of(
-                            *predicates, *((loss_condition,) if show_loss else ())
+                            *predicates, *((condition,) if condition is not None else ())
                         )
-                        if predicates or show_loss
+                        if predicates or condition is not None
                         else None,
                         slot_variants={"to": "size", "to.fit": fit},
                         inputs=inputs,
@@ -448,11 +457,25 @@ class Resize(Node):
                             "result:height": "height",
                         },
                         discard_inputs=("keep_proportions", "crop"),
-                        warning="With proportions off, a size of 0 resizes instead of failing."
-                        if show_loss
-                        else "",
+                        warning=warning,
                     )
-                    for show_loss in ((False,) if keep else (True, False))
+                    for condition, warning in (
+                        ((None, ""),)
+                        if keep
+                        else (
+                            (
+                                typed_zero,
+                                "A side was 0 with keep proportions off. The original node errored "
+                                "or returned an empty mask; Resize works that side out "
+                                "from the other one.",
+                            ),
+                            (
+                                loss_condition,
+                                "With proportions off, a size of 0 resizes instead of failing.",
+                            ),
+                            (None, ""),
+                        )
+                    )
                 )
         rules.append(
             ReplacementRule(
