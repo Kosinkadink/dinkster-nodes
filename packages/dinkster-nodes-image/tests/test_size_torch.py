@@ -1,9 +1,30 @@
 """Observable size operations on asymmetric image and mask inputs."""
 
+import asyncio
+from itertools import product
+
 import pytest
 import torch
-from dinkster_api.v1 import Record, is_edited_media, materialize_image
+from dinkster_api.v1 import (
+    CORE_INT,
+    MASK_TYPE,
+    Node,
+    NodeSchema,
+    Output,
+    Record,
+    TypeExpr,
+    is_edited_media,
+    materialize_image,
+)
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_image import register_types
 from dinkster_image.size import ImageInfo, Pad, Resize, Transform
+from dinkster_schema import build_node_types, build_schemas
+from dinkster_utilities.math import ComfyMathExpression
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
 
 
 def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
@@ -211,3 +232,77 @@ def test_image_info_reports_dimensions_and_pixel_statistics() -> None:
         "megapixels": 0.000006,
         "average": 0.5,
     }
+
+
+def test_imported_mask_resize_keeps_zero_sides_from_values_or_wires() -> None:
+    mask = (torch.arange(154).reshape(2, 7, 11) % 29).float() / 28
+    width, height = 0, 0
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.mask_size",
+                body=(
+                    Output("mask", TypeExpr.concrete(MASK_TYPE)),
+                    Output("width", TypeExpr.concrete(CORE_INT)),
+                    Output("height", TypeExpr.concrete(CORE_INT)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(mask=mask, width=width, height=height)
+
+    async def run_imports():
+        nonlocal width, height
+        nodes = (Source, Resize, ImageInfo, ComfyMathExpression)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for width, height in ((0, 3), (5, 0), (5, 3), (0, 0)):
+            expected = (
+                mask
+                if (width, height) == (0, 0)
+                else torch.nn.functional.interpolate(
+                    mask.unsqueeze(1), size=(3, 5), mode="nearest-exact"
+                ).squeeze(1)
+            )
+            for width_wired, height_wired in product((False, True), repeat=2):
+                graph = migrate_node_replacements(
+                    Graph(
+                        {
+                            "source": GraphNode("test.mask_size"),
+                            "resize": GraphNode(
+                                "ResizeMask",
+                                {
+                                    "mask": Link("source", "mask"),
+                                    "width": Link("source", "width") if width_wired else width,
+                                    "height": Link("source", "height") if height_wired else height,
+                                    "keep_proportions": True,
+                                    "upscale_method": "nearest-exact",
+                                    "crop": "disabled",
+                                },
+                            ),
+                        }
+                    ),
+                    schemas,
+                )
+                result = await engine.run(graph, ["resize"], cache_enabled=False)
+                torch.testing.assert_close(
+                    torch.as_tensor(
+                        materialize_image(result.outputs["resize"]["output"].resolve())
+                    ),
+                    expected,
+                    atol=0,
+                    rtol=0,
+                )
+
+    asyncio.run(run_imports())

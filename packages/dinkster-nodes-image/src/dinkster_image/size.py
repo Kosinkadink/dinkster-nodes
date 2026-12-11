@@ -212,8 +212,15 @@ class Resize(Node):
                         Option(
                             "size",
                             rows=(
-                                number("width", 512),
-                                number("height", 512),
+                                *(
+                                    replace(
+                                        number(side, 512),
+                                        widget=NumberWidget(min=0, max=65536, special={0: "auto"}),
+                                        tooltip="0 is auto: this side is worked out from the other "
+                                        "one, so the picture keeps its shape.",
+                                    )
+                                    for side in ("width", "height")
+                                ),
                                 Choice(
                                     "fit",
                                     options=(
@@ -225,7 +232,7 @@ class Resize(Node):
                                             rows=(fill_choice(mirror=False), Output("mask", MASK)),
                                         ),
                                     ),
-                                    default="stretch",
+                                    default="fill and crop",
                                 ),
                             ),
                         ),
@@ -358,76 +365,95 @@ class Resize(Node):
             )
         )
         resize_mask_cases: list[ReplacementCase] = []
-        for keep, zero_sides, fit in (
-            (True, ("width", "height"), "fit inside"),
-            (True, ("width",), "fit inside"),
-            (True, ("height",), "fit inside"),
-            (True, (), "fit inside"),
-            (False, (), "fill and crop"),
-            (False, (), "stretch"),
+        for keep, fit in (
+            (True, "fit inside"),
+            (False, "fill and crop"),
+            (False, "stretch"),
         ):
-            predicates = (
-                [ReplacementPredicate.value_equals("keep_proportions", True)]
-                if keep
-                else [ReplacementPredicate.value_equals("crop", "center")]
-                if fit == "fill and crop"
-                else []
+            side_states = (
+                product(("wired", "zero", "value"), repeat=2) if keep else (("value", "value"),)
             )
-            for side in zero_sides:
-                predicates.extend(
-                    (
-                        ReplacementPredicate.value_equals(side, 0),
-                        ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
-                    )
+            for states in side_states:
+                predicates = (
+                    [ReplacementPredicate.value_equals("keep_proportions", True)]
+                    if keep
+                    else [ReplacementPredicate.value_equals("crop", "center")]
+                    if fit == "fill and crop"
+                    else []
                 )
-            loss_condition = ReplacementPredicate.any_of(
-                *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
-                *(
-                    (ReplacementPredicate.value_equals(side, 0) for side in ("width", "height"))
-                    if not keep
-                    else ()
-                ),
-            )
-            resize_mask_cases.extend(
-                ReplacementCase.build(
-                    schema.node_type,
-                    when=ReplacementPredicate.all_of(
-                        *predicates, *((loss_condition,) if show_loss else ())
-                    )
-                    if predicates or show_loss
-                    else None,
-                    slot_variants={"to": "size", "to.fit": fit},
-                    inputs={
-                        "original:image": MappingSource.copy("mask"),
-                        "method": MappingSource.copy("upscale_method"),
-                        "antialias": MappingSource.constant(False),
-                        **{
-                            f"to.{side}": MappingSource.copy(side)
-                            for side in ("width", "height")
-                            if side not in zero_sides
+                inputs = {
+                    "original:image": MappingSource.copy("mask"),
+                    "method": MappingSource.copy("upscale_method"),
+                    "antialias": MappingSource.constant(False),
+                }
+                nodes = {
+                    name: ReplacementNode.build("dinkster.image.info")
+                    for name in ("original", "result")
+                }
+                families: dict[str, InputFamilyMapping] = {}
+                mask_links = [
+                    ReplacementLink("original:image", "input"),
+                    ReplacementLink("output", "result:image"),
+                ]
+                for side, state in zip(("width", "height"), states, strict=True):
+                    if keep:
+                        connected = ReplacementPredicate.input_connected(side)
+                        zero = ReplacementPredicate.value_equals(side, 0)
+                        predicates.append(
+                            connected if state == "wired" else ReplacementPredicate.not_(connected)
+                        )
+                        if state != "wired":
+                            predicates.append(
+                                zero if state == "zero" else ReplacementPredicate.not_(zero)
+                            )
+                    if state == "zero":
+                        mask_links.append(ReplacementLink(f"original:{side}", f"to.{side}"))
+                    elif state == "wired":
+                        nodes[side] = ReplacementNode.build("dinkster.utilities.math_expression")
+                        inputs[f"{side}:expression"] = MappingSource.constant("a if a else b")
+                        families[f"{side}:values"] = InputFamilyMapping.from_members(
+                            InputFamilyMember.build(
+                                "a", inputs={"value": MappingSource.copy(side)}
+                            ),
+                            InputFamilyMember.build("b", inputs={}),
+                        )
+                        mask_links.extend(
+                            (
+                                ReplacementLink(f"original:{side}", f"{side}:values.b"),
+                                ReplacementLink(f"{side}:INT", f"to.{side}"),
+                            )
+                        )
+                    else:
+                        inputs[f"to.{side}"] = MappingSource.copy(side)
+                loss_condition = ReplacementPredicate.any_of(
+                    *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
+                    *(ReplacementPredicate.value_equals(side, 0) for side in ("width", "height")),
+                )
+                resize_mask_cases.extend(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.all_of(
+                            *predicates, *((loss_condition,) if show_loss else ())
+                        )
+                        if predicates or show_loss
+                        else None,
+                        slot_variants={"to": "size", "to.fit": fit},
+                        inputs=inputs,
+                        nodes=nodes,
+                        input_families=families,
+                        links=tuple(mask_links),
+                        outputs={
+                            "output": "mask",
+                            "result:width": "width",
+                            "result:height": "height",
                         },
-                    },
-                    nodes={
-                        name: ReplacementNode.build("dinkster.image.info")
-                        for name in ("original", "result")
-                    },
-                    links=(
-                        ReplacementLink("original:image", "input"),
-                        ReplacementLink("output", "result:image"),
-                        *(ReplacementLink(f"original:{side}", f"to.{side}") for side in zero_sides),
-                    ),
-                    outputs={"output": "mask", "result:width": "width", "result:height": "height"},
-                    discard_inputs=("keep_proportions", "crop"),
-                    warning=(
-                        "A wired size of 0 keeps the aspect ratio."
-                        if keep
-                        else "With proportions off, a size of 0 resizes instead of failing."
+                        discard_inputs=("keep_proportions", "crop"),
+                        warning="With proportions off, a size of 0 resizes instead of failing."
+                        if show_loss
+                        else "",
                     )
-                    if show_loss
-                    else "",
+                    for show_loss in ((False,) if keep else (True, False))
                 )
-                for show_loss in (True, False)
-            )
         rules.append(
             ReplacementRule(
                 "ResizeMask",
