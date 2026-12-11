@@ -110,7 +110,7 @@ def tensor(value: Any) -> tuple[Any, bool]:
 def resize(value: Any, width: int, height: int, method: str, *, antialias: bool = True) -> Any:
     import torch.nn.functional as F
 
-    if value.shape[1:3] == (height, width):
+    if value.shape[1:3] == (height, width) and method != "lanczos":
         return value
     planes = value.movedim(-1, 1)
     if method == "lanczos":
@@ -638,7 +638,10 @@ class Resize(Node):
             edits: list[dict[str, object]] = []
             if left or top:
                 edits.append(crop_edit(left, top, cropped_width, cropped_height))
-            if (out_width, out_height) != (cropped_width, cropped_height):
+            # Lanczos quantizes even when the requested dimensions stay unchanged.
+            if (out_width, out_height) != (cropped_width, cropped_height) or (
+                method == "lanczos" and (to.key != "size" or to["width"] or to["height"])
+            ):
                 supports_antialias = method in ("bilinear", "bicubic")
                 align_corners = False if supports_antialias else None
                 edits.append(
