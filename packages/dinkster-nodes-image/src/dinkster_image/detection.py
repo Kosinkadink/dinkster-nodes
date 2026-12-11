@@ -308,8 +308,8 @@ class RegionsToMasks(Node):
                     default=True,
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
-                Output("masks", TypeExpr.list_of(TypeExpr.list_of(MASK))),
-                Output("combined", MASK, preview=True),
+                Output("masks", TypeExpr.list_of(TypeExpr.list_of(MASK)), preview=True),
+                Output("combined", MASK),
             ),
         )
         selected = ReplacementCase.build(
