@@ -577,6 +577,9 @@ class Resize(Node):
                     "multiple_by": MappingSource.constant(
                         "lower, stretch" if source == "stretch to multiple" else "lower, crop"
                     ),
+                    "only_when": MappingSource.constant(
+                        "bigger" if source == "scale to multiple" else "always"
+                    ),
                     **{
                         name: MappingSource.copy(f"resize_type.{old}")
                         for name, old in fields.items()
