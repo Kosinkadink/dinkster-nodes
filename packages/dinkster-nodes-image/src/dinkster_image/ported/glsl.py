@@ -34,6 +34,7 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    Section,
     StringWidget,
     TypeExpr,
     render_image_png,
@@ -41,6 +42,7 @@ from dinkster_api.v1 import (
     report_preview,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts
 
 from .native_support import MAX_DIMENSION, check_output_size, image_array, resize_array
 
@@ -395,6 +397,7 @@ def _execute_glsl(
     ints: Mapping[str, object] | None = None,
     bools: Mapping[str, object] | None = None,
     curves: Mapping[str, object] | None = None,
+    if_counts_differ: str = "repeat the last",
 ) -> Mapping[str, object]:
     if type(fragment_shader) is not str:
         raise TypeError("fragment_shader must be a string")
@@ -411,8 +414,11 @@ def _execute_glsl(
     if not image_values:
         raise ValueError("GLSL Shader requires at least one input image")
     batch_size = int(image_values[0][1].shape[0])
-    if any(int(image.shape[0]) != batch_size for _, image in image_values):
-        raise ValueError("GLSL image inputs must have matching batch sizes")
+    matched = match_batch_counts(
+        [image for _, image in image_values], if_counts_differ, count=batch_size
+    )
+    image_values = [(name, image) for (name, _), image in zip(image_values, matched, strict=True)]
+    batch_size = len(matched[0])
     if size_mode == "from_input":
         output_height, output_width = (int(value) for value in image_values[0][1].shape[1:3])
     elif size_mode == "custom":
@@ -570,7 +576,13 @@ class NativeGlslShader(Node):
         assert fragment is not None and size_mode is not None
         schema = replace(
             schema,
-            body=(*outputs, fragment, size_mode, *groups),
+            body=(
+                *outputs,
+                fragment,
+                size_mode,
+                *groups,
+                Section("details", label="Details", collapsed=True, rows=(batch_count_input(),)),
+            ),
             output_node=False,
         )
         return with_identity_replacement(schema, "GLSLShader")
@@ -586,6 +598,7 @@ class NativeGlslShader(Node):
         ints: Members[Item] = Members[Item](),
         bools: Members[Item] = Members[Item](),
         curves: Members[Item] = Members[Item](),
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         normalized: dict[str, dict[str, object]] = {}
         for family, members, prefix, default in (
@@ -611,6 +624,7 @@ class NativeGlslShader(Node):
             ints=normalized["ints"],
             bools=normalized["bools"],
             curves=normalized["curves"],
+            if_counts_differ=if_counts_differ,
         )
         return cls.outputs(**{f"IMAGE{index}": outputs[f"image{index}"] for index in range(4)})
 
