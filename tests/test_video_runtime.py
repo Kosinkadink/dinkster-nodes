@@ -122,7 +122,7 @@ def test_video_imports_preserve_consecutive_frames(
     from dinkster_workers import InProcessWorker
 
     source = video_from_source(_source())
-    expected = disassemble_video(source)["images"][indices]
+    expected = np.asarray(disassemble_video(source)["images"])[indices]
 
     class Source(Node):
         @classmethod

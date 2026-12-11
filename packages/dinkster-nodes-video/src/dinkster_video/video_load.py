@@ -57,15 +57,17 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
         ffmpeg = "FFmpeg" in source
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for trim, every in product(
-            (False, True) if ffmpeg else (False,), (True,) if ffmpeg else (True, False)
+        for trim, every, model in product(
+            (False, True) if ffmpeg else (False,),
+            (True,) if ffmpeg else (True, False),
+            ("None", "AnimateDiff", "Mochi", "LTXV", "Hunyuan", "Cosmos", "Wan", "H3"),
         ):
             nodes: dict[str, ReplacementNode] = {}
             links: list[ReplacementLink] = []
             inputs: dict[str, MappingSource] = {}
             variants = {"frames": "off" if trim else "on"}
             window = "window:" if trim else "frames."
-            variants[window + "fit_to"] = "nothing"
+            variants[window + "fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
             variants[window + "pick"] = "every-frame" if every else "every-nth"
             if not path:
                 inputs["file"] = MappingSource.copy("video")
@@ -91,7 +93,18 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                 inputs["frames.start_frame"] = MappingSource.copy("skip_first_frames")
                 if not every:
                     inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
-            conditions = [ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae"))]
+            conditions = [
+                ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae")),
+                ReplacementPredicate.not_(ReplacementPredicate.input_connected("format")),
+                ReplacementPredicate.any_of(
+                    ReplacementPredicate.value_equals("format", model),
+                    *(
+                        (ReplacementPredicate.not_(ReplacementPredicate.value_present("format")),)
+                        if model == "AnimateDiff"
+                        else ()
+                    ),
+                ),
+            ]
             if not ffmpeg and every:
                 conditions.extend(
                     (
@@ -115,11 +128,9 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                         ),
                     )
                 )
-            warning = "The size and frame count are no longer rounded to suit a model."
-            if path:
-                warning = "The file must be chosen again. " + warning
+            warning = "The file must be chosen again." if path else ""
             if ffmpeg:
-                warning += " The transparency mask was not kept."
+                warning = (warning + " The transparency mask was not kept.").strip()
             cases.append(
                 ReplacementCase.build(
                     "dinkster.video.load_video",
