@@ -84,6 +84,122 @@ def _regex_flags(case_insensitive: bool, multiline: bool, dotall: bool) -> int:
     )
 
 
+def _join_string_case(
+    count: int, list_output: bool, when: ReplacementPredicate | None, warning: str
+) -> ReplacementCase:
+    members = tuple(string.ascii_lowercase[:count])
+    return ReplacementCase.build(
+        "dinkster.utilities.create_list" if list_output else "dinkster.text.string_format",
+        when=when,
+        nodes=(
+            {}
+            if list_output
+            else {"delimiter": ReplacementNode.build("dinkster.utilities.primitive_string")}
+        ),
+        inputs=(
+            {}
+            if list_output
+            else {
+                "f_string": MappingSource.constant(
+                    "{z}".join("{" + name + "}" for name in members)
+                ),
+                "delimiter:value": MappingSource.copy("delimiter"),
+            }
+        ),
+        input_families={
+            "inputs" if list_output else "values": InputFamilyMapping.from_members(
+                *(
+                    InputFamilyMember.build(
+                        f"input{index}" if list_output else name,
+                        inputs={
+                            "input" if list_output else "value": MappingSource.link(
+                                f"string_{index + 1}"
+                            )
+                        },
+                    )
+                    for index, name in enumerate(members)
+                ),
+                *(() if list_output else (InputFamilyMember.build("z", inputs={}),)),
+            )
+        },
+        links=() if list_output else (ReplacementLink("delimiter:STRING", "values.z"),),
+        outputs={"list" if list_output else "STRING": "string"},
+        warning=warning,
+    )
+
+
+def _join_string_cases() -> tuple[ReplacementCase, ...]:
+    cases: list[ReplacementCase] = []
+    for count in range(2, 26):
+        for list_output in (False, True):
+            for missing in (False,) if list_output else (True, False):
+                for wired in (True, False):
+                    connected = ReplacementPredicate.any_of(
+                        *(
+                            ReplacementPredicate.input_connected(f"string_{index}")
+                            for index in range(2, count + 1)
+                        )
+                    )
+                    unwired = ReplacementPredicate.any_of(
+                        *(
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.input_connected(f"string_{index}")
+                            )
+                            for index in range(1, count + 1)
+                        )
+                    )
+                    messages: list[str] = []
+                    if wired:
+                        messages.append(
+                            "Empty text after the first is kept as a list item."
+                            if list_output
+                            else "Empty text after the first adds a separator."
+                        )
+                    if missing:
+                        messages.append("Unwired text becomes 'None'.")
+                    cases.append(
+                        _join_string_case(
+                            count,
+                            list_output,
+                            ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("inputcount")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("return_list")
+                                ),
+                                ReplacementPredicate.value_equals("inputcount", count),
+                                ReplacementPredicate.value_equals("return_list", list_output),
+                                connected if wired else ReplacementPredicate.not_(connected),
+                                *(
+                                    ()
+                                    if list_output
+                                    else (
+                                        unwired if missing else ReplacementPredicate.not_(unwired),
+                                    )
+                                ),
+                            ),
+                            " ".join(messages),
+                        )
+                    )
+    for list_mode in (True, False):
+        cases.append(
+            _join_string_case(
+                2,
+                False,
+                ReplacementPredicate.any_of(
+                    ReplacementPredicate.input_connected("return_list"),
+                    ReplacementPredicate.value_equals("return_list", True),
+                )
+                if list_mode
+                else None,
+                "Only the first two inputs become text."
+                + (" List mode is not kept." if list_mode else ""),
+            )
+        )
+    return tuple(cases)
+
+
 class StringFormat(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -107,6 +223,33 @@ class StringFormat(Node):
             schema,
             replacements=(
                 *schema.replacements,
+                ReplacementRule(
+                    "JoinStringMulti",
+                    migration=ReplacementMigration(("inputcount", "delimiter", "return_list")),
+                    source_body=(
+                        Input(
+                            "inputcount",
+                            INT,
+                            default=2,
+                            widget=NumberWidget(min=2, max=1000),
+                        ),
+                        Input("string_1", STRING, default="", pin_first=True),
+                        _text("delimiter", multiline=False, default=" "),
+                        Input("return_list", BOOLEAN, default=False),
+                        *(
+                            Input(
+                                f"string_{index}",
+                                STRING,
+                                required=False,
+                                default="",
+                                pin_first=True,
+                            )
+                            for index in range(2, 1001)
+                        ),
+                        Output("string", STRING),
+                    ),
+                    cases=_join_string_cases(),
+                ),
                 ReplacementRule(
                     "SomethingToString",
                     migration=ReplacementMigration(("prefix", "suffix")),
