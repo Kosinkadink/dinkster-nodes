@@ -17,6 +17,8 @@ from dinkster_api.v1 import (
     REGION_TYPE,
     BooleanWidget,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
@@ -26,6 +28,7 @@ from dinkster_api.v1 import (
     Regions,
     ReplacementCase,
     ReplacementLink,
+    ReplacementMigration,
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
@@ -120,6 +123,8 @@ class CreateRegion(Node):
 class RegionInformation(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        coordinates = ("x", "y", "width", "height", "center_x", "center_y")
+        source_outputs = ("x_min", "y_min", "width", "height", "center_x", "center_y")
         return NodeSchema(
             node_type="dinkster.image.region.information",
             display_name="Region Information",
@@ -144,6 +149,68 @@ class RegionInformation(Node):
                         ("area", FLOAT),
                         ("has_mask", BOOLEAN),
                     )
+                ),
+            ),
+            replacements=(
+                ReplacementRule(
+                    "BboxToInt",
+                    source_body=(
+                        Input("bboxes", REGIONS),
+                        _number("index", INT, 0, minimum=0, maximum=99999999, step=1),
+                        *(Output(name, INT) for name in source_outputs),
+                    ),
+                    migration=ReplacementMigration(("bboxes", "index")),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.region.information",
+                            nodes={
+                                "index": ReplacementNode("dinkster.utilities.primitive_int"),
+                                **{
+                                    f"{name}_{part}": ReplacementNode(node_type)
+                                    for name in coordinates
+                                    for part, node_type in (
+                                        ("frame", "dinkster.utilities.get_item_from_list"),
+                                        ("box", "dinkster.utilities.get_item_from_list"),
+                                        ("integer", "dinkster.utilities.math_expression"),
+                                    )
+                                },
+                            },
+                            inputs={
+                                "regions": MappingSource.copy("bboxes"),
+                                "index:value": MappingSource.copy("index"),
+                                **{
+                                    f"{name}_{part}:{field}": MappingSource.constant(value)
+                                    for name in coordinates
+                                    for part, field, value in (
+                                        ("box", "index", 0),
+                                        ("integer", "expression", "a"),
+                                    )
+                                },
+                            },
+                            input_families={
+                                f"{name}_integer:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build("a", inputs={})
+                                )
+                                for name in coordinates
+                            },
+                            links=tuple(
+                                link
+                                for name in coordinates
+                                for link in (
+                                    ReplacementLink(name, f"{name}_frame:list"),
+                                    ReplacementLink("index:INT", f"{name}_frame:index"),
+                                    ReplacementLink(f"{name}_frame:item", f"{name}_box:list"),
+                                    ReplacementLink(f"{name}_box:item", f"{name}_integer:values.a"),
+                                )
+                            ),
+                            outputs={
+                                f"{name}_integer:INT": source
+                                for name, source in zip(coordinates, source_outputs, strict=True)
+                            },
+                            warning="With several boxes in a frame, the selection counts frames "
+                            "instead of boxes.",
+                        ),
+                    ),
                 ),
             ),
         )
