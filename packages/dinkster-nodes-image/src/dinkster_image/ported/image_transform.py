@@ -33,7 +33,6 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
-    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
@@ -290,81 +289,6 @@ class ImageStitch(Node):
                 ),
             ),
         ]
-        multi_inputs = tuple(f"image_{index}" for index in range(1, 1001))
-        multi_cases: list[ReplacementCase] = []
-        for count in (*range(2, 51), None):
-            retained = count or 50
-            count_guard = ReplacementPredicate.value_equals("inputcount", count) if count else None
-            if count == 2:
-                count_guard = ReplacementPredicate.any_of(
-                    ReplacementPredicate.value_equals("inputcount", 2),
-                    ReplacementPredicate.not_(ReplacementPredicate.value_present("inputcount")),
-                )
-            holes = ReplacementPredicate.any_of(
-                *(
-                    ReplacementPredicate.not_(ReplacementPredicate.input_connected(name))
-                    for name in multi_inputs[1:retained]
-                )
-            )
-            for has_holes in (True, False):
-                guards = tuple(
-                    guard for guard in (count_guard, holes if has_holes else None) if guard
-                )
-                warning = "Only the first 50 inputs are kept." if count is None else ""
-                if has_holes:
-                    warning += (" " if warning else "") + (
-                        "Unwired inputs are skipped instead of filled with black."
-                    )
-                multi_cases.append(
-                    ReplacementCase.build(
-                        schema.node_type,
-                        when=ReplacementPredicate.all_of(*guards) if guards else None,
-                        inputs={
-                            "direction": MappingSource.copy("direction"),
-                            "match_image_size": MappingSource.copy("match_image_size"),
-                            "method": MappingSource.constant("bicubic"),
-                            "spacing_color": MappingSource.constant("black"),
-                        },
-                        input_families={
-                            "items": InputFamilyMapping.from_members(
-                                *(
-                                    InputFamilyMember.build(
-                                        f"item{index}", inputs={"item": MappingSource.copy(name)}
-                                    )
-                                    for index, name in enumerate(multi_inputs[:retained])
-                                )
-                            )
-                        },
-                        outputs={"IMAGE": "output"},
-                        discard_inputs=("inputcount",),
-                        warning=warning,
-                    )
-                )
-        rules.append(
-            ReplacementRule(
-                "ImageConcatMulti",
-                cases=tuple(multi_cases),
-                migration=ReplacementMigration(
-                    ("inputcount", *multi_inputs, "direction", "match_image_size")
-                ),
-                source_body=(
-                    _integer("inputcount", 2, 2, 1000),
-                    Input(multi_inputs[0], media),
-                    _combo("direction", ("right", "down", "left", "up"), default="right"),
-                    Input(
-                        "match_image_size",
-                        _BOOLEAN,
-                        default=False,
-                        widget=BooleanWidget(label_on="on", label_off="off"),
-                    ),
-                    *(
-                        Input(name, TypeExpr.union(IMAGE_TYPE, MASK_TYPE), required=False)
-                        for name in multi_inputs[1:]
-                    ),
-                    Output("output", media),
-                ),
-            )
-        )
         for size in (2, 3):
             nodes: dict[str, ReplacementNode] = {}
             inputs: dict[str, MappingSource] = {
