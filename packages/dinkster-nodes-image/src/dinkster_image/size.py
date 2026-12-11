@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
     Option,
     Output,
@@ -211,7 +212,9 @@ class Resize(Node):
                                             min=0,
                                             max=65536,
                                             special={0: "auto"},
-                                            shape_pair=other,
+                                            chain=NumberChain(
+                                                ("width", "height"), "follow_picture"
+                                            ),
                                             auto_value=Formula(
                                                 f"{side}(input) if {other} == 0 else "
                                                 f"max(1, round({side}(input) * {other} / "
