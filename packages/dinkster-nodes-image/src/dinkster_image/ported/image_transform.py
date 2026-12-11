@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     BooleanWidget,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     Input,
     InputFamilyMapping,
@@ -195,6 +196,13 @@ class ImageStitch(Node):
                     collapsed=True,
                     rows=(
                         _combo("method", RESIZE_METHODS, default="lanczos"),
+                        Input(
+                            "antialias",
+                            _BOOLEAN,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
+                        ),
                         _integer(
                             "spacing_width",
                             0,
@@ -249,7 +257,10 @@ class ImageStitch(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={name: MappingSource.copy(name) for name in settings},
+                            inputs={
+                                **{name: MappingSource.copy(name) for name in settings},
+                                "antialias": MappingSource.constant(False),
+                            },
                             input_families={"items": pair},
                             outputs={"IMAGE": "IMAGE"},
                         ),
@@ -281,6 +292,7 @@ class ImageStitch(Node):
                             "direction": MappingSource.copy("direction"),
                             "match_image_size": MappingSource.copy("match_image_size"),
                             "method": MappingSource.constant("bicubic"),
+                            "antialias": MappingSource.constant(True),
                             "spacing_color": MappingSource.constant("black"),
                         },
                         input_families={"items": pair},
@@ -349,6 +361,7 @@ class ImageStitch(Node):
         spacing_width: int,
         spacing_color: str,
         method: str = "lanczos",
+        antialias: bool = True,
     ) -> Mapping[str, object]:
         values = [member.value for member in items if member.value is not None]
         if not values:
@@ -387,9 +400,18 @@ class ImageStitch(Node):
                 target_width = (
                     int(first.shape[1] * width / height) if horizontal else first.shape[2]
                 )
-                resized = utils.common_upscale(
-                    array.movedim(-1, 1), target_width, target_height, method, "disabled"
-                )
+                if antialias and method in ("bilinear", "bicubic"):
+                    resized = torch.nn.functional.interpolate(
+                        array.movedim(-1, 1),
+                        size=(target_height, target_width),
+                        mode=method,
+                        align_corners=False,
+                        antialias=True,
+                    )
+                else:
+                    resized = utils.common_upscale(
+                        array.movedim(-1, 1), target_width, target_height, method, "disabled"
+                    )
                 array = resized.unsqueeze(-1) if resized.ndim == 3 else resized.movedim(1, -1)
             normalized.append(array)
         colors: dict[str, float | tuple[float, float, float]] = {

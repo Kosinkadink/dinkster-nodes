@@ -41,6 +41,28 @@ def test_stitch_uses_selected_resize_method_only_when_matching_sizes() -> None:
     for method in ("nearest-exact", "bicubic", "lanczos"):
         unmatched = ImageStitch.execute(**arguments, match_image_size=False, method=method)["IMAGE"]
         torch.testing.assert_close(unmatched, torch.cat((first, padded), dim=2), atol=0, rtol=0)
+    patterned = (torch.arange(360).reshape(2, 6, 10, 3) % 17).float() / 16
+    for method in ("bilinear", "bicubic"):
+        for antialias in (False, True):
+            expected = torch.nn.functional.interpolate(
+                patterned.movedim(-1, 1),
+                size=(2, 3),
+                mode=method,
+                align_corners=False,
+                antialias=antialias,
+            ).movedim(1, -1)
+            result = ImageStitch.execute(
+                items=Members((Item("item0", first), Item("item1", patterned))),
+                direction="right",
+                match_image_size=True,
+                method=method,
+                antialias=antialias,
+                spacing_width=0,
+                spacing_color="black",
+            )["IMAGE"]
+            torch.testing.assert_close(
+                result, torch.cat((first.expand(2, -1, -1, -1), expected), dim=2), atol=0, rtol=0
+            )
     for height, resized_width in ((8, 12), (1, 1)):
         mask = torch.full((1, height, 12), 0.25)
         small_mask = torch.full((1, 4, 6), 0.75)

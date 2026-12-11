@@ -87,7 +87,7 @@ def fill_choice(*, mirror: bool) -> Choice:
                         "color",
                         TypeExpr.concrete(COLOR_TYPE),
                         default="#000000",
-                        widget=ColorWidget(),
+                        widget=ColorWidget(alpha=True),
                     ),
                 ),
             ),
@@ -143,9 +143,12 @@ def pad_media(
     if fill.key == "color":
         text = str(fill["color"]).lstrip("#")
         rgb = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+        alpha = int(text[6:8], 16) / 255 if len(text) == 8 else 1.0
         result = (
             torch.tensor(
-                (rgb + [1.0] * channels)[:channels], dtype=value.dtype, device=value.device
+                (rgb + [alpha] + [1.0] * channels)[:channels],
+                dtype=value.dtype,
+                device=value.device,
             )
             .expand(batch, height + top + bottom, width + left + right, channels)
             .clone()
@@ -477,7 +480,7 @@ class Resize(Node):
                         },
                         outputs={"output": "IMAGE"},
                     )
-                    for color, hex_value in (("white", "#ffffff"), ("black", "#000000"))
+                    for color, hex_value in (("white", "#ffffffff"), ("black", "#00000000"))
                 ),
             )
         )

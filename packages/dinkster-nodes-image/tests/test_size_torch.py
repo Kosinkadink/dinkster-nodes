@@ -34,6 +34,19 @@ def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
         expected_inside = expected_inside[:, torch.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1])]
         torch.testing.assert_close(materialize_image(inside), expected_inside)
 
+    for channels in (3, 4):
+        source = torch.full((1, 1, 2, channels), 0.3)
+        for suffix, opacity in (("", 1.0), ("00", 0.0), ("40", 64 / 255)):
+            fill = Record("color", {"color": "#204080" + suffix})
+            expected = torch.tensor([32 / 255, 64 / 255, 128 / 255, opacity][:channels])
+            padded = Pad.execute(
+                input=source,
+                pad=Record("by sides", {"left": 1, "top": 0, "right": 0, "bottom": 0}),
+                fill=fill,
+            )["output"]
+            torch.testing.assert_close(padded[0, 0, 0], expected, atol=0, rtol=0)
+            torch.testing.assert_close(padded[:, :, 1:], source, atol=0, rtol=0)
+
 
 def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
     source = (torch.arange(360).reshape(2, 6, 10, 3) % 17).float() / 16
