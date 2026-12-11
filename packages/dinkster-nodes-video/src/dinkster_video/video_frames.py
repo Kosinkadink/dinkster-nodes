@@ -307,6 +307,7 @@ def window_outputs(
     width: int = 0,
     height: int = 0,
     fit_to: Record | None = None,
+    method: str = "lanczos",
     output_prefix: str = "",
 ) -> dict[str, object]:
     value = coerce_video(video)
@@ -335,22 +336,6 @@ def window_outputs(
             },
         )
         facts = effective_video_facts(value)
-    if (width and width != facts["width"]) or (height and height != facts["height"]):
-        source_width = cast(int, facts["width"])
-        source_height = cast(int, facts["height"])
-        out_width = width or max(2, round(source_width * height / source_height / 2) * 2)
-        out_height = height or max(2, round(source_height * width / source_width / 2) * 2)
-        value = edit_video(
-            value,
-            {
-                "scale": {
-                    "width": out_width,
-                    "height": out_height,
-                    "fit": "crop" if width and height else "stretch",
-                    "interpolation": "bilinear",
-                }
-            },
-        )
     fit_key = fit_to.key if fit_to is not None else "nothing"
     if fit_key == "custom":
         assert fit_to is not None
@@ -363,29 +348,32 @@ def window_outputs(
             )
     else:
         multiple, step, extra = FIT_RULES[fit_key]
+    source_width = cast(int, facts["width"])
+    source_height = cast(int, facts["height"])
+    out_width = width or (source_width * height / source_height if height else source_width)
+    out_height = height or (source_height * width / source_width if width else source_height)
+    out_width = int(out_width / multiple + 0.5) * multiple
+    out_height = int(out_height / multiple + 0.5) * multiple
+    if (out_width, out_height) != (source_width, source_height):
+        value = edit_video(
+            value,
+            {
+                "resize": {
+                    "width": out_width,
+                    "height": out_height,
+                    "fit": "crop",
+                    "method": method,
+                }
+            },
+        )
     if fit_key != "nothing":
-        facts = effective_video_facts(value)
         count = cast(int, facts["frame_count"])
         kept = count - (count - extra) % step
         if kept < max(1, extra):
             raise ValueError("The video has too few frames for this rule.")
         if kept != count:
             value = edit_video(value, {"frames": {"frame_count": kept}})
-        out_width = int(cast(int, facts["width"]) / multiple + 0.5) * multiple
-        out_height = int(cast(int, facts["height"]) / multiple + 0.5) * multiple
-        if (out_width, out_height) != (facts["width"], facts["height"]):
-            value = edit_video(
-                value,
-                {
-                    "scale": {
-                        "width": out_width,
-                        "height": out_height,
-                        "fit": "stretch",
-                        "interpolation": "bilinear",
-                    }
-                },
-            )
-        facts = effective_video_facts(value)
+    facts = effective_video_facts(value)
     needed = needed_outputs()
     requested = (
         {"video", "images", "audio", "fps", "frame_count"}
@@ -611,6 +599,7 @@ class GetVideoFrames(Node):
         width: int = 0,
         height: int = 0,
         fit_to: Record | None = None,
+        method: str = "lanczos",
     ) -> Mapping[str, object]:
         return cls.outputs(
             **window_outputs(
@@ -622,5 +611,6 @@ class GetVideoFrames(Node):
                 width=width,
                 height=height,
                 fit_to=fit_to,
+                method=method,
             )
         )

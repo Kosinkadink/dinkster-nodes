@@ -280,6 +280,7 @@ class LoadVideo(Node):
             width=cast(int, frames.get("width", 0)),
             height=cast(int, frames.get("height", 0)),
             fit_to=cast(Record | None, frames.get("fit_to")),
+            method=cast(str, frames.get("method", "lanczos")),
             output_prefix="frames.",
         )
         video = outputs.pop("video", None)
