@@ -1,0 +1,7 @@
+
+## Upstream compatibility
+
+- `AceMusicFlashGenerateABC`: V3 schema has execution or presentation metadata requiring review. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/7ab6aa1b07c516cc8fdd8fad32b1dce1a91c3c99/comfy_extras/nodes_ace.py).
+- `EmptyAceMusicFlashLatentAudio`: outputs need native value codecs or engine capabilities. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/7ab6aa1b07c516cc8fdd8fad32b1dce1a91c3c99/comfy_extras/nodes_ace.py).
+- `SampleAceMusicFlash`: V3 schema has execution or presentation metadata requiring review. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/7ab6aa1b07c516cc8fdd8fad32b1dce1a91c3c99/comfy_extras/nodes_ace.py).
+- `TextEncodeAceMusicFlash`: V3 schema has execution or presentation metadata requiring review. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/7ab6aa1b07c516cc8fdd8fad32b1dce1a91c3c99/comfy_extras/nodes_ace.py).
