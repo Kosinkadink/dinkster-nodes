@@ -444,7 +444,7 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
-                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
+                            slot_variants={"pick": "every-frame", "fit_to": "nothing"},
                             inputs={"video": MappingSource.copy("video")},
                             links=(ReplacementLink("video", "info:video"),),
                             outputs={
@@ -478,7 +478,7 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             when=ReplacementPredicate.value_equals("strategy", "head"),
-                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
+                            slot_variants={"pick": "every-frame", "fit_to": "nothing"},
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "frame_count": MappingSource.copy("num_frames"),
@@ -495,9 +495,9 @@ class GetVideoFrames(Node):
                                 if wired
                                 else ReplacementPredicate.value_equals("strategy", "tail"),
                                 slot_variants={
-                                    "pick": "every-nth",
+                                    "pick": "every-frame",
                                     "fit_to": "nothing",
-                                    "window:pick": "every-nth",
+                                    "window:pick": "every-frame",
                                     "window:fit_to": "nothing",
                                 },
                                 nodes={
@@ -558,7 +558,7 @@ class GetVideoFrames(Node):
                                 if strategy == "random"
                                 else None,
                                 slot_variants={
-                                    "pick": "every-nth",
+                                    "pick": "every-frame",
                                     "fit_to": "nothing",
                                     "window:pick": strategy,
                                     "window:fit_to": "nothing",
