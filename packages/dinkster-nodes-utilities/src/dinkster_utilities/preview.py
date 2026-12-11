@@ -85,6 +85,23 @@ def _imports() -> tuple[ReplacementRule, ...]:
             cases=(case("image"),),
         ),
         ReplacementRule(
+            "FastPreviewBatch",
+            migration=ReplacementMigration(("input", "max_thumb_size", "crf", "max_grid_frames")),
+            source_body=(
+                Input("input", TypeExpr.variable("input")),
+                Input("max_thumb_size", TypeExpr.concrete(CORE_INT), default=512),
+                Input("crf", TypeExpr.concrete(CORE_INT), default=25),
+                Input("max_grid_frames", TypeExpr.concrete(CORE_INT), default=1024),
+            ),
+            cases=(
+                ReplacementCase.build(
+                    node,
+                    inputs={"input": MappingSource.copy("input")},
+                    warning="The preview's frame-rate setting stays at its default.",
+                ),
+            ),
+        ),
+        ReplacementRule(
             "PreviewImageOrMask",
             migration=ReplacementMigration(("input",)),
             source_body=(Input("input", TypeExpr.variable("input")),),
