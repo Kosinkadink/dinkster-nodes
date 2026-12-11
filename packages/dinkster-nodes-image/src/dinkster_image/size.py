@@ -902,28 +902,58 @@ class Pad(Node):
                                 "pad": "to a size",
                                 "fill": "color",
                                 "resize:to": "size",
-                                "resize:to.fit": "fit inside",
+                                "resize:to.fit": "stretch",
                             },
                             inputs={
-                                "resize:input": MappingSource.copy("image"),
+                                "original:image": MappingSource.copy("image"),
                                 "resize:method": MappingSource.copy("upscale_method"),
-                                "resize:only_when": MappingSource.constant("bigger"),
+                                "resize:only_when": MappingSource.constant("always"),
                                 "width:value": MappingSource.copy("target_width"),
                                 "height:value": MappingSource.copy("target_height"),
                                 "feather": MappingSource.copy("feathering"),
                                 "fill.color": MappingSource.constant("#808080"),
+                                **{
+                                    f"{axis}:expression": MappingSource.constant(
+                                        f"{dimension} * min(1, c / a, d / b)"
+                                    )
+                                    for axis, dimension in (("fit_width", "a"), ("fit_height", "b"))
+                                },
                             },
                             nodes={
+                                "original": ReplacementNode.build("dinkster.image.info"),
                                 "resize": ReplacementNode.build("dinkster.image.resize"),
                                 "width": ReplacementNode.build("dinkster.utilities.primitive_int"),
                                 "height": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                **{
+                                    axis: ReplacementNode.build(
+                                        "dinkster.utilities.math_expression"
+                                    )
+                                    for axis in ("fit_width", "fit_height")
+                                },
+                            },
+                            input_families={
+                                f"{axis}:values": InputFamilyMapping.from_members(
+                                    *(InputFamilyMember.build(name, inputs={}) for name in "abcd")
+                                )
+                                for axis in ("fit_width", "fit_height")
                             },
                             links=(
+                                ReplacementLink("original:image", "resize:input"),
                                 ReplacementLink("resize:output", "input"),
-                                ReplacementLink("width:INT", "resize:to.width"),
-                                ReplacementLink("height:INT", "resize:to.height"),
+                                ReplacementLink("fit_width:INT", "resize:to.width"),
+                                ReplacementLink("fit_height:INT", "resize:to.height"),
                                 ReplacementLink("width:INT", "pad.width"),
                                 ReplacementLink("height:INT", "pad.height"),
+                                *(
+                                    ReplacementLink(source, f"{axis}:values.{name}")
+                                    for axis in ("fit_width", "fit_height")
+                                    for source, name in (
+                                        ("original:width", "a"),
+                                        ("original:height", "b"),
+                                        ("width:INT", "c"),
+                                        ("height:INT", "d"),
+                                    )
+                                ),
                             ),
                             outputs={"output": "IMAGE", "mask": "MASK"},
                             discard_inputs=("mask",),
