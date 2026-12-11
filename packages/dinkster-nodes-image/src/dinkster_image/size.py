@@ -226,7 +226,10 @@ class Resize(Node):
                                 ),
                                 Choice(
                                     "fit",
-                                    disabled=Formula("(width == 0) != (height == 0)"),
+                                    disabled=Formula(
+                                        "(known(width) and width == 0) or "
+                                        "(known(height) and height == 0)"
+                                    ),
                                     options=(
                                         Option("stretch"),
                                         Option("fit inside"),
