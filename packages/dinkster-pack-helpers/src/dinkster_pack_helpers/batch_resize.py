@@ -193,11 +193,13 @@ def resize_spatial(
         y = min((old_height - 1) // 2, max(0, round((old_height - old_width * height / width) / 2)))
         planes = planes[..., y : old_height - y, x : old_width - x]
     shape = planes.shape[:-2]
-    planes = planes.reshape(-1, 1, *planes.shape[-2:])
     if method == "lanczos":
         utils = importlib.import_module("dinkster_inference.utils")
+        if mask:
+            planes = planes.reshape(-1, 1, *planes.shape[-2:])
         result = utils.common_upscale(planes, width, height, method, "disabled")
     else:
+        planes = planes.reshape(-1, 1, *planes.shape[-2:])
         torch = importlib.import_module("torch")
         options = (
             {"align_corners": False, "antialias": antialias}
@@ -237,6 +239,14 @@ def match_image_channels(
             pixels = module.concatenate((pixels, opacity), axis=-1)
         result.append(pixels)
     return result
+
+
+def composite_output_channels(result: Any, background: Any, foreground: Any) -> Any:
+    """Keep background alpha and expand grey only when either picture is color."""
+    indexes = [0, 1, 2] if max(background.shape[-1], foreground.shape[-1]) >= 3 else [0]
+    if background.shape[-1] in (2, 4):
+        indexes.append(3)
+    return result[..., indexes]
 
 
 def match_media_sizes(

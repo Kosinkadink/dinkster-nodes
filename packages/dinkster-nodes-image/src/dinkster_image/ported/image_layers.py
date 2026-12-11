@@ -30,6 +30,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_section,
+    composite_output_channels,
     match_batch_counts,
     match_image_channels,
     match_media_sizes,
@@ -220,14 +221,15 @@ class AddLayer(Node):
         if_sizes_differ: Record | None = None,
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        image = match_image_channels([materialize_image(image)], kind="alpha", node="Add Layer")[0]
+        original = materialize_image(image)
+        image = match_image_channels([original], kind="alpha", node="Add Layer")[0]
         if mask is not None:
             image, mask = match_batch_counts(
                 [image, materialize_image(mask)], if_counts_differ, count=len(cast(Any, image))
             )
             image, mask = match_media_sizes([image, mask], if_sizes_differ)
         item: dict[str, Any] = {
-            "image": image,
+            "image": composite_output_channels(image, original, original),
             "type": "raster",
             "x": int(x),
             "y": int(y),

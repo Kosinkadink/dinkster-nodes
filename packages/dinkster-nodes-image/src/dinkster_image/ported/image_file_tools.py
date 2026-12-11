@@ -41,6 +41,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import (
     batch_resize_section,
     batch_target_size,
+    composite_output_channels,
     match_image_channels,
     match_media_sizes,
 )
@@ -431,7 +432,7 @@ class Painter(Node):
         if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
             raise ValueError("Painter exceeds the image working-set limit")
         if mask is None:
-            out_image = match_image_channels([base_image], kind="alpha", node="Painter")[0]
+            out_image = match_image_channels([base_image], kind="preserve", node="Painter")[0]
             mask_tensor = torch.zeros((1, height, width), dtype=torch.float32)
         else:
             if not isinstance(mask, (AssetRef, LocalAssetRef)):
@@ -465,6 +466,7 @@ class Painter(Node):
             )
             if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
                 raise ValueError("Painter exceeds the image working-set limit")
+            original_base, original_painted = base_image, painted
             base_image, painted = match_media_sizes(
                 match_image_channels([base_image, painted], kind="alpha", node="Painter"),
                 if_sizes_differ,
@@ -476,7 +478,9 @@ class Painter(Node):
                 1 - alpha
             )
             rgb = torch.where(output_alpha > 0, premultiplied / output_alpha.clamp_min(1e-12), 0)
-            out_image = torch.cat((rgb, output_alpha), dim=-1)
+            out_image = composite_output_channels(
+                torch.cat((rgb, output_alpha), dim=-1), original_base, original_painted
+            )
             mask_tensor = alpha[..., 0]
             height, width = target_height, target_width
         report_preview(render_image_png(out_image), mime="image/png", width=width, height=height)

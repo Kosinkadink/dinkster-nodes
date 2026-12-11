@@ -74,7 +74,7 @@ def test_layer_normalized_elements_need_canvas_and_resolve_asymmetric_dimensions
     )
 
 
-def test_layer_crop_disabled_preserves_scaling_and_short_mask_does_not_repeat():
+def test_layer_crop_disabled_preserves_scaling_and_repeats_last_short_mask():
     image = np.arange(3 * 4 * 6 * 3).reshape(3, 4, 6, 3)
     mask = np.arange(2 * 4 * 6).reshape(2, 4, 6)
     result: Any = LayersFromBoundingBoxes.execute(
@@ -93,4 +93,4 @@ def test_layer_crop_disabled_preserves_scaling_and_short_mask_does_not_repeat():
     np.testing.assert_array_equal(layers[0]["image"], image[:1])
     assert (layers[0]["x"], layers[0]["y"], layers[0]["w"], layers[0]["h"]) == (8, 9, 15, 17)
     np.testing.assert_array_equal(layers[1]["mask"], mask[1:2])
-    assert "mask" not in layers[2]
+    np.testing.assert_array_equal(layers[2]["mask"], mask[1:2])

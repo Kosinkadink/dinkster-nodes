@@ -34,6 +34,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.batch_resize import (
     batch_count_input,
+    composite_output_channels,
     match_batch_counts,
     match_image_channels,
     match_media_sizes,
@@ -331,9 +332,8 @@ class PasteBack(Node):
         feather: int = 0,
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        images, crops = match_image_channels(
-            [array(original), array(crop)], kind="alpha", node="Paste Back"
-        )
+        original, crop = array(original), array(crop)
+        images, crops = match_image_channels([original, crop], kind="alpha", node="Paste Back")
         images, crops, regions = match_batch_counts(
             [images, crops, region.frames], if_counts_differ, count=len(images)
         )
@@ -356,7 +356,7 @@ class PasteBack(Node):
                 mask = feather_mask(mask[None], *([feather] * 4))[0]
                 placed = place(placed, source, x, y, mask)
             result.append(placed)
-        return cls.outputs(image=np.stack(result))
+        return cls.outputs(image=composite_output_channels(np.stack(result), original, crop))
 
 
 class CompositeImages(Node):
@@ -583,8 +583,9 @@ class CompositeImages(Node):
         fit: str = "original size",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
+        background, foreground = array(background), array(foreground)
         images, sources = match_image_channels(
-            [array(background), array(foreground)], kind="alpha", node="Composite Images"
+            [background, foreground], kind="alpha", node="Composite Images"
         )
         masks = array(mask) if mask is not None else None
         paired = match_batch_counts(
@@ -619,4 +620,6 @@ class CompositeImages(Node):
                 x = image.shape[1] - w - margin if corner.endswith("right") else margin
                 y = image.shape[0] - h - margin if corner.startswith("bottom") else margin
             result.append(place(image, source, x, y, selected_mask, opacity, blend_mode))
-        return cls.outputs(image=np.stack(result))
+        return cls.outputs(
+            image=composite_output_channels(np.stack(result), background, foreground)
+        )

@@ -11,6 +11,7 @@ import torch
 from dinkster_api.v1 import (
     AssetError,
     AssetRef,
+    Record,
 )
 from dinkster_assets import digest_file
 from dinkster_image.ported.image_file_tools import Painter
@@ -54,7 +55,15 @@ def test_painter_granted_rgba_retains_alpha_resize_and_base(tmp_path: Path, resi
     )
     alpha = expected_paint[..., 3:4]
     expected = expected_paint[..., :3] * alpha + base[0].numpy() * (1 - alpha)
-    result = Painter.execute(mask=asset, image=base, width=64, height=128)
+    result = Painter.execute(
+        mask=asset,
+        image=base,
+        width=64,
+        height=128,
+        if_sizes_differ=Record(
+            "resize to the first", {"method": "lanczos", "antialias": False, "fit": "stretch"}
+        ),
+    )
     np.testing.assert_array_equal(result["IMAGE"].numpy(), expected[None])
     np.testing.assert_array_equal(result["MASK"].numpy(), expected_paint[None, ..., 3])
     assert torch.equal(base, original)

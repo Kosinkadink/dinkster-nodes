@@ -170,10 +170,7 @@ def test_layer_builders_match_masks_without_changing_placement_or_frame_identity
             layers = document["layers"]
             output_images = torch.cat([layer["image"] for layer in layers])
             output_masks = torch.cat([layer["mask"] for layer in layers])
-            torch.testing.assert_close(
-                output_images[..., :3], pictures[: len(levels)].expand(-1, -1, -1, 3)
-            )
-            torch.testing.assert_close(output_images[..., 3], torch.ones(len(levels), 3, 5))
+            torch.testing.assert_close(output_images, pictures[: len(levels)])
             torch.testing.assert_close(
                 output_masks, torch.tensor(levels)[:, None, None].expand(-1, 3, 5)
             )
@@ -231,7 +228,7 @@ def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
 def test_placement_combines_grey_alpha_and_rgb_with_last_frame_matching() -> None:
     background = torch.tensor([0.2, 0.4, 0.6]).expand(3, 3, 5, 3)
     foreground = torch.tensor([[0.8, 0.25], [0.1, 0.75]])[:, None, None].expand(2, 7, 11, 2)
-    expected = torch.tensor([[0.35, 0.5, 0.65, 1.0], [0.125, 0.175, 0.225, 1.0]])
+    expected = torch.tensor([[0.35, 0.5, 0.65], [0.125, 0.175, 0.225]])
     for policy, indexes in (
         ("repeat the last", [0, 1, 1]),
         ("cycle", [0, 1, 0]),
@@ -256,6 +253,25 @@ def test_placement_combines_grey_alpha_and_rgb_with_last_frame_matching() -> Non
         torch.testing.assert_close(
             torch.as_tensor(pasted), expected[indexes, None, None].expand(-1, 3, 5, -1)
         )
+
+    for background_pixel, expected_pixel in (([0.2], [0.35]), ([0.2, 0.5], [0.44, 0.625])):
+        grey_background = torch.tensor(background_pixel).expand(1, 3, 5, -1)
+        grey_source = foreground[:1]
+        composite = CompositeImages.execute(
+            background=grey_background,
+            foreground=grey_source,
+            at=Record("position", {"x": 0, "y": 0}),
+            fit="fill",
+        )["image"]
+        pasted = PasteBack.execute(
+            original=grey_background,
+            crop=grey_source,
+            region=Regions(((RegionItem(Region(0, 0, 5, 3)),),)),
+        )["image"]
+        for result in (composite, pasted):
+            torch.testing.assert_close(
+                torch.as_tensor(result), torch.tensor(expected_pixel).expand(1, 3, 5, -1)
+            )
 
 
 def test_porter_duff_matches_to_destination_size_and_longest_count() -> None:
