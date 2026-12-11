@@ -250,7 +250,7 @@ class LoadVideo(Node):
                         Option(
                             "on",
                             rows=(
-                                *window_rows("file"),
+                                *window_rows("file", include_method=True),
                                 *frame_outputs(),
                             ),
                         ),

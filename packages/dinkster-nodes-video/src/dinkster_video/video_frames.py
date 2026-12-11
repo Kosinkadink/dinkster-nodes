@@ -47,6 +47,7 @@ from dinkster_api.v1 import (
     report_log,
     resolver_from_env,
 )
+from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 
 _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -129,7 +130,24 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
+def window_rows(
+    source: str, *, include_method: bool = False
+) -> tuple[Section | Input | Editor | Choice, ...]:
+    multiple = (
+        "fit_to.size_multiple if fit_to == 'custom' else "
+        + "".join(
+            f"{value} if fit_to == '{name}' else " for name, (value, _, _) in FIT_RULES.items()
+        )
+        + "1"
+    )
+    fitted_width = (
+        f"floor((width if width > 0 else width({source}) * height / height({source}) "
+        f"if height > 0 else width({source})) / ({multiple}) + 0.5) * ({multiple})"
+    )
+    fitted_height = (
+        f"floor((height if height > 0 else height({source}) * width / width({source}) "
+        f"if width > 0 else height({source})) / ({multiple}) + 0.5) * ({multiple})"
+    )
     return (
         Section(
             "window",
@@ -212,6 +230,24 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
             ),
         ),
         *fit_rows(),
+        *(
+            (
+                Input(
+                    "method",
+                    TypeExpr.concrete(CORE_COMBO),
+                    default="lanczos",
+                    widget=ComboWidget(RESIZE_METHODS),
+                    disabled=Formula(
+                        f"width({source}) > 0 and height({source}) > 0 and "
+                        f"width({source}) == {fitted_width} and "
+                        f"height({source}) == {fitted_height}"
+                    ),
+                    disabled_reason="The picture size is unchanged.",
+                ),
+            )
+            if include_method
+            else ()
+        ),
         Editor(
             "picture",
             CustomWidgetDescriptor(
