@@ -33,7 +33,7 @@ from dinkster_api.v1 import (
     blend,
 )
 
-from .mask_tools import IMAGE, MASK, array, combo, feather_mask, number, replacement
+from .mask_tools import BOOL, IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
 
 cv2: Any = importlib.import_module("cv2")
@@ -81,7 +81,7 @@ def place(
 class PasteBack(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
+        schema = NodeSchema(
             "dinkster.image.paste_back",
             display_name="Paste Back",
             category="image/compositing",
@@ -92,6 +92,100 @@ class PasteBack(Node):
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 number("feather", 0),
                 Output("image", IMAGE),
+            ),
+        )
+        blend_changed = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("border_blending"),
+            ReplacementPredicate.not_(ReplacementPredicate.value_equals("border_blending", 0)),
+        )
+        scale_changed = ReplacementPredicate.any_of(
+            ReplacementPredicate.input_connected("crop_rescale"),
+            ReplacementPredicate.not_(ReplacementPredicate.value_equals("crop_rescale", 1)),
+        )
+        edges_changed = ReplacementPredicate.any_of(
+            *(
+                predicate
+                for name in ("border_top", "border_bottom", "border_left", "border_right")
+                for predicate in (
+                    ReplacementPredicate.input_connected(name),
+                    ReplacementPredicate.value_equals(name, False),
+                )
+            )
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    "BatchUncrop",
+                    migration=ReplacementMigration(
+                        (
+                            "original_images",
+                            "cropped_images",
+                            "bboxes",
+                            "border_blending",
+                            "crop_rescale",
+                            "border_top",
+                            "border_bottom",
+                            "border_left",
+                            "border_right",
+                        )
+                    ),
+                    source_body=(
+                        Input("original_images", IMAGE),
+                        Input("cropped_images", IMAGE),
+                        Input("bboxes", TypeExpr.concrete(REGION_TYPE)),
+                        number("border_blending", 0.25, 0, 1),
+                        number("crop_rescale", 1.0, 0, 10),
+                        *(
+                            Input(name, BOOL, default=True)
+                            for name in (
+                                "border_top",
+                                "border_bottom",
+                                "border_left",
+                                "border_right",
+                            )
+                        ),
+                        Output("IMAGE", IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=(
+                                ReplacementPredicate.all_of(
+                                    *(
+                                        predicate
+                                        for changed, predicate in (
+                                            (blend_loss, blend_changed),
+                                            (scale_loss, scale_changed),
+                                            (edges_loss, edges_changed),
+                                        )
+                                        if changed
+                                    )
+                                )
+                                if blend_loss or scale_loss or edges_loss
+                                else None
+                            ),
+                            inputs={
+                                "original": MappingSource.copy("original_images"),
+                                "crop": MappingSource.copy("cropped_images"),
+                                "region": MappingSource.copy("bboxes"),
+                            },
+                            outputs={"image": "IMAGE"},
+                            warning=" ".join(
+                                sentence
+                                for changed, sentence in (
+                                    (blend_loss, "Edge blending is not kept."),
+                                    (scale_loss, "The crop is not rescaled."),
+                                    (edges_loss, "The edge switches are not kept."),
+                                )
+                                if changed
+                            ),
+                        )
+                        for blend_loss in (True, False)
+                        for scale_loss in (True, False)
+                        for edges_loss in (True, False)
+                    ),
+                ),
             ),
         )
 
