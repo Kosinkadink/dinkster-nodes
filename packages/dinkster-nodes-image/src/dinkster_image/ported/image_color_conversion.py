@@ -279,6 +279,12 @@ class ImageColorSpace(Node):
             ),
         )
         schema = with_identity_replacement(schema, "ImageColorSpace")
+        default_controls = ReplacementPredicate.all_of(
+            ReplacementPredicate.value_equals("exposure", 0.0),
+            ReplacementPredicate.value_equals("saturation", 1.0),
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("exposure")),
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("saturation")),
+        )
         return replace(
             schema,
             replacements=(
@@ -320,8 +326,11 @@ class ImageColorSpace(Node):
                                         ("fps", rate_wired),
                                     )
                                 ),
+                                ReplacementPredicate.not_(default_controls)
+                                if controls_lost
+                                else default_controls,
                             )
-                            if source != "logc3" or space_wired or rate_wired
+                            if source != "logc3" or space_wired or rate_wired or controls_lost
                             else None,
                             nodes={"preview": ReplacementNode("dinkster.utilities.preview")},
                             inputs={
@@ -335,7 +344,10 @@ class ImageColorSpace(Node):
                             warning=" ".join(
                                 sentence
                                 for enabled, sentence in (
-                                    (True, "Exposure and saturation controls are not kept."),
+                                    (
+                                        controls_lost,
+                                        "Exposure and saturation controls are not kept.",
+                                    ),
                                     (
                                         source != "srgb",
                                         "For HDR input the output image "
@@ -353,7 +365,8 @@ class ImageColorSpace(Node):
                                     ),
                                 )
                                 if enabled
-                            ),
+                            )
+                            or None,
                         )
                         for source, target in (
                             ("linear", "linear"),
@@ -366,6 +379,7 @@ class ImageColorSpace(Node):
                             (False, True),
                             (False, False),
                         )
+                        for controls_lost in (True, False)
                     ),
                 ),
             ),
