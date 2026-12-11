@@ -158,13 +158,15 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                 ),
                 Choice(
                     "pick",
+                    default="every-frame",
                     shared=(Input("count", _INT, default=1, widget=NumberWidget(min=1, step=1)),),
                     options=(
+                        Option("every-frame", label="every frame"),
                         Option(
                             "every-nth",
                             label="every nth",
                             rows=(
-                                Input("nth", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                                Input("nth", _INT, default=2, widget=NumberWidget(min=1, step=1)),
                             ),
                         ),
                         Option("evenly-spaced", label="evenly spaced", rows=(Use("count"),)),
@@ -253,6 +255,9 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         f"- {prefix}start_frame)"
     )
     selected = (
+        f"(min(available_frames, {prefix}frame_count) "
+        f"if {prefix}frame_count > 0 else available_frames) "
+        f"if {prefix}pick == 'every-frame' else "
         f"min(ceil(available_frames / {prefix}pick.nth), {prefix}frame_count) "
         f"if {prefix}pick == 'every-nth' and {prefix}frame_count > 0 else "
         f"ceil(available_frames / {prefix}pick.nth) if {prefix}pick == 'every-nth' else "
@@ -268,6 +273,7 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         "available_frames": Formula(remaining),
         "selected_frames": Formula(selected),
         "selected_fps": Formula(
+            f"{rate} if {prefix}pick == 'every-frame' else "
             f"{rate} / {prefix}pick.nth if {prefix}pick == 'every-nth' "
             f"else {rate} * selected_frames / {window}"
         ),
@@ -314,6 +320,8 @@ def window_outputs(
     selection = (
         {"kind": pick.key, **dict(pick)} if pick is not None else {"kind": "every-nth", "nth": 1}
     )
+    if selection["kind"] == "every-frame":
+        selection = {"kind": "every-nth", "nth": 1}
     source_count = frame_count
     if selection["kind"] == "every-nth":
         source_count *= cast(int, selection.get("nth", 1))

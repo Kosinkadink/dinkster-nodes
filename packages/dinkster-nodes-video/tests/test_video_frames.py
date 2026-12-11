@@ -53,6 +53,8 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     ).copy()
     source = assemble_video(images, fps=6)
     for pick, indices, rate in (
+        (Record("every-frame", {}), [2, 3, 4, 5, 6, 7], 6.0),
+        (Record("every-nth", {"nth": 1}), [2, 3, 4, 5, 6, 7], 6.0),
         (Record("every-nth", {"nth": 2}), [2, 4, 6, 8, 10], 3.0),
         (Record("evenly-spaced", {"count": 3}), [2, 4, 7], 3.0),
         (Record("evenly-spaced", {"count": 1}), [5], 1.0),
