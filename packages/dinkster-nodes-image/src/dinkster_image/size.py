@@ -606,7 +606,7 @@ class Resize(Node):
                 else float(to["length"])
                 / (max(width, height) if to.key == "longest side" else min(width, height))
             )
-            target_width, target_height = round(width * factor), round(height * factor)
+            target_width, target_height = width * factor, height * factor
         target_width = max(multiple, round(target_width / multiple) * multiple)
         target_height = max(multiple, round(target_height / multiple) * multiple)
         allowed = (
@@ -663,9 +663,10 @@ class Resize(Node):
             out_width, out_height = target_width, target_height
             if fit in ("fit inside", "pad"):
                 factor = min(target_width / width, target_height / height)
+                round_size = int if fit == "pad" else round
                 out_width, out_height = (
-                    max(1, round(width * factor)),
-                    max(1, round(height * factor)),
+                    max(1, round_size(width * factor)),
+                    max(1, round_size(height * factor)),
                 )
                 if fit == "fit inside":
                     out_width = max(multiple, round(out_width / multiple) * multiple)

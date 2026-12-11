@@ -71,6 +71,37 @@ def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
         )["output"]
         torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
 
+    source = (torch.arange(741).reshape(1, 13, 19, 3) % 29).float() / 28
+    expected = torch.nn.functional.interpolate(
+        source.movedim(-1, 1), size=(8, 12), mode="nearest-exact"
+    ).movedim(1, -1)
+    result = Resize.execute(
+        input=source,
+        to=Record("megapixels", {"megapixels": 74 / 1048576}),
+        multiple=4,
+        method="nearest-exact",
+    )["output"]
+    torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+
+    source = source[:, :7, :11]
+    expected = torch.zeros(1, 10, 12, 3)
+    expected[:, 1:8] = torch.nn.functional.interpolate(
+        source.movedim(-1, 1), size=(7, 12), mode="nearest-exact"
+    ).movedim(1, -1)
+    result = Resize.execute(
+        input=source,
+        to=Record(
+            "size",
+            {
+                "width": 12,
+                "height": 10,
+                "fit": Record("pad", {"fill": Record("color", {"color": "#000000"})}),
+            },
+        ),
+        method="nearest-exact",
+    )["output"]
+    torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+
 
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:
     source = torch.tensor([[[0.0, 0.25, 1.0]]])
