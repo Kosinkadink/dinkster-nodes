@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import product
 from typing import cast
 
 from dinkster_api.v1 import (
@@ -56,19 +57,22 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
         ffmpeg = "FFmpeg" in source
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for trim in (False, True) if ffmpeg else (False,):
+        for trim, every in product(
+            (False, True) if ffmpeg else (False,), (True,) if ffmpeg else (True, False)
+        ):
             nodes: dict[str, ReplacementNode] = {}
             links: list[ReplacementLink] = []
             inputs: dict[str, MappingSource] = {}
             variants = {"frames": "off" if trim else "on"}
             window = "window:" if trim else "frames."
             variants[window + "fit_to"] = "nothing"
+            variants[window + "pick"] = "every-frame" if every else "every-nth"
             if not path:
                 inputs["file"] = MappingSource.copy("video")
             if trim:
                 nodes["trim"] = ReplacementNode.build("dinkster.video.trim_video")
                 nodes["window"] = ReplacementNode.build("dinkster.video.get_video_frames")
-                variants.update({"trim:unit": "time", "window:pick": "every-nth"})
+                variants["trim:unit"] = "time"
                 inputs["trim:unit.start_time"] = MappingSource.copy("start_time")
                 links.extend(
                     (
@@ -76,8 +80,6 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                         ReplacementLink("trim:video", "window:video"),
                     )
                 )
-            else:
-                variants["frames.pick"] = "every-nth"
             for old, new in (
                 ("force_rate", "fps"),
                 ("custom_width", "width"),
@@ -87,8 +89,23 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                 inputs[window + new] = MappingSource.copy(old)
             if not ffmpeg:
                 inputs["frames.start_frame"] = MappingSource.copy("skip_first_frames")
-                inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
+                if not every:
+                    inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
             conditions = [ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae"))]
+            if not ffmpeg and every:
+                conditions.extend(
+                    (
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.input_connected("select_every_nth")
+                        ),
+                        ReplacementPredicate.any_of(
+                            ReplacementPredicate.value_equals("select_every_nth", 1),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.value_present("select_every_nth")
+                            ),
+                        ),
+                    )
+                )
             if ffmpeg and not trim:
                 conditions.extend(
                     (
