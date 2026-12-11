@@ -23,6 +23,7 @@ from dinkster_image import register_types
 from dinkster_image.size import ImageInfo, Pad, Resize, Transform
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_utilities.math import ComfyMathExpression
+from dinkster_utilities.primitive import PrimitiveInt
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 
@@ -313,7 +314,7 @@ def test_imported_mask_resize_keeps_zero_sides_from_values_or_wires() -> None:
 
     async def run_imports():
         nonlocal width, height
-        nodes = (Source, Resize, ImageInfo, ComfyMathExpression)
+        nodes = (Source, Resize, ImageInfo, ComfyMathExpression, PrimitiveInt)
         schemas = build_schemas(nodes)
         registry = TypeRegistry()
         register_core_types(registry)
@@ -332,7 +333,7 @@ def test_imported_mask_resize_keeps_zero_sides_from_values_or_wires() -> None:
                     mask.unsqueeze(1), size=(3, 5), mode="nearest-exact"
                 ).squeeze(1)
             )
-            for width_wired, height_wired in product((False, True), repeat=2):
+            for width_wired, height_wired, size_outputs in product((False, True), repeat=3):
                 graph = migrate_node_replacements(
                     Graph(
                         {
@@ -348,11 +349,26 @@ def test_imported_mask_resize_keeps_zero_sides_from_values_or_wires() -> None:
                                     "crop": "disabled",
                                 },
                             ),
+                            **(
+                                {
+                                    side: GraphNode(
+                                        "dinkster.utilities.primitive_int",
+                                        {"value": Link("resize", side)},
+                                    )
+                                    for side in ("width", "height")
+                                }
+                                if size_outputs
+                                else {}
+                            ),
                         }
                     ),
                     schemas,
                 )
-                result = await engine.run(graph, ["resize"], cache_enabled=False)
+                result = await engine.run(
+                    graph,
+                    ["resize", "width", "height"] if size_outputs else ["resize"],
+                    cache_enabled=False,
+                )
                 torch.testing.assert_close(
                     torch.as_tensor(
                         materialize_image(result.outputs["resize"]["output"].resolve())
@@ -361,5 +377,8 @@ def test_imported_mask_resize_keeps_zero_sides_from_values_or_wires() -> None:
                     atol=0,
                     rtol=0,
                 )
+                if size_outputs:
+                    assert result.outputs["width"]["INT"].resolve() == expected.shape[2]
+                    assert result.outputs["height"]["INT"].resolve() == expected.shape[1]
 
     asyncio.run(run_imports())

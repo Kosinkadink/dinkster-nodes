@@ -385,7 +385,7 @@ class Resize(Node):
             side_states = (
                 product(("wired", "zero", "value"), repeat=2) if keep else (("value", "value"),)
             )
-            for states in side_states:
+            for states, size_outputs in product(side_states, (True, False)):
                 predicates = (
                     [ReplacementPredicate.value_equals("keep_proportions", True)]
                     if keep
@@ -393,19 +393,33 @@ class Resize(Node):
                     if fit == "fill and crop"
                     else []
                 )
+                connected_size = ReplacementPredicate.any_of(
+                    ReplacementPredicate.output_connected("width"),
+                    ReplacementPredicate.output_connected("height"),
+                )
+                if size_outputs:
+                    predicates.append(connected_size)
+                wired = "wired" in states
                 inputs = {
-                    "original:image": MappingSource.copy("mask"),
+                    "original:image" if wired else "input": MappingSource.copy("mask"),
                     "method": MappingSource.copy("upscale_method"),
                     "antialias": MappingSource.constant(False),
                 }
+                if keep and "zero" in states:
+                    inputs["only_when"] = MappingSource.constant("bigger")
                 nodes = {
                     name: ReplacementNode.build("dinkster.image.info")
-                    for name in ("original", "result")
+                    for name, needed in (("original", wired), ("result", size_outputs))
+                    if needed
                 }
                 families: dict[str, InputFamilyMapping] = {}
                 mask_links = [
-                    ReplacementLink("original:image", "input"),
-                    ReplacementLink("output", "result:image"),
+                    link
+                    for link, needed in (
+                        (ReplacementLink("original:image", "input"), wired),
+                        (ReplacementLink("output", "result:image"), size_outputs),
+                    )
+                    if needed
                 ]
                 for side, state in zip(("width", "height"), states, strict=True):
                     if keep:
@@ -418,9 +432,7 @@ class Resize(Node):
                             predicates.append(
                                 zero if state == "zero" else ReplacementPredicate.not_(zero)
                             )
-                    if state == "zero":
-                        mask_links.append(ReplacementLink(f"original:{side}", f"to.{side}"))
-                    elif state == "wired":
+                    if state == "wired":
                         nodes[side] = ReplacementNode.build("dinkster.utilities.math_expression")
                         inputs[f"{side}:expression"] = MappingSource.constant("a if a else b")
                         families[f"{side}:values"] = InputFamilyMapping.from_members(
@@ -465,14 +477,41 @@ class Resize(Node):
                         links=tuple(mask_links),
                         outputs={
                             "output": "mask",
-                            "result:width": "width",
-                            "result:height": "height",
+                            **(
+                                {"result:width": "width", "result:height": "height"}
+                                if size_outputs
+                                else {}
+                            ),
                         },
                         discard_inputs=("keep_proportions", "crop"),
                         warning=warning,
                     )
                     for condition, warning in (
-                        ((None, ""),)
+                        tuple(
+                            (
+                                ReplacementPredicate.value_equals("crop", "center")
+                                if center
+                                else None,
+                                " ".join(
+                                    text
+                                    for applies, text in (
+                                        (
+                                            center,
+                                            "Fit inside replaces center crop; "
+                                            "mask edges may differ.",
+                                        ),
+                                        (
+                                            "zero" in states,
+                                            "A typed 0 uses auto and only resizes larger masks; "
+                                            "unchanged Lanczos values may differ "
+                                            "by one step in 255.",
+                                        ),
+                                    )
+                                    if applies
+                                ),
+                            )
+                            for center in (True, False)
+                        )
                         if keep
                         else (
                             (
