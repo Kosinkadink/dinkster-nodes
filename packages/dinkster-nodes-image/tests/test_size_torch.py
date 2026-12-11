@@ -125,6 +125,20 @@ def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
     )["output"]
     torch.testing.assert_close(materialize_image(unchanged), source, atol=0, rtol=0)
 
+    to = Record(
+        "size",
+        {
+            "width": 1,
+            "height": 4,
+            "fit": Record("pad", {"fill": Record("color", {"color": "#ffffff"})}),
+        },
+    )
+    result = Resize.execute(input=source, to=to, method="area")
+    torch.testing.assert_close(result["output"], torch.ones(1, 4, 1, 3), atol=0, rtol=0)
+    torch.testing.assert_close(result["to"]["fit"]["mask"], torch.ones(1, 4, 1), atol=0, rtol=0)
+    with pytest.raises(RuntimeError, match="Input and output sizes should be greater than 0"):
+        Resize.execute(input=source, to=to, method="nearest-exact")
+
 
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:
     source = torch.tensor([[[0.0, 0.25, 1.0]]])

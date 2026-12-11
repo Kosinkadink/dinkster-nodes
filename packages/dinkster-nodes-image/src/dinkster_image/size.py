@@ -139,12 +139,15 @@ def pad_media(
         folded = index.remainder(period)
         return torch.minimum(folded, period - folded)
 
-    result = value[:, indexes(ys, height)[:, None], indexes(xs, width)[None, :]].clone()
     if fill.key == "color":
         text = str(fill["color"]).lstrip("#")
         rgb = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
-        result[:] = torch.tensor(
-            (rgb + [1.0] * channels)[:channels], dtype=value.dtype, device=value.device
+        result = (
+            torch.tensor(
+                (rgb + [1.0] * channels)[:channels], dtype=value.dtype, device=value.device
+            )
+            .expand(batch, height + top + bottom, width + left + right, channels)
+            .clone()
         )
     elif fill.key == "blurred":
         gaussian_blur = importlib.import_module("torchvision.transforms.functional").gaussian_blur
@@ -153,6 +156,8 @@ def pad_media(
         # Replicated borders support even one-pixel inputs and large padding.
         planes = torch.nn.functional.pad(background.movedim(-1, 1), (8, 8, 8, 8), mode="replicate")
         result = gaussian_blur(planes, [17, 17], [5.0, 5.0])[:, :, 8:-8, 8:-8].movedim(1, -1)
+    else:
+        result = value[:, indexes(ys, height)[:, None], indexes(xs, width)[None, :]].clone()
     added = torch.ones(
         (batch, result.shape[1], result.shape[2]), dtype=value.dtype, device=value.device
     )
@@ -668,8 +673,8 @@ class Resize(Node):
                 factor = min(target_width / width, target_height / height)
                 round_size = int if fit == "pad" else round
                 out_width, out_height = (
-                    max(1, round_size(width * factor)),
-                    max(1, round_size(height * factor)),
+                    round_size(width * factor),
+                    round_size(height * factor),
                 )
                 if fit == "fit inside":
                     out_width = max(multiple, round(out_width / multiple) * multiple)
