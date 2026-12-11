@@ -869,6 +869,103 @@ class Pad(Node):
                     ),
                 ),
                 ReplacementRule(
+                    from_type="ImagePadForOutpaintTargetSize",
+                    migration=ReplacementMigration(
+                        (
+                            "image",
+                            "target_width",
+                            "target_height",
+                            "feathering",
+                            "upscale_method",
+                            "mask",
+                        )
+                    ),
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        number("target_width", 0),
+                        number("target_height", 0),
+                        number("feathering", 0),
+                        combo(
+                            "upscale_method",
+                            ("nearest-exact", "bilinear", "area", "bicubic", "lanczos"),
+                            "nearest-exact",
+                        ),
+                        Input("mask", MASK, required=False),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                        Output("MASK", MASK),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=when,
+                            slot_variants={
+                                "pad": "to a size",
+                                "fill": "color",
+                                "resize:to": "size",
+                                "resize:to.fit": "fit inside",
+                            },
+                            inputs={
+                                "resize:input": MappingSource.copy("image"),
+                                "resize:method": MappingSource.copy("upscale_method"),
+                                "resize:only_when": MappingSource.constant("bigger"),
+                                "width:value": MappingSource.copy("target_width"),
+                                "height:value": MappingSource.copy("target_height"),
+                                "feather": MappingSource.copy("feathering"),
+                                "fill.color": MappingSource.constant("#808080"),
+                            },
+                            nodes={
+                                "resize": ReplacementNode.build("dinkster.image.resize"),
+                                "width": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                                "height": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                            },
+                            links=(
+                                ReplacementLink("resize:output", "input"),
+                                ReplacementLink("width:INT", "resize:to.width"),
+                                ReplacementLink("height:INT", "resize:to.height"),
+                                ReplacementLink("width:INT", "pad.width"),
+                                ReplacementLink("height:INT", "pad.height"),
+                            ),
+                            outputs={"output": "IMAGE", "mask": "MASK"},
+                            discard_inputs=("mask",),
+                            warning=warning,
+                        )
+                        for when, warning in (
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.input_connected("mask"),
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("feathering"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("feathering", 0)
+                                        ),
+                                    ),
+                                ),
+                                "The input mask is not joined to the new padding mask. "
+                                "Nonzero feathering also softens the picture's edge "
+                                "and changes how the mask fades.",
+                            ),
+                            (
+                                ReplacementPredicate.input_connected("mask"),
+                                "The input mask is not joined to the new padding mask.",
+                            ),
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("feathering")
+                                    ),
+                                    ReplacementPredicate.value_equals("feathering", 0),
+                                ),
+                                "",
+                            ),
+                            (
+                                None,
+                                "Nonzero feathering also softens the picture's edge "
+                                "and changes how the mask fades.",
+                            ),
+                        )
+                    ),
+                ),
+                ReplacementRule(
                     from_type="PadImageNode",
                     source_body=(
                         Input("image", TypeExpr.concrete(IMAGE_TYPE)),
