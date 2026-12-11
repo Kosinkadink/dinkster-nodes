@@ -48,6 +48,7 @@ def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
             input=source,
             to=Record("size", {"width": 12, "height": 12, "fit": Record("fit inside", {})}),
             multiple=3,
+            multiple_by="nearest, stretch",
             method="nearest-exact",
         )["output"]
         assert is_edited_media(inside)
@@ -114,6 +115,7 @@ def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
         input=source,
         to=Record("megapixels", {"megapixels": 74 / 1048576}),
         multiple=4,
+        multiple_by="nearest, stretch",
         method="nearest-exact",
     )["output"]
     torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
@@ -172,6 +174,52 @@ def test_resize_preserves_smoothing_and_crops_before_filtering() -> None:
     torch.testing.assert_close(result["to"]["fit"]["mask"], torch.ones(1, 4, 1), atol=0, rtol=0)
     with pytest.raises(RuntimeError, match="Input and output sizes should be greater than 0"):
         Resize.execute(input=source, to=to, method="nearest-exact")
+
+
+def test_resize_multiple_crops_after_scaling_but_fits_padding_once() -> None:
+    source = (torch.arange(741).reshape(1, 13, 19, 3) % 29).float() / 28
+    for mode, scaled_size, crop in (
+        ("lower, crop", (12, 18), True),
+        ("lower, stretch", (12, 16), False),
+        ("nearest, stretch", (12, 20), False),
+    ):
+        expected = torch.nn.functional.interpolate(
+            source.movedim(-1, 1), size=scaled_size, mode="nearest-exact"
+        ).movedim(1, -1)
+        if crop:
+            expected = expected[:, :, 1:17]
+        result = Resize.execute(
+            input=source,
+            to=Record("scale", {"scale": 1.0}),
+            multiple=4,
+            multiple_by=mode,
+            method="nearest-exact",
+        )["output"]
+        torch.testing.assert_close(materialize_image(result), expected, atol=0, rtol=0)
+
+    for mode in ("lower, crop", "lower, stretch"):
+        result = Resize.execute(
+            input=source,
+            to=Record(
+                "size",
+                {
+                    "width": 12,
+                    "height": 10,
+                    "fit": Record("pad", {"fill": Record("color", {"color": "#000000"})}),
+                },
+            ),
+            multiple=8,
+            multiple_by=mode,
+            method="nearest-exact",
+        )
+        expected = torch.zeros(1, 8, 8, 3)
+        expected[:, 1:6] = torch.nn.functional.interpolate(
+            source.movedim(-1, 1), size=(5, 8), mode="nearest-exact"
+        ).movedim(1, -1)
+        torch.testing.assert_close(result["output"], expected, atol=0, rtol=0)
+        expected_mask = torch.ones(1, 8, 8)
+        expected_mask[:, 1:6] = 0
+        torch.testing.assert_close(result["to"]["fit"]["mask"], expected_mask, atol=0, rtol=0)
 
 
 def test_pad_mirrors_large_borders_and_returns_added_area() -> None:

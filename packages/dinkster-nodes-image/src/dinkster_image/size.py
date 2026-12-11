@@ -276,6 +276,17 @@ class Resize(Node):
                             widget=BooleanWidget(label_on="on", label_off="off"),
                             disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
                         ),
+                        Input(
+                            "multiple_by",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="lower, crop",
+                            widget=ComboWidget(
+                                ("lower, crop", "lower, stretch", "nearest, stretch"),
+                                fit_options=True,
+                            ),
+                            label="multiple by",
+                            disabled=Formula("multiple == 1"),
+                        ),
                     ),
                 ),
                 Output("output", MEDIA),
@@ -324,6 +335,7 @@ class Resize(Node):
                                 if source == "ResizeImagesByLongerEdge"
                                 else MappingSource.copy("upscale_method"),
                                 "antialias": MappingSource.constant(False),
+                                "multiple_by": MappingSource.constant("nearest, stretch"),
                                 **{
                                     target: MappingSource.copy(old)
                                     for target, old in fields.items()
@@ -543,6 +555,7 @@ class Resize(Node):
             ("scale width", "size", {"to.width": "width"}),
             ("scale height", "size", {"to.height": "height"}),
             ("scale to multiple", "scale", {"multiple": "multiple"}),
+            ("stretch to multiple", "scale", {"multiple": "multiple"}),
             ("scale dimensions", "size", {"to.width": "width", "to.height": "height"}),
         ):
             fits = (
@@ -561,6 +574,9 @@ class Resize(Node):
                     "input": MappingSource.copy("input"),
                     "method": MappingSource.copy("scale_method"),
                     "antialias": MappingSource.constant(False),
+                    "multiple_by": MappingSource.constant(
+                        "lower, stretch" if source == "stretch to multiple" else "lower, crop"
+                    ),
                     **{
                         name: MappingSource.copy(f"resize_type.{old}")
                         for name, old in fields.items()
@@ -604,6 +620,7 @@ class Resize(Node):
                         shared=(
                             number("width", 512),
                             number("height", 512),
+                            number("multiple", 8),
                             combo("crop", ("disabled", "center"), "center"),
                         ),
                         options=(
@@ -624,7 +641,8 @@ class Resize(Node):
                                     Use("crop"),
                                 ),
                             ),
-                            Option("scale to multiple", rows=(number("multiple", 8),)),
+                            Option("scale to multiple", rows=(Use("multiple"),)),
+                            Option("stretch to multiple", rows=(Use("multiple"),)),
                         ),
                         default="scale dimensions",
                     ),
@@ -650,14 +668,17 @@ class Resize(Node):
         only_when: str = "always",
         method: str = "bicubic",
         antialias: bool = True,
+        multiple_by: str = "lower, crop",
     ) -> Mapping[str, object]:
         import torch
 
         _, height, width, mask = media_dimensions(input)
         target_width, target_height = width, height
         fit = "stretch"
+        preserves_shape = to.key not in ("size", "match")
         if to.key == "size":
             target_width, target_height = int(to["width"]), int(to["height"])
+            preserves_shape = not target_width or not target_height or to["fit"].key == "fit inside"
             if not target_width and not target_height:
                 target_width, target_height = width, height
             elif not target_width:
@@ -677,15 +698,39 @@ class Resize(Node):
                 / (max(width, height) if to.key == "longest side" else min(width, height))
             )
             target_width, target_height = width * factor, height * factor
-        target_width = round(target_width / multiple) * multiple
-        target_height = round(target_height / multiple) * multiple
+        if fit == "fit inside":
+            factor = min(target_width / width, target_height / height)
+            target_width, target_height = (
+                max(1, round(width * factor)),
+                max(1, round(height * factor)),
+            )
+        round_multiple = round if multiple == 1 or multiple_by == "nearest, stretch" else math.floor
+        unaligned_width, unaligned_height = target_width, target_height
+        target_width = round_multiple(target_width / multiple) * multiple
+        target_height = round_multiple(target_height / multiple) * multiple
+        crop_multiple = (
+            preserves_shape and fit != "pad" and multiple > 1 and multiple_by == "lower, crop"
+        )
+        if crop_multiple and (target_width == 0 or target_height == 0):
+            target_width, target_height = round(unaligned_width), round(unaligned_height)
+            crop_multiple = False
+        elif preserves_shape and fit != "pad" and multiple > 1 and multiple_by == "lower, stretch":
+            target_width, target_height = max(multiple, target_width), max(multiple, target_height)
+        out_width, out_height = target_width, target_height
+        crop_left = crop_top = 0
+        if crop_multiple:
+            if target_width / width >= target_height / height:
+                out_height = math.ceil(height * (target_width / width))
+            else:
+                out_width = math.ceil(width * (target_height / height))
+            crop_left, crop_top = (out_width - target_width) // 2, (out_height - target_height) // 2
         allowed = (
             only_when == "always"
             or (only_when == "bigger" and width * height > target_width * target_height)
             or (only_when == "smaller" and width * height < target_width * target_height)
         )
         left = top = 0
-        if fit == "fill and crop":
+        if fit == "fill and crop" and not crop_multiple:
             old_aspect = width / height
             new_aspect = target_width / target_height
             if old_aspect > new_aspect:
@@ -693,25 +738,19 @@ class Resize(Node):
             elif old_aspect < new_aspect:
                 top = round((height - height * (old_aspect / new_aspect)) / 2)
         cropped_width, cropped_height = width - 2 * left, height - 2 * top
+        # Lanczos quantizes even unchanged sizes, except a no-op multiple adjustment.
+        needs_resize = (out_width, out_height) != (cropped_width, cropped_height) or (
+            method == "lanczos"
+            and (multiple == 1 or multiple_by == "nearest, stretch")
+            and (to.key != "size" or to["width"] or to["height"])
+        )
         if fit != "pad" and target_width > 0 and target_height > 0 and not is_non_cpu_tensor(input):
             if not allowed:
                 return cls.outputs(output=input)
-            out_width, out_height = target_width, target_height
-            if fit == "fit inside":
-                factor = min(target_width / width, target_height / height)
-                out_width, out_height = (
-                    max(1, round(width * factor)),
-                    max(1, round(height * factor)),
-                )
-                out_width = max(multiple, round(out_width / multiple) * multiple)
-                out_height = max(multiple, round(out_height / multiple) * multiple)
             edits: list[dict[str, object]] = []
             if left or top:
                 edits.append(crop_edit(left, top, cropped_width, cropped_height))
-            # Lanczos quantizes even when the requested dimensions stay unchanged.
-            if (out_width, out_height) != (cropped_width, cropped_height) or (
-                method == "lanczos" and (to.key != "size" or to["width"] or to["height"])
-            ):
+            if needs_resize:
                 supports_antialias = method in ("bilinear", "bicubic")
                 align_corners = False if supports_antialias else None
                 edits.append(
@@ -725,6 +764,8 @@ class Resize(Node):
                         fit="stretch",
                     )
                 )
+            if (out_width, out_height) != (target_width, target_height):
+                edits.append(crop_edit(crop_left, crop_top, target_width, target_height))
             output = record_media_edits(input, edits, is_mask=mask) if edits else input
             return cls.outputs(output=output)
 
@@ -733,18 +774,18 @@ class Resize(Node):
         if allowed:
             if left or top:
                 value = value[:, top : top + cropped_height, left : left + cropped_width]
-            out_width, out_height = target_width, target_height
-            if fit in ("fit inside", "pad"):
+            if fit == "pad":
                 factor = min(target_width / width, target_height / height)
-                round_size = int if fit == "pad" else round
                 out_width, out_height = (
-                    round_size(width * factor),
-                    round_size(height * factor),
+                    int(width * factor),
+                    int(height * factor),
                 )
-                if fit == "fit inside":
-                    out_width = max(multiple, round(out_width / multiple) * multiple)
-                    out_height = max(multiple, round(out_height / multiple) * multiple)
-            value = resize(value, out_width, out_height, method, antialias=antialias)
+            if needs_resize or fit == "pad":
+                value = resize(value, out_width, out_height, method, antialias=antialias)
+            if crop_multiple:
+                value = value[
+                    :, crop_top : crop_top + target_height, crop_left : crop_left + target_width
+                ]
             added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
             if fit == "pad":
                 dx, dy = target_width - out_width, target_height - out_height
