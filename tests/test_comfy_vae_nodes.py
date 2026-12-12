@@ -124,8 +124,9 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
         description = result["description"]
         assert description["kind"] == "video"
         packing = description["temporal"]
-        decoded = VAEDecode.execute(vae=tiny_vae, samples=result)["IMAGE"]
-        assert packing["first"] + 2 * packing["stride"] == decoded.shape[0]
+        decoded = cast(Any, VAEDecode.execute(vae=tiny_vae, samples=result)["IMAGE"])
+        cells = result["samples"].shape[packing["axis"]]
+        assert packing["first"] + (cells - 1) * packing["stride"] == decoded.shape[0]
 
     tiny_vae.not_video = True
     pictures = cast(dict[str, Any], VAEEncode.execute(vae=tiny_vae, pixels=pixels)["LATENT"])

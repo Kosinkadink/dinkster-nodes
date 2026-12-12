@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -41,21 +42,28 @@ def encoded_latent(samples: Any, vae: Any) -> dict[str, Any]:
         else:
             shape = list(samples.shape)
             count = shape[2]
-            output_shape = getattr(vae.first_stage_model, "decode_output_shape", None)
-            ends = [0]
-            for cells in range(1, max(2, count) + 1):
-                shape[2] = cells
-                ends.append(
-                    int(output_shape(shape)[2])
-                    if output_shape is not None
-                    else int(vae.upscale_ratio[0](cells))
-                )
-            sizes = [end - start for start, end in zip(ends, ends[1:], strict=False)]
+            minimax = importlib.import_module("dinkster_inference.ldm.minimax.vae")
+            if isinstance(vae.first_stage_model, minimax.MiniMaxH3VideoVAE):
+                model = importlib.import_module("dinkster_inference.ldm.minimax.model")
+                # The encoder-only VAE has no decoder to answer decode_output_shape.
+                spans = model.FRAME_PER_TOKEN
+                sizes = [int(spans[index % len(spans)]) for index in range(max(2, count))]
+            else:
+                output_shape = getattr(vae.first_stage_model, "decode_output_shape", None)
+                ends = [0]
+                for cells in range(1, max(2, count) + 1):
+                    shape[2] = cells
+                    ends.append(
+                        int(output_shape(shape)[2])
+                        if output_shape is not None
+                        else int(vae.upscale_ratio[0](cells))
+                    )
+                sizes = [end - start for start, end in zip(ends, ends[1:], strict=False)]
             temporal: dict[str, Any] = {"axis": 2}
             if len(set(sizes[1:])) == 1:
                 temporal.update(first=sizes[0], stride=sizes[1])
             else:
                 temporal["sizes"] = sizes[:count]
             result["description"] = {"kind": "video", "temporal": temporal}
-            result["picture_frames"] = ends[count]
+            result["picture_frames"] = sum(sizes[:count])
     return result
