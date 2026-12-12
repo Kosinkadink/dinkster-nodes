@@ -109,6 +109,7 @@ def _number(
             min=minimum,
             step=Formula("1 if set_by.unit == 'pixels' else 0.1"),
             precision=Formula("0 if set_by.unit == 'pixels' else 1"),
+            unit=Formula("'%' if set_by.unit == 'percent' else ''"),
             chain=chain,
         ),
         tooltip=tooltip,
