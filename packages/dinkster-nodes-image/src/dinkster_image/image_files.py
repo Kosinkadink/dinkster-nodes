@@ -1210,6 +1210,11 @@ class SaveImage(Node):
                                     ReplacementPredicate.value_equals(
                                         "format.save_mode", "animated"
                                     ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(
+                                            "format.save_mode.loop_count"
+                                        )
+                                    ),
                                     *(
                                         (ReplacementPredicate.input_connected("images"),)
                                         if wired
@@ -1225,9 +1230,6 @@ class SaveImage(Node):
                                         else ()
                                     ),
                                 ),
-                                warning=""
-                                if count is not None
-                                else "A set number of loops is not offered; this plays once.",
                                 inputs={
                                     "video": MappingSource.copy("images"),
                                     **(
@@ -1237,6 +1239,15 @@ class SaveImage(Node):
                                     ),
                                     "filename_prefix": MappingSource.copy("filename_prefix"),
                                     "format.loop": MappingSource.constant(loop),
+                                    **(
+                                        {
+                                            "format.plays": MappingSource.copy(
+                                                "format.save_mode.loop_count"
+                                            )
+                                        }
+                                        if loop == "set number"
+                                        else {}
+                                    ),
                                     **_avif_import("format"),
                                 },
                                 slot_variants={"video": "images", "format": "avif"},
@@ -1244,14 +1255,26 @@ class SaveImage(Node):
                             )
                             # Save Video's fps row exists only while images are wired.
                             for wired in (True, False)
-                            for count, loop in ((0, "forever"), (1, "once"), (None, "once"))
+                            for count, loop in ((0, "forever"), (1, "once"), (None, "set number"))
                         ),
                         *(
                             ReplacementCase.build(
                                 "dinkster.image.save_image",
-                                when=None
-                                if key == "png"
-                                else ReplacementPredicate.value_equals("format", key),
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.all_of(
+                                            ReplacementPredicate.value_equals("format", "avif"),
+                                            ReplacementPredicate.value_equals(
+                                                "format.save_mode", "animated"
+                                            ),
+                                        )
+                                    ),
+                                    *(
+                                        (ReplacementPredicate.value_equals("format", key),)
+                                        if key != "png"
+                                        else ()
+                                    ),
+                                ),
                                 inputs={
                                     **{
                                         name: MappingSource.copy(name)

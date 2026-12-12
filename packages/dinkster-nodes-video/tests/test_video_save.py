@@ -280,6 +280,53 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     assert gif.slot_variants["format"] == "gif"
     assert (gif.inputs["format.colors"], gif.inputs["format.loop"]) == (16, "forever")
 
+    for count, expected in ((0, "forever"), (1, "once"), (3, "set number")):
+        for codec in ("gif", "webp", "png"):
+            legacy = imported("dinkster.image.save_animated_image", {"format": codec}, loop=count)
+            assert legacy.node_type == "dinkster.video.save_video"
+            assert legacy.inputs["format.loop"] == expected
+            if count == 3:
+                assert legacy.inputs["format.plays"] == (4 if codec == "gif" else 3)
+        avif = imported(
+            "SaveImageAdvanced",
+            {"format": "avif", "format.save_mode": "animated"},
+            **{"format.save_mode.loop_count": count},
+        )
+        assert avif.inputs["format.loop"] == expected
+        if count == 3:
+            assert avif.inputs["format.plays"] == 3
+        for codec in ("gif", "webp"):
+            combined = imported(
+                "VHS_VideoCombine", {}, format=f"image/{codec}", loop_count=count, save_output=True
+            )
+            assert combined.node_type == "dinkster.video.save_video"
+            assert combined.slot_variants["format"] == codec
+            assert combined.inputs["format.loop"] == (
+                "set number" if codec == "gif" and count == 1 else expected
+            )
+            if count and (codec == "gif" or count > 1):
+                assert combined.inputs["format.plays"] == (count + 1 if codec == "gif" else count)
+
+    # A live count can alternate forever/finite; a static choice cannot preserve it.
+    wired = Link("count", "INT")
+    for source, slots, values in (
+        ("VHS_VideoCombine", {}, {"format": "image/gif", "loop_count": wired, "save_output": True}),
+        (
+            "VHS_VideoCombine",
+            {},
+            {"format": "image/webp", "loop_count": wired, "save_output": True},
+        ),
+        ("dinkster.image.save_animated_image", {"format": "gif"}, {"loop": wired}),
+        (
+            "SaveImageAdvanced",
+            {"format": "avif", "format.save_mode": "animated"},
+            {"format.save_mode.loop_count": wired},
+        ),
+    ):
+        retained = imported(source, slots, **values)
+        assert retained.node_type == source
+        assert wired in retained.inputs.values()
+
 
 @pytest.mark.usefixtures("saved_artifact_context")
 def test_save_video_metadata_switch_controls_the_embedded_workflow(

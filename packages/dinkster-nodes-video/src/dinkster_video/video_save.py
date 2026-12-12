@@ -97,9 +97,11 @@ def _animated_import(
     """Move an animated image saver onto Save Video with its format's settings.
 
     ``formats`` names each format and the source fields it renames; the last
-    is the fallback. A source with a "loop" number keeps forever for 0 and
-    plays once otherwise."""
-    loop_cases = ((0, "forever"), (1, "once"), (None, "once")) if loops else ((None, "forever"),)
+    is the fallback. The old saver's GIF count 1 omitted its loop extension;
+    larger GIF counts stored repeats, while PNG/WebP stored total plays."""
+    loop_cases = (
+        ((0, "forever"), (1, "once"), (None, "set number")) if loops else ((None, "forever"),)
+    )
     cases: list[ReplacementCase] = []
     # The fps row exists only while images are wired, so an unwired saver keeps
     # its other settings and Save Video's own fps.
@@ -107,6 +109,11 @@ def _animated_import(
         for index, (key, fields) in enumerate(formats):
             for count, loop in loop_cases:
                 when = [
+                    *(
+                        [ReplacementPredicate.not_(ReplacementPredicate.input_connected("loop"))]
+                        if loops
+                        else []
+                    ),
                     *([ReplacementPredicate.input_connected("images")] if wired else []),
                     *(
                         [ReplacementPredicate.value_equals("format", key)]
@@ -123,9 +130,6 @@ def _animated_import(
                     ReplacementCase.build(
                         "dinkster.video.save_video",
                         when=ReplacementPredicate.all_of(*when) if when else None,
-                        warning="A set number of loops is not offered; this plays once."
-                        if loops and count is None
-                        else "",
                         slot_variants={"video": "images", "format": key},
                         inputs={
                             "video": MappingSource.copy("images"),
@@ -133,6 +137,15 @@ def _animated_import(
                             "filename_prefix": MappingSource.copy("filename_prefix"),
                             "mount": MappingSource.copy("mount"),
                             "format.loop": MappingSource.constant(loop),
+                            **(
+                                {
+                                    "format.plays": MappingSource.from_value(
+                                        "loop", ValueTransform.scale(1, 1 if key == "gif" else 0)
+                                    )
+                                }
+                                if loop == "set number"
+                                else {}
+                            ),
                             **{
                                 f"format.{new}": MappingSource.copy(old)
                                 for old, new in fields.items()
@@ -195,7 +208,13 @@ def _vhs_combine_rule() -> ReplacementRule:
                 )
             ):
                 animated = codec in ("gif", "webp")
-                for forever in (True, False) if animated else (False,):
+                for loop in (
+                    ("forever", "once", "set number")
+                    if codec == "webp"
+                    else ("forever", "set number")
+                    if animated
+                    else ("",)
+                ):
                     when: list[ReplacementPredicate] = []
                     if decode:
                         when.append(ReplacementPredicate.input_connected("vae"))
@@ -208,8 +227,28 @@ def _vhs_combine_rule() -> ReplacementRule:
                         )
                     if source_format is not None:
                         when.append(ReplacementPredicate.value_equals("format", source_format))
-                    if forever:
+                    elif not preview:
+                        when.append(
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.any_of(
+                                    *(
+                                        ReplacementPredicate.value_equals("format", source)
+                                        for source, _ in formats
+                                        if source is not None
+                                    )
+                                )
+                            )
+                        )
+                    if animated:
+                        when.append(
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.input_connected("loop_count")
+                            )
+                        )
+                    if loop == "forever":
                         when.append(ReplacementPredicate.value_equals("loop_count", 0))
+                    elif loop == "once":
+                        when.append(ReplacementPredicate.value_equals("loop_count", 1))
                     if dither is False:
                         when.append(ReplacementPredicate.value_equals("dither", "none"))
                     png = source_format in ("video/8bit-png", "video/16bit-png")
@@ -308,23 +347,11 @@ def _vhs_combine_rule() -> ReplacementRule:
                             mapped["video.fps"] = MappingSource.copy("frame_rate")
                             mapped["ping_pong"] = MappingSource.copy("pingpong")
                             if animated:
-                                mapped["format.loop"] = MappingSource.constant(
-                                    "forever" if forever else "once"
-                                )
-                                if not forever:
-                                    losses = (
-                                        *losses,
-                                        (
-                                            "a set number of loops",
-                                            ReplacementPredicate.any_of(
-                                                ReplacementPredicate.input_connected("loop_count"),
-                                                ReplacementPredicate.not_(
-                                                    ReplacementPredicate.value_equals(
-                                                        "loop_count", 1
-                                                    )
-                                                ),
-                                            ),
-                                        ),
+                                mapped["format.loop"] = MappingSource.constant(loop)
+                                if loop == "set number":
+                                    mapped["format.plays"] = MappingSource.from_value(
+                                        "loop_count",
+                                        ValueTransform.scale(1, 1 if codec == "gif" else 0),
                                     )
                             else:
                                 mapped.update(
@@ -414,8 +441,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                             )
                             if applies:
                                 names.append(name)
-                        loop_loss = "a set number of loops" in names
-                        names = [name for name in names if name != "a set number of loops"]
                         sentence = ""
                         if names:
                             subject = (
@@ -432,10 +457,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     else " are not kept."
                                 )
                             )
-                        if loop_loss:
-                            sentence = (
-                                sentence + " A set number of loops becomes one play."
-                            ).strip()
                         cases.append(
                             replace(
                                 case,
@@ -445,7 +466,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 ),
                             )
                         )
-    cases[-1] = replace(cases[-1], when=None)
     return ReplacementRule(
         "VHS_VideoCombine",
         migration=ReplacementMigration(
