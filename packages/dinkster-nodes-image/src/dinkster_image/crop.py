@@ -347,9 +347,7 @@ def _crop_regions(
     multiple: int,
 ) -> Mapping[str, object]:
     regions = cast(Regions, set_by["regions"])
-    if len(regions.frames) not in (1, frame_count):
-        raise ValueError("Crop expects regions for one frame or for every input frame")
-    frames = regions.frames * frame_count if len(regions.frames) == 1 else regions.frames
+    frames = match_batch_counts([regions.frames], count=frame_count)[0]
     areas = cast(Record, set_by["areas"])
     size = cast(Record, areas["size"])
     each = areas.key == "each_one"
@@ -1071,20 +1069,27 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
             cases=(
                 ReplacementCase.build(
                     target,
-                    nodes={"binary": ReplacementNode("dinkster.image.adjust_mask")},
+                    nodes={
+                        "binary": ReplacementNode("dinkster.image.adjust_mask"),
+                        "info": ReplacementNode("dinkster.image.mask_info"),
+                    },
                     inputs={
                         "input": MappingSource.copy("image"),
                         "binary:mask": MappingSource.copy("mask"),
                         "binary:threshold.level": MappingSource.constant(0.5),
                         "set_by.box.smoothing": MappingSource.constant(0.0),
                     },
-                    links=(ReplacementLink("binary:mask", "set_by.mask"),),
+                    links=(
+                        ReplacementLink("binary:mask", "info:mask"),
+                        ReplacementLink("info:region", "set_by.regions"),
+                    ),
                     outputs={"result_kind.result": "image"},
                     slot_variants={
                         "input": "image",
-                        "set_by": "mask",
+                        "set_by": "region",
+                        "set_by.areas": "around_all",
+                        "set_by.areas.size": "as_cropped",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
                         "result_kind": "batch",
                         "binary:threshold": "on",
                         "binary:snap": "off",
