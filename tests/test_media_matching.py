@@ -312,6 +312,28 @@ def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
         )
         # Identical cameras give equal geometric weight; only the mask weights differ.
         torch.testing.assert_close(result["IMAGE"][0, 8, 8], torch.tensor(rgb))
+    patterned = (torch.arange(3 * 29 * 13).reshape(3, 29, 13) % 7).float() / 7
+    source_inputs = {
+        "mesh": mesh,
+        "images": images,
+        "mask": patterned,
+        "camera_info": [camera] * 3,
+        "resolution": 16,
+        "blend_exponent": 0.0,
+    }
+    schema = BakeTextureFromViews.schema()
+    migrated = migrate_node_replacements(
+        Graph({"bake": GraphNode("BakeTextureFromViews", source_inputs)}),
+        {schema.node_type: schema},
+    ).nodes["bake"]
+    assert isinstance(migrated, GraphNode)
+    inputs: Any = nest_inputs(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    actual: Any = BakeTextureFromViews.execute(**inputs)
+    # The source fits mask planes with bilinear stretch before projecting them.
+    source_inputs["mask"] = F.interpolate(patterned[:, None], (17, 23), mode="bilinear")[:, 0]
+    expected: Any = BakeTextureFromViews.execute(**source_inputs)
+    for output in ("IMAGE", "MASK"):
+        torch.testing.assert_close(actual[output], expected[output], rtol=0, atol=0)
     with pytest.raises(ValueError, match="3 images for 2 cameras"):
         BakeTextureFromViews.execute(
             mesh=mesh,
@@ -428,3 +450,24 @@ def test_painter_matches_the_first_painting_and_preserves_composited_alpha() -> 
         )
         torch.testing.assert_close(result["MASK"], torch.full((1, height, width), 0.25))
     torch.testing.assert_close(Painter.execute(image=base)["IMAGE"], base[:1])
+
+    byte_painting = (np.arange(7 * 11 * 4).reshape(7, 11, 4) * 37 % 256).astype(np.uint8)
+    source = torch.from_numpy(byte_painting.astype(np.float32) / 255)[None]
+    schema = Painter.schema()
+    migrated = migrate_node_replacements(
+        Graph({"paint": GraphNode("Painter", {"image": base[..., :3], "mask": source})}),
+        {schema.node_type: schema},
+    ).nodes["paint"]
+    assert isinstance(migrated, GraphNode)
+    inputs: Any = nest_inputs(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    actual: Any = Painter.execute(**inputs)
+    resized = torch.from_numpy(
+        np.array(Image.fromarray(byte_painting).resize((5, 3), Image.Resampling.LANCZOS)).astype(
+            np.float32
+        )
+        / 255
+    )[None]
+    alpha = resized[..., 3:4]
+    expected = resized[..., :3] * alpha + base[:1, ..., :3] * (1 - alpha)
+    torch.testing.assert_close(actual["IMAGE"], expected, rtol=0, atol=0)
+    torch.testing.assert_close(actual["MASK"], alpha[..., 0], rtol=0, atol=0)
