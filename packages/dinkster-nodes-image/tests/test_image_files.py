@@ -95,6 +95,35 @@ def test_load_images_reads_current_place_and_applies_folder_range(
     assert recursive["file_names"] == ["a.png", "b.png", "c.png"]
 
 
+@pytest.mark.parametrize("mode", ("list", "batch"))
+def test_load_images_picks_files_before_decoding_and_limits_the_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    Image.new("RGB", (3, 2), (7, 13, 23)).save(tmp_path / "0.png")
+    Image.new("RGBA", (3, 2), (31, 73, 127, 51)).save(tmp_path / "1.png")
+    (tmp_path / "2.png").write_bytes(b"not a picture")
+    Image.new("RGBA", (3, 2), (191, 107, 43, 204)).save(tmp_path / "3.png")
+    (tmp_path / "4.png").write_bytes(b"also not a picture")
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(
+        place="mounts/images",
+        start=1,
+        limit=2,
+        pick=Record("every-nth", {"nth": 2}),
+        load_as=Record(mode, {}),
+    )
+    assert result["file_names"] == ["1.png", "3.png"]
+    images, masks = result["load_as"]["images"], result["load_as"]["masks"]
+    if mode == "list":
+        images, masks = torch.cat(images), torch.cat(masks)
+    expected = torch.tensor([(31, 73, 127), (191, 107, 43)])[:, None, None, :]
+    torch.testing.assert_close(images * 255, expected.expand(2, 2, 3, 3).float())
+    torch.testing.assert_close(masks, torch.tensor([0.8, 0.2])[:, None, None].expand(2, 2, 3))
+    for pick in (Record("every-file", {}), Record("every-nth", {"nth": 1})):
+        all_files = LoadImages.execute(place="mounts/images", limit=2, pick=pick)
+        assert all_files["file_names"] == ["0.png", "1.png"]
+
+
 def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

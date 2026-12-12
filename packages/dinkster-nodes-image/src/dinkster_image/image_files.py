@@ -651,6 +651,7 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                     },
                     slot_variants={
                         "load_as": "batch",
+                        "pick": "every-file",
                         **({"pick:pick": "every nth"} if picked else {}),
                         **({"cap:pick": "range"} if capped else {}),
                     },
@@ -766,6 +767,25 @@ class LoadImages(Node):
                             default=0,
                             widget=NumberWidget(min=0, max=2**31 - 1, special={0: "all"}),
                         ),
+                        Choice(
+                            "pick",
+                            default="every-file",
+                            options=(
+                                Option("every-file", label="every file"),
+                                Option(
+                                    "every-nth",
+                                    label="every nth",
+                                    rows=(
+                                        Input(
+                                            "nth",
+                                            _INT,
+                                            default=2,
+                                            widget=NumberWidget(min=1, step=1),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
                         Input(
                             "include_subfolders",
                             _BOOL,
@@ -809,7 +829,7 @@ class LoadImages(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            slot_variants={"load_as": "list"},
+                            slot_variants={"load_as": "list", "pick": "every-file"},
                             inputs={
                                 name: MappingSource.copy(name)
                                 for name in (
@@ -837,11 +857,15 @@ class LoadImages(Node):
         sort: str = "name",
         start: int = 0,
         limit: int = 0,
+        pick: Record | None = None,
         include_subfolders: bool = False,
     ) -> Mapping[str, object]:
+        nth = cast(int, pick.get("nth", 2)) if pick is not None and pick.key == "every-nth" else 1
+        if nth < 1:
+            raise ValueError("nth must be at least 1")
         files = image_place_files(
-            place, recursive=include_subfolders, sort=sort, start=start, limit=limit
-        )
+            place, recursive=include_subfolders, sort=sort, start=start, limit=limit * nth
+        )[::nth]
         if load_as is not None and load_as.key == "batch" and not files:
             raise ValueError("input 'place': No pictures in this folder.")
         needed = needed_outputs()
