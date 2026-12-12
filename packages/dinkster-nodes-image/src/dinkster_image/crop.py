@@ -111,7 +111,8 @@ def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Inp
         opposite = "left" if name == "right" else "top"
         removed = f"max(0, floor(set_by.{opposite} * {size} / 100 + 0.5))"
         maximum = Formula(
-            f"floor(({size} - {removed} - 1) * 1000 / {size}) / 10 "
+            f"(floor(({size} - {removed} - 1) * 1000 / {size}) / 10 "
+            f"if known({size}) and {size} > 0 else 100 - max(0, set_by.{opposite}) - 0.1) "
             "if set_by.unit == 'percent' else "
             f"{size} - max(0, floor(set_by.{opposite} + 0.5)) - 1"
         )
