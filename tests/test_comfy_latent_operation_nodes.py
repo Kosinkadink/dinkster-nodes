@@ -174,6 +174,8 @@ def test_latent_operation_interfaces_keep_exact_input_order_and_optional_groups(
 
 
 def test_apply_preserves_metadata_and_zero_strength_operation_keeps_input() -> None:
+    import torch
+
     samples = {"samples": np.array([2, -7]), "note": "keep"}
     result = cast(
         dict[str, Any],
@@ -188,6 +190,12 @@ def test_apply_preserves_metadata_and_zero_strength_operation_keeps_input() -> N
         Any, LatentOperationBlend.execute(reference=samples, strength=0)["LATENT_OPERATION"]
     )
     assert operation(latent=samples["samples"]) is samples["samples"]
+    reference = {"samples": torch.tensor([2.0, 8.0]).reshape(2, 1, 1, 1)}
+    operation = cast(
+        Any, LatentOperationBlend.execute(reference=reference, strength=0.25)["LATENT_OPERATION"]
+    )
+    result = operation(latent=torch.tensor([4.0, 12.0, 20.0]).reshape(3, 1, 1, 1))
+    torch.testing.assert_close(result.flatten(), torch.tensor([3.5, 11.0, 17.0]))
 
 
 class ScalarModel:
