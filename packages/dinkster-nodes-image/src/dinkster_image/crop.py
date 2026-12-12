@@ -127,7 +127,7 @@ def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Inp
     return Input(
         name,
         _FLOAT,
-        default=1.0 if name in ("width", "height") else 0.0,
+        default=0.0,
         # Whole pixels, or percent in tenths.
         widget=NumberWidget(
             min=lower,
