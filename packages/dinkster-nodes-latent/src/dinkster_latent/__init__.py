@@ -25,6 +25,7 @@ from .latent import (
     RepeatLatentBatch,
     ResizeLatent,
     SetLatentNoiseMask,
+    SplitLatentBatch,
     TransformLatent,
 )
 from .latent_advanced import (
@@ -66,6 +67,7 @@ from .video_latent_ops import (
 NODES = (
     EmptyLatentImage,
     PickFromLatentBatch,
+    SplitLatentBatch,
     RepeatLatentBatch,
     ResizeLatent,
     TransformLatent,

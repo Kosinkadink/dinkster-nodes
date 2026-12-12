@@ -401,24 +401,8 @@ def _parse_indexes(text: str, *, size: int, skip_missing: bool) -> list[int]:
             step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
             if step == 0:
                 raise ValueError("a range step cannot be zero")
-            if start is None or end is None:
-                indexes.extend(range(*slice(start, end, step).indices(size)))
-                continue
-            start = start + size if start < 0 else start
-            end = end + size if end < 0 else end
-            positions = range(start, end, step)
-            if not positions:
-                continue
-            if not skip_missing and not (0 <= positions[0] < size and 0 <= positions[-1] < size):
-                raise IndexError("an index is outside the batch")
-            # Clip to valid positions without changing the range's phase.
-            if step > 0:
-                start += max(0, (-start + step - 1) // step) * step
-                end = min(end, size)
-            else:
-                start -= max(0, (start - size - step) // -step) * -step
-                end = max(end, -1)
-            indexes.extend(range(start, end, step))
+            # Select the clipped range before applying its step, as VHS does.
+            indexes.extend(range(size)[start:end][::step])
     except ValueError as exc:
         raise ValueError(
             "indexes must be whole numbers or start:end:step ranges with a nonzero step"
@@ -443,7 +427,7 @@ class PickFromLatentBatch(Node):
                             label="range",
                             rows=(
                                 _integer("start", 0, -16384, 16384),
-                                _integer("count", 1, 1, 16384),
+                                _integer("count", 1, 0, 16384),
                             ),
                         ),
                         Option(
@@ -546,9 +530,17 @@ class PickFromLatentBatch(Node):
                     tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.value_equals("err_if_missing", False)
-                            if skip_missing
-                            else None,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals(
+                                    "err_if_missing", not skip_missing
+                                ),
+                                *(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(flag)
+                                    )
+                                    for flag in ("err_if_missing", "err_if_empty")
+                                ),
+                            ),
                             slot_variants={"pick": "indexes"},
                             inputs={
                                 "samples": MappingSource.copy("latent"),
@@ -558,7 +550,7 @@ class PickFromLatentBatch(Node):
                             outputs={"LATENT": "LATENT"},
                             discard_inputs=("err_if_missing", "err_if_empty"),
                         )
-                        for skip_missing in (True, False)
+                        for skip_missing in (False, True)
                     ),
                     migration=ReplacementMigration(
                         ("latent", "indexes", "err_if_missing", "err_if_empty")
@@ -612,93 +604,6 @@ class PickFromLatentBatch(Node):
                         ),
                     ),
                 ),
-                ReplacementRule(
-                    "VHS_SplitLatents",
-                    (
-                        ReplacementCase.build(
-                            schema.node_type,
-                            slot_variants={
-                                "pick": "range",
-                                "fanout:pick": "range",
-                                "second:pick": "range",
-                            },
-                            nodes={
-                                "fanout": ReplacementNode.build(schema.node_type),
-                                "second": ReplacementNode.build(schema.node_type),
-                                "index": ReplacementNode.build("dinkster.utilities.primitive_int"),
-                                **{
-                                    helper: ReplacementNode.build("dinkster.latent.get_latent_size")
-                                    for helper in ("size", "first_info", "second_info")
-                                },
-                                **{
-                                    helper: ReplacementNode.build(
-                                        "dinkster.utilities.math_expression"
-                                    )
-                                    for helper in ("first_count", "second_start")
-                                },
-                            },
-                            inputs={
-                                "fanout:samples": MappingSource.copy("latents"),
-                                "fanout:pick.start": MappingSource.constant(0),
-                                "fanout:pick.count": MappingSource.constant(16384),
-                                "index:value": MappingSource.copy("split_index"),
-                                "pick.start": MappingSource.constant(0),
-                                "second:pick.count": MappingSource.constant(16384),
-                                "first_count:expression": MappingSource.constant(
-                                    "max(1, min(b, a if a >= 0 else max(0, b + a)))"
-                                ),
-                                "second_start:expression": MappingSource.constant(
-                                    "min(b - 1, a if a >= 0 else max(0, b + a))"
-                                ),
-                            },
-                            input_families={
-                                f"{helper}:values": InputFamilyMapping.from_members(
-                                    *(
-                                        InputFamilyMember.build(member, inputs={})
-                                        for member in ("a", "b")
-                                    )
-                                )
-                                for helper in ("first_count", "second_start")
-                            },
-                            links=(
-                                ReplacementLink("fanout:LATENT", "size:latent"),
-                                ReplacementLink("fanout:LATENT", "samples"),
-                                ReplacementLink("fanout:LATENT", "second:samples"),
-                                ReplacementLink("first_count:INT", "pick.count"),
-                                ReplacementLink("second_start:INT", "second:pick.start"),
-                                ReplacementLink("LATENT", "first_info:latent"),
-                                ReplacementLink("second:LATENT", "second_info:latent"),
-                                *(
-                                    link
-                                    for helper in ("first_count", "second_start")
-                                    for link in (
-                                        ReplacementLink("size:batch_size", f"{helper}:values.b"),
-                                        ReplacementLink("index:INT", f"{helper}:values.a"),
-                                    )
-                                ),
-                            ),
-                            outputs={
-                                "LATENT": "LATENT_A",
-                                "second:LATENT": "LATENT_B",
-                                "first_info:batch_size": "A_count",
-                                "second_info:batch_size": "B_count",
-                            },
-                            warning=(
-                                "With VHS Split Images, Split Masks or Split Latents, "
-                                "an empty side gets one frame here instead."
-                            ),
-                        ),
-                    ),
-                    migration=ReplacementMigration(("latents", "split_index")),
-                    source_body=(
-                        Input("latents", _LATENT),
-                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
-                        Output("LATENT_A", _LATENT),
-                        Output("A_count", TypeExpr.concrete(CORE_INT)),
-                        Output("LATENT_B", _LATENT),
-                        Output("B_count", TypeExpr.concrete(CORE_INT)),
-                    ),
-                ),
             ),
         )
 
@@ -726,10 +631,8 @@ class PickFromLatentBatch(Node):
                     str(values["indexes"]), size=size, skip_missing=skip_missing
                 )
             except (ValueError, IndexError) as exc:
-                raise ValueError(f"input 'pick.indexes': {exc}") from exc
-        if pick.key != "indexes" and (
-            not indices or any(index < 0 or index >= size for index in indices)
-        ):
+                raise ValueError(f'Could not select "{values["indexes"]}": {exc}.') from exc
+        if pick.key != "indexes" and any(index < 0 or index >= size for index in indices):
             raise ValueError(f"Pick at least one index between {-size} and {size - 1}.")
         result = latent.copy()
         result["samples"] = source[indices].clone()
@@ -739,6 +642,70 @@ class PickFromLatentBatch(Node):
         batch = latent.get("batch_index", list(range(size)))
         result["batch_index"] = [batch[index] for index in indices]
         return cls.outputs(LATENT=result)
+
+
+class SplitLatentBatch(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        target = "dinkster.latent.split_latent_batch"
+        return NodeSchema(
+            node_type=target,
+            display_name="Split Latent Batch",
+            category="model/latent/batch",
+            body=(
+                Input("batch", _LATENT),
+                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
+                Output("first", _LATENT),
+                Output("first_count", TypeExpr.concrete(CORE_INT)),
+                Output("second", _LATENT),
+                Output("second_count", TypeExpr.concrete(CORE_INT)),
+            ),
+            replacements=(
+                ReplacementRule(
+                    "VHS_SplitLatents",
+                    (
+                        ReplacementCase.build(
+                            target,
+                            inputs={
+                                "batch": MappingSource.copy("latents"),
+                                "split_at": MappingSource.copy("split_index"),
+                            },
+                            outputs={
+                                "first": "LATENT_A",
+                                "first_count": "A_count",
+                                "second": "LATENT_B",
+                                "second_count": "B_count",
+                            },
+                        ),
+                    ),
+                    migration=ReplacementMigration(("latents", "split_index")),
+                    source_body=(
+                        Input("latents", _LATENT),
+                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
+                        Output("LATENT_A", _LATENT),
+                        Output("A_count", TypeExpr.concrete(CORE_INT)),
+                        Output("LATENT_B", _LATENT),
+                        Output("B_count", TypeExpr.concrete(CORE_INT)),
+                    ),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+        torch = importlib.import_module("torch")
+        latent = materialize_latent(batch)
+        size = len(latent["samples"])
+        first, second = latent.copy(), latent.copy()
+        for key, value in latent.items():
+            if type(value) is torch.Tensor and len(value) == size:
+                first[key], second[key] = value[:split_at], value[split_at:]
+        return cls.outputs(
+            first=first,
+            first_count=len(first["samples"]),
+            second=second,
+            second_count=len(second["samples"]),
+        )
 
 
 class RepeatLatentBatch(Node):

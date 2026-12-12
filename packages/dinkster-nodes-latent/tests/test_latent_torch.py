@@ -16,6 +16,7 @@ from dinkster_latent.latent import (
     PickFromLatentBatch,
     ResizeLatent,
     SetLatentNoiseMask,
+    SplitLatentBatch,
     TransformLatent,
 )
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat
@@ -63,6 +64,26 @@ def test_resize_uses_pixels_only_when_known_and_imports_both_upscalers() -> None
         )
 
 
+def test_split_preserves_matching_tensors_and_leaves_other_metadata_unchanged() -> None:
+    latent = {
+        "samples": torch.arange(120, dtype=torch.float32).reshape(5, 4, 2, 3),
+        "noise_mask": torch.tensor([0.2, 0.7]).reshape(2, 1, 1),
+        "per_frame": torch.tensor([2, 5, 9, 14, 20]),
+        "batch_index": [9, 3, 12, 5, 8],
+        "scale": 8,
+    }
+    for position, cut in ((0, 0), (-1, 4), (2, 2), (9, 5), (-9, 0)):
+        result = SplitLatentBatch.execute(batch=latent, split_at=position)
+        assert (result["first_count"], result["second_count"]) == (cut, 5 - cut)
+        for side, selection in (("first", slice(0, cut)), ("second", slice(cut, None))):
+            half = result[side]
+            torch.testing.assert_close(half["samples"], latent["samples"][selection])
+            torch.testing.assert_close(half["per_frame"], latent["per_frame"][selection])
+            torch.testing.assert_close(half["noise_mask"], latent["noise_mask"])
+            assert half["batch_index"] == latent["batch_index"]
+            assert half["scale"] == 8
+
+
 def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     latent = {
         "samples": torch.tensor([10.0, 20.0, 30.0, 40.0]).reshape(4, 1, 1, 1),
@@ -76,10 +97,12 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         (Record("every_nth", {"nth": 2, "offset": 1}), False, [1, 3]),
         (Record("indexes", {"indexes": "-1, 0, 1"}), False, [3, 0, 1]),
         (Record("indexes", {"indexes": "0:4:2, -1"}), False, [0, 2, 3]),
-        (Record("indexes", {"indexes": "3:0:-2, ::-1"}), False, [3, 1, 3, 2, 1, 0]),
+        (Record("indexes", {"indexes": "3:0:-2, ::-1"}), False, [3, 2, 1, 0]),
+        (Record("indexes", {"indexes": "0:4:-2"}), False, [3, 1]),
+        (Record("indexes", {"indexes": "0:8:2"}), False, [0, 2]),
         (Record("indexes", {"indexes": "-3:-1, , 1"}), False, [1, 2, 1]),
-        (Record("indexes", {"indexes": "-7:7:2, 99"}), True, [1, 3]),
-        (Record("indexes", {"indexes": "8:-8:-3"}), True, [2]),
+        (Record("indexes", {"indexes": "-7:7:2, 99"}), True, [0, 2]),
+        (Record("indexes", {"indexes": "8:-8:-3"}), True, []),
         (Record("indexes", {"indexes": "99, 8:12"}), True, []),
     ):
         result = PickFromLatentBatch.execute(samples=latent, pick=pick, skip_missing=skip_missing)[
@@ -92,10 +115,9 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
     for text, problem in (
         ("4", "an index is outside the batch"),
-        ("0:8:2", "an index is outside the batch"),
         ("0:3:0", "nonzero step"),
     ):
-        with pytest.raises(ValueError, match=f"input 'pick.indexes': .*{problem}"):
+        with pytest.raises(ValueError, match=f"Could not select .*{problem}"):
             PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": text}))
     mask = torch.tensor([0.25, 0.75]).reshape(2, 1, 1)
     for policy, expected in (
