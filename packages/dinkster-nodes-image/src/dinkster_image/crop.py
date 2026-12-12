@@ -98,7 +98,10 @@ def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Inp
 
 def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Input:
     size = _side(name)
-    pixel = f"(ceil(1000 / {size}) / 10 if set_by.unit == 'percent' else 1)"
+    pixel = (
+        f"((ceil(1000 / {size}) / 10 if known({size}) and {size} > 0 else 0.1) "
+        "if set_by.unit == 'percent' else 1)"
+    )
     extent = f"(100 if set_by.unit == 'percent' else {size})"
     maximum = None
     lower: float | Formula | None = None
