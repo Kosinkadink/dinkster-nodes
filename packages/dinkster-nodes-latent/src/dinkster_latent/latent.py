@@ -988,22 +988,22 @@ class LatentComposite(Node):
                         "details",
                         label="Details",
                         collapsed=True,
+                        rows=(_integer("feather", 0, 0, 16384),),
+                    ),
+                    Section(
+                        "source_size",
+                        label="Source size",
+                        collapsed=True,
                         rows=(
+                            _combo("fit", ("original size", "stretch", "fill")),
                             batch_count_input(fixed_count=True),
-                            _integer("feather", 0, 0, 16384),
-                            Input(
-                                "resize_source",
-                                TypeExpr.concrete(CORE_BOOLEAN),
-                                default=False,
-                                widget=BooleanWidget(label_on="on", label_off="off"),
-                            ),
                         ),
                     ),
                 ),
             ),
             "LatentComposite",
         )
-        return replacement(
+        schema = replacement(
             schema,
             "LatentCompositeMasked",
             {
@@ -1012,8 +1012,69 @@ class LatentComposite(Node):
                 "mask": MappingSource.copy("mask"),
                 "x": MappingSource.copy("x"),
                 "y": MappingSource.copy("y"),
-                "resize_source": MappingSource.copy("resize_source"),
             },
+        )
+        base = schema.replacements[-1].cases[0]
+        native = ReplacementCase.build(
+            schema.node_type,
+            inputs={
+                name: MappingSource.copy(name)
+                for name in (
+                    "samples_to",
+                    "samples_from",
+                    "vae",
+                    "x",
+                    "y",
+                    "mask",
+                    "feather",
+                    "if_counts_differ",
+                )
+            },
+            outputs={"LATENT": "LATENT"},
+        )
+        return replace(
+            schema,
+            version=2,
+            replacements=(
+                schema.replacements[0],
+                *(
+                    ReplacementRule(
+                        source,
+                        migration=ReplacementMigration(("resize_source",)),
+                        cases=tuple(
+                            replace(
+                                case,
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("resize_source")
+                                    ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_controlled("resize_source")
+                                    ),
+                                    ReplacementPredicate.value_equals("resize_source", True)
+                                    if enabled
+                                    else ReplacementPredicate.always(),
+                                ),
+                                inputs=(
+                                    *case.inputs,
+                                    (
+                                        "fit",
+                                        MappingSource.constant(
+                                            resized_fit if enabled else "original size"
+                                        ),
+                                    ),
+                                ),
+                                discard_inputs=("resize_source",),
+                            )
+                            for enabled in (True, False)
+                        ),
+                    )
+                    for source, case, resized_fit in (
+                        ("LatentCompositeMasked", base, "stretch"),
+                        (schema.node_type, native, "fill"),
+                    )
+                ),
+            ),
         )
 
     @classmethod
@@ -1026,7 +1087,7 @@ class LatentComposite(Node):
         y: int = 0,
         mask: Any = None,
         feather: int = 0,
-        resize_source: bool = False,
+        fit: str = "original size",
         vae: Any = None,
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
@@ -1037,7 +1098,7 @@ class LatentComposite(Node):
         target, tensor = destination["samples"], source["samples"]
         if target.shape[1:-2] != tensor.shape[1:-2]:
             raise ValueError("Latent channels and frame counts must match to composite them.")
-        if resize_source:
+        if fit in ("stretch", "fill"):
             tensor = resize_spatial(
                 tensor,
                 target.shape[-2:],
@@ -1045,7 +1106,7 @@ class LatentComposite(Node):
                     "resize to the first",
                     {
                         "method": "bilinear",
-                        "fit": "fill and crop",
+                        "fit": "fill and crop" if fit == "fill" else "stretch",
                         "antialias": False,
                     },
                 ),
