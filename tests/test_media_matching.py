@@ -494,6 +494,35 @@ def test_porter_duff_matches_to_destination_size_and_longest_count() -> None:
         )
         torch.testing.assert_close(output["MASK"], torch.zeros((1, 3, 5)))
 
+    source = torch.full((2, 3, 5, 3), 0.8)
+    destination = torch.full((3, 7, 9, 3), 0.2)
+    source_alpha = torch.arange(12, dtype=torch.float32).reshape(1, 3, 4) / 20
+    # Alpha grids must not become the smallest or largest composite canvas.
+    destination_alpha = torch.full((1, 11, 13), 0.25)
+    for target, size in (
+        ("destination", (7, 9)),
+        ("last", (3, 5)),
+        ("largest", (7, 9)),
+        ("smallest", (3, 5)),
+    ):
+        output = PorterDuffImageComposite.execute(
+            source=source,
+            source_alpha=source_alpha,
+            destination=destination,
+            destination_alpha=destination_alpha,
+            mode="SRC_OVER",
+            if_sizes_differ=Record(
+                f"resize to the {target}", {"method": "nearest-exact", "fit": "stretch"}
+            ),
+        )
+        fitted = source_alpha[:, :, [0, 1, 2, 2, 3]]
+        if size == (7, 9):
+            fitted = fitted[:, [0, 0, 1, 1, 1, 2, 2]][:, :, [0, 0, 1, 1, 2, 3, 3, 4, 4]]
+        opacity = 1 - fitted * 0.25
+        expected_color = (0.8 * (1 - fitted) + 0.15 * fitted) / opacity
+        torch.testing.assert_close(output["IMAGE"], expected_color[..., None].expand(3, *size, 3))
+        torch.testing.assert_close(output["MASK"], (1 - opacity).expand(3, *size))
+
 
 def test_painter_matches_the_first_painting_and_preserves_composited_alpha() -> None:
     base = torch.tensor([0.2, 0.4, 0.6, 0.5]).expand(3, 3, 5, 4)

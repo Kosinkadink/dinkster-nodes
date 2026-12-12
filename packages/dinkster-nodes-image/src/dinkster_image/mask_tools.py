@@ -1092,7 +1092,7 @@ class MaskFromImage(Node):
                     ),
                 ),
                 replace(
-                    batch_resize_section(counts=True),
+                    batch_resize_section(counts=True, input_labels=("image", "second")),
                     label="Details",
                     visible=Formula("source == 'difference'"),
                 ),

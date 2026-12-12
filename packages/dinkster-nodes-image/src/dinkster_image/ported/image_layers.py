@@ -196,7 +196,7 @@ class AddLayer(Node):
                     tooltip="Flip the layer vertically.",
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
-                batch_resize_section(counts=True),
+                batch_resize_section(counts=True, input_labels=("image", "mask")),
                 Output("LAYERS", _LAYERS, tooltip="The layer stack with this layer appended."),
             ),
         )

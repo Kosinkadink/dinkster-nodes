@@ -401,7 +401,7 @@ class Painter(Node):
                     default="#000000",
                     widget=ColorWidget(),
                 ),
-                batch_resize_section(),
+                batch_resize_section(input_labels=("image", "mask")),
                 Output("IMAGE", _IMAGE),
                 Output("MASK", _MASK),
             ),
