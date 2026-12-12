@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -102,18 +103,10 @@ class _CosmosImageToVideoLatent(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [
-                1,
-                16,
-                ((length - 1) // cls.temporal_ratio) + 1,
-                height // 8,
-                width // 8,
-            ],
-            device=management.intermediate_device(),
-        )
+        result = empty_video_latent(1, 16, length, cls.temporal_ratio, height, width, 8)
+        latent = cast(Any, result["samples"])
         if start_image is None and end_image is None:
-            return cls.outputs(LATENT={"samples": latent})
+            return cls.outputs(LATENT=result)
 
         mask = torch.ones(
             [latent.shape[0], 1, latent.shape[-3], latent.shape[-2], latent.shape[-1]],
@@ -132,6 +125,7 @@ class _CosmosImageToVideoLatent(Node):
         latent = cls._process_out(latent, mask)
         return cls.outputs(
             LATENT={
+                **result,
                 "samples": latent.repeat((batch_size,) + (1,) * (latent.ndim - 1)),
                 "noise_mask": mask.repeat((batch_size,) + (1,) * (mask.ndim - 1)),
             }
