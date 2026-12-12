@@ -469,15 +469,20 @@ class CompositeImages(Node):
                             nodes={
                                 "info": ReplacementNode("dinkster.image.info"),
                                 "black": ReplacementNode("dinkster.image.empty_image"),
+                                "mask_size": ReplacementNode("dinkster.image.resize"),
                             },
-                            slot_variants={"at": "position"},
+                            slot_variants={"at": "position", "mask_size:to": "match"},
                             inputs={
-                                "mask": MappingSource.copy("mask"),
+                                "mask_size:input": MappingSource.copy("mask"),
+                                "mask_size:method": MappingSource.constant("nearest-exact"),
+                                "mask_size:antialias": MappingSource.constant(False),
                                 "info:image": MappingSource.copy("image"),
                                 "black:color": MappingSource.constant(0),
                             },
                             links=(
                                 ReplacementLink("info:image", "background"),
+                                ReplacementLink("info:image", "mask_size:to.match"),
+                                ReplacementLink("mask_size:output", "mask"),
                                 ReplacementLink("info:width", "black:width"),
                                 ReplacementLink("info:height", "black:height"),
                                 ReplacementLink("black:IMAGE", "foreground"),
@@ -485,9 +490,7 @@ class CompositeImages(Node):
                             outputs={"image": "images"},
                             warning=(
                                 ("" if default_color else "The fill color is now black. ")
-                                + "Masks with a different size are smoothed. "
-                                "A mask count other than one or the image count stops the run. "
-                                "Images with alpha blend differently."
+                                + "Images with alpha blend differently."
                             ),
                         )
                         for default_color in (True, False)
