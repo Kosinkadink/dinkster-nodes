@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-utilities"
-version = "0.0.21"
+version = "0.0.22"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.utilities"]
