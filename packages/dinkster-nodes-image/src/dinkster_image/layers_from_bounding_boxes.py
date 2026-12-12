@@ -223,11 +223,9 @@ class LayersFromBoundingBoxes(Node):
             bboxes = bboxes.value
         placements: list[tuple[int, dict[str, Any]]] = []
         if isinstance(bboxes, Regions):
-            frames = (
-                match_batch_counts([bboxes.frames], if_counts_differ, count=len(image))[0]
-                if bboxes.frames
-                else ()
-            )
+            frames = bboxes.frames
+            if frames:
+                frames = match_batch_counts([frames], if_counts_differ, count=len(image))[0]
             for index, areas in enumerate(frames):
                 for area in areas:
                     placements.append(
