@@ -67,7 +67,7 @@ def batch_resize_section(
                                 ()
                                 if fixed_size
                                 else (
-                                    "resize to the last",
+                                    *(("resize to the last",) if reference == "first" else ()),
                                     "resize to the largest",
                                     "resize to the smallest",
                                 )
