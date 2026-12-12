@@ -84,6 +84,35 @@ def test_compositing_materializes_decoded_masks() -> None:
     torch.testing.assert_close(joined[..., 3], torch.full((1, 2, 3), 0.25))
 
 
+def test_join_matches_masks_and_pairs_by_selected_count_policy() -> None:
+    image = torch.tensor([0.2, 0.7]).reshape(2, 1, 1, 1).expand(2, 3, 5, 1)
+    masks = torch.arange(24).reshape(3, 2, 4).float() / 24
+    opacity = (
+        1
+        - torch.nn.functional.interpolate(
+            masks[:, None], size=(3, 5), mode="bilinear", align_corners=False
+        )[:, 0]
+    )
+    policy = Record(
+        "resize to the first", {"method": "bilinear", "antialias": False, "fit": "stretch"}
+    )
+    for counts, indexes in (
+        ("repeat the last", [0, 1, 1]),
+        ("cycle", [0, 1, 0]),
+        ("stop at the shorter", [0, 1]),
+    ):
+        result = JoinImageWithAlpha.execute(
+            image=image,
+            alpha=masks,
+            if_sizes_differ=policy,
+            if_counts_differ=counts,
+        )["IMAGE"]
+        expected = torch.cat(
+            (image[indexes].expand(-1, -1, -1, 3), opacity[: len(indexes), :, :, None]), -1
+        )
+        torch.testing.assert_close(result, expected, rtol=0, atol=0)
+
+
 def test_channel_split_outputs_grayscale_rgb_images_and_inverted_alpha() -> None:
     image = np.array([[[[0.2, 0.7, 0.4, 0.3], [0.8, 0.1, 0.9, 1.0]]]], dtype=np.float32)
     split = SplitImageChannels.execute(image=image)

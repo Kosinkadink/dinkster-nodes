@@ -1141,9 +1141,15 @@ class SaveImage(Node):
                             inputs={
                                 "alpha:image": MappingSource.copy("images"),
                                 "alpha:alpha": MappingSource.copy("mask"),
+                                "alpha:if_sizes_differ.method": MappingSource.constant("bilinear"),
+                                "alpha:if_sizes_differ.antialias": MappingSource.constant(False),
+                                "alpha:if_sizes_differ.fit": MappingSource.constant("stretch"),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
                             },
-                            slot_variants={"format": "png"},
+                            slot_variants={
+                                "format": "png",
+                                "alpha:if_sizes_differ": "resize to the first",
+                            },
                             links=(ReplacementLink("alpha:IMAGE", "images"),),
                             warning=(
                                 "The file count changes when image and mask counts differ. "
