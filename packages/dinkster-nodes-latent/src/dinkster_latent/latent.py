@@ -478,10 +478,17 @@ class PickFromLatentBatch(Node):
                     collapsed=True,
                     rows=(
                         Input(
-                            "skip_missing",
+                            "stop_if_missing",
                             TypeExpr.concrete(CORE_BOOLEAN),
-                            default=False,
-                            label="skip missing",
+                            default=True,
+                            label="stop if missing",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "stop_if_empty",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            label="stop if empty",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
@@ -519,6 +526,7 @@ class PickFromLatentBatch(Node):
                             inputs={
                                 "samples": MappingSource.copy("latents"),
                                 "pick.indexes": MappingSource.copy("indexes"),
+                                "stop_if_empty": MappingSource.constant(False),
                             },
                             outputs={"LATENT": "LATENT"},
                             discard_inputs=("latent_format",),
@@ -543,22 +551,18 @@ class PickFromLatentBatch(Node):
                 ),
                 ReplacementRule(
                     "VHS_SelectLatents",
-                    tuple(
+                    (
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.value_equals("err_if_missing", False)
-                            if skip_missing
-                            else None,
                             slot_variants={"pick": "indexes"},
                             inputs={
                                 "samples": MappingSource.copy("latent"),
                                 "pick.indexes": MappingSource.copy("indexes"),
-                                "skip_missing": MappingSource.constant(skip_missing),
+                                "stop_if_missing": MappingSource.copy("err_if_missing"),
+                                "stop_if_empty": MappingSource.copy("err_if_empty"),
                             },
                             outputs={"LATENT": "LATENT"},
-                            discard_inputs=("err_if_missing", "err_if_empty"),
-                        )
-                        for skip_missing in (True, False)
+                        ),
                     ),
                     migration=ReplacementMigration(
                         ("latent", "indexes", "err_if_missing", "err_if_empty")
@@ -708,7 +712,8 @@ class PickFromLatentBatch(Node):
         *,
         samples: Any,
         pick: Record,
-        skip_missing: bool = False,
+        stop_if_missing: bool = True,
+        stop_if_empty: bool = True,
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
@@ -723,13 +728,14 @@ class PickFromLatentBatch(Node):
         else:
             try:
                 indices = _parse_indexes(
-                    str(values["indexes"]), size=size, skip_missing=skip_missing
+                    str(values["indexes"]), size=size, skip_missing=not stop_if_missing
                 )
             except (ValueError, IndexError) as exc:
-                raise ValueError(f"input 'pick.indexes': {exc}") from exc
-        if pick.key != "indexes" and (
-            not indices or any(index < 0 or index >= size for index in indices)
-        ):
+                raise ValueError(f'Could not select "{values["indexes"]}": {exc}.') from exc
+        if stop_if_empty and not indices:
+            selection = values["indexes"] if pick.key == "indexes" else pick.key
+            raise ValueError(f'Nothing was selected by "{selection}".')
+        if pick.key != "indexes" and any(index < 0 or index >= size for index in indices):
             raise ValueError(f"Pick at least one index between {-size} and {size - 1}.")
         result = latent.copy()
         result["samples"] = source[indices].clone()

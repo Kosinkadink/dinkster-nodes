@@ -844,7 +844,10 @@ class CreateMask(Node):
                                 ),
                                 "adjust:invert": MappingSource.copy("invert"),
                                 **(
-                                    {"empty:pick.indexes": MappingSource.constant("")}
+                                    {
+                                        "empty:pick.indexes": MappingSource.constant(""),
+                                        "empty:stop_if_empty": MappingSource.constant(False),
+                                    }
                                     if empty
                                     else {}
                                 ),

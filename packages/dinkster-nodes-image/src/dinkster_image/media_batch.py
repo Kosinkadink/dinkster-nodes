@@ -430,10 +430,17 @@ class PickFromBatch(Node):
                     collapsed=True,
                     rows=(
                         Input(
-                            "skip_missing",
+                            "stop_if_missing",
                             TypeExpr.concrete(CORE_BOOLEAN),
-                            default=False,
-                            label="skip missing",
+                            default=True,
+                            label="stop if missing",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "stop_if_empty",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            label="stop if empty",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
@@ -514,6 +521,7 @@ class PickFromBatch(Node):
                                 else {},
                                 slot_variants={"pick": "range"},
                                 inputs={
+                                    "stop_if_empty": MappingSource.constant(False),
                                     **(
                                         {"batch": MappingSource.copy("batch")}
                                         if operation in ("trim_start", "keep_end")
@@ -630,6 +638,7 @@ class PickFromBatch(Node):
                                 "batch": MappingSource.copy("input"),
                                 "pick.count": MappingSource.copy("num_frames"),
                                 "pick.seed": MappingSource.copy("seed"),
+                                "stop_if_empty": MappingSource.constant(False),
                             },
                             outputs={"batch": "output"},
                             discard_inputs=(
@@ -693,6 +702,12 @@ class PickFromBatch(Node):
                                 ),
                             },
                             inputs={
+                                "stop_if_empty": MappingSource.constant(False),
+                                **(
+                                    {"mask:stop_if_empty": MappingSource.constant(False)}
+                                    if len(wired) == 2
+                                    else {}
+                                ),
                                 "count:value": MappingSource.copy("num_frames"),
                                 "info:image": MappingSource.copy(wired[0] if wired else "masks"),
                                 "start:expression": MappingSource.constant(
@@ -790,6 +805,7 @@ class PickFromBatch(Node):
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "pick.indexes": MappingSource.copy("indexes"),
+                                "stop_if_empty": MappingSource.constant(False),
                             },
                             outputs={"batch": "IMAGE"},
                         ),
@@ -816,6 +832,7 @@ class PickFromBatch(Node):
                                 "batch": MappingSource.copy("image"),
                                 "pick.start": MappingSource.copy("batch_index"),
                                 "pick.count": MappingSource.copy("length"),
+                                "stop_if_empty": MappingSource.constant(False),
                             },
                             outputs={"batch": "IMAGE"},
                         ),
@@ -833,6 +850,7 @@ class PickFromBatch(Node):
                                     "batch": MappingSource.copy(name),
                                     "pick.nth": MappingSource.copy("select_every_nth"),
                                     "pick.offset": MappingSource.copy(skip),
+                                    "stop_if_empty": MappingSource.constant(False),
                                 },
                                 nodes={"info": ReplacementNode.build("dinkster.image.info")},
                                 links=(ReplacementLink("batch", "info:image"),),
@@ -856,22 +874,18 @@ class PickFromBatch(Node):
                 *(
                     ReplacementRule(
                         source,
-                        tuple(
+                        (
                             ReplacementCase.build(
                                 target,
-                                when=ReplacementPredicate.value_equals("err_if_missing", False)
-                                if skip_missing
-                                else None,
                                 slot_variants={"pick": "indexes"},
                                 inputs={
                                     "batch": MappingSource.copy(name),
                                     "pick.indexes": MappingSource.copy("indexes"),
-                                    "skip_missing": MappingSource.constant(skip_missing),
+                                    "stop_if_missing": MappingSource.copy("err_if_missing"),
+                                    "stop_if_empty": MappingSource.copy("err_if_empty"),
                                 },
                                 outputs={"batch": output},
-                                discard_inputs=("err_if_missing", "err_if_empty"),
-                            )
-                            for skip_missing in (True, False)
+                            ),
                         ),
                         migration=ReplacementMigration(
                             (name, "indexes", "err_if_missing", "err_if_empty")
@@ -928,6 +942,8 @@ class PickFromBatch(Node):
                                     "size:image": MappingSource.copy(name),
                                     "index:value": MappingSource.copy("split_index"),
                                     "pick.start": MappingSource.constant(0),
+                                    "stop_if_empty": MappingSource.constant(False),
+                                    "second:stop_if_empty": MappingSource.constant(False),
                                     "second:pick.count": MappingSource.constant(16384),
                                     "first_count:expression": MappingSource.constant(
                                         "max(1, min(b, a if a >= 0 else max(0, b + a)))"
@@ -993,7 +1009,12 @@ class PickFromBatch(Node):
 
     @classmethod
     def execute(
-        cls, *, batch: Any, pick: Record, skip_missing: bool = False
+        cls,
+        *,
+        batch: Any,
+        pick: Record,
+        stop_if_missing: bool = True,
+        stop_if_empty: bool = True,
     ) -> Mapping[str, object]:
         size, _, _, mask = media_dimensions(batch)
         if pick.key == "range" and not is_non_cpu_tensor(batch):
@@ -1002,6 +1023,8 @@ class PickFromBatch(Node):
                 raise ValueError("count must be positive")
             start = min(max(start + size if start < 0 else start, 0), max(0, size - 1))
             stop = min(size, start + count)
+            if stop_if_empty and start >= stop:
+                raise ValueError("Nothing was selected by the requested range.")
             return cls.outputs(
                 batch=record_media_edits(batch, (select_range_edit(start, stop, 1),), is_mask=mask)
             )
@@ -1010,6 +1033,8 @@ class PickFromBatch(Node):
             if nth < 1 or offset < 0:
                 raise ValueError("nth must be positive and offset must be non-negative")
             start = min(offset, size)
+            if stop_if_empty and start >= size:
+                raise ValueError("Nothing was selected by the requested interval.")
             return cls.outputs(
                 batch=record_media_edits(
                     batch, (select_range_edit(start, size, nth),), is_mask=mask
@@ -1038,16 +1063,18 @@ class PickFromBatch(Node):
         elif pick.key == "indexes":
             try:
                 indexes = _parse_indexes(
-                    cast(str | list[int], pick["indexes"]), size=size, skip_missing=skip_missing
+                    cast(str | list[int], pick["indexes"]),
+                    size=size,
+                    skip_missing=not stop_if_missing,
                 )
             except (ValueError, IndexError) as exc:
-                raise ValueError(f"input 'pick.indexes': {exc}") from exc
+                raise ValueError(f'Could not select "{pick["indexes"]}": {exc}.') from exc
             result = value[indexes]
         elif pick.key == "random":
             count = cast(int, pick["count"])
             if count < 1:
                 raise ValueError("input 'pick.count': count must be positive")
-            if count > size and not skip_missing:
+            if count > size and stop_if_missing:
                 raise ValueError(
                     f"input 'pick.count': Asked for {count}, but the batch has {size}."
                 )
@@ -1056,6 +1083,9 @@ class PickFromBatch(Node):
             result = value[indexes.to(value.device)]
         else:
             raise ValueError(f"unknown pick: {pick.key}")
+        if stop_if_empty and len(result) == 0:
+            selection = pick["indexes"] if pick.key == "indexes" else pick.key
+            raise ValueError(f'Nothing was selected by "{selection}".')
         return cls.outputs(batch=result.clone())
 
 

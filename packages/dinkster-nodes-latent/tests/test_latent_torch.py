@@ -82,20 +82,23 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         (Record("indexes", {"indexes": "8:-8:-3"}), True, [2]),
         (Record("indexes", {"indexes": "99, 8:12"}), True, []),
     ):
-        result = PickFromLatentBatch.execute(samples=latent, pick=pick, skip_missing=skip_missing)[
-            "LATENT"
-        ]
+        result = PickFromLatentBatch.execute(
+            samples=latent, pick=pick, stop_if_missing=not skip_missing, stop_if_empty=False
+        )["LATENT"]
         torch.testing.assert_close(result["samples"], latent["samples"][indices])
         torch.testing.assert_close(
             result["noise_mask"], latent["noise_mask"][[min(i, 1) for i in indices]]
         )
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
+        if not indices:
+            with pytest.raises(ValueError, match='Nothing was selected by "99, 8:12"'):
+                PickFromLatentBatch.execute(samples=latent, pick=pick, stop_if_missing=False)
     for text, problem in (
         ("4", "an index is outside the batch"),
         ("0:8:2", "an index is outside the batch"),
         ("0:3:0", "nonzero step"),
     ):
-        with pytest.raises(ValueError, match=f"input 'pick.indexes': .*{problem}"):
+        with pytest.raises(ValueError, match=f"Could not select .*{problem}"):
             PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": text}))
     mask = torch.tensor([0.25, 0.75]).reshape(2, 1, 1)
     for policy, expected in (

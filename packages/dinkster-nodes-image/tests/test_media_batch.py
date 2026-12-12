@@ -48,18 +48,32 @@ def test_pick_selects_frames_in_requested_order_for_both_kinds() -> None:
             )
         with pytest.raises(ValueError, match="outside the batch"):
             PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "5"}))
-        with pytest.raises(ValueError, match="pick.indexes.*outside the batch"):
+        with pytest.raises(ValueError, match='Could not select "1:7:2".*outside the batch'):
             PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "1:7:2"}))
         skipped = PickFromBatch.execute(
             batch=source,
             pick=Record("indexes", {"indexes": "-10:10:3, 10:0:-3, 99"}),
-            skip_missing=True,
+            stop_if_missing=False,
         )["batch"]
         torch.testing.assert_close(
             skipped.flatten(), torch.tensor([3, 9, 9, 3], dtype=source.dtype)
         )
         with pytest.raises(ValueError, match="nonzero step"):
             PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "::0"}))
+        for text in ("0:0", "99"):
+            pick = Record("indexes", {"indexes": text})
+            with pytest.raises(ValueError, match=f'Nothing was selected by "{text}"'):
+                PickFromBatch.execute(batch=source, pick=pick, stop_if_missing=False)
+            empty = PickFromBatch.execute(
+                batch=source, pick=pick, stop_if_missing=False, stop_if_empty=False
+            )["batch"]
+            torch.testing.assert_close(empty, source[:0])
+        with pytest.raises(ValueError, match="outside the batch"):
+            PickFromBatch.execute(
+                batch=source,
+                pick=Record("indexes", {"indexes": "99"}),
+                stop_if_empty=False,
+            )
 
 
 def test_random_pick_replays_without_duplicates_in_source_order() -> None:
@@ -88,7 +102,8 @@ def test_random_pick_replays_without_duplicates_in_source_order() -> None:
         skipped = PickFromBatch.execute(
             batch=batch,
             pick=Record("random", {"count": 12, "seed": 17}),
-            skip_missing=True,
+            stop_if_missing=False,
+            stop_if_empty=False,
         )["batch"]
         torch.testing.assert_close(skipped, batch)
 

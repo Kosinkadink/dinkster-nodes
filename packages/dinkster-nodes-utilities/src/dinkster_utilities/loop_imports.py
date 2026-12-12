@@ -764,7 +764,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
                 nodes["prefix"] = {
                     "type": "dinkster.image.pick_from_batch",
                     "scope": "outside",
-                    "values": {"pick": "range", "pick.start": 0},
+                    "values": {"pick": "range", "pick.start": 0, "stop_if_empty": False},
                     "inputs": {"batch": _output("join", "batch"), "pick.count": count},
                 }
                 nodes["needs_prefix"] = _math(
