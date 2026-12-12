@@ -247,7 +247,7 @@ def test_composite_uses_optional_mask_at_pixel_offset() -> None:
 
 
 def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
-    first = {"samples": torch.ones(1, 2, 3, 2, 4), "noise_mask": torch.full((1, 1, 2, 4), 0.25)}
+    first = {"samples": torch.ones(1, 2, 3, 2, 4), "noise_mask": torch.full((1, 1, 3, 2, 4), 0.25)}
     second = {"samples": torch.full((1, 2, 3, 1, 2), 7.0)}
     members = Members((Item("latent0", first), Item("latent1", second)))
     with pytest.raises(ValueError, match="The latents differ in size: 4 x 2 and 2 x 1"):
@@ -255,7 +255,8 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
     result = BatchLatentsNode.execute(latents=members)["LATENT"]
     torch.testing.assert_close(result["samples"][0], torch.ones(2, 3, 2, 4))
     torch.testing.assert_close(result["samples"][1], torch.full((2, 3, 2, 4), 7.0))
-    assert "noise_mask" not in result
+    torch.testing.assert_close(result["noise_mask"][0], torch.full((1, 3, 2, 4), 0.25))
+    torch.testing.assert_close(result["noise_mask"][1], torch.ones(1, 3, 2, 4))
     for shape, message in (
         ((1, 3, 3, 2, 4), "2 and 3 channels"),
         ((1, 2, 4, 2, 4), "frame counts"),
@@ -266,7 +267,7 @@ def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
             )
 
 
-def test_batch_lists_join_video_time_parts_and_only_complete_fitting_masks() -> None:
+def test_batch_lists_preserve_masks_and_enlarge_only_smaller_grids() -> None:
     clips = [
         {
             "samples": torch.full((1, 2, 3, 2, 4), float(i)),
@@ -282,12 +283,35 @@ def test_batch_lists_join_video_time_parts_and_only_complete_fitting_masks() -> 
     torch.testing.assert_close(
         joined["noise_mask"], torch.cat([c["noise_mask"] for c in clips], dim=2)
     )
-    for bad in (
-        {"samples": clips[2]["samples"]},
-        {**clips[2], "noise_mask": torch.ones(1, 1, 3, 7, 4)},
-    ):
-        result = BatchLatentsNode.execute(latents=Members((Item("latent0", [*clips[:2], bad]),)))
-        assert "noise_mask" not in result["LATENT"]
+    large = torch.arange(3 * 7 * 9).reshape(1, 1, 3, 7, 9).float() / 189
+    mixed = [clips[0], {"samples": clips[1]["samples"]}, {**clips[2], "noise_mask": large}]
+    result = BatchLatentsNode.execute(latents=Members((Item("latent0", mixed),)))["LATENT"]
+    torch.testing.assert_close(result["noise_mask"][0], torch.full((1, 3, 7, 9), 0.25))
+    torch.testing.assert_close(result["noise_mask"][1], torch.ones(1, 3, 7, 9))
+    torch.testing.assert_close(result["noise_mask"][2:], large, rtol=0, atol=0)
+    for frames in (1, 2, 4):
+        with pytest.raises(ValueError, match="noise mask frame count must match its latent"):
+            BatchLatentsNode.execute(
+                latents=Members(
+                    (Item("latent0", {**clips[0], "noise_mask": torch.ones(1, 1, frames, 7, 9)}),)
+                )
+            )
+    small = torch.arange(12).reshape(1, 1, 3, 4).float() / 12
+    large_picture_mask = torch.arange(77).reshape(1, 1, 7, 11).float() / 77
+    picture = {"samples": torch.ones(1, 2, 2, 5, dtype=torch.float16)}
+    result = BatchLatentsNode.execute(
+        latents=Members(
+            (
+                Item("a", {**picture, "noise_mask": small}),
+                Item("b", {**picture, "noise_mask": large_picture_mask}),
+                Item("c", picture),
+            )
+        )
+    )["LATENT"]["noise_mask"]
+    expected_small = torch.nn.functional.interpolate(small, size=(7, 11), mode="bilinear")
+    torch.testing.assert_close(result[:1], expected_small, rtol=0, atol=0)
+    torch.testing.assert_close(result[1:2], large_picture_mask, rtol=0, atol=0)
+    torch.testing.assert_close(result[2:], torch.ones_like(large_picture_mask), rtol=0, atol=0)
     parts = [
         {
             "samples": MultiStreamLatent.from_pairs(
