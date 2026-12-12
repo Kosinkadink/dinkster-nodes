@@ -295,30 +295,6 @@ class PasteBack(Node):
                         for combined_loss in (True, False)
                     ),
                 ),
-                ReplacementRule(
-                    "ImageUncropByMask",
-                    migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
-                    source_body=(
-                        Input("destination", IMAGE),
-                        Input("source", IMAGE),
-                        Input("mask", MASK),
-                        Input("bbox", TypeExpr.concrete(REGION_TYPE)),
-                        Output("image", IMAGE),
-                    ),
-                    cases=(
-                        ReplacementCase.build(
-                            schema.node_type,
-                            inputs={
-                                "original": MappingSource.copy("destination"),
-                                "crop": MappingSource.copy("source"),
-                                "region": MappingSource.copy("bbox"),
-                            },
-                            outputs={"image": "image"},
-                            warning="The mask shape is not used; the whole box is pasted. "
-                            "When the crop is resized to fit, a different resize filter is used.",
-                        ),
-                    ),
-                ),
             ),
         )
 
