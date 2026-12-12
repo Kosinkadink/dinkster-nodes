@@ -102,6 +102,7 @@ class PasteBack(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             "dinkster.image.paste_back",
+            version=2,
             display_name="Paste Back",
             category="image/compositing",
             search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
@@ -166,9 +167,31 @@ class PasteBack(Node):
             ReplacementPredicate.input_connected("use_combined_mask"),
             ReplacementPredicate.value_equals("use_combined_mask", True),
         )
+        saved_inputs = tuple(row.id for row in schema.inputs if row.id != "antialias")
         return replace(
             schema,
             replacements=(
+                ReplacementRule(
+                    schema.node_type,
+                    migration=ReplacementMigration(saved_inputs),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.not_(
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.value_present("antialias"),
+                                    ReplacementPredicate.input_connected("antialias"),
+                                    ReplacementPredicate.input_controlled("antialias"),
+                                )
+                            ),
+                            inputs={
+                                **{name: MappingSource.copy(name) for name in saved_inputs},
+                                "antialias": MappingSource.constant(False),
+                            },
+                            outputs={"image": "image"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "ImageUncropByMask",
                     migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
@@ -363,7 +386,7 @@ class PasteBack(Node):
         mask: Any = None,
         feather: int = 0,
         method: str = "bilinear",
-        antialias: bool = True,
+        antialias: bool = False,
         see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:

@@ -389,6 +389,10 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
         )
         np.testing.assert_allclose(actual, expected, atol=1e-7)
 
+    historical = dict(graph.nodes["paste"].inputs)
+    historical.pop("antialias")
+    np.testing.assert_allclose(PasteBack.execute(**historical)["image"], expected, atol=1e-7)
+
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
     background = np.full((1, 4, 7, 3), 0.2, dtype="f")
