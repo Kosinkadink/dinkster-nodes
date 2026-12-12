@@ -114,15 +114,13 @@ class LoadAudio(Node):
                         ReplacementCase.build(
                             "dinkster.audio.load_audio",
                             inputs={
-                                **({"audio": MappingSource.copy("audio")} if upload else {}),
+                                "audio": MappingSource.copy("audio" if upload else "audio_file"),
                                 "start": MappingSource.copy(
                                     "start_time" if upload else "seek_seconds"
                                 ),
                                 "duration": MappingSource.copy("duration"),
                             },
                             outputs={"AUDIO": "audio", "duration": "duration"},
-                            warning="" if upload else "The file must be chosen again.",
-                            discard_inputs=() if upload else ("audio_file",),
                         ),
                     ),
                     migration=ReplacementMigration(

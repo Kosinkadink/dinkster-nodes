@@ -525,6 +525,7 @@ class LoadImage(Node):
                                 ),
                             },
                             inputs={
+                                "image": MappingSource.copy("image"),
                                 **(
                                     {
                                         "resize:to.width": MappingSource.copy("custom_width"),
@@ -565,8 +566,6 @@ class LoadImage(Node):
                                 else "images": "IMAGE",
                                 "mask": "mask",
                             },
-                            discard_inputs=("image",),
-                            warning="The file must be chosen again.",
                         )
                         for resized in (False, True)
                         for encode in (True, False)
