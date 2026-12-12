@@ -846,7 +846,6 @@ class CreateMask(Node):
                                 **(
                                     {
                                         "empty:pick.indexes": MappingSource.constant(""),
-                                        "empty:stop_if_empty": MappingSource.constant(False),
                                     }
                                     if empty
                                     else {}

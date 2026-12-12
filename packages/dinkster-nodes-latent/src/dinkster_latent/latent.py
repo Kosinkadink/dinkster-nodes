@@ -401,24 +401,8 @@ def _parse_indexes(text: str, *, size: int, skip_missing: bool) -> list[int]:
             step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
             if step == 0:
                 raise ValueError("a range step cannot be zero")
-            if start is None or end is None:
-                indexes.extend(range(*slice(start, end, step).indices(size)))
-                continue
-            start = start + size if start < 0 else start
-            end = end + size if end < 0 else end
-            positions = range(start, end, step)
-            if not positions:
-                continue
-            if not skip_missing and not (0 <= positions[0] < size and 0 <= positions[-1] < size):
-                raise IndexError("an index is outside the batch")
-            # Clip to valid positions without changing the range's phase.
-            if step > 0:
-                start += max(0, (-start + step - 1) // step) * step
-                end = min(end, size)
-            else:
-                start -= max(0, (start - size - step) // -step) * -step
-                end = max(end, -1)
-            indexes.extend(range(start, end, step))
+            # Select the clipped range before applying its step, as VHS does.
+            indexes.extend(range(size)[start:end][::step])
     except ValueError as exc:
         raise ValueError(
             "indexes must be whole numbers or start:end:step ranges with a nonzero step"
@@ -478,17 +462,10 @@ class PickFromLatentBatch(Node):
                     collapsed=True,
                     rows=(
                         Input(
-                            "stop_if_missing",
+                            "skip_missing",
                             TypeExpr.concrete(CORE_BOOLEAN),
-                            default=True,
-                            label="stop if missing",
-                            widget=BooleanWidget(label_on="on", label_off="off"),
-                        ),
-                        Input(
-                            "stop_if_empty",
-                            TypeExpr.concrete(CORE_BOOLEAN),
-                            default=True,
-                            label="stop if empty",
+                            default=False,
+                            label="skip missing",
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                     ),
@@ -526,7 +503,6 @@ class PickFromLatentBatch(Node):
                             inputs={
                                 "samples": MappingSource.copy("latents"),
                                 "pick.indexes": MappingSource.copy("indexes"),
-                                "stop_if_empty": MappingSource.constant(False),
                             },
                             outputs={"LATENT": "LATENT"},
                             discard_inputs=("latent_format",),
@@ -551,18 +527,30 @@ class PickFromLatentBatch(Node):
                 ),
                 ReplacementRule(
                     "VHS_SelectLatents",
-                    (
+                    tuple(
                         ReplacementCase.build(
                             schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals(
+                                    "err_if_missing", not skip_missing
+                                ),
+                                *(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(flag)
+                                    )
+                                    for flag in ("err_if_missing", "err_if_empty")
+                                ),
+                            ),
                             slot_variants={"pick": "indexes"},
                             inputs={
                                 "samples": MappingSource.copy("latent"),
                                 "pick.indexes": MappingSource.copy("indexes"),
-                                "stop_if_missing": MappingSource.copy("err_if_missing"),
-                                "stop_if_empty": MappingSource.copy("err_if_empty"),
+                                "skip_missing": MappingSource.constant(skip_missing),
                             },
                             outputs={"LATENT": "LATENT"},
-                        ),
+                            discard_inputs=("err_if_missing", "err_if_empty"),
+                        )
+                        for skip_missing in (False, True)
                     ),
                     migration=ReplacementMigration(
                         ("latent", "indexes", "err_if_missing", "err_if_empty")
@@ -625,8 +613,7 @@ class PickFromLatentBatch(Node):
         *,
         samples: Any,
         pick: Record,
-        stop_if_missing: bool = True,
-        stop_if_empty: bool = True,
+        skip_missing: bool = False,
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
@@ -641,13 +628,10 @@ class PickFromLatentBatch(Node):
         else:
             try:
                 indices = _parse_indexes(
-                    str(values["indexes"]), size=size, skip_missing=not stop_if_missing
+                    str(values["indexes"]), size=size, skip_missing=skip_missing
                 )
             except (ValueError, IndexError) as exc:
                 raise ValueError(f'Could not select "{values["indexes"]}": {exc}.') from exc
-        if stop_if_empty and not indices:
-            selection = values["indexes"] if pick.key == "indexes" else pick.key
-            raise ValueError(f'Nothing was selected by "{selection}".')
         if pick.key != "indexes" and any(index < 0 or index >= size for index in indices):
             raise ValueError(f"Pick at least one index between {-size} and {size - 1}.")
         result = latent.copy()

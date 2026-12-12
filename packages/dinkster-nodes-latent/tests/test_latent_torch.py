@@ -97,26 +97,24 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         (Record("every_nth", {"nth": 2, "offset": 1}), False, [1, 3]),
         (Record("indexes", {"indexes": "-1, 0, 1"}), False, [3, 0, 1]),
         (Record("indexes", {"indexes": "0:4:2, -1"}), False, [0, 2, 3]),
-        (Record("indexes", {"indexes": "3:0:-2, ::-1"}), False, [3, 1, 3, 2, 1, 0]),
+        (Record("indexes", {"indexes": "3:0:-2, ::-1"}), False, [3, 2, 1, 0]),
+        (Record("indexes", {"indexes": "0:4:-2"}), False, [3, 1]),
+        (Record("indexes", {"indexes": "0:8:2"}), False, [0, 2]),
         (Record("indexes", {"indexes": "-3:-1, , 1"}), False, [1, 2, 1]),
-        (Record("indexes", {"indexes": "-7:7:2, 99"}), True, [1, 3]),
-        (Record("indexes", {"indexes": "8:-8:-3"}), True, [2]),
+        (Record("indexes", {"indexes": "-7:7:2, 99"}), True, [0, 2]),
+        (Record("indexes", {"indexes": "8:-8:-3"}), True, []),
         (Record("indexes", {"indexes": "99, 8:12"}), True, []),
     ):
-        result = PickFromLatentBatch.execute(
-            samples=latent, pick=pick, stop_if_missing=not skip_missing, stop_if_empty=False
-        )["LATENT"]
+        result = PickFromLatentBatch.execute(samples=latent, pick=pick, skip_missing=skip_missing)[
+            "LATENT"
+        ]
         torch.testing.assert_close(result["samples"], latent["samples"][indices])
         torch.testing.assert_close(
             result["noise_mask"], latent["noise_mask"][[min(i, 1) for i in indices]]
         )
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
-        if not indices:
-            with pytest.raises(ValueError, match='Nothing was selected by "99, 8:12"'):
-                PickFromLatentBatch.execute(samples=latent, pick=pick, stop_if_missing=False)
     for text, problem in (
         ("4", "an index is outside the batch"),
-        ("0:8:2", "an index is outside the batch"),
         ("0:3:0", "nonzero step"),
     ):
         with pytest.raises(ValueError, match=f"Could not select .*{problem}"):

@@ -767,8 +767,7 @@ def tensor_loop_import() -> RepeatReplacementRule:
                     "values": {
                         "pick": "range",
                         "pick.start": 0,
-                        "stop_if_empty": False,
-                        "stop_if_missing": False,
+                        "skip_missing": True,
                     },
                     "inputs": {"batch": _output("join", "batch"), "pick.count": count},
                 }
