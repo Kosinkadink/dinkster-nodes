@@ -443,7 +443,7 @@ class PickFromLatentBatch(Node):
                             label="range",
                             rows=(
                                 _integer("start", 0, -16384, 16384),
-                                _integer("count", 1, 1, 16384),
+                                _integer("count", 1, 0, 16384),
                             ),
                         ),
                         Option(
