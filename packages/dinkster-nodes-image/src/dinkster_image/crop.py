@@ -10,6 +10,7 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
+    COLOR_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
@@ -18,6 +19,7 @@ from dinkster_api.v1 import (
     REGION_TYPE,
     VIDEO_TYPE,
     Choice,
+    ColorWidget,
     ComboOption,
     ComboWidget,
     CustomWidgetDescriptor,
@@ -1039,6 +1041,23 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
         ),
         ReplacementRule(
             from_type="ImageCropToMask",
+            source_body=(
+                Input("images", _IMAGE),
+                Input("masks", _MASK),
+                Input("width", _INT, default=1024, widget=NumberWidget(min=64, max=4096, step=8)),
+                Input("height", _INT, default=1024, widget=NumberWidget(min=64, max=4096, step=8)),
+                Input(
+                    "pad_factor", _FLOAT, default=1.0, widget=NumberWidget(min=1, max=2, step=0.01)
+                ),
+                Input("grow_mask", _INT, default=0, widget=NumberWidget(min=-32, max=32, step=1)),
+                Input(
+                    "background",
+                    TypeExpr.concrete(COLOR_TYPE),
+                    default="#000000",
+                    widget=ColorWidget(),
+                ),
+                Output("IMAGE", _IMAGE),
+            ),
             cases=(
                 ReplacementCase.build(
                     target,
