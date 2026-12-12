@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 import torch.nn.functional as F
@@ -20,6 +21,7 @@ from dinkster_pack_helpers.batch_resize import (
     match_media_sizes,
     resize_spatial,
 )
+from PIL import Image
 
 
 def test_count_matching_repeats_last_without_cycling_or_losing_longer_frames() -> None:
@@ -83,6 +85,48 @@ def test_sizes_crop_before_filtering_and_keep_mask_and_picture_filters_distinct(
         # A center crop must retain pixels even when rounding would remove both halves.
         actual = resize_spatial(torch.full((1, 4, 4), 0.75), size)
         torch.testing.assert_close(actual, torch.full((1, *size), 0.75))
+
+
+def test_full_precision_lanczos_keeps_float_planes_and_ordinary_lanczos_pixels() -> None:
+    pattern = np.array([[0, 0, 1, 0, 1], [1, 0, 1, 1, 0], [0, 1, 0, 0, 1]], dtype=np.float32)
+    planes = np.stack((pattern, 255 * (1 - pattern), pattern * 3 - 1, pattern / 7))
+    source = torch.from_numpy(planes).reshape(2, 2, 3, 5)
+    original = source.clone()
+    for fit, crop in (("stretch", planes), ("fill and crop", planes[:, :, 2:3])):
+        policy = Record("resize to the first", {"method": "lanczos (full precision)", "fit": fit})
+        expected = torch.from_numpy(
+            np.stack(
+                [
+                    np.array(Image.fromarray(plane).resize((7, 11), Image.Resampling.LANCZOS))
+                    for plane in crop
+                ]
+            )
+        ).reshape(2, 2, 11, 7)
+        for dtype in (torch.float32, torch.float64):
+            actual = resize_spatial(source.to(dtype), (11, 7), policy)
+            torch.testing.assert_close(actual, expected.to(dtype), rtol=0, atol=0)
+        assert expected[0, 0].min() < 0 and expected[0, 0].max() > 1
+        assert expected[0, 1].max() > 255
+        pictures = source.movedim(1, -1).numpy()
+        masks = source[:, 0].numpy()
+        matched_picture, matched_mask = match_media_sizes(
+            [pictures, masks], policy, target_size=(11, 7)
+        )
+        np.testing.assert_array_equal(matched_picture, expected.movedim(1, -1).numpy())
+        np.testing.assert_array_equal(matched_mask, expected[:, 0].numpy())
+    torch.testing.assert_close(source, original, rtol=0, atol=0)
+    # Ordinary Lanczos still follows Pillow's byte RGBA path, including alpha premultiplication.
+    rgba = torch.from_numpy(np.stack((pattern, 1 - pattern, pattern / 3, pattern / 2), axis=0))[
+        None
+    ]
+    byte_input = (rgba[0].movedim(0, -1).numpy() * 255).astype(np.uint8)
+    expected_bytes = np.array(Image.fromarray(byte_input).resize((11, 7), Image.Resampling.LANCZOS))
+    ordinary = resize_spatial(
+        rgba, (7, 11), Record("resize to the first", {"method": "lanczos", "fit": "stretch"})
+    )
+    np.testing.assert_array_equal(
+        ordinary[0].movedim(0, -1).numpy(), expected_bytes.astype(np.float32) / 255
+    )
 
 
 def test_missing_alpha_is_solid_and_existing_alpha_is_unchanged() -> None:
