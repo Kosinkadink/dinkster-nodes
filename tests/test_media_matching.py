@@ -8,6 +8,8 @@ import torch
 import torch.nn.functional as F
 from dinkster_3d.mesh_view_bake import BakeTextureFromViews
 from dinkster_api.v1 import Item, Members, Record, Region, RegionItem, Regions, TriangleMeshBatch
+from dinkster_graph import Graph, GraphNode
+from dinkster_graph.migrate import migrate_node_replacements
 from dinkster_image.layers_from_bounding_boxes import LayersFromBoundingBoxes
 from dinkster_image.media_batch import Batch
 from dinkster_image.media_lists import ListToBatch
@@ -15,13 +17,91 @@ from dinkster_image.paste import CompositeImages, PasteBack
 from dinkster_image.ported.compositing import PorterDuffImageComposite
 from dinkster_image.ported.image_file_tools import Painter
 from dinkster_image.ported.image_layers import AddLayer
+from dinkster_image.size import ImageInfo
+from dinkster_latent.image_dimensions import GetLatentSize
+from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     match_image_channels,
     match_media_sizes,
     resize_spatial,
 )
+from dinkster_schema.flatten import flatten_body
+from dinkster_schema.nest import nest_inputs
 from PIL import Image
+
+
+def test_imported_batches_preserve_source_filtering_and_every_frame() -> None:
+    first = torch.arange(2 * 3 * 3 * 5, dtype=torch.float32).reshape(2, 3, 3, 5) / 90
+    second = (torch.arange(3 * 3 * 9 * 7).reshape(3, 3, 9, 7) % 11).float() / 11
+    for source, kind, names, method, crop in (
+        ("BatchImagesNode", "image", ("images.image1", "images.image2"), "bilinear", True),
+        ("BatchMasksNode", "mask", ("masks.mask1", "masks.mask2"), "bilinear", True),
+        ("ImageBatch", "image", ("image1", "image2"), "bilinear", True),
+        ("BatchLatentsNode", "latent", ("latents.latent1", "latents.latent2"), "bilinear", True),
+        ("LatentBatch", "latent", ("samples1", "samples2"), "bilinear", True),
+        ("VHS_MergeImages", "image", ("images_A", "images_B"), "bicubic", False),
+        ("VHS_MergeMasks", "mask", ("mask_A", "mask_B"), "bicubic", False),
+        ("VHS_MergeLatents", "latent", ("latents_A", "latents_B"), "bicubic", False),
+        ("MaskBatchMulti", "mask", ("mask_1", "mask_2"), "bicubic", False),
+        ("ImageBatchMulti", "image", ("image_1", "image_2"), "bilinear", True),
+    ):
+        planes = second[:, :, 2:7] if crop else second
+        expected = torch.cat((first, F.interpolate(planes, (3, 5), mode=method)))
+        node: Any
+        if kind == "latent":
+            node = BatchLatentsNode
+            values = [{"samples": value} for value in (first, second)]
+        elif kind == "mask":
+            node = Batch
+            values = [value[:, 0] for value in (first, second)]
+            expected = expected[:, 0]
+        else:
+            node = Batch
+            values = [value.movedim(1, -1) for value in (first, second)]
+            expected = expected.movedim(1, -1)
+        inputs: dict[str, Any] = dict(zip(names, values, strict=True))
+        if source.startswith("VHS_"):
+            inputs.update(merge_strategy="match A", scale_method=method, crop="disabled")
+        if source.endswith("Multi"):
+            inputs["inputcount"] = 2
+        schema = node.schema()
+        migrated = migrate_node_replacements(
+            Graph({"batch": GraphNode(source, inputs)}),
+            {s.node_type: s for s in (schema, ImageInfo.schema(), GetLatentSize.schema())},
+        ).nodes["batch"]
+        assert isinstance(migrated, GraphNode)
+        flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
+        result = node.execute(
+            **nest_inputs(schema.body, migrated.inputs, dict(flat.members), dict(flat.choices))
+        )
+        actual = result["LATENT"]["samples"] if kind == "latent" else result["batch"]
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=source)
+        if source.startswith("VHS_"):
+            for a, b, supplied in (
+                (first, second, values),
+                (second, first, values[::-1]),
+            ):
+                inputs.update(zip(names, supplied, strict=True))
+                inputs["merge_strategy"] = "match B"
+                migrated = migrate_node_replacements(
+                    Graph({"batch": GraphNode(source, inputs)}),
+                    {s.node_type: s for s in (schema, ImageInfo.schema(), GetLatentSize.schema())},
+                ).nodes["batch"]
+                assert isinstance(migrated, GraphNode)
+                flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
+                result = node.execute(
+                    **nest_inputs(
+                        schema.body, migrated.inputs, dict(flat.members), dict(flat.choices)
+                    )
+                )
+                actual = result["LATENT"]["samples"] if kind == "latent" else result["batch"]
+                expected_last = torch.cat((F.interpolate(a, b.shape[-2:], mode=method), b))
+                if kind == "mask":
+                    expected_last = expected_last[:, 0]
+                elif kind == "image":
+                    expected_last = expected_last.movedim(1, -1)
+                torch.testing.assert_close(actual, expected_last, rtol=0, atol=0, msg=source)
 
 
 def test_count_matching_repeats_last_without_cycling_or_losing_longer_frames() -> None:
@@ -85,6 +165,14 @@ def test_sizes_crop_before_filtering_and_keep_mask_and_picture_filters_distinct(
         # A center crop must retain pixels even when rounding would remove both halves.
         actual = resize_spatial(torch.full((1, 4, 4), 0.75), size)
         torch.testing.assert_close(actual, torch.full((1, *size), 0.75))
+    last = torch.full((2, 4, 7, 3), 0.3)
+    matched = match_media_sizes(
+        [first, picture, last],
+        Record("resize to the last", {"method": "bilinear", "fit": "stretch", "antialias": False}),
+    )
+    for actual, original in zip(matched, [first, picture, last], strict=True):
+        expected = F.interpolate(original.movedim(-1, 1), (4, 7), mode="bilinear").movedim(1, -1)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
 def test_full_precision_lanczos_keeps_float_planes_and_ordinary_lanczos_pixels() -> None:
@@ -224,6 +312,21 @@ def test_layer_builders_match_masks_without_changing_placement_or_frame_identity
                 else [(7, 2)]
             )
 
+    source_mask = (torch.arange(2 * 7 * 11).reshape(2, 7, 11) % 17).float() / 17
+    schema = AddLayer.schema()
+    migrated = migrate_node_replacements(
+        Graph({"layer": GraphNode("AddLayer", {"image": pictures, "mask": source_mask})}),
+        {schema.node_type: schema},
+    ).nodes["layer"]
+    assert isinstance(migrated, GraphNode)
+    flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    inputs: Any = nest_inputs(schema.body, migrated.inputs, dict(flat.members), dict(flat.choices))
+    document = AddLayer.execute(**inputs)["LAYERS"]
+    imported = document["layers"][0]
+    fitted = F.interpolate(source_mask[:, None], (3, 5), mode="bilinear")[:, 0]
+    torch.testing.assert_close(imported["image"], pictures, rtol=0, atol=0)
+    torch.testing.assert_close(imported["mask"], fitted[[0, 1, 1]], rtol=0, atol=0)
+
 
 def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
     mesh = TriangleMeshBatch(
@@ -257,6 +360,28 @@ def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
         )
         # Identical cameras give equal geometric weight; only the mask weights differ.
         torch.testing.assert_close(result["IMAGE"][0, 8, 8], torch.tensor(rgb))
+    patterned = (torch.arange(3 * 29 * 13).reshape(3, 29, 13) % 7).float() / 7
+    source_inputs = {
+        "mesh": mesh,
+        "images": images,
+        "mask": patterned,
+        "camera_info": [camera] * 3,
+        "resolution": 16,
+        "blend_exponent": 0.0,
+    }
+    schema = BakeTextureFromViews.schema()
+    migrated = migrate_node_replacements(
+        Graph({"bake": GraphNode("BakeTextureFromViews", source_inputs)}),
+        {schema.node_type: schema},
+    ).nodes["bake"]
+    assert isinstance(migrated, GraphNode)
+    inputs: Any = nest_inputs(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    actual: Any = BakeTextureFromViews.execute(**inputs)
+    # The source fits mask planes with bilinear stretch before projecting them.
+    source_inputs["mask"] = F.interpolate(patterned[:, None], (17, 23), mode="bilinear")[:, 0]
+    expected: Any = BakeTextureFromViews.execute(**source_inputs)
+    for output in ("IMAGE", "MASK"):
+        torch.testing.assert_close(actual[output], expected[output], rtol=0, atol=0)
     with pytest.raises(ValueError, match="3 images for 2 cameras"):
         BakeTextureFromViews.execute(
             mesh=mesh,
@@ -373,3 +498,24 @@ def test_painter_matches_the_first_painting_and_preserves_composited_alpha() -> 
         )
         torch.testing.assert_close(result["MASK"], torch.full((1, height, width), 0.25))
     torch.testing.assert_close(Painter.execute(image=base)["IMAGE"], base[:1])
+
+    byte_painting = (np.arange(7 * 11 * 4).reshape(7, 11, 4) * 37 % 256).astype(np.uint8)
+    source = torch.from_numpy(byte_painting.astype(np.float32) / 255)[None]
+    schema = Painter.schema()
+    migrated = migrate_node_replacements(
+        Graph({"paint": GraphNode("Painter", {"image": base[..., :3], "mask": source})}),
+        {schema.node_type: schema},
+    ).nodes["paint"]
+    assert isinstance(migrated, GraphNode)
+    inputs: Any = nest_inputs(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    actual: Any = Painter.execute(**inputs)
+    resized = torch.from_numpy(
+        np.array(Image.fromarray(byte_painting).resize((5, 3), Image.Resampling.LANCZOS)).astype(
+            np.float32
+        )
+        / 255
+    )[None]
+    alpha = resized[..., 3:4]
+    expected = resized[..., :3] * alpha + base[:1, ..., :3] * (1 - alpha)
+    torch.testing.assert_close(actual["IMAGE"], expected, rtol=0, atol=0)
+    torch.testing.assert_close(actual["MASK"], alpha[..., 0], rtol=0, atol=0)
