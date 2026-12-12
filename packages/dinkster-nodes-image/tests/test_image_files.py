@@ -25,6 +25,7 @@ from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_image import register_types
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
+from dinkster_image.ported.compositing import JoinImageWithAlpha
 from dinkster_image.size import ImageInfo
 from dinkster_protocol import use_export_snapshot
 from dinkster_schema import build_node_types, build_schemas
@@ -320,6 +321,59 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         workflow=False,
     )
     assert (tmp_path / "original_00001.png").is_file()
+
+
+def test_imported_alpha_save_preserves_resized_bytes_and_shorter_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    classes = (SaveImage, JoinImageWithAlpha)
+    graph = migrate_node_replacements(
+        Graph(
+            {
+                "source": GraphNode("source"),
+                "save": GraphNode(
+                    "SaveImageWithAlpha",
+                    {"images": Link("source", "images"), "mask": Link("source", "mask")},
+                ),
+            }
+        ),
+        {cls.schema().node_type: cls.schema() for cls in classes},
+    )
+    join = next(
+        node
+        for node in graph.nodes.values()
+        if node.node_type == "dinkster.image.join_image_with_alpha"
+    )
+    policy = Record(
+        join.slot_variants["if_sizes_differ"],
+        {
+            key.split(".", 1)[1]: value
+            for key, value in join.inputs.items()
+            if key.startswith("if_sizes_differ.")
+        },
+    )
+    images = torch.full((2, 512, 512, 3), 0.2)
+    masks = torch.from_numpy(np.random.default_rng(0).random((2, 64, 64), dtype=np.float32))
+    alpha = Image.fromarray((255 * (1 - masks[0])).numpy()).resize(
+        (512, 512), Image.Resampling.LANCZOS
+    )
+    expected = np.full((512, 512, 4), 51, dtype=np.uint8)
+    expected[..., 3] = np.clip(np.asarray(alpha), 0, 255).astype(np.uint8)
+    for image_count, mask_count in ((2, 1), (1, 2), (1, 0)):
+        prefix = f"alpha-{image_count}-{mask_count}"
+        joined = JoinImageWithAlpha.execute(
+            image=images[:image_count],
+            alpha=masks[:mask_count],
+            if_sizes_differ=policy,
+            if_counts_differ=join.inputs["if_counts_differ"],
+        )["IMAGE"]
+        SaveImage.execute(images=joined, format=Record("png", {}), filename_prefix=prefix)
+        files = list(tmp_path.glob(f"{prefix}_*.png"))
+        assert len(files) == min(image_count, mask_count)
+        if files:
+            with Image.open(files[0]) as saved:
+                np.testing.assert_array_equal(np.asarray(saved), expected)
 
 
 def test_save_image_writes_automatic1111_settings_text_beside_the_workflow(

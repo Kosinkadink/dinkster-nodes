@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     EditedMedia,
     Input,
+    NumberChain,
     NumberWidget,
     Record,
     SlotValue,
@@ -120,13 +121,14 @@ def number_input(
     step: int | float | None = None,
     hidden: bool = False,
     seed: bool = False,
+    chain: NumberChain | None = None,
 ) -> Input:
     return Input(
         id,
         type_expr,
         required=False,
         default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
+        widget=NumberWidget(min=minimum, max=maximum, step=step, chain=chain),
         hidden=hidden,
         seed=seed,
     )

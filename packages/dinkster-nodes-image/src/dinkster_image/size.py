@@ -64,12 +64,14 @@ INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
 
 
-def number(name: str, default: int | float, minimum: int | float = 0) -> Input:
+def number(
+    name: str, default: int | float, minimum: int | float = 0, *, chain: NumberChain | None = None
+) -> Input:
     return Input(
         name,
         INT if isinstance(default, int) else FLOAT,
         default=default,
-        widget=NumberWidget(min=minimum, max=65536),
+        widget=NumberWidget(min=minimum, max=65536, chain=chain),
     )
 
 
@@ -898,11 +900,27 @@ class Pad(Node):
                         Option(
                             "by sides",
                             rows=tuple(
-                                number(side, 0) for side in ("left", "top", "right", "bottom")
+                                number(
+                                    side,
+                                    0,
+                                    chain=NumberChain(
+                                        ("left", "top", "right", "bottom"), "share_number"
+                                    ),
+                                )
+                                for side in ("left", "top", "right", "bottom")
                             ),
                         ),
                         Option(
-                            "to a size", rows=(number("width", 1024, 1), number("height", 1024, 1))
+                            "to a size",
+                            rows=tuple(
+                                number(
+                                    side,
+                                    1024,
+                                    1,
+                                    chain=NumberChain(("width", "height"), "keep_ratio"),
+                                )
+                                for side in ("width", "height")
+                            ),
                         ),
                         Option("to a multiple", rows=(number("multiple", 64, 1),)),
                     ),
