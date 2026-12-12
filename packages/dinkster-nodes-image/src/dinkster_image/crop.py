@@ -24,7 +24,6 @@ from dinkster_api.v1 import (
     Editor,
     Formula,
     Input,
-    Keep,
     MappingSource,
     Node,
     NodeSchema,
@@ -97,16 +96,36 @@ def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Inp
     )
 
 
-def _number(
-    name: str, tooltip: str, *, minimum: float | None = None, chain: NumberChain | None = None
-) -> Input:
+def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Input:
+    size = _side(name)
+    pixel = f"(ceil(1000 / {size}) / 10 if set_by.unit == 'percent' else 1)"
+    extent = f"(100 if set_by.unit == 'percent' else {size})"
+    maximum = None
+    lower: float | Formula | None = None
+    if name in ("left", "top"):
+        maximum = Formula(f"{extent} - {pixel}")
+    elif name in ("right", "bottom"):
+        opposite = "left" if name == "right" else "top"
+        removed = f"max(0, floor(set_by.{opposite} * {size} / 100 + 0.5))"
+        maximum = Formula(
+            f"floor(({size} - {removed} - 1) * 1000 / {size}) / 10 "
+            "if set_by.unit == 'percent' else "
+            f"{size} - max(0, floor(set_by.{opposite} + 0.5)) - 1"
+        )
+    elif name in ("x", "y"):
+        length = "width" if name == "x" else "height"
+        lower = Formula(f"{pixel} - set_by.{length}")
+        maximum = Formula(f"{extent} - {pixel}")
+    else:
+        lower = Formula(pixel)
     return Input(
         name,
         _FLOAT,
-        default=0.0,
+        default=1.0 if name in ("width", "height") else 0.0,
         # Whole pixels, or percent in tenths.
         widget=NumberWidget(
-            min=minimum,
+            min=lower,
+            max=maximum,
             step=Formula("1 if set_by.unit == 'pixels' else 0.1"),
             precision=Formula("0 if set_by.unit == 'pixels' else 1"),
             unit=Formula("'%' if set_by.unit == 'percent' else ''"),
@@ -485,17 +504,6 @@ def _set_by_steps() -> tuple[Step, ...]:
                     ),
                 )
             )
-    for source in ("mask", "region"):
-        for destination, names in (("rectangle", RECTANGLE), ("edges", EDGES)):
-            steps.append(
-                Keep(
-                    tuple(f"set_by.{name}" for name in names),
-                    Formula(f"previous(set_by) == '{source}' and set_by == '{destination}'"),
-                    "a mask has no box to convert."
-                    if source == "mask"
-                    else "region values are not converted to manual coordinates.",
-                )
-            )
     return tuple(steps)
 
 
@@ -612,13 +620,11 @@ class Crop(Node):
                                         _number(
                                             "width",
                                             "Width kept.",
-                                            minimum=0.0,
                                             chain=NumberChain(("width", "height"), "keep_ratio"),
                                         ),
                                         _number(
                                             "height",
                                             "Height kept.",
-                                            minimum=0.0,
                                             chain=NumberChain(("width", "height"), "keep_ratio"),
                                         ),
                                     )
