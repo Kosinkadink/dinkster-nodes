@@ -18,7 +18,6 @@ def test_split_preserves_empty_halves_and_all_frames_for_both_kinds() -> None:
             for position, cut in ((0, 0), (-1, 16999), (2, 2), (18000, 17000), (-18000, 0)):
                 cut = min(cut, len(batch))
                 result = SplitBatch.execute(batch=batch, split_at=position)
-                assert (result["first_count"], result["second_count"]) == (cut, len(batch) - cut)
                 torch.testing.assert_close(materialize_image(result["first"]), batch[:cut])
                 torch.testing.assert_close(materialize_image(result["second"]), batch[cut:])
 

@@ -654,11 +654,9 @@ class SplitLatentBatch(Node):
             category="model/latent/batch",
             body=(
                 Input("batch", _LATENT),
-                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
                 Output("first", _LATENT),
-                Output("first_count", TypeExpr.concrete(CORE_INT)),
-                Output("second", _LATENT),
-                Output("second_count", TypeExpr.concrete(CORE_INT)),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
+                Output("second", _LATENT, own_row=True),
             ),
             replacements=(
                 ReplacementRule(
@@ -666,17 +664,37 @@ class SplitLatentBatch(Node):
                     tuple(
                         ReplacementCase.build(
                             target,
-                            when=when,
+                            when=ReplacementPredicate.all_of(
+                                *((when,) if when is not None else ()),
+                                *(
+                                    ReplacementPredicate.output_connected(count)
+                                    for _, count in counts
+                                ),
+                            )
+                            if when is not None or counts
+                            else None,
+                            nodes={
+                                side: ReplacementNode("dinkster.latent.get_latent_size")
+                                for side, _ in counts
+                            },
                             inputs={
                                 "batch": MappingSource.copy("latents"),
                                 "split_at": position,
                             },
+                            links=tuple(
+                                ReplacementLink(side, f"{side}:latent") for side, _ in counts
+                            ),
                             outputs={
                                 "first": "LATENT_A",
-                                "first_count": "A_count",
                                 "second": "LATENT_B",
-                                "second_count": "B_count",
+                                **{f"{side}:batch_size": count for side, count in counts},
                             },
+                        )
+                        for counts in (
+                            (("first", "A_count"), ("second", "B_count")),
+                            (("first", "A_count"),),
+                            (("second", "B_count"),),
+                            (),
                         )
                         for when, position in (
                             (
@@ -711,12 +729,7 @@ class SplitLatentBatch(Node):
         for key, value in latent.items():
             if type(value) is torch.Tensor and len(value) == size:
                 first[key], second[key] = value[:split_at], value[split_at:]
-        return cls.outputs(
-            first=first,
-            first_count=len(first["samples"]),
-            second=second,
-            second_count=len(second["samples"]),
-        )
+        return cls.outputs(first=first, second=second)
 
 
 class RepeatLatentBatch(Node):
