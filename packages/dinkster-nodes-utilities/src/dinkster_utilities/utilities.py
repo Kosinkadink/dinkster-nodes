@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-import json
 import math
 import sys
 from collections.abc import Mapping
@@ -21,7 +19,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     TypeExpr,
-    report_progress,
     with_identity_replacement,
 )
 
@@ -30,7 +27,7 @@ class ComfyNumberConvert(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_number_convert",
+            node_type="dinkster.utilities.convert_number",
             display_name="Convert Number",
             category="utilities",
             mirror_bindings={"held": MirrorBinding("value")},
@@ -96,7 +93,7 @@ class SeedNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.seed_node",
+            node_type="dinkster.utilities.seed",
             display_name="Seed",
             category="utilities",
             preview_section=False,
@@ -117,65 +114,3 @@ class SeedNode(Node):
     @classmethod
     def execute(cls, *, seed: int) -> Mapping[str, object]:
         return cls.outputs(seed=seed)
-
-
-class PreviewAny(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        source_type = TypeExpr.variable("source_type")
-        schema = NodeSchema(
-            node_type="dinkster.utilities.preview_any",
-            display_name="Preview as Text",
-            category="utilities",
-            description="Preview any input value as text.",
-            mirror_bindings={
-                "held": MirrorBinding("source"),
-                "held_list": MirrorBinding("source", shape="list"),
-            },
-            body=(
-                Output(
-                    "STRING",
-                    TypeExpr.concrete(CORE_STRING),
-                    preview=True,
-                    mirror=Formula("'None' if held == None else str(held)"),
-                ),
-                Input("source", source_type),
-                Output(
-                    "source",
-                    source_type,
-                    mirror=Formula("held if known(held) else held_list"),
-                ),
-            ),
-            output_node=True,
-            search_terms=(
-                "preview",
-                "preview text",
-                "show output",
-                "inspect",
-                "debug",
-                "print value",
-                "show text",
-            ),
-        )
-        return with_identity_replacement(schema, "PreviewAny")
-
-    @classmethod
-    def execute(cls, *, source: object = None) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        torch.set_printoptions(edgeitems=6)
-        value = "None"
-        if isinstance(source, str):
-            value = source
-        elif isinstance(source, (int, float, bool)):
-            value = str(source)
-        elif source is not None:
-            try:
-                value = json.dumps(source, indent=4, ensure_ascii=False)
-            except Exception:
-                try:
-                    value = str(source)
-                except Exception:
-                    value = "source exists, but could not be serialized."
-        torch.set_printoptions()
-        report_progress(1, 1, text=value)
-        return cls.outputs(STRING=value, source=source)

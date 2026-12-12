@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import wraps
-from typing import Literal, ParamSpec, TypeVar, cast
+from typing import Any, Literal, ParamSpec, TypeVar, cast
 
 import numpy as np
 from dinkster_api.v1 import (
@@ -14,12 +14,20 @@ from dinkster_api.v1 import (
     IMAGE_WORKING_SET_LIMIT_BYTES,
     Choice,
     ComboWidget,
+    EditedMedia,
     Input,
+    NumberChain,
     NumberWidget,
     Record,
     SlotValue,
     TypeExpr,
     Use,
+    append_media_edits,
+    edited_image_from_array,
+    edited_mask_from_array,
+    is_edited_image,
+    is_edited_mask,
+    is_edited_media,
     parse_color,
 )
 from PIL import Image
@@ -113,13 +121,14 @@ def number_input(
     step: int | float | None = None,
     hidden: bool = False,
     seed: bool = False,
+    chain: NumberChain | None = None,
 ) -> Input:
     return Input(
         id,
         type_expr,
         required=False,
         default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
+        widget=NumberWidget(min=minimum, max=maximum, step=step, chain=chain),
         hidden=hidden,
         seed=seed,
     )
@@ -392,6 +401,48 @@ def color_from_int(value: int) -> np.ndarray:
     )
 
 
+def is_non_cpu_tensor(value: object) -> bool:
+    """True when a live tensor lives on a non-CPU device (keep eager GPU semantics)."""
+    device = getattr(value, "device", None)
+    return device is not None and getattr(device, "type", "cpu") != "cpu"
+
+
+def media_dimensions(value: object, *, is_mask: bool | None = None) -> tuple[int, int, int, bool]:
+    """Return ``(batch, height, width, is_mask)`` without materializing recorded edits."""
+    if is_edited_image(value):
+        shape = cast(Any, value).shape
+        return int(shape[0]), int(shape[1]), int(shape[2]), False
+    if is_edited_mask(value):
+        shape = cast(Any, value).shape
+        return int(shape[0]), int(shape[1]), int(shape[2]), True
+    shape = tuple(int(dim) for dim in cast(Any, value).shape)
+    mask = is_mask if is_mask is not None else len(shape) in (2, 3)
+    if mask:
+        if len(shape) == 2:
+            return 1, shape[0], shape[1], True
+        return shape[0], shape[1], shape[2], True
+    if len(shape) == 3:
+        return 1, shape[0], shape[1], False
+    return shape[0], shape[1], shape[2], False
+
+
+def record_media_edits(
+    value: object,
+    edits: Sequence[Mapping[str, object]],
+    *,
+    is_mask: bool | None = None,
+) -> EditedMedia:
+    """Attach canonical edits onto an EditedMedia or wrap a CPU dense array/tensor."""
+    if is_edited_media(value):
+        media = cast(EditedMedia, value)
+        return append_media_edits(media, edits) if edits else media
+    shape = tuple(int(dim) for dim in cast(Any, value).shape)
+    mask = is_mask if is_mask is not None else len(shape) in (2, 3)
+    if mask:
+        return edited_mask_from_array(value, edits=edits)
+    return edited_image_from_array(value, edits=edits)
+
+
 def with_shared(choice: Choice, pool: Mapping[str, Input | Choice]) -> Choice:
     """``choice`` with the pool rows its options name with ``Use`` as its shared rows."""
     named = {row.id for option in choice.options for row in option.rows if isinstance(row, Use)}
@@ -409,12 +460,15 @@ __all__ = [
     "combo_input",
     "image_array",
     "indexed_family_values",
+    "is_non_cpu_tensor",
     "linear_ramp",
     "mask_array",
     "materialized_inputs",
+    "media_dimensions",
     "number_input",
     "parse_color",
     "radial_ramp",
+    "record_media_edits",
     "resize_array",
     "resize_to_fill",
     "validate_canvas",

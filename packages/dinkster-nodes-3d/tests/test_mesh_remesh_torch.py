@@ -100,6 +100,30 @@ def test_projected_vertices_retain_interpolated_colors() -> None:
     assert float(distance_to_planes.amin(-1).amax()) < 1e-6
 
 
+@pytest.mark.parametrize("scale,offset", [(2.0, [3.0, -2.0, 5.0]), (0.1, [0.0, 0.0, 0.0])])
+def test_remesh_fits_world_coordinates_without_invalid_or_unused_vertices(
+    scale: float, offset: list[float]
+) -> None:
+    mesh = source()
+    center = torch.tensor(offset)
+    mesh.vertices = mesh.vertices * scale + center
+    mesh.vertices = torch.cat(
+        [mesh.vertices, torch.tensor([[[float("nan"), 0, 0], [1e39, 0, 0], [1000, 0, 0]]])],
+        dim=1,
+    )
+    mesh.faces = torch.cat([mesh.faces, torch.tensor([[[0, 1, 8], [0, 9, 2]]])], dim=1)
+    mesh.vertex_colors = torch.cat([mesh.vertex_colors, torch.zeros(1, 3, 3)], dim=1)
+    args = {**options(), "project_back": 1.0}
+    result = materialize_mesh(
+        RemeshMesh.execute(mesh=mesh, sign_mode=Record("udf", {}), **args)["mesh"]
+    )
+    normalized = (result.vertices - center) / scale
+    assert result.face_counts[0] > 12
+    torch.testing.assert_close(result.vertex_colors, normalized + 0.5, rtol=0, atol=4e-6)
+    distance_to_planes = (normalized.abs() - torch.tensor([0.31, 0.22, 0.38])).abs()
+    assert float(distance_to_planes.amin(-1).amax()) < 4e-6
+
+
 def test_preclustering_averages_colors_and_removes_duplicate_and_degenerate_faces() -> None:
     mesh = source()
     expected = materialize_mesh(

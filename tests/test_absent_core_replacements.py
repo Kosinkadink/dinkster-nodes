@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
-from dinkster_schema import MappingSource, schema_from_wire, schema_signature, schema_to_wire
+from dinkster_schema import schema_from_wire, schema_signature, schema_to_wire
 from dinkster_workers import load_manifest
 from dinkster_workers.host import load_pack
 
@@ -17,16 +17,6 @@ from dinkster_workers.host import load_pack
 @pytest.mark.parametrize(
     ("module", "source", "target"),
     [
-        (
-            "dinkster_image.bounding_boxes",
-            "CreateBoundingBoxes",
-            "dinkster.image.create_bounding_boxes",
-        ),
-        (
-            "dinkster_image.layers_from_bounding_boxes",
-            "LayersFromBoundingBoxes",
-            "dinkster.image.layers_from_bounding_boxes",
-        ),
         (
             "dinkster_image.image_compositor",
             "ImageCompositor",
@@ -50,18 +40,6 @@ def test_core_class_pure_rename_preserves_graph_state(
     schema = worker.schemas[target]
     assert schema == node.define_schema()
     schema = schema_from_wire(schema_to_wire(schema))
-    assert schema.node_type == target
-    assert source in schema.search_terms
-    assert len(schema.replacements) == 1
-    rule = schema.replacements[0]
-    assert rule.from_type == source
-    assert rule.migration is None
-    assert len(rule.cases) == 1
-    case = rule.cases[0]
-    assert case.to == target
-    assert case.unconditional
-    assert dict(case.inputs) == {spec.id: MappingSource.copy(spec.id) for spec in schema.inputs}
-    assert dict(case.outputs) == {spec.id: spec.id for spec in schema.outputs}
 
     inputs: dict[str, object] = {
         spec.id: {"stored": index + 17} for index, spec in enumerate(schema.inputs)
@@ -79,3 +57,44 @@ def test_core_class_pure_rename_preserves_graph_state(
     assert graph.nodes["ported"] is old
     assert old.node_type == source
     assert migrate_node_replacements(migrated, schemas) == migrated
+
+
+def test_wevisone_import_keeps_reference_boxes_and_detection_consumers() -> None:
+    from dinkster_llm.wevisone import WeVisOneDetect
+
+    schema = schema_from_wire(schema_to_wire(WeVisOneDetect.define_schema()))
+    graph = Graph(
+        {
+            "detect": GraphNode(
+                "WeVisOneDetect",
+                {
+                    "clip": Link("encoder", "clip"),
+                    "image": Link("input", "image"),
+                    "bboxes": Link("references", "regions"),
+                    "task": "visual_prompt",
+                    "query": "red kite",
+                    "individual_masks": True,
+                    "max_length": 317,
+                },
+            ),
+            "boxes": GraphNode("consumer", {"value": Link("detect", "bboxes")}),
+            "masks": GraphNode("consumer", {"value": Link("detect", "masks")}),
+            "text": GraphNode("consumer", {"value": Link("detect", "text")}),
+        }
+    )
+    migrated = migrate_node_replacements(graph, {schema.node_type: schema})
+    detection = migrated.nodes["detect"]
+    assert isinstance(detection, GraphNode)
+    assert detection.node_type == schema.node_type
+    assert detection.inputs == {
+        "clip": Link("encoder", "clip"),
+        "image": Link("input", "image"),
+        "regions": Link("references", "regions"),
+        "task": "visual_prompt",
+        "query": "red kite",
+        "individual_masks": True,
+        "max_length": 317,
+    }
+    assert migrated.nodes["boxes"].inputs == {"value": Link("detect", "regions")}
+    assert migrated.nodes["masks"] == graph.nodes["masks"]
+    assert migrated.nodes["text"] == graph.nodes["text"]

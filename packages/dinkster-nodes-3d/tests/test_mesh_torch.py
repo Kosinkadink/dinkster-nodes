@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import torch
 from dinkster_3d.mesh import GetMeshInfo, MergeMeshes, RotateMesh
-from dinkster_3d.voxel_mesh import VoxelToMesh, VoxelToMeshBasic
+from dinkster_3d.voxel_mesh import VoxelToMesh
 from dinkster_api.v1 import (
     MESH_TYPE,
     VOXEL_TYPE,
@@ -188,7 +188,7 @@ def test_voxel_basic_threshold_orientation_and_padded_batch(portable: bool) -> N
     register_inference_types(registry)
     spec = registry.spec(VOXEL_TYPE)
     value = spec.decode(spec.encode(voxel)) if portable else voxel
-    result = VoxelToMeshBasic.execute(voxel=value, threshold=0.6)["MESH"]
+    result = VoxelToMesh.execute(voxel=value, algorithm="basic", threshold=0.6)["MESH"]
     assert isinstance(result, TriangleMeshBatch)
     assert result.vertices.shape == (2, 24, 3)
     assert result.faces.shape == (2, 12, 3)

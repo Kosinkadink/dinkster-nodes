@@ -1,70 +1,164 @@
-"""ComfyUI image and latent dimension inspection nodes."""
+"""Inspect latent cells and known pixel and picture-frame dimensions."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
+    ABSENT,
+    CORE_BOOLEAN,
     CORE_INT,
     LATENT_TYPE,
+    VAE_TYPE,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementJoin,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementRule,
     TypeExpr,
     materialize_latent,
     report_progress,
     with_identity_replacement,
 )
 
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
+from .scale import latent_scale
 
 
 class GetLatentSize(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.latent.get_latent_size",
-                display_name="Get Image/Video Latent Size",
-                description=(
-                    "Returns the width, height, frame count, and batch size of an image or "
-                    "video latent."
-                ),
-                category="latent",
+                display_name="Latent Info",
+                category="model/latent",
                 body=(
-                    Input("latent", _LATENT, tooltip="The image or video latent to inspect."),
-                    Output("width", _INT, tooltip="The latent width."),
-                    Output("height", _INT, tooltip="The latent height."),
-                    Output(
-                        "frames",
-                        _INT,
-                        tooltip="The latent frame count. Image latents have one frame.",
+                    Input("latent", TypeExpr.concrete(LATENT_TYPE)),
+                    Input("vae", TypeExpr.concrete(VAE_TYPE), required=False),
+                    *(
+                        Output(
+                            name,
+                            TypeExpr.concrete(CORE_BOOLEAN if name == "is_video" else CORE_INT),
+                            label=label,
+                            optional=name in ("pixel_width", "pixel_height", "picture_frames"),
+                        )
+                        for name, label in (
+                            ("width", "latent width"),
+                            ("height", "latent height"),
+                            ("frames", "latent frames"),
+                            ("is_video", "is video"),
+                            ("batch_size", "batch size"),
+                            ("channels", "channels"),
+                            ("pixel_width", "pixel width"),
+                            ("pixel_height", "pixel height"),
+                            ("picture_frames", "picture frames"),
+                        )
                     ),
-                    Output("batch_size", _INT, tooltip="The number of latents in the batch."),
                 ),
-                search_terms=("dimensions", "resolution", "latent info", "video latent size"),
+                description=(
+                    "Unknown pixel dimensions and picture frames are not returned. "
+                    "Connect a VAE to resolve them."
+                ),
+                search_terms=("Get Image/Video Latent Size", "dimensions", "channels", "video"),
             ),
             "GetLatentSize",
         )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="GetLatentSizeAndCount",
+                    migration=ReplacementMigration(("latent",)),
+                    source_body=(
+                        Input("latent", TypeExpr.concrete(LATENT_TYPE)),
+                        Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                        *(
+                            Output(name, TypeExpr.concrete(CORE_INT))
+                            for name in ("batch_size", "channels", "frames", "height", "width")
+                        ),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={
+                                "frames": ReplacementNode("dinkster.utilities.math_expression"),
+                            },
+                            inputs={
+                                "latent": MappingSource.copy("latent"),
+                                "frames:expression": MappingSource.constant("a * b"),
+                            },
+                            input_families={
+                                "frames:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build("a", inputs={}),
+                                    InputFamilyMember.build("b", inputs={}),
+                                ),
+                            },
+                            links=(
+                                ReplacementLink("is_video", "frames:values.a"),
+                                ReplacementLink("frames", "frames:values.b"),
+                            ),
+                            outputs={
+                                **{
+                                    name: name
+                                    for name in ("batch_size", "channels", "height", "width")
+                                },
+                                "frames:INT": "frames",
+                            },
+                            joins=(ReplacementJoin("latent", "latent"),),
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    from_type="VHS_GetLatentCount",
+                    migration=ReplacementMigration(("latents",)),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"latent": MappingSource.copy("latents")},
+                            outputs={"batch_size": "count"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
-    def execute(cls, *, latent: Any) -> Mapping[str, object]:
-        samples = materialize_latent(latent)["samples"]
+    def execute(cls, *, latent: Any, vae: Any = None) -> Mapping[str, object]:
+        latent = materialize_latent(latent)
+        samples = latent["samples"]
         if samples.is_nested:
             samples = samples.unbind()[0]
-        if samples.ndim == 5:
-            batch_size, _, frames, height, width = samples.shape
+            latent = {**latent, "samples": samples}
+        spatial, picture_frames = latent_scale(latent, vae)
+        height, width = samples.shape[-2:]
+        frames = samples.shape[-3] if samples.ndim == 5 else 1
+        text = f"latent: {width} x {height}, {frames} frames, {samples.shape[1]} channels"
+        if spatial is not None:
+            text += f"; pixels: {width * spatial} x {height * spatial}"
         else:
-            batch_size, _, height, width = samples.shape
-            frames = 1
-        report_progress(
-            1,
-            1,
-            text=f"width: {width}, height: {height}\n frames: {frames}, batch size: {batch_size}",
+            text += "; pixel size unknown - connect a VAE"
+        if picture_frames is not None:
+            text += f"; picture frames: {picture_frames}"
+        report_progress(1, 1, text=text)
+        return cls.outputs(
+            width=width,
+            height=height,
+            frames=frames,
+            is_video=samples.ndim == 5,
+            batch_size=samples.shape[0],
+            channels=samples.shape[1],
+            pixel_width=width * spatial if spatial is not None else ABSENT,
+            pixel_height=height * spatial if spatial is not None else ABSENT,
+            picture_frames=picture_frames if picture_frames is not None else ABSENT,
         )
-        return cls.outputs(width=width, height=height, frames=frames, batch_size=batch_size)

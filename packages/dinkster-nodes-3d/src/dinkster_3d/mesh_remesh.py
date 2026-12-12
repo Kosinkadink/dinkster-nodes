@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -11,6 +12,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     MESH_TYPE,
+    BooleanWidget,
     Choice,
     Input,
     Node,
@@ -68,11 +70,13 @@ class RemeshMesh(Node):
                                             "drop_inverted_components",
                                             TypeExpr.concrete(CORE_BOOLEAN),
                                             default=False,
+                                            widget=BooleanWidget(label_on="on", label_off="off"),
                                         ),
                                         Input(
                                             "drop_enclosed_components",
                                             TypeExpr.concrete(CORE_BOOLEAN),
                                             default=False,
+                                            widget=BooleanWidget(label_on="on", label_off="off"),
                                         ),
                                     ),
                                 ),
@@ -82,7 +86,12 @@ class RemeshMesh(Node):
                             "sdf",
                             rows=(
                                 Use("qef", default=True),
-                                Input("manifold", TypeExpr.concrete(CORE_BOOLEAN), default=False),
+                                Input(
+                                    "manifold",
+                                    TypeExpr.concrete(CORE_BOOLEAN),
+                                    default=False,
+                                    widget=BooleanWidget(label_on="on", label_off="off"),
+                                ),
                             ),
                         ),
                         Option(
@@ -103,7 +112,14 @@ class RemeshMesh(Node):
                             ),
                         ),
                     ),
-                    shared=(Input("qef", TypeExpr.concrete(CORE_BOOLEAN), default=False),),
+                    shared=(
+                        Input(
+                            "qef",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
                 ),
                 Input(
                     "smooth_iters",
@@ -132,6 +148,7 @@ class RemeshMesh(Node):
                             "fix_poles",
                             TypeExpr.concrete(CORE_BOOLEAN),
                             default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "drop_small_components",
@@ -191,10 +208,39 @@ class RemeshMesh(Node):
             original_device = v.device
             vv, ff = v.to(device).float(), f.to(device=device, dtype=torch.int64)
             cc = c.to(device).float() if c is not None else None
+            bad = ~(vv.abs() < 1e38).all(dim=1)
+            if bad.any():
+                ff = ff[~bad[ff].any(dim=1)]
+            used = torch.zeros(vv.shape[0], dtype=torch.bool, device=device)
+            used[ff.reshape(-1)] = True
+            vv, ff, cc = (
+                vv[used],
+                (used.cumsum(0) - 1)[ff],
+                cc[used] if cc is not None else None,
+            )
             if precluster_max_verts > 0 and vv.shape[0] > precluster_max_verts:
                 vv, ff, cc = qem_cluster_decimate(
                     vv, ff, target_verts=precluster_max_verts, colors=cc
                 )
+            if ff.numel() == 0:
+                return (
+                    vv[:0].to(original_device),
+                    ff[:0].to(device=original_device, dtype=torch.int32),
+                    cc[:0].to(original_device) if cc is not None else None,
+                )
+            scale = (resolution + 3.0 * band) / resolution
+            center = torch.zeros(3, dtype=vv.dtype, device=device)
+            lo, hi = vv.min(dim=0)[0], vv.max(dim=0)[0]
+            extent = float((hi - lo).max())
+            reach = float(torch.max(-lo, hi).max())
+            fit = extent > 0 and (reach > 0.51 or extent < 0.5)
+            mesh_center = 0.5 * (lo + hi)
+            cell = scale / resolution
+            span = (resolution - 2 * (math.ceil(band) + 1)) * cell
+            if fit:
+                vv = (vv - mesh_center) / extent * span
+                # Keep flat surfaces off corner planes so the field has crossings.
+                center = center + ((resolution / 2 - 0.25) % 1) * cell
             rv, rf, rc = remesh_narrow_band_dc(
                 vv,
                 ff,
@@ -210,10 +256,12 @@ class RemeshMesh(Node):
                 drop_small_components=drop_small_components,
                 drop_inverted_components=bool(sign_mode.get("drop_inverted_components", False)),
                 drop_enclosed_components=bool(sign_mode.get("drop_enclosed_components", False)),
-                scale=(resolution + 3.0 * band) / resolution,
-                center=torch.zeros(3, dtype=vv.dtype, device=device),
+                scale=scale,
+                center=center,
                 colors=cc,
             )
+            if fit:
+                rv = rv / span * extent + mesh_center
             counts[1] += int(rf.shape[0])
             return (
                 rv.to(original_device),

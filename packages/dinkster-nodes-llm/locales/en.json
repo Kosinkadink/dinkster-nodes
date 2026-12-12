@@ -2,13 +2,37 @@
   "nodes": {
     "dinkster.llm.text_generate": {
       "displayName": "Generate Text"
+    },
+    "dinkster.llm.text_generate_v2": {
+      "displayName": "Generate text with media"
+    },
+    "dinkster.llm.open_model_state": {
+      "displayName": "Load or create model state"
+    },
+    "dinkster.llm.save_model_state": {
+      "displayName": "Save model state"
+    },
+    "dinkster.llm.wevisone_detect": {
+      "displayName": "WeVisOne-VL detect"
     }
   },
   "searchTerms": {
+    "dinkster.llm.text_generate_v2": ["LLM", "gemma", "TextGenerateV2"],
+    "dinkster.llm.open_model_state": ["KV cache", "conversation", "resume", "OpenModelState"],
+    "dinkster.llm.save_model_state": ["conversation", "snapshot", "SaveModelState"],
     "dinkster.llm.text_generate": [
       "LLM",
       "gemma",
       "TextGenerate"
+    ],
+    "dinkster.llm.wevisone_detect": [
+      "wevisone",
+      "segment",
+      "matting",
+      "grounding",
+      "pointing",
+      "ocr",
+      "WeVisOneDetect"
     ]
   }
 }

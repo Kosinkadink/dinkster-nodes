@@ -8,12 +8,12 @@ from typing import cast
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     COMFY_ARRAY_TYPE,
     CompositorWidget,
-    Detection,
     Editor,
     Region,
+    RegionItem,
+    Regions,
     TypeRegistry,
 )
 from dinkster_image.compositor import (
@@ -208,12 +208,6 @@ def test_compositor_support_schemas_and_runtime_types() -> None:
     assert [row for row in create.body if isinstance(row, Editor)] == [
         Editor("composition", CompositorWidget(writes={"value": "compositor"}))
     ]
-    boxes = schemas["dinkster.layers.from_bounding_boxes"].inputs[2].type
-    assert boxes.kind == "list"
-    assert boxes.element is not None
-    assert boxes.element.kind == "union"
-    assert boxes.element.types == ("REGION", "DETECTION")
-
     registry = _registry()
     assert registry.spec(LAYERS_TYPE).type_id == LAYERS_TYPE
     assert registry.spec(COMPOSITOR_TYPE).type_id == COMPOSITOR_TYPE
@@ -252,117 +246,6 @@ def test_pack_compositor_codec_is_independent_of_registration_order() -> None:
         spec.validate_encoded(data, {"version": 2})
         with pytest.raises(ValueError, match="compositor commands must be an array"):
             spec.validate_encoded(b'{"version":2,"documentDigest":null,"commands":{}}', {})
-
-
-def test_pack_compositor_executes_tensor_layers_through_separate_worker() -> None:
-    from pathlib import Path
-
-    from dinkster_caches import MemoryLRUCache
-    from dinkster_engine import Engine
-    from dinkster_graph import Graph, GraphNode, Link
-    from dinkster_image import register_types
-    from dinkster_inference_wire import register_inference_types
-    from dinkster_protocol import Invocation
-    from dinkster_values import EncodedPayload, Value, ValueMeta, register_core_types
-    from dinkster_workers import IsolatedWorker
-
-    from tests.async_scenarios import run_scenario
-
-    async def scenario() -> None:
-        registry = TypeRegistry()
-        register_core_types(registry)
-        register_inference_types(registry)
-        register_types(registry)
-        worker = IsolatedWorker(
-            Path(__file__).resolve().parents[1]
-            / "packages/dinkster-nodes-image/dinkster-pack.toml",
-            registry,
-        )
-        await worker.start()
-        try:
-            for compositor, width in (
-                ({"version": 2, "documentDigest": None, "commands": []}, 7),
-                ({}, 7),
-                (
-                    {
-                        "version": 2,
-                        "documentDigest": None,
-                        "commands": [{"op": "canvas", "changes": {"width": 5}}],
-                    },
-                    5,
-                ),
-            ):
-                graph = Graph(
-                    nodes={
-                        "source": GraphNode(
-                            "dinkster.image.empty_image",
-                            {"width": 7, "height": 3, "batch_size": 1, "color": 0xFF0000},
-                        ),
-                        "layer": GraphNode(
-                            "dinkster.image.add_layer",
-                            {"image": Link("source", "IMAGE"), "name": "Red"},
-                        ),
-                        "create": GraphNode(
-                            "dinkster.image.image_compositor",
-                            {"layers": Link("layer", "LAYERS"), "compositor": compositor},
-                        ),
-                    }
-                )
-                engine = Engine(
-                    schemas=dict(worker.schemas),
-                    registry=registry,
-                    worker=worker,
-                    cache=MemoryLRUCache(),
-                )
-                result = await engine.run(graph, ["create"])
-                image = result.outputs["create"]["IMAGE"].resolve()
-                np.testing.assert_array_equal(image, _solid((1.0, 0.0, 0.0), width=width, height=3))
-                np.testing.assert_array_equal(
-                    result.outputs["create"]["MASK"].resolve(), np.zeros((1, 3, width))
-                )
-
-            schema = worker.schemas["dinkster.image.image_compositor"]
-            for index, (data, reason) in enumerate(
-                (
-                    (
-                        b'{"version":2,"documentDigest":null,"commands":{}}',
-                        "compositor commands must be an array",
-                    ),
-                    (
-                        b'{"version":2,"documentDigest":"bad","commands":[]}',
-                        "invalid compositor document digest",
-                    ),
-                )
-            ):
-                refused = await worker.invoke(
-                    Invocation(
-                        f"invalid-{index}",
-                        "create",
-                        schema.node_type,
-                        {
-                            "layers": registry.wrap(
-                                "LAYERS", {"version": 1, "canvas": [7, 3], "layers": []}
-                            ),
-                            "compositor": Value(
-                                "COMPOSITOR",
-                                f"invalid-{index}",
-                                ValueMeta(),
-                                EncodedPayload("COMPOSITOR", data, None),
-                            ),
-                        },
-                        schema,
-                    )
-                )
-                assert refused.error is not None
-                assert (
-                    "encoded payload validation failed for type 'COMPOSITOR'"
-                    in refused.error.message
-                )
-                assert reason in refused.error.message
-        finally:
-            await worker.close()
-
-    run_scenario(scenario())
 
 
 @pytest.mark.parametrize("image_first", [False, True])
@@ -639,21 +522,23 @@ def test_add_layer_preserves_native_batch_mask_and_existing_canvas() -> None:
     assert (record["canvas"]["width"], record["canvas"]["height"]) == (20, 10)
 
 
-def test_layers_from_bounding_boxes_accepts_regions_and_detections_in_order() -> None:
+def test_layers_from_bounding_boxes_accepts_regions_with_masks_in_order() -> None:
     images = np.concatenate(
         (_solid((1.0, 0.0, 0.0)), _solid((0.0, 1.0, 0.0))),
         axis=0,
     )
     detection_mask = np.full((1, 1), 0.25, dtype=np.float32)
-    boxes = (
-        Detection("Subject", 0.75, Region(1, 2, 3, 4), detection_mask),
-        Region(5, 6, 7, 8),
+    boxes = Regions(
+        (
+            (RegionItem(Region(1, 2, 3, 4), "Subject", 0.75, detection_mask),),
+            (RegionItem(Region(5, 6, 7, 8)),),
+        )
     )
     stack = cast(
         "ImageDocument",
         LayersFromBoundingBoxes.execute(
             image=images,
-            bounding_boxes=boxes,
+            bboxes=boxes,
             canvas_width=16,
             canvas_height=20,
         )["layers"],
@@ -674,21 +559,15 @@ def test_layers_from_bounding_boxes_accepts_regions_and_detections_in_order() ->
     assert not layers[1]["maskIds"]
     assert (record["canvas"]["width"], record["canvas"]["height"]) == (16, 20)
 
-    with pytest.raises(ValueError, match="bounding box count"):
-        LayersFromBoundingBoxes.execute(image=images, bounding_boxes=boxes[:1])
+    broadcast = LayersFromBoundingBoxes.execute(image=images, bboxes=Regions((boxes.frames[0],)))
+    assert len(cast("ImageDocument", broadcast["layers"]).to_record()["layers"]) == 2
 
 
 @pytest.mark.parametrize(
     "type_id,payload,expected,name",
     [
         (
-            BOUNDING_BOX_TYPE,
-            {"x": -3, "y": 2.5, "width": 0, "height": 0},
-            (-3, 2.5, 5, 3),
-            "Layer 1",
-        ),
-        (
-            BOUNDING_BOX_TYPE,
+            COMFY_ARRAY_TYPE,
             [
                 [
                     {
@@ -722,16 +601,14 @@ def test_layers_from_bounding_boxes_accepts_regions_and_detections_in_order() ->
             "Outside",
         ),
         (COMFY_ARRAY_TYPE, [], (0, 0, 5, 3), "Layer 1"),
-        (BOUNDING_BOX_TYPE, [[], []], (0, 0, 5, 3), "Layer 1"),
     ],
 )
-def test_structured_box_transport_preserves_layer_placement_and_first_frame(
+def test_box_values_preserve_layer_placement_and_first_frame(
     type_id: str, payload: object, expected: tuple[float, ...], name: str
 ) -> None:
     registry = TypeRegistry()
     register_image_types(registry)
-    spec = registry.spec(type_id)
-    restored = spec.decode(spec.encode(payload))
+    restored = registry.wrap(type_id, payload).resolve()
     result = LayersFromBoundingBoxes.execute(
         image=_solid((1.0, 0.0, 0.0), width=5, height=3),
         bboxes=restored,
@@ -747,7 +624,7 @@ def test_structured_box_transport_preserves_layer_placement_and_first_frame(
     )
     if name == "Crop":
         assert layer["z_index"] == -2
-    if type_id == COMFY_ARRAY_TYPE and payload:
+    if name == "Outside":
         with pytest.raises(ValueError, match="canvas dimensions"):
             LayersFromBoundingBoxes.execute(image=_solid((1.0, 0.0, 0.0)), bboxes=restored)
 

@@ -24,9 +24,9 @@ from dinkster_api.v1 import (
     FILE_3D_STL_TYPE,
     FILE_3D_TYPE,
     FILE_3D_USDZ_TYPE,
+    JSON_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
-    LOAD_3D_TYPE,
     MOUNT_TYPE,
     AssetError,
     AssetRef,
@@ -85,7 +85,7 @@ class _Save3D(Node):
                         ),
                         Input(
                             "mount",
-                            TypeExpr.union(MOUNT_TYPE, CORE_STRING),
+                            TypeExpr.concrete(MOUNT_TYPE),
                             required=False,
                             widget=MountWidget(),
                         ),
@@ -95,7 +95,7 @@ class _Save3D(Node):
                     "target",
                     SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
                 ),
-                State("viewport_state", TypeExpr.concrete(LOAD_3D_TYPE)),
+                State("viewport_state", TypeExpr.concrete(JSON_TYPE)),
                 Editor(
                     "viewport",
                     CustomWidgetDescriptor(

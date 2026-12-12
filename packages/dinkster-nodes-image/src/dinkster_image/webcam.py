@@ -1,21 +1,17 @@
-"""Decode browser-captured camera frames from host-granted image assets."""
+"""Expose browser-captured camera frames as images."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
 
-import numpy as np
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_INT,
     IMAGE_TYPE,
-    IMAGE_WORKING_SET_LIMIT_BYTES,
-    WEBCAM_TYPE,
-    AssetRef,
+    BooleanWidget,
     CustomWidgetDescriptor,
     Input,
-    LocalAssetRef,
     MappingSource,
     Node,
     NodeSchema,
@@ -24,7 +20,6 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementRule,
     TypeExpr,
-    open_image_components,
 )
 
 
@@ -45,7 +40,8 @@ class WebcamCapture(Node):
             body=(
                 Input(
                     "image",
-                    TypeExpr.concrete(WEBCAM_TYPE),
+                    TypeExpr.concrete(IMAGE_TYPE),
+                    pin=False,
                     widget=CustomWidgetDescriptor(
                         "WEBCAM",
                         reads={
@@ -64,7 +60,12 @@ class WebcamCapture(Node):
                     )
                     for name in ("width", "height")
                 ),
-                Input("capture_on_queue", TypeExpr.concrete(CORE_BOOLEAN), default=True),
+                Input(
+                    "capture_on_queue",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
             ),
         )
@@ -81,6 +82,35 @@ class WebcamCapture(Node):
                         ),
                     ),
                 ),
+                ReplacementRule(
+                    from_type="WebcamCaptureCV2",
+                    source_body=(
+                        *(
+                            Input(
+                                name,
+                                TypeExpr.concrete(CORE_INT),
+                                default=512 if name in ("width", "height") else 0,
+                                widget=NumberWidget(min=0, max=4096, step=1),
+                            )
+                            for name in ("x", "y", "width", "height", "cam_index")
+                        ),
+                        Input(
+                            "release",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Output("image", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={name: MappingSource.copy(name) for name in ("width", "height")},
+                            outputs={"IMAGE": "image"},
+                            warning="The browser's camera replaces the computer's camera.",
+                        ),
+                    ),
+                ),
             ),
         )
 
@@ -93,15 +123,4 @@ class WebcamCapture(Node):
         height: int = 0,
         capture_on_queue: bool = True,
     ) -> Mapping[str, object]:
-        # Dimensions and queue capture configure the browser, not the saved frame decoder.
-        if not isinstance(image, (AssetRef, LocalAssetRef)):
-            raise TypeError("image must be an AssetRef or LocalAssetRef")
-        with open_image_components(
-            image,
-            max_dimension=16384,
-            max_source_bytes=IMAGE_WORKING_SET_LIMIT_BYTES,
-            max_working_set_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 2,
-        ) as frames:
-            frame = next(iter(frames))
-            pixels = np.ascontiguousarray(frame.pixels)[None]
-        return cls.outputs(IMAGE=pixels)
+        return cls.outputs(IMAGE=image)

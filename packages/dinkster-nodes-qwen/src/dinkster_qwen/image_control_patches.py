@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _MODEL = TypeExpr.concrete(MODEL_TYPE)
 
@@ -197,6 +198,7 @@ class ZImageControlPatch:
             mask = utils.common_upscale(
                 mask, inpaint_image.shape[-2], inpaint_image.shape[-3], "bilinear", "center"
             )
+            inpaint_image, mask = match_batch_counts([inpaint_image, mask])
             inpaint_image = (inpaint_image - 0.5) * mask.movedim(1, -1).round() + 0.5
         inpaint_latent = latent_formats.Flux().process_in(self.vae.encode(inpaint_image))
         if self.mask is None:
@@ -214,7 +216,7 @@ class ZImageControlPatch:
             latent = latent_formats.Flux().process_in(
                 self.vae.encode(torch.ones_like(inpaint_image) * 0.5)
             )
-        return torch.cat((latent, mask, inpaint_latent), dim=1)
+        return torch.cat(match_batch_counts([latent, mask, inpaint_latent]), dim=1)
 
     def __call__(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         if not _in_sigma_range(kwargs["transformer_options"], self.sigma_range):

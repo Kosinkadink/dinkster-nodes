@@ -11,7 +11,7 @@ from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_utilities.logic import ComfyAndNode, ComfyNotNode, ComfyOrNode
-from dinkster_utilities.primitive import PrimitiveInt
+from dinkster_utilities.primitive import PrimitiveInt, PrimitiveString
 from dinkster_utilities.switch import Switch
 from dinkster_values import TypeRegistry, is_absent, register_core_types
 from dinkster_workers import InProcessWorker
@@ -48,12 +48,11 @@ def test_mapping_values_determine_truth(
     assert ComfyOrNode.execute(values=_members(values)) == {"BOOLEAN": disjunction}
 
 
-@pytest.mark.parametrize("source", ["ComfySwitchNode", "dinkster.utilities.comfy_switch_node"])
 @pytest.mark.parametrize("switch", [False, True])
 @pytest.mark.parametrize("connected", [False, True])
 @pytest.mark.parametrize("cache_enabled", [False, True])
 def test_an_if_else_switch_opens_as_the_switch_and_demands_only_the_selected_arm(
-    source: str, switch: bool, connected: bool, cache_enabled: bool
+    switch: bool, connected: bool, cache_enabled: bool
 ) -> None:
     async def scenario() -> None:
         nodes = [Switch, PrimitiveInt]
@@ -76,7 +75,7 @@ def test_an_if_else_switch_opens_as_the_switch_and_demands_only_the_selected_arm
                 {
                     "unused": GraphNode("dinkster.utilities.primitive_int", {"value": 29}),
                     "selected": GraphNode("dinkster.utilities.primitive_int", {"value": -17}),
-                    "switch": GraphNode(source, inputs),
+                    "switch": GraphNode("ComfySwitchNode", inputs),
                 }
             ),
             schemas,
@@ -94,5 +93,43 @@ def test_an_if_else_switch_opens_as_the_switch_and_demands_only_the_selected_arm
                 assert is_absent(value)
             assert "unused" not in result.executed
             assert "selected" not in result.executed or connected
+
+    run_scenario(scenario())
+
+
+@pytest.mark.parametrize("pick", ["right", "left"])
+def test_named_branch_opens_as_switch_without_evaluating_other_branches(pick: str) -> None:
+    async def scenario() -> None:
+        nodes = [Switch, PrimitiveInt, PrimitiveString]
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = migrate_node_replacements(
+            Graph(
+                {
+                    "left": GraphNode("dinkster.utilities.primitive_int", {"value": -17}),
+                    "right": GraphNode("dinkster.utilities.primitive_int", {"value": 29}),
+                    "branch": GraphNode(
+                        "BranchNode",
+                        {
+                            "branch": pick,
+                            "branch_names": ["left", "right"],
+                            "autogrow.branch0": Link("left", "INT"),
+                            "autogrow.branch1": Link("right", "INT"),
+                        },
+                    ),
+                }
+            ),
+            schemas,
+        )
+        result = await engine.run(graph, ["branch"])
+        assert result.outputs["branch"]["value"].resolve() == (29 if pick == "right" else -17)
+        assert ("left" if pick == "right" else "right") not in result.executed
 
     run_scenario(scenario())

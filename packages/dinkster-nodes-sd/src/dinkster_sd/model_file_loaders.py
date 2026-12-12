@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     mount_roots_for_kind,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.model_file_loaders import load_checkpoint_components
 
 _ASSET = TypeExpr.concrete(ASSET_TYPE)
 
@@ -78,10 +79,8 @@ class unCLIPCheckpointLoader(Node):
     def execute(cls, *, ckpt_name: object) -> Mapping[str, object]:
         path = _path(ckpt_name, "ckpt_name")
         initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, clip, vae, clip_vision = sd.load_checkpoint_guess_config(
+        model, clip, vae, clip_vision = load_checkpoint_components(
             path,
-            output_vae=True,
             output_clip=True,
             output_clipvision=True,
             embedding_directory=_embedding_roots(),
@@ -131,10 +130,8 @@ class ImageOnlyCheckpointLoader(Node):
     def execute(cls, *, ckpt_name: object) -> Mapping[str, object]:
         path = _path(ckpt_name, "ckpt_name")
         initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, _, vae, vision = sd.load_checkpoint_guess_config(
+        model, _, vae, vision = load_checkpoint_components(
             path,
-            output_vae=True,
             output_clip=False,
             output_clipvision=True,
             embedding_directory=_embedding_roots(),

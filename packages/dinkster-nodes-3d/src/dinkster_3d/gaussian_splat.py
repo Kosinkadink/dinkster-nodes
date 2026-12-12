@@ -207,6 +207,7 @@ class MergeSplat(Node):
             ),
             search_terms=("union splat", "densify gaussian", "combine splat", "merge gaussian"),
             body=(
+                Output("splat", TypeExpr.concrete(SPLAT_TYPE), own_row=True),
                 Group(
                     "splats",
                     value=Input("splat", TypeExpr.concrete(SPLAT_TYPE)),
@@ -215,7 +216,6 @@ class MergeSplat(Node):
                     optional_after_minimum=True,
                     keys=Numbered("splat", start=0),
                 ),
-                Output("splat", TypeExpr.concrete(SPLAT_TYPE)),
             ),
         )
         return with_identity_replacement(schema, "MergeSplat")

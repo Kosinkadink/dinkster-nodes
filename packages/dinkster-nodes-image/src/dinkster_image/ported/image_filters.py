@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -13,15 +14,23 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    MASK_TYPE,
+    Choice,
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
+    Option,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     TypeExpr,
+    Use,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
@@ -33,7 +42,6 @@ _FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "lanczos")
-_BLEND_MODES = ("normal", "multiply", "screen", "overlay", "soft_light", "difference")
 _DITHER_MODES = ("none", "floyd-steinberg", "bayer-2", "bayer-4", "bayer-8", "bayer-16")
 
 
@@ -75,16 +83,6 @@ def _schema(
     )
 
 
-def _image_alpha_fix(destination: Any, source: Any) -> tuple[Any, Any]:
-    torch = importlib.import_module("torch")
-    if destination.shape[-1] < source.shape[-1]:
-        source = source[..., : destination.shape[-1]]
-    elif destination.shape[-1] > source.shape[-1]:
-        source = torch.nn.functional.pad(source, (0, 1))
-        source[..., -1] = 1.0
-    return destination, source
-
-
 def _gaussian_kernel(kernel_size: int, sigma: float, *, device: Any, dtype: Any) -> Any:
     torch = importlib.import_module("torch")
     x, y = torch.meshgrid(
@@ -97,87 +95,21 @@ def _gaussian_kernel(kernel_size: int, sigma: float, *, device: Any, dtype: Any)
     return (kernel / kernel.sum()).to(dtype)
 
 
-class ImageBlend(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_blend",
-                "Blend Images",
-                "image/filters",
-                (
-                    Input("image1", _IMAGE),
-                    Input("image2", _IMAGE),
-                    _number("blend_factor", _FLOAT, 0.5, 0.0, 1.0, 0.01),
-                    _combo("blend_mode", _BLEND_MODES),
-                ),
-            ),
-            "ImageBlend",
-        )
-
-    @classmethod
-    def execute(
-        cls, *, image1: Any, image2: Any, blend_factor: float, blend_mode: str
-    ) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        image1 = materialize_image(image1)
-        image2 = materialize_image(image2)
-        image1, image2 = _image_alpha_fix(image1, image2)
-        image2 = image2.to(image1.device)
-        if image1.shape != image2.shape:
-            image2 = utils.common_upscale(
-                image2.movedim(-1, 1), image1.shape[2], image1.shape[1], "bicubic", "center"
-            ).movedim(1, -1)
-        blended = cls.blend_mode(image1, image2, blend_mode)
-        output = torch.clamp(image1 * (1 - blend_factor) + blended * blend_factor, 0, 1)
-        if image1.shape[-1] == 4:
-            output[..., 3] = image1[..., 3]
-        return cls.outputs(IMAGE=output)
-
-    @classmethod
-    def blend_mode(cls, image1: Any, image2: Any, mode: str) -> Any:
-        torch = importlib.import_module("torch")
-        if mode == "normal":
-            return image2
-        if mode == "multiply":
-            return image1 * image2
-        if mode == "screen":
-            return 1 - (1 - image1) * (1 - image2)
-        if mode == "overlay":
-            return torch.where(
-                image1 <= 0.5, 2 * image1 * image2, 1 - 2 * (1 - image1) * (1 - image2)
-            )
-        if mode == "soft_light":
-            return torch.where(
-                image2 <= 0.5,
-                image1 - (1 - 2 * image2) * image1 * (1 - image1),
-                image1 + (2 * image2 - 1) * (cls.g(image1) - image1),
-            )
-        if mode == "difference":
-            return image1 - image2
-        raise ValueError(f"Unsupported blend mode: {mode}")
-
-    @classmethod
-    def g(cls, image: Any) -> Any:
-        torch = importlib.import_module("torch")
-        return torch.where(
-            image <= 0.25, ((16 * image - 12) * image + 4) * image, torch.sqrt(image)
-        )
-
-
 class ImageBlur(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        media = TypeExpr.variable("input_type", (IMAGE_TYPE, MASK_TYPE))
         return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_blur",
-                "Blur Image",
-                "image/filters",
-                (
-                    Input("image", _IMAGE),
+            NodeSchema(
+                node_type="dinkster.image.image_blur",
+                display_name="Blur image or mask",
+                category="image/filters",
+                search_terms=("blur mask",),
+                body=(
+                    Input("image", media, label="image or mask"),
                     _number("blur_radius", _INT, 1, 1, 31, 1),
                     _number("sigma", _FLOAT, 1.0, 0.1, 10.0, 0.1),
+                    Output("IMAGE", media, label="blurred"),
                 ),
             ),
             "ImageBlur",
@@ -190,17 +122,19 @@ class ImageBlur(Node):
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
         image = materialize_image(image).to(management.get_torch_device())
-        channels = image.shape[-1]
+        is_image = image.ndim == 4
+        tensor_image = image.movedim(-1, 1) if is_image else image.unsqueeze(1)
+        channels = tensor_image.shape[1]
         kernel_size = blur_radius * 2 + 1
         kernel = _gaussian_kernel(kernel_size, sigma, device=image.device, dtype=image.dtype)
         kernel = kernel.repeat(channels, 1, 1).unsqueeze(1)
-        tensor_image = image.movedim(-1, 1)
         padded = torch.nn.functional.pad(
             tensor_image, (blur_radius, blur_radius, blur_radius, blur_radius), "reflect"
         )
         output = torch.nn.functional.conv2d(
             padded, kernel, padding=kernel_size // 2, groups=channels
-        )[:, :, blur_radius:-blur_radius, blur_radius:-blur_radius].movedim(1, -1)
+        )[:, :, blur_radius:-blur_radius, blur_radius:-blur_radius]
+        output = output.movedim(1, -1) if is_image else output.squeeze(1)
         return cls.outputs(IMAGE=output.to(management.intermediate_device()))
 
 
@@ -273,7 +207,7 @@ class ImageQuantize(Node):
 class ImageSharpen(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.image.image_sharpen",
                 "Sharpen Image",
@@ -315,6 +249,59 @@ class ImageSharpen(Node):
             ),
             "ImageSharpen",
         )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ImageSharpenKJ",
+                    migration=ReplacementMigration(("method",)),
+                    source_body=(
+                        Input("image", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                        Choice(
+                            "method",
+                            default="rcas",
+                            options=(
+                                Option("rcas", rows=(Use("strength", default=0.8),)),
+                                Option(
+                                    "adaptive_usm",
+                                    rows=(
+                                        Use("strength"),
+                                        Use("radius"),
+                                        _number("threshold", _FLOAT, 0.05, 0, 1, 0.01),
+                                    ),
+                                ),
+                                Option("high_pass", rows=(Use("strength"), Use("radius"))),
+                                Option(
+                                    "deconvolution",
+                                    rows=(
+                                        Use("strength"),
+                                        Use("radius"),
+                                        _number("iterations", _INT, 10, 1, 100, 1),
+                                    ),
+                                ),
+                            ),
+                            shared=(
+                                _number("strength", _FLOAT, 0.5, 0, 3, 0.01),
+                                _number("radius", _FLOAT, 1.0, 0.5, 5.0, 0.1),
+                            ),
+                        ),
+                        Output("output", TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"image": MappingSource.copy("image")},
+                            outputs={"IMAGE": "output"},
+                            warning=(
+                                "The sharpen method and its settings are replaced by the default "
+                                "sharpening. Mask inputs are not supported."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -343,50 +330,6 @@ class ImageSharpen(Node):
             :, :, sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius
         ].movedim(1, -1)
         return cls.outputs(IMAGE=torch.clamp(output, 0, 1).to(management.intermediate_device()))
-
-
-class ImageScaleToTotalPixels(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.image.image_scale_to_total_pixels",
-                "Scale Image to Total Pixels",
-                "image/upscaling",
-                (
-                    Input("image", _IMAGE),
-                    _combo("upscale_method", _UPSCALE_METHODS),
-                    _number("megapixels", _FLOAT, 1.0, 0.01, 16.0, 0.01),
-                    Section(
-                        "advanced",
-                        label="Advanced",
-                        collapsed=True,
-                        rows=(
-                            _number(
-                                "resolution_steps",
-                                _INT,
-                                1,
-                                1,
-                                256,
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            "ImageScaleToTotalPixels",
-        )
-
-    @classmethod
-    def execute(
-        cls, *, image: Any, upscale_method: str, megapixels: float, resolution_steps: int
-    ) -> Mapping[str, object]:
-        utils = importlib.import_module("dinkster_inference.utils")
-        samples = materialize_image(image).movedim(-1, 1)
-        scale = math.sqrt(megapixels * 1024.0 * 1024.0 / (samples.shape[3] * samples.shape[2]))
-        width = round(samples.shape[3] * scale / resolution_steps) * resolution_steps
-        height = round(samples.shape[2] * scale / resolution_steps) * resolution_steps
-        output = utils.common_upscale(samples, int(width), int(height), upscale_method, "disabled")
-        return cls.outputs(IMAGE=output.movedim(1, -1))
 
 
 class Canny(Node):

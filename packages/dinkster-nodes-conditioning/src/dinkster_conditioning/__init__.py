@@ -33,7 +33,6 @@ from .conditioning_files import (
     SaveConditioning,
 )
 from .controlnet import (
-    ControlNetApply,
     ControlNetApplyAdvanced,
     ControlNetInpaintingAliMamaApply,
     SetUnionControlNetType,
@@ -76,7 +75,6 @@ NODES = (
     ReferenceLatent,
     ReferenceMultiLatent,
     InpaintModelConditioning,
-    ControlNetApply,
     ControlNetApplyAdvanced,
     SetUnionControlNetType,
     ControlNetInpaintingAliMamaApply,

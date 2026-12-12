@@ -7,6 +7,8 @@ import math
 import string
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+from itertools import product
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -16,7 +18,10 @@ from dinkster_api.v1 import (
     CORE_STRING,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
+    MappingSource,
     Members,
     MirrorSpec,
     MirrorTolerance,
@@ -24,12 +29,21 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    Preview,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     StringWidget,
     TextCompletionItem,
     TextCompletions,
     TypeExpr,
     with_identity_replacement,
 )
+
+from .loop_imports import comfy_loop_import, tensor_loop_import
 
 simple_eval = cast("Callable[..., object]", importlib.import_module("simpleeval").simple_eval)
 
@@ -73,9 +87,123 @@ class ComfyMathExpression(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_math_expression",
+            node_type="dinkster.utilities.math_expression",
             display_name="Math Expression",
             category="utilities",
+            replacements=(
+                ReplacementRule(
+                    "SimpleCalculatorKJ",
+                    source_body=(
+                        Input(
+                            "expression",
+                            TypeExpr.concrete(CORE_STRING),
+                            default="a + b",
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Group(
+                            "variables",
+                            value=Input(
+                                "var",
+                                TypeExpr.union(CORE_INT, CORE_FLOAT, CORE_BOOLEAN),
+                                pin_first=True,
+                                required=False,
+                            ),
+                            min_members=2,
+                            optional_after_minimum=True,
+                            keys=Named(tuple("abcdefghijk")),
+                        ),
+                        Output("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
+                        Output("INT", TypeExpr.concrete(CORE_INT)),
+                        Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.utilities.math_expression",
+                            inputs={"expression": MappingSource.copy("expression")},
+                            input_families={
+                                "values": InputFamilyMapping.copy(
+                                    "variables",
+                                    inputs={"value": MappingSource.link("var")},
+                                    source_template=("var",),
+                                ),
+                            },
+                            outputs={"FLOAT": "FLOAT", "INT": "INT", "BOOL": "BOOLEAN"},
+                            warning="The expression may use different functions or operations.",
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "_IntOperations",
+                    migration=ReplacementMigration(("a", "b", "operation")),
+                    source_body=(
+                        Input("a", TypeExpr.concrete(CORE_INT), default=0),
+                        Input("b", TypeExpr.concrete(CORE_INT), default=0),
+                        Input("operation", TypeExpr.concrete(CORE_STRING), default="add"),
+                        Output("INT", TypeExpr.concrete(CORE_INT)),
+                        Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN)),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.utilities.math_expression",
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals("operation", operation),
+                                *(
+                                    ReplacementPredicate.input_connected(key)
+                                    if wired
+                                    else ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(key)
+                                    )
+                                    for key, wired in zip(("a", "b"), connected, strict=True)
+                                ),
+                            ),
+                            nodes={
+                                key: ReplacementNode.build("dinkster.utilities.primitive_int")
+                                for key, wired in zip(("a", "b"), connected, strict=True)
+                                if not wired
+                            },
+                            inputs={
+                                "expression": MappingSource.constant(expression),
+                                **{
+                                    f"{key}:value": MappingSource.copy(key)
+                                    for key, wired in zip(("a", "b"), connected, strict=True)
+                                    if not wired
+                                },
+                            },
+                            input_families={
+                                "values": InputFamilyMapping.from_members(
+                                    *(
+                                        InputFamilyMember.build(
+                                            key,
+                                            inputs={"value": MappingSource.link(key)}
+                                            if wired
+                                            else {},
+                                        )
+                                        for key, wired in zip(("a", "b"), connected, strict=True)
+                                    )
+                                )
+                            },
+                            links=tuple(
+                                ReplacementLink(f"{key}:INT", f"values.{key}")
+                                for key, wired in zip(("a", "b"), connected, strict=True)
+                                if not wired
+                            ),
+                            outputs={"INT": "INT", "BOOL": "BOOLEAN"},
+                        )
+                        for operation, expression in (
+                            ("add", "a + b"),
+                            ("subtract", "a - b"),
+                            ("multiply", "a * b"),
+                            ("divide", "a // b if b else 0"),
+                            ("modulo", "a % b if b else 0"),
+                            ("power", "a ** b"),
+                            *((op, f"a {op} b") for op in ("==", "!=", "<", ">", "<=", ">=")),
+                        )
+                        for connected in product((False, True), repeat=2)
+                    )
+                    + (ReplacementCase.build("_IntOperations"),),
+                ),
+            ),
+            import_rules=(comfy_loop_import(), tensor_loop_import()),
             mirror=MirrorSpec(
                 kind="expression",
                 # Grammar 2 matches CPython 3.14's compensated float/int sum.
@@ -87,10 +215,13 @@ class ComfyMathExpression(Node):
                 tolerance=MirrorTolerance(relative=1e-12),
             ),
             body=(
+                Output("FLOAT", TypeExpr.concrete(CORE_FLOAT), own_row=True),
+                Output("INT", TypeExpr.concrete(CORE_INT), own_row=True),
+                Output("BOOL", TypeExpr.concrete(CORE_BOOLEAN), own_row=True),
                 Input(
                     "expression",
                     TypeExpr.concrete(CORE_STRING),
-                    default="a + b",
+                    default="a",
                     widget=StringWidget(
                         multiline=True,
                         completions=TextCompletions(
@@ -106,6 +237,7 @@ class ComfyMathExpression(Node):
                         ),
                     ),
                 ),
+                Preview(),
                 Group(
                     "values",
                     value=Input(
@@ -113,16 +245,14 @@ class ComfyMathExpression(Node):
                         TypeExpr.union(CORE_FLOAT, CORE_INT, CORE_BOOLEAN),
                         pin_first=True,
                     ),
-                    min_members=1,
+                    min_members=0,
                     optional_after_minimum=True,
                     keys=Named(tuple(string.ascii_lowercase)),
                 ),
-                Output("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
-                Output("INT", TypeExpr.concrete(CORE_INT)),
-                Output("BOOL", TypeExpr.concrete(CORE_BOOLEAN)),
             ),
         )
-        return with_identity_replacement(schema, "ComfyMathExpression")
+        declared = with_identity_replacement(schema, "ComfyMathExpression")
+        return replace(declared, replacements=(*declared.replacements, *schema.replacements))
 
     @classmethod
     def execute(cls, *, expression: str, values: Members[Item]) -> Mapping[str, object]:

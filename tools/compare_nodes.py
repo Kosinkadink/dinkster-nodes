@@ -3,7 +3,10 @@
 Derived from the node-interface comparison in comfy-vibe-station issue 504.
 Classes match schema-declared replacement sources for packs selected in the scope
 data, and their original ids otherwise. Aliases and labels never match an id
-or a value. The only additional input is an appended optional save mount.
+or a value. Graph and Repeat imports are reported separately in import_coverage;
+they count as differing, never as identical native nodes. Their recorded source
+bodies are compared, not treated as proof of the target graph's behavior.
+The only additional input is an appended optional save mount.
 Source-marked file combos and strings may use an ASSET socket and asset picker.
 Scalar STRING files with an empty default use an optional ASSET with no default
 file to represent no paint; multiline text metadata does not apply to ASSET files.
@@ -323,6 +326,11 @@ def _native_inputs(
                     "control_after_generate": "afterRun",
                     "forceInput": "pinFirst",
                 }.get(key, key)
+                if wire_key not in widget and wire_key not in item:
+                    wire_key = {
+                        "control_after_generate": "controlAfterGenerate",
+                        "forceInput": "forceInput",
+                    }.get(key, wire_key)
                 if wire_key in widget:
                     value = widget[wire_key]
                     # Schema wire encodes integers outside JS's safe range as decimal strings.
@@ -763,12 +771,16 @@ def compare_registry(
     for name in sorted((listed.keys() | known) - set(classes)):
         difference_errors.append(f"listed difference names a class the reference lacks: {name}")
     identities: dict[str, tuple[str, str]] = {}
+    import_bodies: dict[str, list[dict[str, Any]]] = {}
+    import_coverage: dict[str, dict[str, Any]] = {}
+    namespace_owners = {pack.replace("-", "."): pack for pack in migrated}
+    namespace_owners.update(scope.get("namespaceOwners", {}))
     # A nested official namespace belongs to the most specific selected pack.
     moved_owners = {
         key: pack
         for key in served
-        for pack in sorted(migrated, key=len)
-        if key.startswith(pack.replace("-", ".") + ".")
+        for namespace, pack in sorted(namespace_owners.items(), key=lambda item: len(item[0]))
+        if pack in migrated and key.startswith(namespace + ".")
     }
     for key, schema in served.items():
         if key not in moved_owners:
@@ -777,13 +789,59 @@ def compare_registry(
             # A same-type migration retires paths; it names no other class.
             if rule["from"] == key:
                 continue
-            if not rule.get("cases") or any(case.get("to") != key for case in rule["cases"]):
-                errors.append(f"{key}: replacement must target its declaring node")
+            cases = rule.get("cases", [])
+            join = rule.get("kind") == "join"
+            supported = (
+                rule.get("joins", [])
+                if join
+                else [case for case in cases if not case.get("unsupported")]
+            )
+            repeat = rule.get("kind") == "repeat"
+            targets = {
+                node["type"] for case in supported for node in case.get("nodes", {}).values()
+            }
+            if not repeat and not join:
+                targets.update(case.get("to") for case in supported)
+            if (
+                not supported
+                or targets - served.keys()
+                or (repeat and any(not case.get("repeat") for case in supported))
+            ):
+                errors.append(f"{key}: replacement requires registered targets and supported cases")
                 continue
-            source = rule["from"]
-            if source in identities:
-                raise ValueError(f"duplicate replacement source class: {source}")
-            identities[source] = (key, moved_owners[key])
+            graph_import = (
+                repeat
+                or join
+                or any(
+                    case.get("to") != key or case.get("nodes") or case.get("links")
+                    for case in cases
+                )
+            )
+            sources = {rule["from"]: rule.get("sourceBody")}
+            if repeat:
+                sources[rule.get("open")] = rule.get("openBody")
+            if graph_import and any(
+                not isinstance(source, str) or not isinstance(body, list)
+                for source, body in sources.items()
+            ):
+                errors.append(f"{key}: graph import requires recorded source bodies")
+                continue
+            for source, body in sources.items():
+                if source in identities:
+                    raise ValueError(f"duplicate replacement source class: {source}")
+                identities[source] = (key, moved_owners[key])
+                if graph_import:
+                    import_bodies[source] = body
+                    import_coverage[source] = {
+                        "kind": "repeat" if repeat else "join" if join else "graph",
+                        "declaring_node": key,
+                        "targets": sorted(targets),
+                        "supported_cases": len(supported),
+                        "unsupported_cases": [
+                            case["unsupported"] for case in cases if case.get("unsupported")
+                        ],
+                        "warnings": [case["warning"] for case in cases if case.get("warning")],
+                    }
     conditional_options = {}
     if reference.get("builtin_import_failures"):
         errors.append(
@@ -795,7 +853,8 @@ def compare_registry(
             (
                 rule
                 for rule in scope["exclusions"]
-                if any(row.get(flag) for flag in rule.get("flags", []))
+                if row["class_name"] in rule.get("classNames", [])
+                or any(row.get(flag) for flag in rule.get("flags", []))
                 or row.get("file") in rule.get("files", [])
                 or any(
                     str(row.get("file", "")).startswith(prefix)
@@ -865,7 +924,20 @@ def compare_registry(
             status = "absent"
         else:
             try:
-                differences = compare(row, served[node_type], expected_node_type=node_type)
+                if name in import_bodies:
+                    # Source metadata is not a native target's title/category.
+                    differences = ["graph import only; not a registered native node"] + compare(
+                        row,
+                        {
+                            "nodeType": name,
+                            "displayName": row.get("display_name") or name,
+                            "category": row.get("category"),
+                            "outputNode": row.get("output_node"),
+                            "body": import_bodies[name],
+                        },
+                    )
+                else:
+                    differences = compare(row, served[node_type], expected_node_type=node_type)
             except (KeyError, TypeError, ValueError, IndexError) as exc:
                 differences = [f"invalid interface: {type(exc).__name__}: {exc}"]
             status = (
@@ -926,6 +998,7 @@ def compare_registry(
         },
         "engine_exclusions": {},
         "conditional_options": conditional_options,
+        "import_coverage": import_coverage,
         "registry_errors": sorted(set(errors)),
         "difference_errors": difference_errors,
         "rows": results,

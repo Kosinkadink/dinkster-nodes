@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
 
@@ -75,7 +76,7 @@ def _angle(
         name,
         _FLOAT,
         default=0.0,
-        widget=NumberWidget(min=minimum, max=maximum, step=0.1, round=False),
+        widget=NumberWidget(min=minimum, max=maximum, step=0.1),
     )
 
 
@@ -206,9 +207,9 @@ class StableZero123_Conditioning_Batched(Node):
             cameras.append(camera_embeddings(elevation, azimuth))
             elevation += elevation_batch_increment
             azimuth += azimuth_batch_increment
-        utils = importlib.import_module("dinkster_inference.utils")
         conditioning = torch.cat(
-            [utils.repeat_to_batch_size(pooled, batch_size), torch.cat(cameras, dim=0)], dim=-1
+            [match_batch_counts([pooled], count=batch_size)[0], torch.cat(cameras, dim=0)],
+            dim=-1,
         )
         return cls.outputs(
             positive=[[conditioning, {"concat_latent_image": encoded}]],

@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     MASK_TYPE,
+    REGION_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -28,11 +29,9 @@ from dinkster_api.v1 import (
 from .geometry import IMAGE
 from .support import combo_input as _combo
 from .support import number_input as _number
-from .types import DETECTION_TYPE
 
 MASK = TypeExpr.concrete(MASK_TYPE)
-DETECTION = TypeExpr.concrete(DETECTION_TYPE)
-DETECTIONS = TypeExpr.list_of(DETECTION)
+REGIONS = TypeExpr.concrete(REGION_TYPE)
 MASKS = TypeExpr.list_of(MASK)
 COMBO = TypeExpr.concrete(CORE_COMBO)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -112,7 +111,7 @@ class DetectObjects(Node):
                         ),
                     ),
                 ),
-                Output("detections", DETECTIONS),
+                Output("regions", REGIONS),
                 Output("count", INT),
             ),
             search_terms=(
@@ -145,7 +144,7 @@ class SegmentDetections(Node):
             ),
             body=(
                 Input("image", IMAGE),
-                Input("detections", DETECTIONS),
+                Input("regions", REGIONS),
                 _model_input(
                     (
                         ComboOption("sam-3.1", "SAM 3.1"),
@@ -153,7 +152,7 @@ class SegmentDetections(Node):
                     )
                 ),
                 _provider_input(SEGMENT_PROVIDER_CHOICE),
-                Output("detections", DETECTIONS),
+                Output("regions", REGIONS),
                 Output("masks", MASKS),
             ),
             search_terms=(
@@ -199,7 +198,7 @@ class SegmentByText(Node):
                         ),
                     ),
                 ),
-                Output("detections", DETECTIONS),
+                Output("regions", REGIONS),
                 Output("masks", MASKS),
             ),
             search_terms=(
@@ -262,7 +261,7 @@ class TrackObjects(Node):
             ),
             body=(
                 Input("image", IMAGE),
-                Input("detections", DETECTIONS, required=False),
+                Input("regions", REGIONS, required=False),
                 Input("initial_masks", MASK, required=False),
                 _provider_input(TRACK_PROVIDER_CHOICE),
                 Output("masks", MASKS),

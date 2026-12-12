@@ -19,7 +19,6 @@ from .checkpoint_save import ImageOnlyCheckpointSave
 from .clip import unCLIPConditioning
 from .clip_sd3 import CLIPTextEncodeSD3
 from .clip_sdxl import CLIPTextEncodeSDXL, CLIPTextEncodeSDXLRefiner
-from .controlnet import ControlNetApplySD3
 from .gligen_conditioning import GLIGENTextBoxApply
 from .latent_model_specific import EmptySD3LatentImage
 from .model_file_loaders import GLIGENLoader, ImageOnlyCheckpointLoader, unCLIPCheckpointLoader
@@ -45,7 +44,6 @@ NODES = (
     CLIPTextEncodeSD3,
     CLIPTextEncodeSDXLRefiner,
     CLIPTextEncodeSDXL,
-    ControlNetApplySD3,
     GLIGENTextBoxApply,
     EmptySD3LatentImage,
     unCLIPCheckpointLoader,

@@ -4,6 +4,7 @@ from dinkster_api.v1 import (
     AUDIO_TYPE,
     CLIP_TYPE,
     CONDITIONING_TYPE,
+    LATENT_UPSCALE_MODEL_TYPE,
     MODEL_PATCH_TYPE,
     MODEL_TYPE,
     VAE_TYPE,
@@ -21,6 +22,9 @@ from dinkster_inference_wire.hook_values import normalize_clip_hook_owners
 
 from .audio_generators import EmptyMiniMaxMusic3LatentAudio
 from .audio_music_conditioning import MiniMaxMusic3TextEncode, ReferenceTimbreAudio
+from .context_windows import MiniMaxH3ContextWindows
+from .image_conditioning import MiniMaxH3ImageConditioning, PH3ImageConditioning
+from .latent_upscale import MiniMaxH3LatentUpscaleWithModel
 from .minimax_h3_control import MiniMaxH3FunControlNetApply
 from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, MiniMaxH3AddGuide, MiniMaxH3ImageToVideo
 from .minimax_h3_reference import MiniMaxH3ReferenceToVideo
@@ -30,11 +34,15 @@ NODES = (
     EmptyMiniMaxH3LatentAV,
     EmptyMiniMaxMusic3LatentAudio,
     MiniMaxH3AddGuide,
+    MiniMaxH3ContextWindows,
     MiniMaxH3FunControlNetApply,
+    MiniMaxH3ImageConditioning,
     MiniMaxH3ImageToVideo,
+    MiniMaxH3LatentUpscaleWithModel,
     MiniMaxH3ReferenceToVideo,
     MiniMaxH3SigmaShift,
     MiniMaxMusic3TextEncode,
+    PH3ImageConditioning,
     ReferenceTimbreAudio,
 )
 
@@ -46,7 +54,7 @@ def register_types(registry: TypeRegistry) -> None:
         register_audio_value_type(registry, AUDIO_TYPE, resolver_from_env())
     if CONDITIONING_TYPE not in registry:
         register_conditioning_type(registry, resident_table=default_pool())
-    for type_id in (CLIP_TYPE, MODEL_TYPE, MODEL_PATCH_TYPE, VAE_TYPE):
+    for type_id in (CLIP_TYPE, MODEL_TYPE, MODEL_PATCH_TYPE, VAE_TYPE, LATENT_UPSCALE_MODEL_TYPE):
         if type_id not in registry:
             register_resident_type(
                 registry,

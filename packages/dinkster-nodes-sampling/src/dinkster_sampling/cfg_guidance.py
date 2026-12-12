@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_FLOAT,
+    CORE_INT,
     MODEL_TYPE,
+    BooleanWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
     TypeExpr,
     with_identity_replacement,
@@ -38,7 +46,7 @@ def optimized_scale(positive: Any, negative: Any) -> Any:
 class CFGZeroStar(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.cfg_zero_star",
                 category="advanced/guidance",
@@ -48,6 +56,57 @@ class CFGZeroStar(Node):
                 ),
             ),
             "CFGZeroStar",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CFGZeroStarAndInit",
+                    migration=ReplacementMigration(("use_zero_init", "zero_init_steps")),
+                    source_body=(
+                        Input("model", _MODEL),
+                        Input(
+                            "use_zero_init",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "zero_init_steps",
+                            TypeExpr.concrete(CORE_INT),
+                            default=0,
+                            widget=NumberWidget(min=0, step=1),
+                        ),
+                        Output("MODEL", _MODEL),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("use_zero_init")
+                                ),
+                                ReplacementPredicate.value_equals("use_zero_init", False),
+                            )
+                            if disabled
+                            else None,
+                            inputs={"model": MappingSource.copy("model")},
+                            outputs={"MODEL": "MODEL"},
+                            discard_inputs=("use_zero_init", "zero_init_steps"),
+                            warning=(
+                                "The guidance correction changes, so sampling results change."
+                                + (
+                                    ""
+                                    if disabled
+                                    else " The first sampling steps are no longer forced to zero."
+                                )
+                            ),
+                        )
+                        for disabled in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -189,7 +248,7 @@ class APG(Node):
         def pre_cfg(args: dict[str, Any]) -> Any:
             nonlocal previous_sigma, running_average
             outputs = args["conds_out"]
-            if len(outputs) == 1:
+            if len(outputs) <= 1 or None in args["conds"][:2]:
                 return outputs
             cond, uncond = outputs[:2]
             sigma = args["sigma"][0]

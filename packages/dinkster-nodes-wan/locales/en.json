@@ -1,5 +1,11 @@
 {
   "nodes": {
+    "dinkster.wan.relay_vsr_conditioning": {
+      "displayName": "RelayVSR conditioning"
+    },
+    "dinkster.wan.vsr_decode": {
+      "displayName": "VSR decode"
+    },
     "dinkster.wan.generate_tracks": {
       "displayName": "Generate Video Tracks"
     },
@@ -92,9 +98,6 @@
     },
     "dinkster.wan.wan_vace_to_video": {
       "displayName": "WanVaceToVideo"
-    },
-    "dinkster.wan.wan_block_swap": {
-      "displayName": "wanBlockSwap"
     }
   },
   "searchTerms": {
@@ -199,9 +202,6 @@
       "video conditioning",
       "video control",
       "WanVaceToVideo"
-    ],
-    "dinkster.wan.wan_block_swap": [
-      "wanBlockSwap"
     ]
   }
 }

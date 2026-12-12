@@ -1,5 +1,14 @@
 {
   "nodes": {
+    "dinkster.models.vae_compute_dtype": {
+      "displayName": "VAE calculation format"
+    },
+    "dinkster.models.model_merge_moss_image": {
+      "displayName": "Merge MOSS image models"
+    },
+    "dinkster.models.model_merge_minimax_h3": {
+      "displayName": "Merge MiniMax H3 models"
+    },
     "dinkster.models.u_net_self_attention_multiply": {
       "displayName": "UNetSelfAttentionMultiply"
     },
@@ -243,14 +252,8 @@
     "dinkster.models.vae_loader": {
       "displayName": "Load VAE"
     },
-    "dinkster.models.diffusers_loader": {
-      "displayName": "Load Diffusers Model (DEPRECATED)"
-    },
     "dinkster.models.checkpoint_loader_simple": {
       "displayName": "Load Checkpoint"
-    },
-    "dinkster.models.checkpoint_loader": {
-      "displayName": "Load Checkpoint With Config (DEPRECATED)"
     },
     "dinkster.models.control_net_loader": {
       "displayName": "Load ControlNet Model"
@@ -571,10 +574,6 @@
     "dinkster.models.vae_loader": [
       "VAELoader"
     ],
-    "dinkster.models.diffusers_loader": [
-      "load diffusers model",
-      "DiffusersLoader"
-    ],
     "dinkster.models.checkpoint_loader_simple": [
       "load model",
       "checkpoint",
@@ -583,11 +582,6 @@
       "ckpt",
       "model",
       "CheckpointLoaderSimple"
-    ],
-    "dinkster.models.checkpoint_loader": [
-      "load model",
-      "model loader",
-      "CheckpointLoader"
     ],
     "dinkster.models.control_net_loader": [
       "controlnet",

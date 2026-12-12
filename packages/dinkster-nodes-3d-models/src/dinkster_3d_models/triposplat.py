@@ -34,6 +34,7 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 
 def _preprocess(image: Any, mask: Any, erode_radius: int, size: int) -> Any:
@@ -116,11 +117,9 @@ class TripoSplatPreprocessImage(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         functional = importlib.import_module("torch.nn.functional")
-        utils = importlib.import_module("dinkster_inference.utils")
         image, mask = materialize_image(image), materialize_image(mask)
         size = max(16, (int(size) // 16) * 16)
-        if mask.shape[0] != image.shape[0]:
-            mask = utils.repeat_to_batch_size(mask, image.shape[0])
+        mask = match_batch_counts([mask], count=len(image))[0]
         if tuple(mask.shape[1:]) != tuple(image.shape[1:3]):
             mask = functional.interpolate(
                 mask[:, None].float(),

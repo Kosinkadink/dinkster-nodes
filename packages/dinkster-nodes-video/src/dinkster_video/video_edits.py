@@ -1,63 +1,86 @@
-"""Native temporal and spatial editing of component and encoded VIDEO values."""
+"""Recorded video geometry, selection, timing and audio policies."""
 
 from __future__ import annotations
 
 import io
+import math
 from collections.abc import Mapping
+from dataclasses import replace
+from fractions import Fraction
 from typing import cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
-    VIDEO_EDIT_TYPE,
+    CORE_INT,
     VIDEO_TYPE,
+    BooleanWidget,
+    Choice,
+    ComboWidget,
     CustomWidgetDescriptor,
+    Editor,
+    Formula,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
+    Note,
     NumberWidget,
+    Option,
     Output,
-    Section,
+    Record,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
+    Row,
+    Set,
+    State,
     TypeExpr,
-    assemble_video,
+    ValueTransform,
     bind_video_value,
-    coerce_video,
-    disassemble_video,
     edit_video,
     effective_video_facts,
     resolver_from_env,
     save_video_stream,
     video_from_source,
-    with_identity_replacement,
 )
 
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
+_INT = TypeExpr.concrete(CORE_INT)
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
+_COMBO = TypeExpr.concrete(CORE_COMBO)
+
+_ROTATE_TURNS = {"0": 0, "90": 1, "180": 2, "270": 3}
+_FLIP_AXES = {
+    "none": (False, False),
+    "horizontal": (True, False),
+    "vertical": (False, True),
+    "both": (True, True),
+}
 
 
 def _trim_video(
-    video: object, start_time: float, duration: float, strict_duration: bool, action: str
+    video: object, start_time: float, duration: float, strict_duration: bool
 ) -> dict[str, object]:
     value = bind_video_value(video, resolver_from_env())
+    if duration < 0:
+        raise ValueError(f"the duration must be 0 or more, got {duration}")
+    if start_time == 0 and duration == 0:
+        return value
     source_duration = effective_video_facts(value)["duration"]
     if "components" in value and not value["edits"]:
-        # Source component trims reject overruns even when strict_duration is false.
+        # Frames held in memory refuse a window past their end even when not strict.
         if float(cast(float, source_duration)) < start_time + duration:
             raise ValueError(
-                f"Failed to {action} video:\nSource duration: {float(cast(float, source_duration))}"
+                f"Failed to trim video:\nSource duration: {float(cast(float, source_duration))}"
                 f"\nStart time: {start_time}\nTarget duration: {duration}"
             )
         with io.BytesIO() as encoded:
             save_video_stream(value, encoded, container="mp4", source_components=True)
             value = video_from_source(encoded.getvalue())
-    else:
-        # File trims replace the previous duration and add raw start offsets.
-        edits = cast(list[Mapping[str, object]], value["edits"])
-        for edit in edits:
-            if "trim" in edit:
-                start_time += float(cast(Mapping[str, float], edit["trim"])["start_time"])
-        value["edits"] = [edit for edit in edits if "trim" not in edit]
+    # The engine resolves each trim against what the trims before it kept.
     return edit_video(
         value,
         {
@@ -67,158 +90,501 @@ def _trim_video(
     )
 
 
-class VideoSlice(Node):
+def frame_window(
+    start_frame: int, frame_count: int, total: int | None, fps: Fraction, strict: bool
+) -> tuple[float, float]:
+    """A frame window in seconds. Not strict, a start past the end keeps the
+    last frame and a count past the end keeps what is there, as ComfyUI's
+    Crop Video (Temporal) does."""
+    if not strict and total is not None:
+        start_frame = min(start_frame, max(total - 1, 0))
+        if frame_count:
+            frame_count = min(frame_count, total - start_frame)
+    return float(start_frame / fps), float(frame_count / fps)
+
+
+class TrimVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.video.video_slice",
+            node_type="dinkster.video.trim_video",
             display_name="Trim Video",
             category="video",
+            description="Keep part of a video, by time or by frames.",
             search_terms=(
+                "trim video",
                 "trim video duration",
+                "cut video",
                 "skip first frames",
                 "frame load cap",
                 "start time",
+                "video slice",
+                "crop video temporal",
+                "trim video advanced",
+            ),
+            body=(
+                Input("video", _VIDEO),
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "TRIM",
+                        {"unfolded": True, "fromInputs": True},
+                        reads={"video": "video"},
+                        writes={
+                            "start_time": "unit.start_time",
+                            "duration": "unit.duration",
+                            "start_frame": "unit.start_frame",
+                            "frame_count": "unit.frame_count",
+                            "last_duration": "last_duration",
+                            "last_fps": "last_fps",
+                        },
+                    ),
+                ),
+                Choice(
+                    "unit",
+                    options=(
+                        Option(
+                            "time",
+                            rows=(
+                                Row(
+                                    rows=(
+                                        Input(
+                                            "start_time",
+                                            _FLOAT,
+                                            default=0.0,
+                                            widget=NumberWidget(min=-1e5, max=1e5, step=0.01),
+                                            tooltip="Start time in seconds",
+                                        ),
+                                        Input(
+                                            "duration",
+                                            _FLOAT,
+                                            default=0.0,
+                                            widget=NumberWidget(min=0.0, step=0.01),
+                                            tooltip="Duration in seconds, or 0 for the rest "
+                                            "of the video",
+                                        ),
+                                    )
+                                ),
+                            ),
+                        ),
+                        Option(
+                            "frames",
+                            # One field per line: "frame count" does not fit half a node's width.
+                            rows=(
+                                Input(
+                                    "start_frame",
+                                    _INT,
+                                    default=0,
+                                    widget=NumberWidget(min=0, max=10_000_000, step=1),
+                                    tooltip="The first frame kept, counting from 0",
+                                ),
+                                Input(
+                                    "frame_count",
+                                    _INT,
+                                    default=0,
+                                    widget=NumberWidget(min=0, max=10_000_000, step=1),
+                                    tooltip="Frames kept, or 0 for the rest of the video",
+                                ),
+                            ),
+                        ),
+                    ),
+                    default="time",
+                    # Switching the unit keeps the window, counted at the rate the last run saw.
+                    on_edit=tuple(
+                        Set(
+                            field,
+                            Formula(
+                                f"({value}) if previous(unit) != unit and unit == '{to}' "
+                                f"else {field}"
+                            ),
+                        )
+                        for to, field, value in (
+                            (
+                                "frames",
+                                "unit.start_frame",
+                                "max(0, round(unit.start_time * last_fps))",
+                            ),
+                            ("frames", "unit.frame_count", "round(unit.duration * last_fps)"),
+                            ("time", "unit.start_time", "unit.start_frame / last_fps"),
+                            ("time", "unit.duration", "unit.frame_count / last_fps"),
+                        )
+                    ),
+                ),
+                Input(
+                    "strict_duration",
+                    _BOOLEAN,
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                    tooltip="Stop the run when the video is too short for the window.",
+                ),
+                State("last_duration", _FLOAT, part_of_run=False),
+                State("last_fps", _FLOAT, part_of_run=False),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+        return _with_comfy_rules(schema)
+
+    @classmethod
+    def execute(
+        cls, *, video: object, unit: Record, strict_duration: bool = False
+    ) -> Mapping[str, object]:
+        if unit.key != "frames":
+            return cls.outputs(
+                video=_trim_video(
+                    video,
+                    float(cast(float, unit.get("start_time", 0.0))),
+                    float(cast(float, unit.get("duration", 0.0))),
+                    strict_duration,
+                )
+            )
+        value = bind_video_value(video, resolver_from_env())
+        facts = effective_video_facts(value)
+        fps = cast("Fraction | None", facts["fps"])
+        if fps is None:
+            raise ValueError("the video has no frame rate, so it cannot be trimmed by frames")
+        duration = cast("Fraction | None", facts["duration"])
+        total = None if duration is None else math.floor(duration * fps + Fraction(1, 2))
+        start_time, length = frame_window(
+            int(cast(int, unit.get("start_frame", 0))),
+            int(cast(int, unit.get("frame_count", 0))),
+            total,
+            Fraction(fps),
+            strict_duration,
+        )
+        return cls.outputs(video=_trim_video(value, start_time, length, strict_duration))
+
+
+def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
+    """ComfyUI workflows with a trim node open on Trim Video with their values."""
+    target = schema.node_type
+
+    def by_time(start: MappingSource, duration: MappingSource) -> ReplacementCase:
+        return ReplacementCase.build(
+            target,
+            inputs={
+                "video": MappingSource.copy("video"),
+                "unit.start_time": start,
+                "unit.duration": duration,
+                "strict_duration": MappingSource.copy("strict_duration"),
+            },
+            outputs={"video": "video"},
+            slot_variants={"unit": "time"},
+        )
+
+    def window(name: str) -> MappingSource:
+        return MappingSource.from_value("trim", ValueTransform.field("trim", name))
+
+    rules = (
+        ReplacementRule(
+            from_type="Video Slice",
+            cases=(by_time(MappingSource.copy("start_time"), MappingSource.copy("duration")),),
+            migration=ReplacementMigration(("video", "start_time", "duration", "strict_duration")),
+        ),
+        ReplacementRule(
+            from_type="VideoTrim",
+            cases=(by_time(window("start_time"), window("duration")),),
+            migration=ReplacementMigration(("video", "trim", "strict_duration")),
+        ),
+        ReplacementRule(
+            from_type="VideoTemporalCrop",
+            cases=(
+                ReplacementCase.build(
+                    target,
+                    inputs={
+                        "video": MappingSource.copy("video"),
+                        "unit.start_frame": MappingSource.copy("start_frame"),
+                        "unit.frame_count": MappingSource.copy("length"),
+                    },
+                    outputs={"video": "video"},
+                    slot_variants={"unit": "frames"},
+                ),
+            ),
+            migration=ReplacementMigration(("video", "start_frame", "length")),
+        ),
+    )
+    return replace(schema, replacements=rules)
+
+
+class OrientVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.orient_video",
+            display_name="Orient Video",
+            category="video",
+            description=(
+                "Flip or quarter-turn a video without re-encoding or changing its timing and audio."
+            ),
+            search_terms=(
+                "flip video",
+                "rotate video",
+                "orient video",
+                "mirror video",
+                "quarter turn",
+                "transpose video",
             ),
             body=(
                 Input("video", _VIDEO),
                 Input(
-                    "start_time",
-                    _FLOAT,
-                    default=0.0,
-                    widget=NumberWidget(min=-1e5, max=1e5, step=0.001),
-                    tooltip="Start time in seconds",
+                    "rotate",
+                    _COMBO,
+                    default="0",
+                    widget=ComboWidget(("0", "90", "180", "270")),
+                    tooltip="Clockwise quarter turn in degrees.",
                 ),
                 Input(
-                    "duration",
-                    _FLOAT,
-                    default=0.0,
-                    widget=NumberWidget(min=0.0, step=0.001),
-                    tooltip="Duration in seconds, or 0 for unlimited duration",
+                    "flip",
+                    _COMBO,
+                    default="none",
+                    widget=ComboWidget(("none", "horizontal", "vertical", "both")),
+                    tooltip="Mirror the video horizontally, vertically, or both before rotation.",
                 ),
-                Input("strict_duration", _BOOLEAN, default=False),
-                Output("video", _VIDEO),
+                Output("video", _VIDEO, preview=True),
             ),
         )
-        return with_identity_replacement(schema, "Video Slice")
 
     @classmethod
     def execute(
         cls,
         *,
         video: object,
-        start_time: float = 0.0,
-        duration: float = 0.0,
-        strict_duration: bool = False,
+        rotate: str = "0",
+        flip: str = "none",
     ) -> Mapping[str, object]:
-        return cls.outputs(video=_trim_video(video, start_time, duration, strict_duration, "slice"))
+        if rotate not in _ROTATE_TURNS:
+            raise ValueError(f"rotate must be one of 0, 90, 180, 270; got {rotate!r}")
+        if flip not in _FLIP_AXES:
+            raise ValueError(f"flip must be one of none, horizontal, vertical, both; got {flip!r}")
+        value = bind_video_value(video, resolver_from_env())
+        horizontal, vertical = _FLIP_AXES[flip]
+        if horizontal or vertical:
+            value = edit_video(value, {"flip": {"horizontal": horizontal, "vertical": vertical}})
+        clockwise = _ROTATE_TURNS[rotate]
+        if clockwise:
+            value = edit_video(value, {"rotate_90": {"clockwise": clockwise}})
+        return cls.outputs(video=value)
 
 
-class VideoTrim(Node):
+def _audio_input() -> Input:
+    return Input(
+        "audio",
+        _COMBO,
+        default="follow",
+        widget=ComboWidget(("follow", "drop")),
+        tooltip="Follow the pictures, or remove audio from the result.",
+    )
+
+
+class SelectVideoFrames(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.video.video_trim",
-            display_name="Trim Video (Advanced)",
+        return NodeSchema(
+            node_type="dinkster.video.select_video_frames",
+            display_name="Select video frames",
             category="video",
-            editor_role="video-trim",
-            output_node=True,
-            search_terms=("trim video duration", "skip first frames", "cut video", "start time"),
+            description="Keep a half-open frame range. Invalid bounds or steps stop the run.",
+            search_terms=("every nth", "video range", "skip frames"),
             body=(
                 Input("video", _VIDEO),
-                Input(
-                    "trim",
-                    TypeExpr.concrete(VIDEO_EDIT_TYPE),
-                    default={"trim": {"start_time": 0.0, "duration": 0.0}},
-                    widget=CustomWidgetDescriptor(
-                        "VIDEO_EDIT",
-                        {"features": ["trim"]},
-                        writes={"strict_duration": "strict_duration"},
+                Input("start", _INT, default=0, widget=NumberWidget(min=0, step=1)),
+                Choice(
+                    "end",
+                    default="rest",
+                    options=(
+                        Option("rest", label="rest of video"),
+                        Option(
+                            "frame",
+                            label="stop before frame",
+                            rows=(
+                                Input("stop", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                            ),
+                        ),
                     ),
-                    tooltip="Trim window using start/end frames.",
                 ),
-                Section(
-                    "advanced",
-                    label="Advanced",
-                    collapsed=True,
-                    rows=(
-                        Input(
-                            "strict_duration",
-                            _BOOLEAN,
-                            default=False,
+                Input("step", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                Choice(
+                    "timing",
+                    default="preserve",
+                    options=(
+                        Option(
+                            "preserve",
+                            label="preserve timing",
+                            rows=(_audio_input(),),
+                            info="Keeps the selected span and frame timestamps, rebased to zero.",
+                        ),
+                        Option(
+                            "pack",
+                            label="pack frames",
+                            rows=(Note("audio_removed", "Audio is removed."),),
+                            info="Shortens the video at its recorded rate. Audio is removed.",
                         ),
                     ),
                 ),
                 Output("video", _VIDEO, preview=True),
             ),
         )
-        return with_identity_replacement(schema, "VideoTrim")
 
     @classmethod
     def execute(
-        cls, *, video: object, trim: Mapping[str, object] | None, strict_duration: bool = False
+        cls, *, video: object, start: int, end: Record, step: int, timing: Record
     ) -> Mapping[str, object]:
-        window = cast(Mapping[str, float], (trim or {}).get("trim") or {})
-        start_time, duration = float(window.get("start_time", 0)), float(window.get("duration", 0))
-        if duration < 0:
-            raise ValueError(f"Trim duration must be >= 0, got {duration}")
-        if start_time == 0 and duration == 0:
-            return cls.outputs(video=bind_video_value(video, resolver_from_env()))
-        return cls.outputs(video=_trim_video(video, start_time, duration, strict_duration, "trim"))
+        value = bind_video_value(video, resolver_from_env())
+        return cls.outputs(
+            video=edit_video(
+                value,
+                {
+                    "select_range": {
+                        "start": start,
+                        "stop": end.get("stop") if end.key == "frame" else None,
+                        "step": step,
+                        "timing": timing.key,
+                        "audio": timing.get(
+                            "audio", "follow" if timing.key == "preserve" else "drop"
+                        ),
+                    }
+                },
+            )
+        )
 
 
-class VideoCrop(Node):
+class ReverseVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.video.video_crop",
-            display_name="Crop Video",
+        return NodeSchema(
+            node_type="dinkster.video.reverse_video",
+            display_name="Reverse video",
             category="video",
-            editor_role="video-crop",
-            output_node=True,
-            search_terms=("crop video", "cut region", "spatial crop"),
+            description=(
+                "Reverse frame intervals and optionally audio. "
+                "Following audio requires a known duration."
+            ),
+            search_terms=("reverse frames", "backwards video"),
+            body=(Input("video", _VIDEO), _audio_input(), Output("video", _VIDEO, preview=True)),
+        )
+
+    @classmethod
+    def execute(cls, *, video: object, audio: str = "follow") -> Mapping[str, object]:
+        return cls.outputs(
+            video=edit_video(
+                bind_video_value(video, resolver_from_env()), {"reverse": {"audio": audio}}
+            )
+        )
+
+
+class RepeatVideo(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.repeat_video",
+            display_name="Repeat video",
+            category="video",
+            description="Repeat the clip or each frame without duplicating source pixels.",
+            search_terms=("loop video", "repeat frames"),
             body=(
                 Input("video", _VIDEO),
-                Input(
-                    "crop",
-                    TypeExpr.concrete(VIDEO_EDIT_TYPE),
-                    default={"crop": {"x": 0, "y": 0, "width": 0, "height": 0}},
-                    widget=CustomWidgetDescriptor("VIDEO_EDIT", {"features": ["crop"]}),
-                    tooltip="Crop region in pixels. Zero width/height keeps the full frame.",
+                Input("times", _INT, default=2, widget=NumberWidget(min=1, step=1)),
+                Choice(
+                    "order",
+                    default="whole_clip",
+                    options=(
+                        Option(
+                            "whole_clip",
+                            label="whole clip",
+                            rows=(_audio_input(),),
+                            info="Repeats the visual cycle and its trimmed audio together.",
+                        ),
+                        Option(
+                            "each_frame",
+                            label="each frame",
+                            rows=(Note("audio_removed", "Audio is removed."),),
+                            info="Holds each frame for the repeat count. Audio is removed.",
+                        ),
+                    ),
                 ),
                 Output("video", _VIDEO, preview=True),
             ),
         )
-        return with_identity_replacement(schema, "VideoCrop")
 
     @classmethod
-    def execute(cls, *, video: object, crop: Mapping[str, object] | None) -> Mapping[str, object]:
-        value = bind_video_value(video, resolver_from_env())
-        rectangle = cast(Mapping[str, object], (crop or {}).get("crop") or {})
-        edited = edit_video(
-            value,
-            {
-                "crop": {
-                    key: int(cast(int, rectangle.get(key, 0)))
-                    for key in ("x", "y", "width", "height")
-                }
-            },
+    def execute(cls, *, video: object, times: int, order: Record) -> Mapping[str, object]:
+        return cls.outputs(
+            video=edit_video(
+                bind_video_value(video, resolver_from_env()),
+                {
+                    "repeat": {
+                        "times": times,
+                        "order": order.key,
+                        "audio": order.get(
+                            "audio", "follow" if order.key == "whole_clip" else "drop"
+                        ),
+                    }
+                },
+            )
         )
-        before, after = effective_video_facts(value), effective_video_facts(edited)
-        if (before["width"], before["height"]) == (after["width"], after["height"]):
-            return cls.outputs(video=value)
-        if "components" in value and not value["edits"]:
-            # Component cropping clones pixels but retains the complete original audio.
-            components = dict(cast(Mapping[str, object], value["components"]))
-            pixels = coerce_video(
-                {"components": {**components, "audio": None}, "edits": edited["edits"]}
+
+
+class ChangeVideoRate(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.video.change_video_rate",
+            display_name="Change video rate",
+            category="video",
+            description="Set an exact rational rate by resampling or changing playback speed.",
+            search_terms=("video fps", "frame rate", "resample video", "reinterpret fps"),
+            body=(
+                Input("video", _VIDEO),
+                Input("numerator", _INT, default=24, widget=NumberWidget(min=1, step=1)),
+                Input("denominator", _INT, default=1, widget=NumberWidget(min=1, step=1)),
+                Choice(
+                    "mode",
+                    default="resample",
+                    options=(
+                        Option(
+                            "resample",
+                            label="preserve duration",
+                            rows=(_audio_input(),),
+                            info="Samples at the new rate while keeping the visual duration.",
+                        ),
+                        Option(
+                            "reinterpret",
+                            label="change speed",
+                            rows=(Note("audio_removed", "Audio is removed."),),
+                            info="Keeps frame count and changes playback speed. Audio is removed.",
+                        ),
+                    ),
+                ),
+                Output("video", _VIDEO, preview=True),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, video: object, numerator: int, denominator: int, mode: Record
+    ) -> Mapping[str, object]:
+        for name, value in (("numerator", numerator), ("denominator", denominator)):
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be an integer >= 1")
+        if mode.key not in ("resample", "reinterpret"):
+            raise ValueError("mode must be resample or reinterpret")
+        return cls.outputs(
+            video=edit_video(
+                bind_video_value(video, resolver_from_env()),
+                {
+                    "resample_fps" if mode.key == "resample" else "reinterpret_fps": {
+                        "fps": Fraction(numerator, denominator),
+                        "audio": mode.get("audio", "follow" if mode.key == "resample" else "drop"),
+                    }
+                },
             )
-            # Source component reconstruction uses its default encoding color space.
-            edited = assemble_video(
-                disassemble_video(pixels)["images"],
-                audio=components["audio"],
-                fps=components["fps"],
-                bit_depth=str(components["bit_depth"]),
-                color_space="sRGB",
-            )
-        return cls.outputs(video=edited)
+        )
+
+
+__all__ = [
+    "ChangeVideoRate",
+    "OrientVideo",
+    "RepeatVideo",
+    "ReverseVideo",
+    "SelectVideoFrames",
+    "TrimVideo",
+]

@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -49,6 +50,16 @@ def _integer(name: str, default: int, minimum: int, maximum: int, step: int | No
         default=default,
         widget=NumberWidget(min=minimum, max=maximum, step=step),
     )
+
+
+def video_vae_downscale_factors(vae: Any) -> Any:
+    factors = getattr(vae, "downscale_index_formula", None)
+    if factors is None:
+        raise ValueError(
+            "This node needs a video VAE, such as the LTXV VAE. "
+            "The connected VAE does not encode video."
+        )
+    return factors
 
 
 def get_noise_mask(latent: Mapping[str, Any], torch: Any) -> Any:
@@ -134,7 +145,13 @@ class LTXVImgToVideoInplace(Node):
                 Input("image", _IMAGE),
                 Input("latent", _LATENT),
                 Input("strength", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0)),
-                Input("bypass", _BOOLEAN, default=False, tooltip="Bypass the conditioning."),
+                Input(
+                    "bypass",
+                    _BOOLEAN,
+                    default=False,
+                    tooltip="Bypass the conditioning.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
                 Output("latent", _LATENT, label="latent"),
             ),
         )
@@ -148,7 +165,7 @@ class LTXVImgToVideoInplace(Node):
             return cls.outputs(latent=latent)
         source = materialize_latent(latent)
         samples = source["samples"].clone()
-        _, height_scale, width_scale = vae.downscale_index_formula
+        _, height_scale, width_scale = video_vae_downscale_factors(vae)
         height, width = samples.shape[-2] * height_scale, samples.shape[-1] * width_scale
         pixels = materialize_image(image)
         if pixels.shape[1] != height or pixels.shape[2] != width:

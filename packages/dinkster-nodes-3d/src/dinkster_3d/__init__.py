@@ -3,6 +3,7 @@
 from dinkster_api.v1 import (
     ASSET_TYPE,
     COLOR_TYPE,
+    GEOMETRY_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
     MOUNT_TYPE,
@@ -13,18 +14,20 @@ from dinkster_api.v1 import (
     register_file3d_types,
     register_load3d_camera_type,
     register_load3d_model_info_type,
-    register_load3d_type,
     register_media_types,
     register_mesh_type,
     register_mount_type,
     register_splat_type,
     register_video_value_type,
+    register_vision_packet_types,
     register_voxel_type,
     resolver_from_env,
 )
 
 from .camera_angle import CameraAngle
 from .camera_info import CreateCameraInfo
+from .camera_rig import BatchCameras, CreateCameraOrbit
+from .depth_geometry import GeometryToMesh, RenderGeometry
 from .gaussian_splat import GetSplatCount, MergeSplat, TransformSplat
 from .load3d import Load3DAdvanced
 from .load3d_captures import Load3D
@@ -39,29 +42,34 @@ from .mesh_remesh import RemeshMesh
 from .mesh_render import RenderMesh
 from .mesh_texture import ApplyTextureToMesh, MeshTextureToImage
 from .mesh_unwrap import UnwrapMesh
+from .mesh_view_bake import BakeTextureFromViews
 from .mesh_weld import WeldVertices
-from .preview3d import Preview3D, Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud
+from .preview3d import Preview3DAdvanced, PreviewGaussianSplat, PreviewPointCloud
 from .save3d import Save3DAdvanced, SaveGaussianSplat, SavePointCloud
 from .splat_files import File3DToSplat, SplatToFile3D
 from .splat_mesh import SplatToMesh
 from .splat_render import RenderSplat
 from .uv_atlas import RenderUVAtlas
-from .voxel_mesh import VoxelToMesh, VoxelToMeshBasic
+from .voxel_mesh import VoxelToMesh
 from .voxel_texture import BakeTextureFromVoxel
 
 NODES = (
     ApplyTextureToMesh,
     BakeAmbientOcclusion,
     BakeNormalMapFromMesh,
+    BakeTextureFromViews,
     BakeTextureFromVoxel,
+    BatchCameras,
     CameraAngle,
     CreateCameraInfo,
+    CreateCameraOrbit,
     DecimateMesh,
     File3DToSplat,
     FillHoles,
     Get3DComponents,
     GetMeshInfo,
     GetSplatCount,
+    GeometryToMesh,
     Load3D,
     Load3DAdvanced,
     MergeMeshes,
@@ -70,12 +78,12 @@ NODES = (
     MeshTextureToImage,
     MeshToFile3D,
     PaintMesh,
-    Preview3D,
     Preview3DAdvanced,
     PreviewGaussianSplat,
     PreviewPointCloud,
     RemeshMesh,
     RenderMesh,
+    RenderGeometry,
     RenderSplat,
     RenderUVAtlas,
     RotateMesh,
@@ -88,7 +96,6 @@ NODES = (
     TransformSplat,
     UnwrapMesh,
     VoxelToMesh,
-    VoxelToMeshBasic,
     WeldVertices,
 )
 
@@ -100,6 +107,7 @@ def register_types(registry: TypeRegistry) -> None:
         register_asset_type(registry, resolver_from_env())
     register_media_types(registry)
     register_mesh_type(registry)
+    register_vision_packet_types(registry, type_ids=(GEOMETRY_TYPE,))
     register_splat_type(registry)
     register_voxel_type(registry)
     if COLOR_TYPE not in registry:
@@ -111,7 +119,6 @@ def register_types(registry: TypeRegistry) -> None:
     if VIDEO_TYPE not in registry:
         register_video_value_type(registry, VIDEO_TYPE, resolver_from_env())
     register_file3d_types(registry, resolver_from_env())
-    register_load3d_type(registry)
 
 
 inference_nodes(NODES)

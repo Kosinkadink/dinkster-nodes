@@ -19,7 +19,15 @@ from dinkster_assets import (
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine, EventListener, ExecutionRuntime
 from dinkster_protocol import AssetFolderContext, SavedArtifact
-from dinkster_schema import Node, NodeSchema, Output, TypeExpr, build_node_types, build_schemas
+from dinkster_schema import (
+    Node,
+    NodeSchema,
+    Output,
+    SlotValue,
+    TypeExpr,
+    build_node_types,
+    build_schemas,
+)
 from dinkster_schema.nest import Record
 from dinkster_server import ServerLibrary, create_app
 from dinkster_values import TypeRegistry, register_core_types
@@ -36,7 +44,7 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
 ) -> None:
     import numpy as np
     from dinkster_audio.audio_save import SaveAudio
-    from dinkster_image.ported.image_file_tools import SaveImage
+    from dinkster_image.image_files import SaveImage
     from dinkster_text.save_text import SaveText
     from dinkster_video.video_save import SaveVideo
     from dinkster_video_runtime import assemble_video
@@ -65,6 +73,7 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
             if kind == "media/image":
                 SaveImage.execute(
                     images=np.full((1, 3, 5, 3), 0.25, dtype=np.float32),
+                    format=Record("png", {}),
                     filename_prefix="saved/result",
                     mount="renders",
                 )
@@ -76,14 +85,15 @@ def test_native_media_saves_complete_into_kind_filtered_project_catalog(
                     },
                     filename_prefix="saved/result",
                     mount="renders",
+                    format=Record("flac", {}),
                 )
             elif kind == "media/video":
                 video = assemble_video(np.full((2, 16, 16, 3), 0.75, dtype=np.float32), fps=2)
                 SaveVideo.execute(
-                    video=video,
+                    video=SlotValue("video", video),
                     filename_prefix="saved/result",
                     mount="renders",
-                    format=Record("mp4", {"codec": Record("h264", {"encoding": None})}),
+                    format=Record("h264", {}),
                 )
             else:
                 SaveText.execute(

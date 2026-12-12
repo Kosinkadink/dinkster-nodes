@@ -224,6 +224,7 @@ class MergeMeshes(Node):
                 "faces, uvs, and colors."
             ),
             body=(
+                Output("mesh", _MESH, own_row=True),
                 Group(
                     "meshes",
                     value=Input("mesh", _MESH),
@@ -232,7 +233,6 @@ class MergeMeshes(Node):
                     optional_after_minimum=True,
                     keys=Numbered("mesh", start=0),
                 ),
-                Output("mesh", _MESH),
             ),
         )
         return with_identity_replacement(schema, "MergeMeshes")

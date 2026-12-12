@@ -5,29 +5,33 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
-from typing import Any, cast
+from dataclasses import replace
+from typing import Any
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
     MHR_POSE_DATA_TYPE,
-    SAM3_TRACK_DATA_TYPE,
+    REGION_TYPE,
     SAM3D_BODY_MODEL_TYPE,
+    BooleanWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Regions,
+    ReplacementCase,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
-    materialize_vision_packet,
     report_progress,
-    with_identity_replacement,
 )
 
 
@@ -38,30 +42,23 @@ class SAM3DBody_Predict(Node):
             node_type="dinkster.vision.sam3d.body.sam3_d_body_predict",
             display_name="Run SAM3D Body Prediction",
             category="image/detection",
+            search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
             body=(
                 Input("sam3d_body_model", TypeExpr.concrete(SAM3D_BODY_MODEL_TYPE)),
                 Input("image", TypeExpr.concrete(IMAGE_TYPE)),
                 Input(
-                    "track_data",
-                    TypeExpr.concrete(SAM3_TRACK_DATA_TYPE),
+                    "regions",
+                    TypeExpr.concrete(REGION_TYPE),
                     required=False,
-                    tooltip="Tracking data from SAM3 Video Track, required for multi-person "
-                    "detection",
-                ),
-                Input(
-                    "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
-                    required=False,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
-                    pin_first=True,
-                    tooltip="Per-frame bounding boxes used for better detection. Can be used as an "
-                    "alternative to tracking data. ",
+                    tooltip="One region per person, with an optional mask. A single frame "
+                    "applies to every image. Leave unconnected to use the whole image.",
                 ),
                 Input(
                     "run_hand_refinement",
                     TypeExpr.concrete(CORE_BOOLEAN),
                     default=True,
                     tooltip="Improves hand pose at the cost of extra inference time and memory use",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Section(
                     "advanced",
@@ -89,7 +86,42 @@ class SAM3DBody_Predict(Node):
                 Output("mhr_pose_data", TypeExpr.concrete(MHR_POSE_DATA_TYPE)),
             ),
         )
-        return with_identity_replacement(schema, "SAM3DBody_Predict")
+        inputs = {
+            spec.id: MappingSource.copy(spec.id) for spec in schema.inputs if spec.id != "regions"
+        }
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="SAM3DBody_Predict",
+                    source_body=(
+                        *schema.body[:2],
+                        Input("track_data", TypeExpr.concrete(REGION_TYPE), required=False),
+                        Input(
+                            "bboxes",
+                            TypeExpr.concrete(REGION_TYPE),
+                            required=False,
+                            pin_first=True,
+                        ),
+                        *schema.body[3:],
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected("track_data"),
+                            inputs={**inputs, "regions": MappingSource.copy("track_data")},
+                            outputs={"mhr_pose_data": "mhr_pose_data"},
+                            discard_inputs=("bboxes",),
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={**inputs, "regions": MappingSource.copy("bboxes")},
+                            outputs={"mhr_pose_data": "mhr_pose_data"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -97,8 +129,7 @@ class SAM3DBody_Predict(Node):
         *,
         sam3d_body_model: Any,
         image: Any,
-        track_data: Any = None,
-        bboxes: Any = None,
+        regions: Regions | None = None,
         run_hand_refinement: bool = True,
         fov: float = 0.0,
         batch_size: int = 64,
@@ -109,18 +140,12 @@ class SAM3DBody_Predict(Node):
         image = materialize_image(image)
         inner = sam3d_body_model.model
         count, height, width, _ = image.shape
-        boxes, masks = (None, None)
-        if track_data is not None:
-            boxes, masks = _tracking_inputs(
-                materialize_vision_packet(track_data), count, height, width
-            )
-        if boxes is None and bboxes:
-            boxes = _detection_boxes(bboxes, count)
-            masks = None
-        if boxes is None:
+        if regions is None:
             full = torch.tensor([[0.0, 0.0, float(width), float(height)]], dtype=torch.float32)
             boxes = [full.clone() for _ in range(count)]
             masks = None
+        else:
+            boxes, masks = _region_inputs(regions, count, height, width)
         camera = None
         if fov > 0:
             focal = height / (2.0 * math.tan(math.radians(fov) / 2.0))
@@ -180,77 +205,32 @@ class SAM3DBody_Predict(Node):
         )
 
 
-def _detection_boxes(bboxes: Any, count: int) -> list[Any]:
+def _region_inputs(regions: Regions, count: int, height: int, width: int) -> tuple[Any, Any]:
     torch = importlib.import_module("torch")
-    normalized: list[Any]
-    if isinstance(bboxes, dict):
-        normalized = [[cast(dict[str, Any], bboxes)]]
-    elif isinstance(bboxes[0], dict):
-        normalized = [bboxes]
-    else:
-        normalized = list(bboxes)
-    if len(normalized) == 1:
-        normalized *= count
-    normalized = (normalized + [[]] * count)[:count]
-    return [
-        torch.tensor(
-            [[d["x"], d["y"], d["x"] + d["width"], d["y"] + d["height"]] for d in frame],
-            dtype=torch.float32,
-        )
-        if frame
-        else torch.zeros((0, 4), dtype=torch.float32)
-        for frame in normalized
+    if len(regions.frames) not in (0, 1, count):
+        raise ValueError("regions must have one frame or match the image count")
+    frames = [
+        regions.frames[index % len(regions.frames)] if regions.frames else ()
+        for index in range(count)
     ]
-
-
-def _tracking_inputs(track: Any, count: int, height: int, width: int) -> tuple[Any, Any]:
-    torch = importlib.import_module("torch")
-    functional = importlib.import_module("torch.nn.functional")
-    packed = cast(dict[str, Any], track).get("packed_masks") if isinstance(track, dict) else None
-    if packed is None or packed.shape[0] != count or packed.shape[1] == 0:
-        return None, None
-    management = importlib.import_module("dinkster_inference.model_management")
-    unpack_masks = importlib.import_module("dinkster_inference.ldm.sam3.tracker").unpack_masks
-    unpacked = unpack_masks(packed.to(management.get_torch_device()))
-    frames, people, mask_h, mask_w = unpacked.shape
-    resized = functional.interpolate(
-        unpacked.float().reshape(frames * people, 1, mask_h, mask_w),
-        size=(height, width),
-        mode="bilinear",
-        align_corners=False,
-    )
-    binary = (resized > 0.5).to(torch.uint8).reshape(frames, people, height, width)
-    cpu = binary.cpu()
-    masks = [cpu[index, :, :, :, None].contiguous() for index in range(frames)]
+    has_masks = any(item.mask is not None for frame in frames for item in frame)
     boxes: list[Any] = []
-    for frame in binary:
-        bounds: list[Any] = []
-        for mask in frame:
-            positive = mask > 0
-            eroded = -functional.max_pool2d(
-                -positive.to(torch.float32)[None, None], kernel_size=5, stride=1, padding=2
-            )
-            eroded = eroded[0, 0] > 0.5
-            keep = torch.where(eroded.any(), eroded, positive)
-            xs, ys = (
-                torch.arange(width, device=keep.device),
-                torch.arange(height, device=keep.device),
-            )
-            cols, rows = keep.any(dim=0), keep.any(dim=1)
-            bbox = torch.stack(
-                [
-                    torch.where(cols, xs, width).amin(),
-                    torch.where(rows, ys, height).amin(),
-                    torch.where(cols, xs + 1, 0).amax(),
-                    torch.where(rows, ys + 1, 0).amax(),
+    masks: list[Any] | None = [] if has_masks else None
+    for frame in frames:
+        boxes.append(
+            torch.tensor(
+                [[item.box.x, item.box.y, item.box.right, item.box.bottom] for item in frame],
+                dtype=torch.float32,
+            ).reshape(-1, 4)
+        )
+        if masks is not None:
+            masks.append(
+                torch.stack([torch.from_numpy(item.to_mask(width, height)) for item in frame])[
+                    ..., None
                 ]
+                if frame
+                else torch.empty((0, height, width, 1), dtype=torch.float32)
             )
-            bounds.append(
-                torch.where(positive.any(), bbox, bbox.new_tensor([0, 0, width, height]))
-                .to(torch.float32)
-                .cpu()
-            )
-        boxes.append(torch.stack(bounds))
     return boxes, masks
 
 

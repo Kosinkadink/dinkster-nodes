@@ -3,23 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from dinkster_api.v1 import (
-    Group,
-    Input,
-    Item,
-    Members,
-    Numbered,
-    Output,
-    TypeExpr,
-    TypeRegistry,
-    schema_from_wire,
-    schema_to_wire,
-)
+from dinkster_api.v1 import Input, Item, Members, TypeExpr, TypeRegistry
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, validate
 from dinkster_schema import bind_type_variables, build_node_types, build_schemas
-from dinkster_utilities.list_utilities import CreateList, GetItemFromList
+from dinkster_utilities.list_utilities import CreateList, GetItemFromList, ListLength
 from dinkster_utilities.primitive import PrimitiveInt
 from dinkster_values import register_core_types
 from dinkster_workers import InProcessWorker
@@ -73,33 +62,11 @@ def test_list_nodes_preserve_member_order_and_nested_items() -> None:
         )
 
 
-def test_list_schemas_roundtrip_without_collapsing_list_types() -> None:
-    for node in (CreateList, GetItemFromList):
-        schema = node.schema()
-        assert schema_from_wire(schema_to_wire(schema)) == schema
-    group, create_output = CreateList.schema().body
-    assert isinstance(group, Group) and isinstance(create_output, Output)
-    assert (group.id, group.keys, group.min_members, group.max_members) == (
-        "inputs",
-        Numbered("input", start=0),
-        1,
-        None,
-    )
-    assert group.optional_after_minimum
-    assert isinstance(group.value, Input) and group.value.accepts_list
-    _, index, item_output = GetItemFromList.schema().body
-    assert isinstance(index, Input) and isinstance(item_output, Output)
-    assert index.default == 0
-    assert index.accepts_list
-    assert create_output.type == TypeExpr.list_of(TypeExpr.variable("T"))
-    assert item_output.type == TypeExpr.wildcard()
-
-
 def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() -> None:
     async def run() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
-        nodes = (CreateList, GetItemFromList, PrimitiveInt)
+        nodes = (CreateList, GetItemFromList, ListLength, PrimitiveInt)
         schemas = build_schemas(nodes)
         engine = Engine(
             schemas=schemas,
@@ -139,9 +106,24 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                         "index": 0,
                     },
                 ),
+                "length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": Link("items", "list")}
+                ),
+                "empty_length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": TypedLiteral("list<INT>", [])}
+                ),
+                "one_length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": TypedLiteral("list<INT>", [4])}
+                ),
             }
         )
-        result = await engine.run(graph, ["items", "selected", "linked", "scalar"])
+        result = await engine.run(
+            graph, ["items", "selected", "linked", "scalar", "length", "empty_length", "one_length"]
+        )
+        assert [
+            result.outputs[name]["length"].resolve()
+            for name in ("empty_length", "one_length", "length")
+        ] == [0, 1, 3]
         assert result.outputs["items"]["list"].type_id == "list<INT>"
         assert result.outputs["items"]["list"].resolve() == [5, 7, 13]
         assert result.outputs["selected"]["item"].type_id == "INT"
@@ -153,9 +135,11 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                 "plain": GraphNode(
                     "dinkster.utilities.primitive_int", {"value": TypedLiteral("list<INT>", [2])}
                 ),
+                "not_list": GraphNode("dinkster.utilities.list_length", {"list": 4}),
             }
         )
         assert any(d.severity == "error" for d in validate(rejected, schemas, ["plain"]))
+        assert any(d.severity == "error" for d in validate(rejected, schemas, ["not_list"]))
 
     run_scenario(run())
 

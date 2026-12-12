@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -16,10 +17,15 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     prepare_sampling_model,
@@ -75,7 +81,7 @@ def _cfg_input(default: float) -> Input:
         "cfg",
         _FLOAT,
         default=default,
-        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
     )
 
 
@@ -84,7 +90,7 @@ def _dual_cfg_input(name: str) -> Input:
         name,
         _FLOAT,
         default=8.0,
-        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
     )
 
 
@@ -117,7 +123,7 @@ class BasicGuider(Node):
 class CFGGuider(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _guider_schema(
                 "dinkster.sampling.cfg_guider",
                 "CFG Guider",
@@ -129,6 +135,69 @@ class CFGGuider(Node):
                 ),
             ),
             "CFGGuider",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ScheduledCFGGuidance",
+                    migration=ReplacementMigration(
+                        ("model", "positive", "negative", "cfg", "start_percent", "end_percent")
+                    ),
+                    source_body=(
+                        Input("model", _MODEL),
+                        Input("positive", _CONDITIONING),
+                        Input("negative", _CONDITIONING),
+                        _cfg_input(6.0),
+                        Input(
+                            "start_percent",
+                            _FLOAT,
+                            default=0.0,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        ),
+                        Input(
+                            "end_percent",
+                            _FLOAT,
+                            default=1.0,
+                            widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        ),
+                        Output("GUIDER", _GUIDER),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.any_of(
+                                ReplacementPredicate.input_connected("start_percent"),
+                                ReplacementPredicate.input_connected("end_percent"),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_equals("start_percent", 0.0)
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_equals("end_percent", 1.0)
+                                ),
+                            ),
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in ("model", "positive", "negative", "cfg")
+                            },
+                            outputs={"GUIDER": "GUIDER"},
+                            warning=(
+                                "Guidance now applies throughout sampling; "
+                                "its start and end are not preserved."
+                            ),
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in ("model", "positive", "negative", "cfg")
+                            },
+                            outputs={"GUIDER": "GUIDER"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod

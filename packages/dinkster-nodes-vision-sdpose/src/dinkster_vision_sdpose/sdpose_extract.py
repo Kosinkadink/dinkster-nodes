@@ -4,38 +4,53 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from dinkster_api.v1 import (
-    BOUNDING_BOX_TYPE,
     CORE_INT,
     IMAGE_TYPE,
     MODEL_TYPE,
-    POSE_KEYPOINT_TYPE,
+    POSE_TYPE,
+    REGION_TYPE,
     VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Regions,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_misc_models.lotus import LotusConditioning
+from dinkster_pack_helpers.pose import (
+    BODY_EDGES,
+    FOOT_EDGES,
+    HAND_EDGES,
+    Pose,
+    PoseKeypoint,
+    PoseSkeleton,
+)
 
 
-def _openpose_frames(keypoints: list[Any], scores: list[Any], height: int, width: int) -> list[Any]:
+def _openpose_frames(
+    keypoints: list[Any], scores: list[Any], height: int, width: int
+) -> list[Pose]:
     np = importlib.import_module("numpy")
 
-    def flatten(kp: Any, sc: Any) -> list[float]:
-        return np.stack([kp[:, 0], kp[:, 1], sc], axis=1).flatten().tolist()
+    def points(kp: Any, sc: Any) -> tuple[PoseKeypoint | None, ...]:
+        # SDPose returns heatmap peaks, which can exceed the confidence range.
+        return tuple(
+            PoseKeypoint(float(x), float(y), min(float(score), 1.0)) if score > 0 else None
+            for (x, y), score in zip(kp, sc, strict=True)
+        )
 
-    frames: list[Any] = []
+    frames: list[Pose] = []
     for frame_kp, frame_sc in zip(keypoints, scores, strict=False):
-        people: list[Any] = []
-        for raw_kp, raw_sc in zip(frame_kp, frame_sc, strict=False):
+        skeletons: list[PoseSkeleton] = []
+        for subject, (raw_kp, raw_sc) in enumerate(zip(frame_kp, frame_sc, strict=False)):
             kp, sc = np.array(raw_kp, dtype=np.float32), np.array(raw_sc, dtype=np.float32)
             if len(kp) >= 17:
                 neck = (kp[5] + kp[6]) / 2
@@ -48,16 +63,16 @@ def _openpose_frames(keypoints: list[Any], scores: list[Any], height: int, width
                 kp, sc = copied_kp, copied_sc
             face = np.concatenate([kp[24:92], kp[[14, 15]]], axis=0)
             face_scores = np.concatenate([sc[24:92], sc[[14, 15]]], axis=0)
-            people.append(
-                {
-                    "pose_keypoints_2d": flatten(kp[:18], sc[:18]),
-                    "foot_keypoints_2d": flatten(kp[18:24], sc[18:24]),
-                    "face_keypoints_2d": flatten(face, face_scores),
-                    "hand_right_keypoints_2d": flatten(kp[92:113], sc[92:113]),
-                    "hand_left_keypoints_2d": flatten(kp[113:134], sc[113:134]),
-                }
-            )
-        frames.append({"canvas_width": width, "canvas_height": height, "people": people})
+            for kind, layout, values, confidence, edges in (
+                ("person", "openpose_body_feet", kp[:24], sc[:24], BODY_EDGES + FOOT_EDGES),
+                ("face", "openpose_face", face, face_scores, ()),
+                ("right_hand", "openpose_hand", kp[92:113], sc[92:113], HAND_EDGES),
+                ("left_hand", "openpose_hand", kp[113:134], sc[113:134], HAND_EDGES),
+            ):
+                skeletons.append(
+                    PoseSkeleton(kind, layout, subject, False, points(values, confidence), edges)
+                )
+        frames.append(Pose(width, height, tuple(skeletons)))
     return frames
 
 
@@ -68,7 +83,19 @@ class SDPoseKeypointExtractor(Node):
             node_type="dinkster.vision.sdpose.sd_pose_keypoint_extractor",
             display_name="SDPose Keypoint Extractor",
             category="image/detection",
-            search_terms=("openpose", "pose detection", "preprocessor", "keypoints", "sdpose"),
+            search_terms=(
+                "openpose",
+                "pose detection",
+                "preprocessor",
+                "keypoints",
+                "sdpose",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
+            ),
             description=(
                 "Extract pose keypoints from images using the SDPose model: "
                 "https://huggingface.co/Comfy-Org/SDPose/tree/main/checkpoints"
@@ -85,18 +112,18 @@ class SDPoseKeypointExtractor(Node):
                 ),
                 Input(
                     "bboxes",
-                    TypeExpr.concrete(BOUNDING_BOX_TYPE),
+                    TypeExpr.concrete(REGION_TYPE),
+                    label="regions",
                     required=False,
-                    default={"x": 0, "y": 0, "width": 512, "height": 512},
                     pin_first=True,
-                    tooltip="Optional bounding boxes for more accurate detections. "
+                    tooltip="Optional regions for more accurate detections. "
                     "Required for multi-person detection.",
                 ),
                 Output(
                     "keypoints",
-                    TypeExpr.concrete(POSE_KEYPOINT_TYPE),
-                    tooltip="Keypoints in OpenPose frame format (canvas_width, canvas_height, "
-                    "people)",
+                    TypeExpr.list_of(TypeExpr.concrete(POSE_TYPE)),
+                    label="pose",
+                    tooltip="Body, feet, face and hand skeletons in the source image coordinates.",
                 ),
             ),
         )
@@ -104,7 +131,7 @@ class SDPoseKeypointExtractor(Node):
 
     @classmethod
     def execute(
-        cls, *, model: Any, vae: Any, image: Any, batch_size: int, bboxes: Any = None
+        cls, *, model: Any, vae: Any, image: Any, batch_size: int, bboxes: Regions | None = None
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
@@ -181,32 +208,26 @@ class SDPoseKeypointExtractor(Node):
                     scores.append([sc])
                 progress.update(len(kp_batch))
         else:
-            if not isinstance(bboxes, list):
-                bboxes = [[bboxes]]
-            elif not bboxes:
-                bboxes = [None] * total
-            box_lists = cast(list[Any], bboxes)
+            region_frames = bboxes.frames
+            if len(region_frames) not in (0, 1, total):
+                raise ValueError("regions must have one frame or match the image count")
             for index in range(total):
                 img = image[index : index + 1]
-                boxes = box_lists[min(index, len(box_lists) - 1)] if box_lists else None
+                areas = region_frames[index % len(region_frames)] if region_frames else ()
                 frame_kp: list[Any] = []
                 frame_sc: list[Any] = []
-                if boxes:
-                    for box in boxes:
-                        x1, y1 = max(0, int(box["x"])), max(0, int(box["y"]))
-                        x2 = min(width, int(box["x"] + box["width"]))
-                        y2 = min(height, int(box["y"] + box["height"]))
+                if areas:
+                    for area in areas:
+                        box = area.box
+                        x1, y1 = max(0, int(box.x)), max(0, int(box.y))
+                        x2 = min(width, int(box.right))
+                        y2 = min(height, int(box.bottom))
                         if x2 <= x1 or y2 <= y1:
                             continue
                         resized, sx, sy = resize(img[:, y1:y2, x1:x2, :])
                         kp, sc = run(vae.encode(resized))
                         frame_kp.append(remap(kp[0], sx, sy, x1, y1))
                         frame_sc.append(sc[0])
-                else:
-                    resized, sx, sy = resize(img)
-                    kp, sc = run(vae.encode(resized))
-                    frame_kp.append(remap(kp[0], sx, sy))
-                    frame_sc.append(sc[0])
                 keypoints.append(frame_kp)
                 scores.append(frame_sc)
                 progress.update(1)

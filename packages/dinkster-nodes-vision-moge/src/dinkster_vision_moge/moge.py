@@ -9,14 +9,14 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
-    MOGE_GEOMETRY_TYPE,
+    GEOMETRY_TYPE,
     ComboWidget,
     Input,
     Node,
     NodeSchema,
     Output,
     TypeExpr,
-    materialize_latent,
+    materialize_vision_packet,
     with_identity_replacement,
 )
 
@@ -30,7 +30,7 @@ class MoGeGeometryToFOV(Node):
             description="Derive the field of view and focal length from MoGe intrinsics.",
             category="image/geometry estimation",
             body=(
-                Input("moge_geometry", TypeExpr.concrete(MOGE_GEOMETRY_TYPE)),
+                Input("moge_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
                 Input(
                     "axis",
                     TypeExpr.concrete(CORE_COMBO),
@@ -53,18 +53,13 @@ class MoGeGeometryToFOV(Node):
 
     @classmethod
     def execute(cls, *, moge_geometry: object, axis: str, unit: str) -> Mapping[str, object]:
-        value = materialize_latent(moge_geometry)
+        value = materialize_vision_packet(moge_geometry)
         geometry = cast("dict[str, Any]", value) if isinstance(value, dict) else {}
         intrinsics = geometry.get("intrinsics")
         if intrinsics is None:
             raise ValueError("moge_geometry has no intrinsics (panorama geometry has none).")
         if intrinsics.ndim == 3:
             intrinsics = intrinsics[0]
-        hx = 0.5 / float(intrinsics[0, 0].item())
-        hy = 0.5 / float(intrinsics[1, 1].item())
-        half_tan = {"horizontal": hx, "vertical": hy, "diagonal": math.hypot(hx, hy)}[axis]
-        radians = 2.0 * math.atan(half_tan)
-        fov = radians if unit == "radians" else math.degrees(radians)
         source = next(
             (geometry[key] for key in ("image", "points", "depth") if key in geometry), None
         )
@@ -72,5 +67,10 @@ class MoGeGeometryToFOV(Node):
             raise ValueError(
                 "moge_geometry has no image/points/depth to read the pixel height from."
             )
-        focal_pixels = float(intrinsics[1, 1].item()) * int(source.shape[1])
+        hx = 0.5 * int(source.shape[2]) / float(intrinsics[0, 0].item())
+        hy = 0.5 * int(source.shape[1]) / float(intrinsics[1, 1].item())
+        half_tan = {"horizontal": hx, "vertical": hy, "diagonal": math.hypot(hx, hy)}[axis]
+        radians = 2.0 * math.atan(half_tan)
+        fov = radians if unit == "radians" else math.degrees(radians)
+        focal_pixels = float(intrinsics[1, 1].item())
         return cls.outputs(fov=fov, focal_pixels=focal_pixels)

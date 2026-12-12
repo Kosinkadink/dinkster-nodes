@@ -1,5 +1,11 @@
 {
   "nodes": {
+    "dinkster.3d.batch_cameras": {
+      "displayName": "Batch cameras"
+    },
+    "dinkster.3d.create_camera_orbit": {
+      "displayName": "Create camera orbit"
+    },
     "dinkster.3d.apply_texture_to_mesh": {
       "displayName": "Apply Texture to Mesh"
     },
@@ -8,6 +14,9 @@
     },
     "dinkster.3d.bake_normal_map_from_mesh": {
       "displayName": "Bake Normal Map from Mesh"
+    },
+    "dinkster.3d.bake_texture_from_views": {
+      "displayName": "Bake texture from views"
     },
     "dinkster.3d.bake_texture_from_voxel": {
       "displayName": "Bake Texture From Voxel"
@@ -32,6 +41,9 @@
     },
     "dinkster.3d.get_mesh_info": {
       "displayName": "Get Mesh Info"
+    },
+    "dinkster.3d.geometry_to_mesh": {
+      "displayName": "Geometry to Mesh"
     },
     "dinkster.3d.get_splat_count": {
       "displayName": "Get Splat Count"
@@ -60,9 +72,6 @@
     "dinkster.3d.paint_mesh": {
       "displayName": "Paint Mesh"
     },
-    "dinkster.3d.preview3_d": {
-      "displayName": "Preview 3D & Animation (DEPRECATED)"
-    },
     "dinkster.3d.preview3_d_advanced": {
       "displayName": "Preview 3D (Advanced)"
     },
@@ -74,6 +83,9 @@
     },
     "dinkster.3d.remesh_mesh": {
       "displayName": "Remesh Mesh (Narrow-Band DC)"
+    },
+    "dinkster.3d.render_geometry": {
+      "displayName": "Render Geometry"
     },
     "dinkster.3d.render_mesh": {
       "displayName": "Render Mesh"
@@ -110,9 +122,6 @@
     },
     "dinkster.3d.voxel_to_mesh": {
       "displayName": "Voxel to Mesh"
-    },
-    "dinkster.3d.voxel_to_mesh_basic": {
-      "displayName": "Voxel to Mesh (Basic) (DEPRECATED)"
     },
     "dinkster.3d.weld_vertices": {
       "displayName": "Weld Vertices"
@@ -208,9 +217,6 @@
     ],
     "dinkster.3d.paint_mesh": [
       "PaintMesh"
-    ],
-    "dinkster.3d.preview3_d": [
-      "Preview3D"
     ],
     "dinkster.3d.preview3_d_advanced": [
       "preview",
@@ -308,9 +314,6 @@
     ],
     "dinkster.3d.voxel_to_mesh": [
       "VoxelToMesh"
-    ],
-    "dinkster.3d.voxel_to_mesh_basic": [
-      "VoxelToMeshBasic"
     ],
     "dinkster.3d.weld_vertices": [
       "WeldVertices"

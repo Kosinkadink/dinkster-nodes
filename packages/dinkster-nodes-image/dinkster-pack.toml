@@ -1,13 +1,13 @@
 [pack]
 name = "dinkster-image"
-version = "0.0.20"
+version = "0.0.22"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 requires = [
     "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
     "numpy>=1.26",
     "opencv-contrib-python-headless>=5.0,<5.1",
-    "pillow>=10",
+    "pillow>=11.3",
     "PyOpenGL>=3.1.8,<4",
     "av>=18.1,<18.2",
     "torch",
@@ -15,8 +15,9 @@ requires = [
     "scipy",
     "kornia",
     "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.2,<1",
 ]
-namespaces = ["dinkster.image"]
+namespaces = ["dinkster.image", "dinkster.pose"]
 
 [pack.sandbox]
 writable-mounts = true

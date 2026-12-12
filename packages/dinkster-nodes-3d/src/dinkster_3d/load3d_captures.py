@@ -11,9 +11,9 @@ from dinkster_api.v1 import (
     CORE_STRING,
     FILE_3D_TYPE,
     IMAGE_TYPE,
+    JSON_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
-    LOAD_3D_TYPE,
     MASK_TYPE,
     VIDEO_TYPE,
     AbsentOutput,
@@ -30,11 +30,13 @@ from dinkster_api.v1 import (
     SourceFilenameSpec,
     TypeExpr,
     admit_video_source,
+    bind_asset_reference,
     load_file3d,
     report_log,
+    resolver_from_env,
     with_identity_replacement,
 )
-from dinkster_image.ported.image_file_tools import LoadImage
+from dinkster_image.ported.image_file_tools import load_image
 
 EARLIER_VIEW = (
     "These pictures show an earlier view. Queue the run from the editor to take new ones."
@@ -82,7 +84,9 @@ class Load3D(Node):
                 ),
                 Input(
                     "image",
-                    TypeExpr.concrete(LOAD_3D_TYPE),
+                    TypeExpr.concrete(JSON_TYPE),
+                    default={},
+                    pin=False,
                     widget=CustomWidgetDescriptor(
                         "LOAD_3D",
                         params={"unfolded": True},
@@ -144,13 +148,14 @@ class Load3D(Node):
         source = cast("AssetRef | LocalAssetRef", packet["source"]) if packet is not None else None
         pictures = {name: image.get(name) for name in ("image", "mask", "normal")}
         if all(pictures.values()):
+            resolver = resolver_from_env()
             loaded = {
-                name: LoadImage.execute(image=cast("AssetRef | LocalAssetRef", ref))
+                name: load_image(bind_asset_reference(ref, resolver))
                 for name, ref in pictures.items()
             }
-            output_image = loaded["image"]["IMAGE"]
-            output_mask = loaded["mask"]["MASK"]
-            normal = loaded["normal"]["IMAGE"]
+            output_image = loaded["image"][0]
+            output_mask = loaded["mask"][1]
+            normal = loaded["normal"][0]
             # The app stores the view its pictures show; a value without it is not known.
             pictured = image.get("pictures_view")
             if isinstance(pictured, Mapping):
@@ -171,7 +176,7 @@ class Load3D(Node):
             output_image = output_mask = normal = AbsentOutput(reason)
         recording = image.get("recording")
         video = (
-            admit_video_source(cast("AssetRef | LocalAssetRef", recording))
+            admit_video_source(bind_asset_reference(recording, resolver_from_env()))
             if recording
             else AbsentOutput("no recording")
         )

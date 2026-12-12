@@ -27,7 +27,7 @@ from dinkster_api.v1 import (
     prepare_sampling_model,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
+from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -130,8 +130,7 @@ def _sample(
         seed=seed,
     )
     output = dict(source)
-    output.pop("downscale_ratio_spacial", None)
-    output.pop("downscale_ratio_temporal", None)
+    sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
     return output
 
@@ -171,7 +170,7 @@ class KSampler(Node):
                         "cfg",
                         _FLOAT,
                         default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
                     _combo("sampler_name", SAMPLER_NAMES),
                     _combo("scheduler", SCHEDULER_NAMES),
@@ -248,7 +247,7 @@ class KSamplerAdvanced(Node):
                         "cfg",
                         _FLOAT,
                         default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
                     _combo("sampler_name", SAMPLER_NAMES),
                     _combo("scheduler", SCHEDULER_NAMES),

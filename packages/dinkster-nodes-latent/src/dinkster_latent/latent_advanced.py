@@ -5,25 +5,32 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     LATENT_TYPE,
+    Choice,
     ComboOption,
     ComboWidget,
-    Deprecation,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
+    Option,
     Output,
+    Record,
+    Section,
     TypeExpr,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
+
+from .latent import float_input, replacement
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -63,8 +70,6 @@ def _schema(
     display_name: str,
     inputs: tuple[Input, ...],
     category: str,
-    *,
-    deprecated: bool = False,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -74,66 +79,7 @@ def _schema(
             *inputs,
             Output("LATENT", _LATENT),
         ),
-        deprecation=Deprecation("Deprecated in ComfyUI.") if deprecated else None,
-        search_visibility="deprecated" if deprecated else "normal",
     )
-
-
-def _reshape_latent_to(
-    target_shape: tuple[int, ...], latent: Any, repeat_batch: bool = True
-) -> Any:
-    utils = importlib.import_module("dinkster_inference.utils")
-    if latent.shape[1:] != target_shape[1:]:
-        latent = utils.common_upscale(
-            latent, target_shape[-1], target_shape[-2], "bilinear", "center"
-        )
-    return utils.repeat_to_batch_size(latent, target_shape[0]) if repeat_batch else latent
-
-
-class LatentAdd(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.latent.latent_add",
-                "LatentAdd",
-                (Input("samples1", _LATENT), Input("samples2", _LATENT)),
-                "model/latent/advanced",
-            ),
-            "LatentAdd",
-        )
-
-    @classmethod
-    def execute(cls, *, samples1: dict[str, Any], samples2: dict[str, Any]) -> Mapping[str, object]:
-        samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
-        result = samples1.copy()
-        result["samples"] = samples1["samples"] + _reshape_latent_to(
-            samples1["samples"].shape, samples2["samples"]
-        )
-        return cls.outputs(LATENT=result)
-
-
-class LatentSubtract(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.latent.latent_subtract",
-                "LatentSubtract",
-                (Input("samples1", _LATENT), Input("samples2", _LATENT)),
-                "model/latent/advanced",
-            ),
-            "LatentSubtract",
-        )
-
-    @classmethod
-    def execute(cls, *, samples1: dict[str, Any], samples2: dict[str, Any]) -> Mapping[str, object]:
-        samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
-        result = samples1.copy()
-        result["samples"] = samples1["samples"] - _reshape_latent_to(
-            samples1["samples"].shape, samples2["samples"]
-        )
-        return cls.outputs(LATENT=result)
 
 
 class LatentMultiply(Node):
@@ -165,46 +111,123 @@ class LatentMultiply(Node):
         return cls.outputs(LATENT=result)
 
 
-class LatentInterpolate(Node):
+class CombineLatents(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.latent.latent_interpolate",
-                "LatentInterpolate",
-                (
-                    Input("samples1", _LATENT),
-                    Input("samples2", _LATENT),
-                    Input(
-                        "ratio",
-                        _FLOAT,
-                        default=1.0,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+        schema = NodeSchema(
+            node_type="dinkster.latent.combine_latents",
+            display_name="Combine Latents",
+            category="model/latent",
+            body=(
+                Input("samples1", _LATENT, label="latent 1"),
+                Input("samples2", _LATENT, label="latent 2"),
+                Choice(
+                    "how",
+                    default="add",
+                    options=(
+                        Option("add"),
+                        Option("subtract"),
+                        Option("interpolate", rows=(float_input("ratio", 1, 0, 1),)),
+                        Option(
+                            "blend",
+                            rows=(
+                                float_input("factor", 0.5, 0, 1),
+                                _combo(
+                                    "mode",
+                                    ("normal", "multiply", "screen", "overlay", "soft_light"),
+                                    "normal",
+                                ),
+                            ),
+                        ),
                     ),
                 ),
-                "model/latent/advanced",
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(batch_count_input(fixed_count=True),),
+                ),
+                Output("LATENT", _LATENT),
             ),
-            "LatentInterpolate",
         )
+        for source, how in (
+            ("LatentAdd", "add"),
+            ("LatentSubtract", "subtract"),
+            ("LatentInterpolate", "interpolate"),
+            ("LatentBlend", "blend"),
+        ):
+            inputs = {
+                "samples1": MappingSource.copy("samples1"),
+                "samples2": MappingSource.copy("samples2"),
+                "how": MappingSource.constant(how),
+            }
+            if how == "interpolate":
+                inputs["ratio"] = MappingSource.copy("ratio")
+            elif how == "blend":
+                inputs["factor"] = MappingSource.copy("blend_factor")
+            schema = replacement(schema, source, inputs)
+        return schema
 
     @classmethod
     def execute(
-        cls, *, samples1: dict[str, Any], samples2: dict[str, Any], ratio: float
+        cls,
+        *,
+        samples1: dict[str, Any],
+        samples2: dict[str, Any],
+        how: Record,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
         torch = importlib.import_module("torch")
         result = samples1.copy()
         first = samples1["samples"]
-        second = _reshape_latent_to(first.shape, samples2["samples"])
-        first_magnitude = torch.linalg.vector_norm(first, dim=1)
-        second_magnitude = torch.linalg.vector_norm(second, dim=1)
-        first = torch.nan_to_num(first / first_magnitude)
-        second = torch.nan_to_num(second / second_magnitude)
-        blended = first * ratio + second * (1.0 - ratio)
-        normalized = torch.nan_to_num(blended / torch.linalg.vector_norm(blended, dim=1))
-        result["samples"] = normalized * (
-            first_magnitude * ratio + second_magnitude * (1.0 - ratio)
+        if first.shape[1:-2] != samples2["samples"].shape[1:-2]:
+            raise ValueError("Latent channels and frame counts must match to combine them.")
+        second = resize_spatial(
+            samples2["samples"],
+            first.shape[-2:],
+            Record(
+                "resize to the first",
+                {
+                    "method": "bicubic" if how.key == "blend" else "bilinear",
+                    "fit": "fill and crop",
+                    "antialias": False,
+                },
+            ),
         )
+        second = match_batch_counts([second], if_counts_differ, count=first.shape[0])[0]
+        values = cast(Mapping[str, Any], how)
+        if how.key == "add":
+            combined = first + second
+        elif how.key == "subtract":
+            combined = first - second
+        elif how.key == "interpolate":
+            ratio = float(values["ratio"])
+            first_magnitude = torch.linalg.vector_norm(first, dim=1, keepdim=True)
+            second_magnitude = torch.linalg.vector_norm(second, dim=1, keepdim=True)
+            a = torch.nan_to_num(first / first_magnitude)
+            b = torch.nan_to_num(second / second_magnitude)
+            blended = a * ratio + b * (1 - ratio)
+            normalized = torch.nan_to_num(
+                blended / torch.linalg.vector_norm(blended, dim=1, keepdim=True)
+            )
+            combined = normalized * (first_magnitude * ratio + second_magnitude * (1 - ratio))
+        else:
+            factor, mode = float(values["factor"]), str(values["mode"])
+            if mode == "multiply":
+                blended = first * second
+            elif mode == "screen":
+                blended = 1 - (1 - first) * (1 - second)
+            elif mode == "overlay":
+                blended = torch.where(
+                    first <= 0.5, 2 * first * second, 1 - 2 * (1 - first) * (1 - second)
+                )
+            elif mode == "soft_light":
+                blended = (1 - 2 * second) * first.square() + 2 * second * first
+            else:
+                blended = second
+            combined = first * factor + blended * (1 - factor)
+        result["samples"] = combined
         return cls.outputs(LATENT=result)
 
 
@@ -233,9 +256,7 @@ class LatentConcat(Node):
         torch = importlib.import_module("torch")
         result = samples1.copy()
         first, second = samples1["samples"], samples2["samples"]
-        second = importlib.import_module("dinkster_inference.utils").repeat_to_batch_size(
-            second, first.shape[0]
-        )
+        second = match_batch_counts([second], count=first.shape[0])[0]
         if "-" in dim:
             first, second = second, first
         axis = -1 if "x" in dim else -2 if "y" in dim else -3
@@ -277,6 +298,16 @@ class LatentCut(Node):
             index = max(index, -source.shape[axis])
             amount = min(-index, amount)
         result["samples"] = torch.narrow(source, axis, index, amount)
+        mask = samples.get("noise_mask")
+        mask_axis = axis - source.ndim
+        if (
+            mask is not None
+            and mask.ndim >= (4 if dim == "t" else -mask_axis)
+            and mask.shape[mask_axis] != 1
+            and mask.shape[mask_axis] == source.shape[axis]
+        ):
+            # ComfyUI core cuts only samples, stretching discarded mask frames on sampling.
+            result["noise_mask"] = torch.narrow(mask, mask_axis, index, amount)
         return cls.outputs(LATENT=result)
 
 
@@ -311,34 +342,6 @@ class LatentCutToBatch(Node):
         elif split.shape[1] % slice_size != 0:
             split = split[:, : math.floor(split.shape[1] / slice_size) * slice_size]
         result["samples"] = split.reshape([-1, slice_size, *split.shape[2:]]).movedim(1, axis)
-        return cls.outputs(LATENT=result)
-
-
-class LatentBatch(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _schema(
-                "dinkster.latent.latent_batch",
-                "Batch Latents (DEPRECATED)",
-                (Input("samples1", _LATENT), Input("samples2", _LATENT)),
-                "model/latent/batch",
-                deprecated=True,
-            ),
-            "LatentBatch",
-        )
-
-    @classmethod
-    def execute(cls, *, samples1: dict[str, Any], samples2: dict[str, Any]) -> Mapping[str, object]:
-        samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
-        torch = importlib.import_module("torch")
-        result = samples1.copy()
-        first, second = samples1["samples"], samples2["samples"]
-        second = _reshape_latent_to(first.shape, second, repeat_batch=False)
-        result["samples"] = torch.cat((first, second), dim=0)
-        result["batch_index"] = samples1.get(
-            "batch_index", list(range(first.shape[0]))
-        ) + samples2.get("batch_index", list(range(second.shape[0])))
         return cls.outputs(LATENT=result)
 
 

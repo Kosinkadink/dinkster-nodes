@@ -37,7 +37,7 @@ class SaveSVGNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.image.save_svg_node",
+            node_type="dinkster.image.save_svg",
             display_name="Save SVG",
             description="Save SVG files on disk.",
             category="image",
@@ -61,7 +61,7 @@ class SaveSVGNode(Node):
                         ),
                         Input(
                             "mount",
-                            TypeExpr.union(MOUNT_TYPE, CORE_STRING),
+                            TypeExpr.concrete(MOUNT_TYPE),
                             required=False,
                             default=None,
                             widget=MountWidget(),

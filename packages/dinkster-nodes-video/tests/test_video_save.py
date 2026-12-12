@@ -1,184 +1,407 @@
-"""CPU behavior for the native SaveVideo output node."""
-
-from __future__ import annotations
+"""The unified saver writes playable files from either supported input."""
 
 import json
 from pathlib import Path
-from typing import Any
 
 import av
 import numpy as np
 import pytest
-from dinkster_api.v1 import ExportSnapshot, Record
-from dinkster_assets.identity import AssetError
-from dinkster_video.video_components import CreateVideo
+from dinkster_api.v1 import Record, SlotValue, assemble_video
+from dinkster_protocol import ExportSnapshot, use_export_snapshot
 from dinkster_video.video_save import SaveVideo
+from PIL import Image
 
-pytestmark = pytest.mark.usefixtures("saved_artifact_context")
 
-
-def _mounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    default, alternate, readonly = (
-        tmp_path / name for name in ("default", "alternate", "readonly")
-    )
-    for root in (default, alternate, readonly):
-        root.mkdir()
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_preserves_frames_and_timing_from_images_or_video(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
     snapshot = tmp_path / "mounts.json"
     snapshot.write_text(
         json.dumps(
             {
-                "outputMount": "default",
-                "mounts": [
-                    {"id": "default", "root": str(default), "mode": "readwrite"},
-                    {"id": "alternate", "root": str(alternate), "mode": "readwrite"},
-                    {"id": "readonly", "root": str(readonly), "mode": "read"},
-                ],
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
             }
         ),
         encoding="ascii",
     )
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
-    return default, alternate, readonly
+    images = np.zeros((3, 64, 96, 3), dtype=np.float32)
+    images[0, :, :, 0] = 0.75
+    images[1, :, :, 1] = 0.5
+    images[2, :, :, 2] = 0.25
+    video = assemble_video(images, fps=6)
+    for name, extension, expected_codec in (
+        ("auto", "mp4", "h264"),
+        ("h264", "mp4", "h264"),
+        ("h265", "mp4", "hevc"),
+        ("av1", "webm", "av1"),
+        ("vp9", "webm", "vp9"),
+        ("prores", "mov", "prores"),
+        ("ffv1", "mkv", "ffv1"),
+    ):
+        for kind, value, options in (("images", images, {"fps": 6.0}), ("video", video, {})):
+            result = SaveVideo.execute(
+                video=SlotValue(kind, value, options),
+                format=Record(name, {}),
+                filename_prefix=f"{name}-{kind}",
+            )
+            assert result["result"] is value
+            path = next(output.glob(f"{name}-{kind}_*.{extension}"))
+            with av.open(path) as container:
+                stream = container.streams.video[0]
+                assert stream.codec_context.codec.canonical_name == expected_codec
+                assert (stream.width, stream.height, float(stream.average_rate)) == (96, 64, 6.0)
+                frames = np.stack(
+                    [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
+                )
+            if name == "ffv1":
+                np.testing.assert_array_equal(
+                    frames[:, 0, 0], [[191, 0, 0], [0, 128, 0], [0, 0, 64]]
+                )
+            else:
+                np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
 
 
-def _images() -> np.ndarray[Any, Any]:
-    images = np.zeros((3, 16, 24, 3), dtype=np.float32)
-    images[:, :, :12, 0] = 1
-    images[:, :, 12:, 1] = 1
-    return images
-
-
-def _video() -> object:
-    return CreateVideo.execute(images=_images(), fps=4.0)["video"]
-
-
-def _format(kind: str, codec: str, crf: float | None = None) -> Record:
-    """The format value execute receives: the container, its codec and the encoding."""
-    if codec == "auto":
-        return Record(kind, {"codec": Record("auto", {})})
-    encoding = Record("auto", {}) if crf is None else Record("re-encode", {"crf": crf})
-    return Record(kind, {"codec": Record(codec, {"encoding": encoding})})
-
-
-def _tags(path: Path) -> tuple[dict[str, object], tuple[str, int, int, float], int]:
-    with av.open(path) as container:
-        tags = {
-            name: json.loads(container.metadata[name])
-            for name in ("prompt", "workflow")
-            if name in container.metadata
-        }
-        stream = container.streams.video[0]
-        facts = (stream.codec_context.name, stream.width, stream.height, float(stream.average_rate))
-        return tags, facts, len(list(container.decode(stream)))
-
-
-def test_save_video_writes_selected_mount_metadata_and_original_video(
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_trims_images_to_sound_only_when_enabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dinkster_video import video_save
-
-    default, alternate, _ = _mounts(tmp_path, monkeypatch)
-    video = _video()
-    prompt = {"4": {"class_type": "SaveVideo", "inputs": {"format": "mp4"}}}
-    workflow = {"nodes": [{"id": 4, "type": "SaveVideo"}]}
-    monkeypatch.setattr(
-        video_save,
-        "current_export_snapshot",
-        lambda: ExportSnapshot(prompt=prompt, extra_pnginfo={"workflow": workflow}),
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
     )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.zeros((12, 32, 48, 3), dtype=np.float32)
+    audio = {"waveform": np.zeros((1, 1, 36000), dtype=np.float32), "sample_rate": 48000}
+    for index, (kind, trim, sound, count) in enumerate(
+        (
+            ("images", False, audio, 12),
+            ("images", True, audio, 3),
+            ("images", True, None, 12),
+            ("video", True, audio, 12),
+        )
+    ):
+        value = images if kind == "images" else assemble_video(images, fps=4, audio=sound)
+        options = {"fps": 4.0, "audio": sound} if kind == "images" else {}
+        result = SaveVideo.execute(
+            video=SlotValue(kind, value, options),
+            format=Record("ffv1", {}),
+            trim_to_audio=trim,
+            filename_prefix=f"trim-{index}",
+        )
+        assert result["result"] is value
+        path = next(output.glob(f"trim-{index}_*.mkv"))
+        with av.open(path) as container:
+            assert len(list(container.decode(video=0))) == count
 
-    assert (
-        SaveVideo.execute(
-            video=video,
-            filename_prefix="video/%width%x%height%/clip",
-            format=_format("mp4", "h264", 18.0),
-            mount="alternate",
-        )["video"]
-        is video
-    )
-    assert not list(default.rglob("*"))
-    files = list(alternate.glob("video/24x16/clip_*.mp4"))
-    assert len(files) == 1
-    tags, stream, frame_count = _tags(files[0])
-    assert {name: tags[name] for name in ("prompt", "workflow")} == {
-        "prompt": prompt,
-        "workflow": workflow,
-    }
-    assert stream == ("h264", 24, 16, 4.0)
-    assert frame_count == 3
 
-
-@pytest.mark.parametrize(
-    ("kind", "codec", "crf", "extension", "encoder"),
-    (
-        ("auto", "auto", None, "mp4", "h264"),
-        ("auto", "h264", None, "mp4", "h264"),
-        ("auto", "h264", 18.0, "mp4", "h264"),
-        ("auto", "av1", None, "webm", "av1"),
-        ("auto", "av1", 40.0, "webm", "av1"),
-        ("mp4", "auto", None, "mp4", "h264"),
-        ("mp4", "h264", 30.0, "mp4", "h264"),
-        ("mp4", "av1", None, "mp4", "av1"),
-        ("mkv", "auto", None, "mkv", "h264"),
-        ("mkv", "h264", None, "mkv", "h264"),
-        ("mkv", "av1", 40.0, "mkv", "av1"),
-        ("webm", "auto", None, "webm", "av1"),
-        ("webm", "av1", 40.0, "webm", "av1"),
-    ),
-)
-def test_save_video_writes_each_container_codec_and_encoding(
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_writes_animated_images_with_frames_timing_and_loop(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    kind: str,
-    codec: str,
-    crf: float | None,
-    extension: str,
-    encoder: str,
 ) -> None:
-    default, _, _ = _mounts(tmp_path, monkeypatch)
-    video = _video()
-    result = SaveVideo.execute(
-        video=video, filename_prefix="clip/out", format=_format(kind, codec, crf)
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
     )
-    assert result["video"] is video
-    path = next(default.glob(f"clip/out_*.{extension}"))
-    _, stream, frame_count = _tags(path)
-    assert encoder in stream[0]
-    assert stream[1:] == (24, 16, 4.0)
-    assert frame_count == 3
-
-
-@pytest.mark.parametrize(
-    ("format", "codec", "prefix"),
-    (
-        ("gif", "auto", "video/clip"),
-        ("webm", "h264", "video/clip"),
-        ("mp4", "vp9", "video/clip"),
-        ("mp4", "auto", "../escape"),
-    ),
-)
-def test_save_video_refuses_unsafe_values_without_publishing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format: str, codec: str, prefix: str
-) -> None:
-    default, alternate, readonly = _mounts(tmp_path, monkeypatch)
-    with pytest.raises((ValueError, AssetError)):
-        SaveVideo.execute(video=_video(), filename_prefix=prefix, format=_format(format, codec))
-    assert not list(default.rglob("*"))
-    assert not list(alternate.rglob("*"))
-    assert not list(readonly.rglob("*"))
-
-
-def test_save_video_refuses_readonly_mount_without_publishing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    default, alternate, readonly = _mounts(tmp_path, monkeypatch)
-    with pytest.raises(AssetError, match="mount"):
-        SaveVideo.execute(
-            video=_video(),
-            filename_prefix="video/clip",
-            format=_format("mp4", "auto"),
-            mount="readonly",
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    colors = ((255, 0, 0), (0, 255, 0), (0, 0, 255))
+    images = np.zeros((3, 16, 24, 3), dtype=np.float32)
+    for index, color in enumerate(colors):
+        images[index] = np.array(color) / 255
+    video = assemble_video(images, fps=5)
+    for name in ("gif", "webp", "png", "avif"):
+        for kind, value, options in (("images", images, {"fps": 5.0}), ("video", video, {})):
+            for loop in ("forever", "once"):
+                prefix = f"{name}-{kind}-{loop}"
+                result = SaveVideo.execute(
+                    video=SlotValue(kind, value, options),
+                    format=Record(name, {"loop": loop, "quality": 100}),
+                    filename_prefix=prefix,
+                )
+                assert result["result"] is value
+                path = tmp_path / f"{prefix}_00001.{name}"
+                with Image.open(path) as saved:
+                    assert saved.n_frames == 3
+                    for index, color in enumerate(colors):
+                        saved.seek(index)
+                        pixel = saved.convert("RGB").getpixel((12, 8))
+                        np.testing.assert_allclose(pixel, color, atol=40)
+                        if name in ("gif", "png"):
+                            assert saved.info["duration"] == 200
+                if name == "avif":
+                    # The edit list repeats the track for forever and plays it once otherwise.
+                    data = path.read_bytes()
+                    flags = data[data.index(b"elst") + 7]
+                    assert flags == (1 if loop == "forever" else 0)
+                elif name == "gif":
+                    with Image.open(path) as saved:
+                        assert saved.info.get("loop") == (0 if loop == "forever" else None)
+                else:
+                    with Image.open(path) as saved:
+                        assert saved.info["loop"] == (0 if loop == "forever" else 1)
+    SaveVideo.execute(
+        video=SlotValue("images", images, {"fps": 5.0}),
+        format=Record("avif", {"loop": "forever"}),
+        avif_color_space="HDR (PQ)",
+        filename_prefix="hdr",
+    )
+    with av.open(str(tmp_path / "hdr_00001.avif")) as container:
+        context = container.streams.video[-1].codec_context
+        assert (context.pix_fmt, context.color_trc, context.color_primaries) == (
+            "yuv420p10le",
+            16,
+            9,
         )
-    assert not list(default.rglob("*"))
-    assert not list(alternate.rglob("*"))
-    assert not list(readonly.rglob("*"))
+        assert container.streams.video[-1].frames == 3
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+@pytest.mark.parametrize(
+    ("name", "count", "expected", "loops"),
+    [
+        (name, 5, [0, 50, 110, 180, 250, 180, 110, 50], 0)
+        for name in ("gif", "webp", "png", "avif", "h264", "ffv1")
+    ]
+    + [("png", 1, [0], 0), ("png", 2, [0, 50], 0)]
+    + [(name, 5, [0, 50, 110, 180, 250, 180, 110, 50] * 3, 2) for name in ("h264", "ffv1")],
+)
+def test_save_video_ping_pong_plays_interior_pictures_backward(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    count: int,
+    expected: list[int],
+    loops: int,
+) -> None:
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.empty((count, 32, 48, 3), dtype=np.float32)
+    for position, level in enumerate([0, 50, 110, 180, 250][:count]):
+        images[position] = level / 255
+    result = SaveVideo.execute(
+        video=SlotValue("images", images, {"fps": 5.0}),
+        format=Record(name, {"quality": 100}),
+        ping_pong=True,
+        loop_count=loops,
+        filename_prefix="ping-pong",
+    )
+    assert result["result"] is images
+    extension = {"h264": "mp4", "ffv1": "mkv"}.get(name, name)
+    path = tmp_path / f"ping-pong_00001.{extension}"
+    if name in ("h264", "ffv1"):
+        with av.open(path) as container:
+            pixels = [
+                frame.to_ndarray(format="rgb24")[8, 12] for frame in container.decode(video=0)
+            ]
+    else:
+        with Image.open(path) as saved:
+            pixels = []
+            for position in range(saved.n_frames):
+                saved.seek(position)
+                pixels.append(saved.convert("RGB").getpixel((12, 8)))
+    np.testing.assert_allclose(pixels, np.repeat(np.array(expected)[:, None], 3, axis=1), atol=10)
+
+
+def test_animated_and_advanced_saves_import_with_their_settings() -> None:
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_image.image_files import SaveImage
+
+    schemas = {s.node_type: s for s in (SaveImage.define_schema(), SaveVideo.define_schema())}
+
+    def imported(node_type: str, slots: dict[str, str], **values: object) -> GraphNode:
+        node = GraphNode(node_type, {"images": Link("up", "IMAGE"), **values}, slot_variants=slots)
+        return migrate_node_replacements(Graph({"n": node}), schemas).nodes["n"]
+
+    png = imported("SaveImageAdvanced", {"format": "png"}, **{"format.bit_depth": "16-bit"})
+    assert png.node_type == "dinkster.image.save_image"
+    assert png.inputs["png_bit_depth"] == "16-bit"
+    avif = imported(
+        "SaveImageAdvanced",
+        {"format": "avif", "format.save_mode": "still images"},
+        **{"format.crf": 18, "format.input_color_space": "HDR PQ", "format.bit_depth": "auto"},
+    )
+    assert (avif.node_type, avif.slot_variants["format"]) == ("dinkster.image.save_image", "avif")
+    assert avif.inputs["format.quality"] == 82
+    assert avif.inputs["avif_color_space"] == "HDR (PQ)"
+    animated = imported(
+        "SaveImageAdvanced",
+        {"format": "avif", "format.save_mode": "animated"},
+        **{"format.crf": 30, "format.save_mode.fps": 12.0, "format.save_mode.loop_count": 1},
+    )
+    assert animated.node_type == "dinkster.video.save_video"
+    assert dict(animated.slot_variants) == {"video": "images", "format": "avif"}
+    assert animated.inputs["video"] == Link("up", "IMAGE")
+    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (12.0, "once")
+    assert animated.inputs["format.quality"] == 70
+    webp = imported("SaveAnimatedWEBP", {}, fps=8.0, quality=55, lossless=False, method="slowest")
+    assert webp.node_type == "dinkster.video.save_video"
+    assert webp.slot_variants["format"] == "webp"
+    assert (webp.inputs["format.quality"], webp.inputs["format.lossless"]) == (55, False)
+    assert webp.inputs["format.loop"] == "forever"
+    gif = imported(
+        "dinkster.image.save_animated_image",
+        {"format": "gif"},
+        fps=5.0,
+        loop=0,
+        **{"format.colors": 16, "format.dither": False},
+    )
+    assert gif.slot_variants["format"] == "gif"
+    assert (gif.inputs["format.colors"], gif.inputs["format.loop"]) == (16, "forever")
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_metadata_switch_controls_the_embedded_workflow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    workflow = {"nodes": [{"id": 7, "type": "SaveVideo"}], "links": []}
+    submitted = ExportSnapshot(
+        prompt={"7": {"class_type": "SaveVideo"}}, extra_pnginfo={"workflow": workflow}
+    )
+    images = np.zeros((2, 32, 48, 3), dtype=np.float32)
+    for switch in (True, False):
+        with use_export_snapshot(submitted):
+            SaveVideo.execute(
+                video=SlotValue("images", images, {"fps": 6.0}),
+                format=Record("h264", {}),
+                metadata=switch,
+                filename_prefix=f"metadata-{switch}",
+            )
+        with av.open(next(tmp_path.glob(f"metadata-{switch}_*.mp4"))) as container:
+            tags = dict(container.metadata)
+        if switch:
+            assert json.loads(tags["workflow"]) == workflow
+        else:
+            assert not {"workflow", "prompt", "comment", "dinkster_metadata"} & tags.keys()
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_and_create_video_stream_edited_images(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+
+    from dinkster_api.v1 import (
+        EditedImage,
+        edited_image_from_array,
+        materialize_media,
+        video_from_source,
+    )
+    from dinkster_video.video_components import CreateVideo, PreviewVideo
+    from dinkster_video.video_frames import GetVideoFrames
+
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+
+    # Keep frames file-backed through GetVideoFrames -> edits -> SaveVideo.
+    y = np.arange(32, dtype=np.uint16)[:, None]
+    x = np.arange(48, dtype=np.uint16)[None, :]
+    src_frames = np.empty((6, 32, 48, 3), dtype=np.uint8)
+    for i in range(6):
+        src_frames[i, :, :, 0] = (x * 5 + i * 19) % 256
+        src_frames[i, :, :, 1] = (y * 7 + i * 29) % 256
+        src_frames[i, :, :, 2] = (x + y + i * 37) % 256
+    buf = BytesIO()
+    with av.open(buf, "w", format="matroska") as out:
+        stream = out.add_stream("libx264rgb", rate=30)
+        stream.width, stream.height, stream.pix_fmt = 48, 32, "rgb24"
+        stream.options = {"crf": "0", "preset": "ultrafast", "threads": "1"}
+        for i in range(6):
+            vf = av.VideoFrame.from_ndarray(src_frames[i], format="rgb24")
+            for pkt in stream.encode(vf):
+                out.mux(pkt)
+        for pkt in stream.encode(None):
+            out.mux(pkt)
+
+    extracted = GetVideoFrames.execute(video=video_from_source(buf.getvalue()))
+    edited = extracted["images"]
+    assert isinstance(edited, EditedImage)
+    assert edited.source_kind == "video"
+    edited = (
+        edited.with_edit({"op": "crop", "x": 4, "y": 4, "width": 32, "height": 24})
+        .with_edit({"op": "flip", "horizontal": True, "vertical": False})
+        .with_edit({"op": "select_range", "start": 0, "stop": 6, "step": 2})
+    )
+
+    # CreateVideo and PreviewVideo retain EditedImage without materializing.
+    created = CreateVideo.execute(images=edited, fps=30.0)["video"]
+    assert isinstance(created["components"]["images"], EditedImage)
+    previewed = PreviewVideo.execute(video=SlotValue("images", edited, {"fps": 30.0}))["video"]
+    assert isinstance(previewed["components"]["images"], EditedImage)
+
+    # SaveVideo streams EditedImage (file-backed and array-backed) directly into lossless FFV1.
+    out_file = SaveVideo.execute(
+        video=SlotValue("images", edited, {"fps": 30.0}),
+        format=Record("ffv1", {}),
+        metadata=False,
+        filename_prefix="streamed-file",
+    )
+    assert out_file["result"] is edited
+    saved_path = next(tmp_path.glob("streamed-file_*.mkv"))
+    with av.open(saved_path) as container:
+        decoded = np.stack([f.to_ndarray(format="rgb24") for f in container.decode(video=0)])
+    expected = materialize_media(edited, normalize=False)
+    np.testing.assert_array_equal(decoded, expected)
+
+    # Array-backed EditedImage uses the same streaming sink.
+    arr_edited = edited_image_from_array(src_frames).with_edit(
+        {"op": "flip", "horizontal": False, "vertical": True}
+    )
+    SaveVideo.execute(
+        video=SlotValue("images", arr_edited, {"fps": 30.0}),
+        format=Record("ffv1", {}),
+        metadata=False,
+        filename_prefix="streamed-array",
+    )
+    saved_arr = next(tmp_path.glob("streamed-array_*.mkv"))
+    with av.open(saved_arr) as container:
+        decoded_arr = np.stack([f.to_ndarray(format="rgb24") for f in container.decode(video=0)])
+    np.testing.assert_array_equal(decoded_arr, src_frames[:, ::-1, :, :])

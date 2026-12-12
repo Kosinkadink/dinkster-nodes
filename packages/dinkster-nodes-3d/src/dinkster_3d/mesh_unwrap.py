@@ -250,7 +250,7 @@ class UnwrapMesh(Node):
                     "weld_distance",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.0,
-                    widget=NumberWidget(min=0.0, max=1.0, step=0.0001),
+                    widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     tooltip="Coincident-vert merge radius as a fraction of mesh extent (0 = auto). "
                     "Raise to ~0.001 if you get per-triangle charts (unwelded input).",
                 ),

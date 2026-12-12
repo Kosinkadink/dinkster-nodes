@@ -1,22 +1,40 @@
-"""Save canonical VIDEO values through mounted output targets."""
+"""Save an image sequence or a video through the canonical video encoder."""
 
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
+from fractions import Fraction
+from io import BytesIO
+from itertools import product
 from typing import BinaryIO, cast
 
+import numpy as np
 from dinkster_api.v1 import (
+    AUDIO_TYPE,
+    CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
+    CORE_INT,
     CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
+    IMAGE_TYPE,
+    LATENT_TYPE,
     MOUNT_TYPE,
     VIDEO_TYPE,
     AssetError,
     AssetWriter,
+    BooleanWidget,
     Choice,
+    ComboWidget,
     Editor,
+    Formula,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
@@ -25,117 +43,722 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     Row,
     SaveTargetWidget,
+    Section,
+    SlotValue,
     StringWidget,
+    TypeChoice,
     TypeExpr,
     Use,
+    ValueTransform,
+    Variant,
+    assemble_video,
     attach_saved_artifact,
     bind_video_value,
+    copy_media_semantics,
     current_export_snapshot,
+    disassemble_video,
     effective_video_facts,
+    is_edited_media,
+    materialize_image,
     resolver_from_env,
     save_video_stream,
-    with_identity_replacement,
 )
-
-from .webm_save import EncodedVideoSpool
+from dinkster_image.image_files import avif_crf, chosen_encoding, encoding_rows
+from dinkster_image.ported import advanced_image_encoding as encoders
 
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
+_FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _STRING = TypeExpr.concrete(CORE_STRING)
+_INT = TypeExpr.concrete(CORE_INT)
+_BOOL = TypeExpr.concrete(CORE_BOOLEAN)
+_COMBO = TypeExpr.concrete(CORE_COMBO)
+# Animated image formats: no sound, and they loop.
+_ANIMATED = ("gif", "webp", "png", "avif")
+_CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", "ffv1", *_ANIMATED)
+_NOT_ANIMATED = " and ".join(f'format != "{key}"' for key in _ANIMATED)
+_SOUND = Formula(_NOT_ANIMATED)
+_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
-def _encoding_tooltip(codec: str) -> str:
-    return (
-        f"Automatic preserves compatible {codec.upper()} streams. "
-        "Re-encode applies custom encoding options."
+def _animated_import(
+    source: str,
+    body: tuple[Input | Choice | Output, ...],
+    formats: tuple[tuple[str, dict[str, str]], ...],
+    loops: bool,
+) -> ReplacementRule:
+    """Move an animated image saver onto Save Video with its format's settings.
+
+    ``formats`` names each format and the source fields it renames; the last
+    is the fallback. A source with a "loop" number keeps forever for 0 and
+    plays once otherwise."""
+    loop_cases = ((0, "forever"), (1, "once"), (None, "once")) if loops else ((None, "forever"),)
+    cases: list[ReplacementCase] = []
+    # The fps row exists only while images are wired, so an unwired saver keeps
+    # its other settings and Save Video's own fps.
+    for wired in (True, False):
+        for index, (key, fields) in enumerate(formats):
+            for count, loop in loop_cases:
+                when = [
+                    *([ReplacementPredicate.input_connected("images")] if wired else []),
+                    *(
+                        [ReplacementPredicate.value_equals("format", key)]
+                        if index < len(formats) - 1
+                        else []
+                    ),
+                    *(
+                        [ReplacementPredicate.value_equals("loop", count)]
+                        if count is not None
+                        else []
+                    ),
+                ]
+                cases.append(
+                    ReplacementCase.build(
+                        "dinkster.video.save_video",
+                        when=ReplacementPredicate.all_of(*when) if when else None,
+                        warning="A set number of loops is not offered; this plays once."
+                        if loops and count is None
+                        else "",
+                        slot_variants={"video": "images", "format": key},
+                        inputs={
+                            "video": MappingSource.copy("images"),
+                            **({"video.fps": MappingSource.copy("fps")} if wired else {}),
+                            "filename_prefix": MappingSource.copy("filename_prefix"),
+                            "mount": MappingSource.copy("mount"),
+                            "format.loop": MappingSource.constant(loop),
+                            **{
+                                f"format.{new}": MappingSource.copy(old)
+                                for old, new in fields.items()
+                            },
+                        },
+                        outputs={"result": "images"},
+                    )
+                )
+    return ReplacementRule(from_type=source, source_body=body, cases=tuple(cases))
+
+
+def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
+    return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
+
+
+def _switch(name: str, default: bool) -> Input:
+    return Input(name, _BOOL, default=default, widget=BooleanWidget(label_on="on", label_off="off"))
+
+
+def _vhs_combine_rule() -> ReplacementRule:
+    formats = (
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("video/h264-mp4", "h264"),
+        ("video/nvenc_h264-mp4", "h264"),
+        ("video/h265-mp4", "h265"),
+        ("video/nvenc_hevc-mp4", "h265"),
+        ("video/av1-webm", "av1"),
+        ("video/nvenc_av1-mp4", "av1"),
+        ("video/webm", "vp9"),
+        ("video/ProRes", "prores"),
+        ("video/ffv1-mkv", "ffv1"),
+        ("video/ffmpeg-gif", "gif"),
+        ("video/gifski", "gif"),
+        ("video/8bit-png", "png"),
+        ("video/16bit-png", "png"),
+        (None, "auto"),
     )
-
-
-# The codec choice is declared once, in the format choice's shared rows, and
-# its encoding choice once, in the codec choice's shared rows; AV1 overrides
-# the encoding tooltip and the crf default and limit where it uses them.
-_CODEC = Choice(
-    "codec",
-    options=(
-        Option("auto"),
-        Option("h264", rows=(Use("encoding"),)),
-        Option(
-            "av1",
-            rows=(
-                Use(
-                    "encoding",
-                    tooltip=_encoding_tooltip("av1"),
-                    inside=(
-                        Use(
-                            "crf",
-                            default=24.0,
-                            widget=NumberWidget(min=0.0, max=63.0, step=1.0),
+    cases: list[ReplacementCase] = []
+    for decode in (True, False):
+        decoder = {"decode": ReplacementNode.build("dinkster.latent.vae_decode")} if decode else {}
+        inputs = (
+            {
+                "decode:samples": MappingSource.copy("images"),
+                "decode:vae": MappingSource.copy("vae"),
+            }
+            if decode
+            else {}
+        )
+        for preview in (True, False):
+            for source_format, codec, dither in (
+                ((None, "", None),)
+                if preview
+                else tuple(
+                    (source, codec, dither)
+                    for source, codec in formats
+                    for dither in (
+                        (False, True) if source in ("video/ffmpeg-gif", "video/gifski") else (None,)
+                    )
+                )
+            ):
+                animated = codec in ("gif", "webp")
+                for forever in (True, False) if animated else (False,):
+                    when: list[ReplacementPredicate] = []
+                    if decode:
+                        when.append(ReplacementPredicate.input_connected("vae"))
+                    if preview:
+                        when.append(
+                            ReplacementPredicate.any_of(
+                                ReplacementPredicate.value_equals("save_output", False),
+                                ReplacementPredicate.value_equals("save_image", False),
+                            )
+                        )
+                    if source_format is not None:
+                        when.append(ReplacementPredicate.value_equals("format", source_format))
+                    if forever:
+                        when.append(ReplacementPredicate.value_equals("loop_count", 0))
+                    if dither is False:
+                        when.append(ReplacementPredicate.value_equals("dither", "none"))
+                    png = source_format in ("video/8bit-png", "video/16bit-png")
+                    target = (
+                        "dinkster.utilities.preview"
+                        if preview
+                        else "dinkster.image.save_image"
+                        if png
+                        else "dinkster.video.save_video"
+                    )
+                    port = "input" if preview else "images" if png else "video"
+                    mapped = dict(inputs)
+                    nodes = dict(decoder)
+                    links = [ReplacementLink("decode:IMAGE", port)] if decode else []
+                    if not decode:
+                        mapped[port] = MappingSource.copy("images")
+                    variants: dict[str, str] = {}
+                    if preview:
+                        mapped["frame_rate"] = MappingSource.from_value("frame_rate")
+                        animated_source = ReplacementPredicate.any_of(
+                            *(
+                                ReplacementPredicate.value_equals("format", source)
+                                for source, target_codec in formats
+                                if target_codec in ("gif", "webp")
+                            )
+                        )
+                        losses = (
+                            ("sound", ReplacementPredicate.input_connected("audio")),
+                            (
+                                "ping-pong",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("pingpong"),
+                                    ReplacementPredicate.value_equals("pingpong", True),
+                                ),
+                            ),
+                            (
+                                "repeats",
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("loop_count"),
+                                    ReplacementPredicate.all_of(
+                                        animated_source,
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("loop_count", 1)
+                                        ),
+                                    ),
+                                    ReplacementPredicate.all_of(
+                                        ReplacementPredicate.not_(animated_source),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("loop_count", 0)
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        )
+                        warning = ""
+                    else:
+                        variants["format"] = "png" if png else codec
+                        mapped["filename_prefix"] = MappingSource.copy("filename_prefix")
+                        warning = ""
+                        losses = (
+                            (
+                                (
+                                    "Pixel format",
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("pix_fmt"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals("pix_fmt", "yuv420p")
+                                        ),
+                                    ),
+                                ),
+                                (
+                                    "color depth",
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("input_color_depth"),
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.value_equals(
+                                                "input_color_depth", "8bit"
+                                            )
+                                        ),
+                                    ),
+                                ),
+                            )
+                            if not png
+                            else ()
+                        )
+                        if source_format is not None and source_format.startswith("video/nvenc_"):
+                            warning = "The hardware encoder and the NVENC bit rate are not kept."
+                        if source_format == "video/gifski":
+                            warning += " The GIF quality setting is not kept."
+                        if png:
+                            mapped["png_bit_depth"] = MappingSource.constant(
+                                "16-bit" if source_format == "video/16bit-png" else "8-bit"
+                            )
+                        else:
+                            variants["video"] = "images"
+                            mapped["video.fps"] = MappingSource.copy("frame_rate")
+                            mapped["ping_pong"] = MappingSource.copy("pingpong")
+                            if animated:
+                                mapped["format.loop"] = MappingSource.constant(
+                                    "forever" if forever else "once"
+                                )
+                                if not forever:
+                                    losses = (
+                                        *losses,
+                                        (
+                                            "a set number of loops",
+                                            ReplacementPredicate.any_of(
+                                                ReplacementPredicate.input_connected("loop_count"),
+                                                ReplacementPredicate.not_(
+                                                    ReplacementPredicate.value_equals(
+                                                        "loop_count", 1
+                                                    )
+                                                ),
+                                            ),
+                                        ),
+                                    )
+                            else:
+                                mapped.update(
+                                    {
+                                        "video.audio": MappingSource.copy("audio"),
+                                        "loop_count": MappingSource.copy("loop_count"),
+                                        "metadata": MappingSource.copy("save_metadata"),
+                                        "trim_to_audio": MappingSource.copy("trim_to_audio"),
+                                    }
+                                )
+                            if codec in ("h264", "h265", "av1", "vp9"):
+                                ceiling = 51 if codec in ("h264", "h265") else 63
+                                nodes["quality"] = ReplacementNode.build(
+                                    "dinkster.utilities.primitive_int",
+                                    values={
+                                        "value": {
+                                            "video/h264-mp4": 19,
+                                            "video/h265-mp4": 22,
+                                            "video/av1-webm": 23,
+                                            "video/webm": 20,
+                                        }.get(source_format or "", 24 if codec == "av1" else 18)
+                                    },
+                                )
+                                nodes["cap"] = ReplacementNode.build(
+                                    "dinkster.utilities.math_expression",
+                                    values={"expression": f"min(a, {ceiling})"},
+                                )
+                                mapped["quality:value"] = MappingSource.copy("crf")
+                                links.extend(
+                                    (
+                                        ReplacementLink("quality:INT", "cap:values.a"),
+                                        ReplacementLink("cap:FLOAT", "format.crf"),
+                                    )
+                                )
+                            if dither is not None:
+                                mapped["format.dither"] = MappingSource.constant(dither)
+                            if codec == "webp":
+                                mapped["format.lossless"] = MappingSource.copy("lossless")
+                            if codec == "prores":
+                                mapped["format.profile"] = MappingSource.from_value(
+                                    "profile",
+                                    ValueTransform.enum_rename(
+                                        {
+                                            "1": "lt",
+                                            "2": "standard",
+                                            "3": "hq",
+                                            "4": "4444",
+                                            "lt": "lt",
+                                            "standard": "standard",
+                                            "hq": "hq",
+                                            "4444": "4444",
+                                            "4444xq": "4444xq",
+                                        }
+                                    ),
+                                )
+                        if source_format is None:
+                            warning += " The custom format is replaced by automatic encoding."
+                    case = ReplacementCase.build(
+                        target,
+                        when=ReplacementPredicate.all_of(*when) if when else None,
+                        nodes=nodes,
+                        links=tuple(links),
+                        input_families={
+                            "cap:values": InputFamilyMapping.from_members(
+                                InputFamilyMember.build("a", inputs={})
+                            )
+                        }
+                        if "cap" in nodes
+                        else {},
+                        slot_variants=variants,
+                        inputs=mapped,
+                        warning=warning,
+                    )
+                    losses = (
+                        *losses,
+                        (
+                            "the file-name output",
+                            ReplacementPredicate.output_connected("Filenames"),
                         ),
-                    ),
-                ),
-            ),
+                    )
+                    for active in product((True, False), repeat=len(losses)):
+                        conditions = [*when]
+                        names: list[str] = []
+                        for (name, predicate), applies in zip(losses, active, strict=True):
+                            conditions.append(
+                                predicate if applies else ReplacementPredicate.not_(predicate)
+                            )
+                            if applies:
+                                names.append(name)
+                        loop_loss = "a set number of loops" in names
+                        names = [name for name in names if name != "a set number of loops"]
+                        sentence = ""
+                        if names:
+                            subject = (
+                                names[0]
+                                if len(names) == 1
+                                else ", ".join(names[:-1]) + " and " + names[-1]
+                            )
+                            sentence = (
+                                subject[0].upper()
+                                + subject[1:]
+                                + (
+                                    " is not kept."
+                                    if len(names) == 1 and names[0] != "repeats"
+                                    else " are not kept."
+                                )
+                            )
+                        if loop_loss:
+                            sentence = (
+                                sentence + " A set number of loops becomes one play."
+                            ).strip()
+                        cases.append(
+                            replace(
+                                case,
+                                when=ReplacementPredicate.all_of(*conditions),
+                                warning=" ".join(
+                                    part.strip() for part in (warning, sentence) if part
+                                ),
+                            )
+                        )
+    cases[-1] = replace(cases[-1], when=None)
+    return ReplacementRule(
+        "VHS_VideoCombine",
+        migration=ReplacementMigration(
+            (
+                "images",
+                "frame_rate",
+                "loop_count",
+                "filename_prefix",
+                "format",
+                "pingpong",
+                "save_output",
+                "save_image",
+                "audio",
+                "meta_batch",
+                "vae",
+                "crf",
+                "lossless",
+                "profile",
+                "dither",
+                "save_metadata",
+                "trim_to_audio",
+                "pix_fmt",
+                "input_color_depth",
+                "quality",
+            )
         ),
-    ),
-    shared=(
-        Choice(
-            "encoding",
-            options=(
-                Option("auto"),
-                Option(
-                    "re-encode",
-                    rows=(
-                        Input(
-                            "crf",
-                            TypeExpr.concrete(CORE_FLOAT),
-                            default=18.0,
-                            widget=NumberWidget(min=0.0, max=51.0, step=1.0),
-                            tooltip="Lower values produce higher quality and larger files.",
-                        ),
-                    ),
-                ),
-            ),
-            required=False,
-            label="encoding mode",
-            tooltip=_encoding_tooltip("h264"),
+        source_body=(
+            Input("images", TypeExpr.union(IMAGE_TYPE, LATENT_TYPE)),
+            Input("frame_rate", _FLOAT, default=8.0),
+            _integer("loop_count", 0, 0, 100),
+            Input("filename_prefix", _STRING, default="AnimateDiff"),
+            Input("format", _STRING, default="image/gif"),
+            _switch("pingpong", False),
+            _switch("save_output", True),
+            _switch("save_image", True),
+            Input("audio", TypeExpr.concrete(AUDIO_TYPE), required=False),
+            Input("meta_batch", TypeExpr.variable("manager"), required=False),
+            Input("vae", TypeExpr.concrete("VAE"), required=False),
+            Input("crf", _INT, widget=NumberWidget(min=0, max=100)),
+            _switch("lossless", True),
+            Input("profile", _STRING, default="hq"),
+            Input("dither", _STRING, default="sierra2_4a"),
+            _switch("save_metadata", True),
+            _switch("trim_to_audio", False),
+            Input("pix_fmt", _STRING, default="yuv420p"),
+            Input("input_color_depth", _STRING, default="8bit"),
+            _integer("quality", 90, 1, 100),
+            Output("Filenames", TypeExpr.variable("filenames")),
         ),
-    ),
-    tooltip=(
-        "The output video codec. Auto preserves a compatible source stream. "
-        "H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ."
-    ),
-)
+        cases=tuple(cases),
+    )
 
 
 class SaveVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
+        def quality(default: float, maximum: float) -> tuple[Use, ...]:
+            return (
+                Use(
+                    "crf",
+                    default=default,
+                    widget=NumberWidget(min=0.0, max=maximum, step=1.0),
+                ),
+            )
+
+        replacements = [
+            _vhs_combine_rule(),
+            ReplacementRule(
+                from_type="SaveWEBM",
+                cases=tuple(
+                    ReplacementCase.build(
+                        "dinkster.video.save_video",
+                        when=ReplacementPredicate.value_equals("codec", codec)
+                        if codec == "av1"
+                        else None,
+                        slot_variants={"video": "images", "format": codec},
+                        inputs={
+                            "video": MappingSource.copy("images"),
+                            "video.fps": MappingSource.copy("fps"),
+                            "filename_prefix": MappingSource.copy("filename_prefix"),
+                            "format.crf": MappingSource.copy("crf"),
+                        },
+                        outputs={"result": "images"},
+                    )
+                    for codec in ("av1", "vp9")
+                ),
+            ),
+            ReplacementRule(
+                from_type="SaveVideo",
+                source_body=(
+                    Input("video", _VIDEO),
+                    Input("filename_prefix", _STRING, default="video/ComfyUI"),
+                    Choice(
+                        "format",
+                        options=(
+                            Option("auto", rows=(Use("codec"),)),
+                            Option("mp4", rows=(Use("codec", only=("auto", "h264", "av1")),)),
+                            Option("mkv", rows=(Use("codec"),)),
+                            Option("webm", rows=(Use("codec", only=("auto", "av1")),)),
+                            Option("mov", rows=(Use("codec", only=("prores",)),)),
+                        ),
+                        shared=(
+                            Choice(
+                                "codec",
+                                options=(
+                                    Option("auto"),
+                                    Option("h264", rows=(Use("encoding"),)),
+                                    Option(
+                                        "av1",
+                                        rows=(
+                                            Use(
+                                                "encoding",
+                                                inside=(
+                                                    Use(
+                                                        "crf",
+                                                        default=24.0,
+                                                        widget=NumberWidget(min=0, max=63, step=1),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                    Option("prores"),
+                                ),
+                                shared=(
+                                    Choice(
+                                        "encoding",
+                                        required=False,
+                                        options=(
+                                            Option("auto"),
+                                            Option("re-encode", rows=quality(18.0, 51.0)),
+                                        ),
+                                        shared=(Input("crf", _FLOAT, default=18.0),),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    Output("video", _VIDEO),
+                ),
+                cases=(
+                    *(
+                        ReplacementCase.build(
+                            "dinkster.video.save_video",
+                            when=ReplacementPredicate.any_of(
+                                ReplacementPredicate.value_equals(source, codec),
+                                ReplacementPredicate.value_equals(
+                                    "format", "mov" if codec == "prores" else codec
+                                ),
+                            ),
+                            slot_variants={"video": "video", "format": codec},
+                            inputs={
+                                "video": MappingSource.copy("video"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                                **(
+                                    {"format.crf": MappingSource.copy(f"{source}.encoding.crf")}
+                                    if codec in ("h264", "av1")
+                                    else {}
+                                ),
+                            },
+                            outputs={"result": "video"},
+                        )
+                        for codec in ("h264", "av1", "prores")
+                        for source in ("format.codec", "codec")
+                    ),
+                    ReplacementCase.build(
+                        "dinkster.video.save_video",
+                        slot_variants={"video": "video", "format": "auto"},
+                        inputs={
+                            "video": MappingSource.copy("video"),
+                            "filename_prefix": MappingSource.copy("filename_prefix"),
+                        },
+                        outputs={"result": "video"},
+                    ),
+                ),
+            ),
+        ]
+        fps = Input("fps", _FLOAT, default=6.0, widget=NumberWidget(min=0.01, max=1000))
+        prefix = Input("filename_prefix", _STRING, default="ComfyUI")
+        replacements += [
+            _animated_import(
+                "SaveAnimatedWEBP",
+                (
+                    Input("images", _IMAGE),
+                    prefix,
+                    fps,
+                    Input("lossless", _BOOL, default=True),
+                    _integer("quality", 80, 0, 100),
+                    Input(
+                        "method",
+                        _COMBO,
+                        default="default",
+                        widget=ComboWidget(options=("default", "fastest", "slowest")),
+                    ),
+                    Output("images", _IMAGE),
+                ),
+                (("webp", {"quality": "quality", "lossless": "lossless"}),),
+                loops=False,
+            ),
+            _animated_import(
+                "SaveAnimatedPNG",
+                (
+                    Input("images", _IMAGE),
+                    prefix,
+                    fps,
+                    _integer("compress_level", 4, 0, 9),
+                    Output("images", _IMAGE),
+                ),
+                (("png", {"compress_level": "compression"}),),
+                loops=False,
+            ),
+            _animated_import(
+                "dinkster.image.save_animated_image",
+                (
+                    Input("images", _IMAGE),
+                    Input("filename_prefix", _STRING, default="Dinkster"),
+                    Input("mount", TypeExpr.concrete(MOUNT_TYPE), required=False, default=None),
+                    Choice(
+                        "format",
+                        options=(
+                            Option(
+                                "webp",
+                                rows=(
+                                    _integer("quality", 80, 0, 100),
+                                    _switch("lossless", True),
+                                    Input(
+                                        "method",
+                                        _COMBO,
+                                        default="default",
+                                        widget=ComboWidget(
+                                            options=("default", "fastest", "slowest")
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            Option("png", rows=(_integer("compression", 4, 0, 9),)),
+                            Option(
+                                "gif",
+                                rows=(_integer("colors", 256, 2, 256), _switch("dither", True)),
+                            ),
+                        ),
+                    ),
+                    fps,
+                    _integer("loop", 0, 0, 65535),
+                    Output("images", _IMAGE),
+                ),
+                (
+                    (
+                        "webp",
+                        {"format.quality": "quality", "format.lossless": "lossless"},
+                    ),
+                    ("png", {"format.compression": "compression"}),
+                    ("gif", {"format.colors": "colors", "format.dither": "dither"}),
+                ),
+                loops=True,
+            ),
+        ]
+        return NodeSchema(
             node_type="dinkster.video.save_video",
             display_name="Save Video",
             category="video",
-            description="Saves the input videos to your ComfyUI output directory.",
-            search_terms=("export video",),
+            search_terms=(
+                "image",
+                "video",
+                "export video",
+                "SaveWEBM",
+                "SaveVideo",
+                "animation",
+                "gif",
+                "Save Animated Image",
+                "Save Animated PNG",
+                "Save Animated WEBP",
+            ),
             body=(
-                Input("video", _VIDEO, tooltip="The video to save."),
+                TypeChoice(
+                    "video",
+                    variants=(
+                        Variant("video", _VIDEO),
+                        Variant(
+                            "images",
+                            TypeExpr.concrete(IMAGE_TYPE),
+                            accepts_edits=True,
+                            rows=(
+                                Input(
+                                    "audio",
+                                    TypeExpr.concrete(AUDIO_TYPE),
+                                    required=False,
+                                    visible=_SOUND,
+                                ),
+                                Input(
+                                    "fps",
+                                    _FLOAT,
+                                    default=24.0,
+                                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
+                                ),
+                            ),
+                        ),
+                    ),
+                    type_variable="T",
+                    default="video",
+                ),
                 Row(
                     rows=(
                         Input(
                             "filename_prefix",
                             _STRING,
-                            default="video/ComfyUI",
+                            default="video/Dinkster",
                             widget=StringWidget(multiline=False),
-                            tooltip=(
-                                "The prefix for the file to save. This may include formatting "
-                                "information "
-                                "such as %date:yyyy-MM-dd% or %Empty Latent Image.width% to "
-                                "include values "
-                                "from nodes."
-                            ),
+                            label="save to",
                         ),
                         Input(
                             "mount",
-                            TypeExpr.union(MOUNT_TYPE, CORE_STRING),
+                            TypeExpr.concrete(MOUNT_TYPE),
                             required=False,
                             default=None,
                             widget=MountWidget(),
@@ -143,75 +766,230 @@ class SaveVideo(Node):
                     )
                 ),
                 Editor(
-                    "target",
-                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                    "target", SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"})
                 ),
                 Choice(
                     "format",
-                    options=(
-                        Option("auto", rows=(Use("codec"),)),
-                        Option("mp4", rows=(Use("codec"),)),
-                        Option("mkv", rows=(Use("codec"),)),
-                        Option("webm", rows=(Use("codec", only=("auto", "av1")),)),
+                    shared=(
+                        Input(
+                            "crf",
+                            _FLOAT,
+                            default=18.0,
+                            widget=NumberWidget(min=0.0, max=51.0, step=1.0),
+                            tooltip="Lower values keep more detail and make larger files.",
+                        ),
+                        _integer("quality", 80, 0, 100),
+                        Input(
+                            "loop",
+                            _COMBO,
+                            default="forever",
+                            widget=ComboWidget(options=("forever", "once")),
+                        ),
                     ),
-                    shared=(_CODEC,),
-                    tooltip=(
-                        "The output container. Auto uses MP4 for Auto/H.264 and WebM for AV1. "
-                        "MP4, MKV, and WebM select a specific container."
+                    options=(
+                        Option("auto"),
+                        Option("h264", label="H.264", rows=quality(18.0, 51.0)),
+                        Option("h265", label="H.265", rows=quality(18.0, 51.0)),
+                        Option("av1", label="AV1", rows=quality(24.0, 63.0)),
+                        Option("vp9", label="VP9 (WebM)", rows=quality(32.0, 63.0)),
+                        Option("ffv1", label="FFV1"),
+                        Option(
+                            "prores",
+                            label="ProRes (mov)",
+                            rows=(
+                                Input(
+                                    "profile",
+                                    TypeExpr.concrete(CORE_COMBO),
+                                    default="standard",
+                                    widget=ComboWidget(
+                                        options=("lt", "standard", "hq", "4444", "4444xq")
+                                    ),
+                                ),
+                            ),
+                        ),
+                        Option(
+                            "gif",
+                            rows=(
+                                Use("loop"),
+                                _integer("colors", 256, 2, 256),
+                                _switch("dither", True),
+                            ),
+                        ),
+                        Option(
+                            "webp",
+                            rows=(Use("loop"), Use("quality"), _switch("lossless", True)),
+                        ),
+                        Option("png", rows=(Use("loop"), _integer("compression", 4, 0, 9))),
+                        Option("avif", rows=(Use("loop"), Use("quality"))),
                     ),
                 ),
-                Output("video", _VIDEO, preview=True, tooltip="The input video, unchanged."),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "ping_pong",
+                            _BOOL,
+                            default=False,
+                            label="ping-pong",
+                            tooltip="Plays forward, then backward. Sound plays forward only.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "loop_count",
+                            _INT,
+                            default=0,
+                            label="loop count",
+                            tooltip="Plays the video this many extra times.",
+                            widget=NumberWidget(min=0, max=100, step=1),
+                            visible=Formula(_NOT_ANIMATED),
+                        ),
+                        Input(
+                            "trim_to_audio",
+                            _BOOL,
+                            default=False,
+                            label="trim to audio",
+                            tooltip="Ends the saved video when the sound ends.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            visible=Formula(
+                                f'selected_variant(video) == "images" and {_NOT_ANIMATED}'
+                            ),
+                        ),
+                        # Animated image formats carry no metadata, so they have no switch.
+                        Input(
+                            "metadata",
+                            _BOOL,
+                            default=True,
+                            tooltip="Saves the workflow inside the video.",
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            visible=Formula(_NOT_ANIMATED),
+                        ),
+                        *encoding_rows("format", ("avif",)),
+                    ),
+                ),
+                Output("result", TypeExpr.variable("T"), preview=True),
             ),
+            replacements=tuple(replacements),
             output_node=True,
             idempotent=False,
         )
-        return with_identity_replacement(schema, "SaveVideo")
 
     @classmethod
     def execute(
         cls,
         *,
-        video: object,
+        video: SlotValue,
         format: Record,
-        filename_prefix: str = "video/ComfyUI",
+        avif_color_space: str = "sRGB",
+        avif_bit_depth: str = "auto",
+        metadata: bool = True,
+        ping_pong: bool = False,
+        loop_count: int = 0,
+        trim_to_audio: bool = False,
+        filename_prefix: str = "video/Dinkster",
         mount: str | None = None,
     ) -> Mapping[str, object]:
-        kind = format.key
-        codec = cast(Record, format["codec"])
-        name = codec.key
-        encoding = cast(Record | None, codec.get("encoding"))
-        crf = encoding.get("crf") if encoding is not None else None
-        if kind not in ("auto", "mp4", "mkv", "webm"):
-            raise ValueError(f"Unsupported video container: {kind!r}")
-        if name not in (("auto", "av1") if kind == "webm" else ("auto", "h264", "av1")):
-            raise ValueError(f"Unsupported video codec: {name!r}")
-        if kind == "auto":
-            kind = "webm" if name == "av1" else "mp4"
+        name = format.key
+        if name not in _CODECS:
+            raise ValueError(f"Unsupported video format: {name}")
         snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
         if not snapshot:
             raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
-        value = bind_video_value(video, resolver_from_env())
-        facts = effective_video_facts(value)
         writer = AssetWriter(MountSnapshotWriter(snapshot))
+        if name in _ANIMATED:
+            if video.variant == "images":
+                images = materialize_image(video.value)
+                fps = float(cast(float, video.options.get("fps", 24.0)))
+            else:
+                parts = disassemble_video(bind_video_value(video.value, resolver_from_env()))
+                images = materialize_image(parts["images"])
+                fps = float(cast(float, parts["fps"]))
+            loop = 0 if format.get("loop", "forever") == "forever" else 1
+            if name == "avif":
+                color_space, bit_depth = chosen_encoding(
+                    "avif", {"avif_color_space": avif_color_space, "avif_bit_depth": avif_bit_depth}
+                )
+                data = encoders.encode_avif(
+                    images,
+                    f"{bit_depth} YUV420",
+                    color_space,
+                    avif_crf(cast(int, format.get("quality", 80))),
+                    fps=fps,
+                    loop_count=loop,
+                    ping_pong=ping_pong,
+                )
+            else:
+                rows = {"gif": ("colors", "dither"), "webp": ("quality", "lossless")}
+                data = encoders.encode_animation(
+                    images,
+                    name,
+                    fps,
+                    loop,
+                    {
+                        row: format[row]
+                        for row in rows.get(name, ("compression",))
+                        if format.get(row) is not None
+                    },
+                    ping_pong=ping_pong,
+                )
+            with BytesIO(data) as encoded:
+                ref = writer.save_stream(
+                    writer.output_target(
+                        filename_prefix,
+                        mount,
+                        image_width=int(images.shape[2]),
+                        image_height=int(images.shape[1]),
+                    ),
+                    encoded,
+                    suffix=f".{name}",
+                    media_type=f"image/{name}",
+                    limit=ENCODED_MEDIA_LIMIT_BYTES,
+                )
+            attach_saved_artifact(ref.to_wire())
+            return cls.outputs(result=video.value)
+        if video.variant == "images":
+            if is_edited_media(video.value):
+                value = assemble_video(
+                    video.value,
+                    fps=Fraction(str(video.options.get("fps", 24.0))),
+                    audio=video.options.get("audio"),
+                )
+            else:
+                images = materialize_image(video.value)
+                value = assemble_video(
+                    copy_media_semantics(images, np.asarray(images.detach().cpu().numpy())),
+                    fps=Fraction(str(video.options.get("fps", 24.0))),
+                    audio=video.options.get("audio"),
+                )
+        else:
+            value = bind_video_value(video.value, resolver_from_env())
+        facts = effective_video_facts(value)
         target = writer.output_target(
             filename_prefix,
             mount,
             image_width=cast(int, facts["width"]),
             image_height=cast(int, facts["height"]),
         )
-        submitted = current_export_snapshot()
-        metadata = None
-        if submitted is not None:
-            metadata = {**(submitted.extra_pnginfo or {}), "prompt": submitted.prompt}
-        with EncodedVideoSpool() as encoded:
+        submitted = current_export_snapshot() if metadata else None
+        embedded = (
+            {**(submitted.extra_pnginfo or {}), "prompt": submitted.prompt}
+            if submitted is not None
+            else None
+        )
+        container = {"vp9": "webm", "av1": "webm", "prores": "mov", "ffv1": "mkv"}.get(name, "mp4")
+        with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
             suffix, mime = save_video_stream(
                 value,
                 cast(BinaryIO, encoded),
-                container=cast(str, kind),
+                container=container,
                 codec=name,
-                crf=cast(float | None, crf),
-                metadata=metadata,
-                source_components="components" in value and not value["edits"],
+                crf=cast(float | None, format.get("crf")),
+                profile=str(format.get("profile", "auto")),
+                metadata=embedded,
+                ping_pong=ping_pong,
+                loop_count=loop_count,
+                trim_to_audio=trim_to_audio and video.variant == "images",
             )
             encoded.seek(0)
             ref = writer.save_stream(
@@ -222,4 +1000,4 @@ class SaveVideo(Node):
                 limit=ENCODED_MEDIA_LIMIT_BYTES,
             )
             attach_saved_artifact(ref.to_wire())
-        return cls.outputs(video=video)
+        return cls.outputs(result=video.value)

@@ -30,7 +30,7 @@ class ComfyNotNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_not_node",
+            node_type="dinkster.utilities.not",
             display_name="Not",
             category="utilities/logic",
             description=(
@@ -61,7 +61,7 @@ class ComfyAndNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_and_node",
+            node_type="dinkster.utilities.and",
             display_name="And",
             category="utilities/logic",
             description=(
@@ -70,6 +70,12 @@ class ComfyAndNode(Node):
             ),
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
+                Output(
+                    "BOOLEAN",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    mirror=Formula("all(held)"),
+                    own_row=True,
+                ),
                 Group(
                     "values",
                     value=Input("value", TypeExpr.wildcard()),
@@ -78,7 +84,6 @@ class ComfyAndNode(Node):
                     optional_after_minimum=True,
                     keys=Numbered("value", start=0),
                 ),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("all(held)")),
             ),
         )
         return with_identity_replacement(schema, "ComfyAndNode")
@@ -92,7 +97,7 @@ class ComfyOrNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_or_node",
+            node_type="dinkster.utilities.or",
             display_name="Or",
             category="utilities/logic",
             description=(
@@ -101,6 +106,12 @@ class ComfyOrNode(Node):
             ),
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
             body=(
+                Output(
+                    "BOOLEAN",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    mirror=Formula("any(held)"),
+                    own_row=True,
+                ),
                 Group(
                     "values",
                     value=Input("value", TypeExpr.wildcard()),
@@ -109,7 +120,6 @@ class ComfyOrNode(Node):
                     optional_after_minimum=True,
                     keys=Numbered("value", start=0),
                 ),
-                Output("BOOLEAN", TypeExpr.concrete(CORE_BOOLEAN), mirror=Formula("any(held)")),
             ),
         )
         return with_identity_replacement(schema, "ComfyOrNode")

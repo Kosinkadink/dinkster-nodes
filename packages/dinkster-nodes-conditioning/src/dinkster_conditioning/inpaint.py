@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -21,6 +22,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
@@ -87,7 +89,12 @@ class InpaintModelConditioning(Node):
                     Input("vae", _VAE),
                     Input("pixels", _IMAGE),
                     Input("mask", _MASK),
-                    Input("noise_mask", _BOOLEAN, default=True),
+                    Input(
+                        "noise_mask",
+                        _BOOLEAN,
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                     Output("latent", _LATENT),
@@ -109,6 +116,7 @@ class InpaintModelConditioning(Node):
     ) -> Mapping[str, object]:
         image_value: Any = materialize_image(pixels)
         mask_value: Any = materialize_image(mask)
+        mask_value = match_batch_counts([mask_value], count=len(image_value))[0]
         mask_value = _mask_for_pixels(mask_value, image_value)
         original_pixels = image_value
         cropped_pixels, cropped_mask = _crop(image_value, mask_value, 8)

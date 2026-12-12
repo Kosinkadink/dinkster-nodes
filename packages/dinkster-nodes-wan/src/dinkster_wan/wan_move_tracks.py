@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Literal
 
 from dinkster_api.v1 import (
@@ -12,19 +13,24 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     MASK_TYPE,
-    TRACKS_TYPE,
+    POINTS_TYPE,
+    BooleanWidget,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Point,
+    Points,
+    ReplacementCase,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
+    coerce_points,
     initialize_inference_process,
     materialize_image,
-    materialize_latent,
-    with_identity_replacement,
 )
 
 _CATEGORY = "model/conditioning/wan/move"
@@ -41,9 +47,32 @@ _MASK = TypeExpr.concrete(MASK_TYPE)
 
 _STRING = TypeExpr.concrete(CORE_STRING)
 
-_TRACKS = TypeExpr.concrete(TRACKS_TYPE)
+_POINTS = TypeExpr.concrete(POINTS_TYPE)
 
 _INTERPOLATIONS = ("linear", "ease_in", "ease_out", "ease_in_out", "constant")
+
+
+def _points_replacement(schema: NodeSchema, source: str) -> NodeSchema:
+    return replace(
+        schema,
+        display_name=schema.display_name or source,
+        search_terms=(*schema.search_terms, source),
+        replacements=(
+            ReplacementRule(
+                from_type=source,
+                cases=(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
+                        outputs={
+                            spec.id: "TRACKS" if spec.id == "points" else spec.id
+                            for spec in schema.outputs
+                        },
+                    ),
+                ),
+            ),
+        ),
+    )
 
 
 def parse_json_tracks(tracks: str | Sequence[str]) -> list[Any]:
@@ -76,6 +105,23 @@ def _visibility(track_mask: object, length: int, count: int, torch: Any, device:
     return (mask > 0).any(dim=(1, 2)).unsqueeze(-1)
 
 
+def points_tensors(
+    points: object, *, width: int, height: int, length: int, torch: Any
+) -> tuple[Any, Any]:
+    value = coerce_points(points).scaled(width, height)
+    count = max(len(frame) for frame in value.frames)
+    path = torch.zeros((length, count, 2), dtype=torch.float32)
+    visible = torch.zeros((length, count), dtype=torch.bool)
+    for index in range(length):
+        if len(value.frames) != 1 and index >= len(value.frames):
+            break
+        frame = value.frames[0 if len(value.frames) == 1 else index]
+        for track, point in enumerate(frame):
+            path[index, track] = torch.tensor((point.x, point.y))
+            visible[index, track] = point.visible
+    return path, visible
+
+
 class WanMoveTracksFromCoords(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -92,19 +138,28 @@ class WanMoveTracksFromCoords(Node):
                     widget=StringWidget(multiline=False),
                 ),
                 Input("track_mask", _MASK, required=False),
-                Output("TRACKS", _TRACKS),
+                Input("width", _INT, default=832, widget=NumberWidget(min=1)),
+                Input("height", _INT, default=480, widget=NumberWidget(min=1)),
+                Output("points", _POINTS, preview=True),
                 Output("track_length", _INT),
             ),
         )
-        return with_identity_replacement(schema, "WanMoveTracksFromCoords")
+        return _points_replacement(schema, "WanMoveTracksFromCoords")
 
     @classmethod
     def execute(
-        cls, *, track_coords: str | Sequence[str] = "[]", track_mask: object = None
+        cls,
+        *,
+        track_coords: str | Sequence[str] = "[]",
+        track_mask: object = None,
+        width: int = 832,
+        height: int = 480,
     ) -> Mapping[str, object]:
         torch, management = _runtime()
         tracks_data = parse_json_tracks(track_coords)
-        track_length = len(tracks_data[0])
+        track_length = len(tracks_data[0]) if tracks_data else 1
+        if any(len(track) != track_length for track in tracks_data):
+            raise ValueError("tracks must have the same number of frames")
         track_list = [
             [[track[frame]["x"], track[frame]["y"]] for track in tracks_data]
             for frame in range(track_length)
@@ -112,13 +167,23 @@ class WanMoveTracksFromCoords(Node):
         tracks = torch.tensor(
             track_list, dtype=torch.float32, device=management.intermediate_device()
         )
+        visible = _visibility(track_mask, track_length, len(tracks_data), torch, tracks.device)
         return cls.outputs(
-            TRACKS={
-                "track_path": tracks,
-                "track_visibility": _visibility(
-                    track_mask, track_length, tracks.shape[-2], torch, tracks.device
+            points=Points(
+                width,
+                height,
+                tuple(
+                    tuple(
+                        Point(
+                            float(x),
+                            float(y),
+                            bool(visible[frame, 0 if track_mask is not None else index]),
+                        )
+                        for index, (x, y) in enumerate(frame_tracks)
+                    )
+                    for frame, frame_tracks in enumerate(track_list)
                 ),
-            },
+            ),
             track_length=track_length,
         )
 
@@ -179,6 +244,7 @@ class GenerateTracks(Node):
                     _BOOLEAN,
                     default=False,
                     tooltip="Enable Bezier curve path using the mid point as control point.",
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Input(
                     "mid_x",
@@ -212,11 +278,11 @@ class GenerateTracks(Node):
                     required=False,
                     tooltip="Optional mask to indicate visible frames.",
                 ),
-                Output("TRACKS", _TRACKS),
+                Output("points", _POINTS, preview=True),
                 Output("track_length", _INT),
             ),
         )
-        return with_identity_replacement(schema, "GenerateTracks")
+        return _points_replacement(schema, "GenerateTracks")
 
     @classmethod
     def execute(
@@ -291,13 +357,19 @@ class GenerateTracks(Node):
                 ]
             )
         path = torch.tensor(tracks, dtype=torch.float32, device=management.intermediate_device())
+        visible = _visibility(track_mask, num_frames, num_tracks, torch, path.device)
         return cls.outputs(
-            TRACKS={
-                "track_path": path,
-                "track_visibility": _visibility(
-                    track_mask, num_frames, num_tracks, torch, path.device
+            points=Points(
+                width,
+                height,
+                tuple(
+                    tuple(
+                        Point(x, y, bool(visible[frame, 0 if track_mask is not None else index]))
+                        for index, (x, y) in enumerate(frame_tracks)
+                    )
+                    for frame, frame_tracks in enumerate(tracks)
                 ),
-            },
+            ),
             track_length=num_frames,
         )
 
@@ -309,25 +381,30 @@ class WanMoveConcatTrack(Node):
             node_type="dinkster.wan.wan_move_concat_track",
             category=_CATEGORY,
             body=(
-                Input("tracks_1", _TRACKS),
-                Input("tracks_2", _TRACKS, required=False),
-                Output("TRACKS", _TRACKS),
+                Input("tracks_1", _POINTS),
+                Input("tracks_2", _POINTS, required=False),
+                Output("points", _POINTS, preview=True),
             ),
         )
-        return with_identity_replacement(schema, "WanMoveConcatTrack")
+        return _points_replacement(schema, "WanMoveConcatTrack")
 
     @classmethod
     def execute(cls, *, tracks_1: object, tracks_2: object = None) -> Mapping[str, object]:
-        initialize_inference_process()
+        first = coerce_points(tracks_1)
         if tracks_2 is None:
-            return cls.outputs(TRACKS=tracks_1)
-        torch = importlib.import_module("torch")
-        first, second = materialize_latent(tracks_1), materialize_latent(tracks_2)
+            return cls.outputs(points=first)
+        second = coerce_points(tracks_2).scaled(first.width, first.height)
+        length = max(len(first.frames), len(second.frames))
+        if len(first.frames) not in (1, length) or len(second.frames) not in (1, length):
+            raise ValueError("points must have one frame or the same number of frames")
         return cls.outputs(
-            TRACKS={
-                "track_path": torch.cat((first["track_path"], second["track_path"]), dim=1),
-                "track_visibility": torch.cat(
-                    (first["track_visibility"], second["track_visibility"]), dim=-1
+            points=Points(
+                first.width,
+                first.height,
+                tuple(
+                    first.frames[0 if len(first.frames) == 1 else index]
+                    + second.frames[0 if len(second.frames) == 1 else index]
+                    for index in range(length)
                 ),
-            }
+            )
         )

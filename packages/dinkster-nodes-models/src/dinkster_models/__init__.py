@@ -90,9 +90,9 @@ from .model_advanced import (
     ModelSamplingSD3,
     ModelSamplingStableCascade,
     RescaleCFG,
+    VAEComputeDtype,
 )
 from .model_file_loaders import (
-    CheckpointLoader,
     CheckpointLoaderSimple,
     CLIPLoader,
     CLIPVisionLoader,
@@ -126,7 +126,9 @@ from .model_merging_specific import (
     ModelMergeFlux1,
     ModelMergeKrea2,
     ModelMergeLTXV,
+    ModelMergeMiniMaxH3,
     ModelMergeMochiPreview,
+    ModelMergeMOSSImage,
     ModelMergeQwenImage,
     ModelMergeSD1,
     ModelMergeSD2,
@@ -139,7 +141,6 @@ from .model_patch_loader import (
     ModelPatchLoader,
 )
 from .model_selections import (
-    DiffusersLoader,
     VAELoader,
 )
 from .rope_and_mask import (
@@ -187,6 +188,8 @@ NODES = (
     ModelMergeCosmosPredict2_14B,
     ModelMergeQwenImage,
     ModelMergeKrea2,
+    ModelMergeMOSSImage,
+    ModelMergeMiniMaxH3,
     ModelSamplingDiscrete,
     ModelSamplingContinuousEDM,
     ModelSamplingContinuousV,
@@ -197,6 +200,7 @@ NODES = (
     ModelNoiseScale,
     RescaleCFG,
     ModelComputeDtype,
+    VAEComputeDtype,
     ModelAttentionBackend,
     HypernetworkLoader,
     ModelPatchLoader,
@@ -237,9 +241,7 @@ NODES = (
     SetClipHooks,
     ConditioningTimestepsRange,
     VAELoader,
-    DiffusersLoader,
     CheckpointLoaderSimple,
-    CheckpointLoader,
     ControlNetLoader,
     DiffControlNetLoader,
     UNETLoader,

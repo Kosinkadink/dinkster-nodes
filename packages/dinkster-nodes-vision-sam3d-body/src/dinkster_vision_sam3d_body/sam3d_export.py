@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     MHR_POSE_DATA_TYPE,
     SAM3D_BODY_MODEL_TYPE,
     AssetRef,
+    BooleanWidget,
     Choice,
     ComboWidget,
     Input,
@@ -87,7 +88,12 @@ class BuildPoseFile(Node):
                 widget=NumberWidget(min=0.1, max=1.0, step=0.05),
             ),
         )
-        include_hands = Input("include_hands", TypeExpr.concrete(CORE_BOOLEAN), default=False)
+        include_hands = Input(
+            "include_hands",
+            TypeExpr.concrete(CORE_BOOLEAN),
+            default=False,
+            widget=BooleanWidget(label_on="on", label_off="off"),
+        )
         face = Input(
             "face_style",
             combo,
@@ -167,7 +173,7 @@ class BuildPoseFile(Node):
                                                             floating,
                                                             default=0.0,
                                                             widget=NumberWidget(
-                                                                min=0.0, max=0.05, step=0.0005
+                                                                min=0.0, max=0.05, step=0.001
                                                             ),
                                                         ),
                                                     ),

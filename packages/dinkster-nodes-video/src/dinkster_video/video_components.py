@@ -1,4 +1,4 @@
-"""Native video assembly and explicit component extraction."""
+"""Native video assembly and concatenation."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from fractions import Fraction
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ABSENT,
     AUDIO_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
@@ -17,6 +16,7 @@ from dinkster_api.v1 import (
     VIDEO_TYPE,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
@@ -27,12 +27,16 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
+    SlotValue,
+    TypeChoice,
     TypeExpr,
+    Variant,
     assemble_video,
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
-    disassemble_video,
+    is_edited_media,
+    materialize_image,
     resolver_from_env,
     save_video_stream,
     video_from_source,
@@ -56,7 +60,12 @@ class CreateVideo(Node):
             description="Create a video from images.",
             search_terms=("images to video",),
             body=(
-                Input("images", _IMAGE, tooltip="The images to create a video from."),
+                Input(
+                    "images",
+                    _IMAGE,
+                    accepts_edits=True,
+                    tooltip="The images to create a video from.",
+                ),
                 Input(
                     "fps",
                     _FLOAT,
@@ -86,6 +95,18 @@ class CreateVideo(Node):
                         "HDR PQ selects BT.2020/PQ."
                     ),
                 ),
+                Input(
+                    "chroma_subsampling",
+                    _COMBO,
+                    default="auto",
+                    required=False,
+                    widget=ComboWidget(options=("auto", "444", "422", "420", "none")),
+                    tooltip=(
+                        "444 keeps full color resolution; 422 halves horizontal resolution; "
+                        "420 halves both axes. Auto uses the codec default. Unsupported "
+                        "choices use the closest supported mode."
+                    ),
+                ),
                 Section(
                     "advanced",
                     label="Advanced",
@@ -96,7 +117,7 @@ class CreateVideo(Node):
                             _COMBO,
                             default="none",
                             required=False,
-                            widget=ComboWidget(options=("none", "auto", "h264", "av1")),
+                            widget=ComboWidget(options=("none", "auto", "h264", "av1", "prores")),
                             tooltip=(
                                 "Optionally encode the video immediately. None keeps the images "
                                 "in tensor form; Auto uses H.264."
@@ -104,7 +125,17 @@ class CreateVideo(Node):
                         ),
                     ),
                 ),
-                Output("video", _VIDEO),
+                Output(
+                    "video",
+                    _VIDEO,
+                    media_facts={
+                        "width": Formula("width(images)"),
+                        "height": Formula("height(images)"),
+                        "frames": Formula("frames(images)"),
+                        "fps": Formula("fps"),
+                        "duration": Formula("frames(images) / fps"),
+                    },
+                ),
             ),
         )
         return with_identity_replacement(schema, "CreateVideo")
@@ -119,12 +150,16 @@ class CreateVideo(Node):
         bit_depth: int | str = "auto",
         color_space: str = "sRGB",
         codec: str = "none",
+        chroma_subsampling: str = "auto",
     ) -> Mapping[str, object]:
-        np = importlib.import_module("numpy")
-        pixels = copy_media_semantics(
-            images,
-            np.asarray(images.detach().cpu().numpy() if hasattr(images, "detach") else images),
-        )
+        if is_edited_media(images):
+            pixels: object = images
+        else:
+            np = importlib.import_module("numpy")
+            pixels = copy_media_semantics(
+                images,
+                np.asarray(images.detach().cpu().numpy() if hasattr(images, "detach") else images),
+            )
         if bit_depth == "auto":
             bit_depth = 10 if color_space in ("HDR", "HDR PQ") else 8
         video = assemble_video(
@@ -133,9 +168,14 @@ class CreateVideo(Node):
             audio=audio,
             bit_depth=str(bit_depth),
             color_space=color_space,
+            **(
+                {"chroma_subsampling": chroma_subsampling}
+                if chroma_subsampling in ("444", "422", "420")
+                else {}
+            ),
         )
         if codec != "none":
-            if codec not in ("auto", "h264", "av1"):
+            if codec not in ("auto", "h264", "av1", "prores"):
                 raise ValueError(f"Unsupported video codec: {codec}")
             with io.BytesIO() as encoded:
                 save_video_stream(
@@ -145,42 +185,53 @@ class CreateVideo(Node):
         return cls.outputs(video=video)
 
 
-class GetVideoComponents(Node):
+class PreviewVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.video.get_video_components",
-            display_name="Get Video Components",
+        return NodeSchema(
+            node_type="dinkster.video.preview_video",
+            display_name="Preview Video",
             category="video",
-            description="Extracts video frames, audio, frame rate, bit depth, and color space.",
-            search_terms=("extract frames", "split video", "video to images", "demux"),
+            search_terms=("preview animation", "pictures as video"),
             body=(
-                Input("video", _VIDEO, tooltip="The video to extract components from."),
-                Output("images", _IMAGE),
-                Output("audio", _AUDIO, optional=True),
-                Output("fps", _FLOAT),
-                Output("bit_depth", _COMBO),
-                Output("color_space", _COMBO),
+                TypeChoice(
+                    "video",
+                    variants=(
+                        Variant("video", _VIDEO),
+                        Variant(
+                            "images",
+                            _IMAGE,
+                            accepts_edits=True,
+                            rows=(
+                                Input(
+                                    "fps",
+                                    _FLOAT,
+                                    default=24.0,
+                                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
+                                ),
+                            ),
+                        ),
+                    ),
+                    default="video",
+                ),
+                Output("video", _VIDEO, preview=True),
             ),
+            output_node=True,
         )
-        return with_identity_replacement(schema, "GetVideoComponents")
 
     @classmethod
-    def execute(cls, *, video: object) -> Mapping[str, object]:
-        value = bind_video_value(video, resolver_from_env(), for_audio_extraction=True)
-        components = cast(
-            "Mapping[str, Any]",
-            value["components"]
-            if "components" in value and not value["edits"]
-            else disassemble_video(value),
+    def execute(cls, *, video: SlotValue) -> Mapping[str, object]:
+        value = (
+            CreateVideo.execute(
+                images=video.value
+                if is_edited_media(video.value)
+                else materialize_image(video.value),
+                fps=float(cast(float, video.options.get("fps", 24.0))),
+            )["video"]
+            if video.variant == "images"
+            else video.value
         )
-        return cls.outputs(
-            images=components["images"],
-            audio=ABSENT if components["audio"] is None else components["audio"],
-            fps=float(components["fps"]),
-            bit_depth=components["bit_depth"],
-            color_space=components["color_space"],
-        )
+        return cls.outputs(video=value)
 
 
 class ConcatenateVideo(Node):
@@ -192,6 +243,7 @@ class ConcatenateVideo(Node):
             category="video",
             description="Concatenates videos in order without decoding compatible encoded inputs.",
             body=(
+                Output("video", _VIDEO, own_row=True),
                 Group(
                     "videos",
                     value=Input(
@@ -213,7 +265,7 @@ class ConcatenateVideo(Node):
                             "codec",
                             _COMBO,
                             default="auto",
-                            widget=ComboWidget(options=("auto", "h264", "av1")),
+                            widget=ComboWidget(options=("auto", "h264", "av1", "prores")),
                         ),
                         Input(
                             "complete_audio",
@@ -222,7 +274,6 @@ class ConcatenateVideo(Node):
                         ),
                     ),
                 ),
-                Output("video", _VIDEO),
             ),
         )
         return with_identity_replacement(schema, "ConcatenateVideo")

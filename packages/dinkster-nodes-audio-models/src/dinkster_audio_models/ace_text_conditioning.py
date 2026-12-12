@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
+    BooleanWidget,
     ComboWidget,
     Input,
     Node,
@@ -210,6 +211,7 @@ class TextEncodeAceStepAudio15(Node):
                                 "are "
                                 "giving the model an audio reference."
                             ),
+                            widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
                         Input(
                             "cfg_scale",

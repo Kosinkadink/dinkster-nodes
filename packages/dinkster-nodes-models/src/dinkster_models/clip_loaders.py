@@ -22,6 +22,8 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
+from .model_file_loaders import with_gguf_replacement
+
 
 def _schema(node_type: str, display_name: str, recipe: str, count: int) -> NodeSchema:
     return NodeSchema(
@@ -60,7 +62,7 @@ def _load_clip(names: tuple[object, ...]) -> Any:
 class TripleCLIPLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.models.triple_clip_loader",
                 "Load CLIP (Triple)",
@@ -68,6 +70,9 @@ class TripleCLIPLoader(Node):
                 3,
             ),
             "TripleCLIPLoader",
+        )
+        return with_gguf_replacement(
+            schema, "TripleCLIPLoaderGGUF", ("clip_name1", "clip_name2", "clip_name3")
         )
 
     @classmethod
@@ -80,7 +85,7 @@ class TripleCLIPLoader(Node):
 class QuadrupleCLIPLoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.models.quadruple_clip_loader",
                 "Load CLIP (Quadruple)",
@@ -88,6 +93,11 @@ class QuadrupleCLIPLoader(Node):
                 4,
             ),
             "QuadrupleCLIPLoader",
+        )
+        return with_gguf_replacement(
+            schema,
+            "QuadrupleCLIPLoaderGGUF",
+            ("clip_name1", "clip_name2", "clip_name3", "clip_name4"),
         )
 
     @classmethod

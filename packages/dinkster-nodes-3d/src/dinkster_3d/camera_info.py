@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     LOAD3D_CAMERA_TYPE,
+    MESH_TYPE,
     Choice,
     ComboWidget,
     Input,
@@ -24,6 +25,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     Use,
     initialize_inference_process,
+    materialize_mesh,
     with_identity_replacement,
 )
 
@@ -80,6 +82,7 @@ def _camera_info(
     zoom: float,
     camera_type: str,
     device: Any,
+    mesh: Any = None,
 ) -> dict[str, object]:
     kind = mode.key
     if kind == "orbit":
@@ -95,7 +98,20 @@ def _camera_info(
             target[2] + distance * cp * cy,
         ]
     else:
-        position = [mode["position_x"], mode["position_y"], mode["position_z"]]
+        position = [cast("float", mode[f"position_{axis}"]) for axis in "xyz"]
+    center, size = None, 1.0
+    if mesh is not None:
+        vertices = mesh.vertices[0]
+        if mesh.vertex_counts is not None:
+            vertices = vertices[: int(mesh.vertex_counts[0])]
+        vertices = vertices.float()
+        vertices = vertices[torch.isfinite(vertices).all(-1)]
+        bounds_center = (vertices.amin(0) + vertices.amax(0)) * 0.5
+        size = max(2.0 * float((vertices - bounds_center).norm(dim=-1).amax()), 1e-6)
+        center = bounds_center.tolist()
+        if kind != "quaternion":
+            position = [c + size * x for c, x in zip(center, position, strict=True)]
+            target = [c + size * x for c, x in zip(center, target, strict=True)]
     pos = torch.as_tensor(position, dtype=torch.float32, device=device)
     if kind == "quaternion":
         qx, qy, qz, qw = (float(cast("float", mode[f"quat_{axis}"])) for axis in "xyzw")
@@ -144,7 +160,7 @@ def _camera_info(
                 ],
                 dim=-1,
             )
-    return {
+    camera: dict[str, Any] = {
         "position": {axis: float(pos[index]) for index, axis in enumerate("xyz")},
         "target": {axis: float(tgt[index]) for index, axis in enumerate("xyz")},
         "quaternion": {axis: float(quaternion[index]) for index, axis in enumerate("wxyz")},
@@ -153,6 +169,12 @@ def _camera_info(
         "cameraType": str(camera_type),
         "zoom": float(zoom),
     }
+    if kind == "quaternion" and center is not None:
+        for key in ("position", "target"):
+            camera[key] = {
+                axis: center[index] + size * camera[key][axis] for index, axis in enumerate("xyz")
+            }
+    return camera
 
 
 class CreateCameraInfo(Node):
@@ -289,6 +311,13 @@ class CreateCameraInfo(Node):
                         ),
                     ),
                 ),
+                Input(
+                    "mesh",
+                    TypeExpr.concrete(MESH_TYPE),
+                    required=False,
+                    tooltip="Frame the first mesh from its center in bounding-sphere "
+                    "diameter units.",
+                ),
                 Output("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE)),
             ),
         )
@@ -306,19 +335,20 @@ class CreateCameraInfo(Node):
         fov: float,
         zoom: float = 1.0,
         camera_type: str = "perspective",
+        mesh: object = None,
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        return cls.outputs(
-            camera_info=_camera_info(
-                torch,
-                mode,
-                [target_x, target_y, target_z],
-                roll,
-                fov,
-                zoom,
-                camera_type,
-                management.get_torch_device(),
-            )
+        camera = _camera_info(
+            torch,
+            mode,
+            [target_x, target_y, target_z],
+            roll,
+            fov,
+            zoom,
+            camera_type,
+            management.get_torch_device(),
+            materialize_mesh(mesh) if mesh is not None else None,
         )
+        return cls.outputs(camera_info=camera)
