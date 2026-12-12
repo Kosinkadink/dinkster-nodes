@@ -8,6 +8,7 @@ import torch
 from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
+    REGION_TYPE,
     Curve,
     Item,
     Members,
@@ -389,9 +390,77 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
         )
         np.testing.assert_allclose(actual, expected, atol=1e-7)
 
-    historical = dict(graph.nodes["paste"].inputs)
-    historical.pop("antialias")
-    np.testing.assert_allclose(PasteBack.execute(**historical)["image"], expected, atol=1e-7)
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.paste_source",
+                body=(
+                    Output("original", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("crop", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("region", TypeExpr.concrete(REGION_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(
+                original=original,
+                crop=piece,
+                region=Regions(((RegionItem(Region(2, 3, 4, 3)),),)),
+            )
+
+    async def current_graph_defaults():
+        nodes = (PasteBack, Source)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for method in ("bilinear", "bicubic"):
+            for settings, antialias in (({}, True), ({"antialias": False}, False)):
+                graph = migrate_node_replacements(
+                    Graph(
+                        {
+                            "source": GraphNode("test.paste_source"),
+                            "paste": GraphNode(
+                                schema.node_type,
+                                {
+                                    **{
+                                        key: Link("source", key)
+                                        for key in ("original", "crop", "region")
+                                    },
+                                    "method": method,
+                                    **settings,
+                                },
+                            ),
+                        }
+                    ),
+                    schemas,
+                )
+                result = await engine.run(graph, ["paste"], cache_enabled=False)
+                actual = result.outputs["paste"]["image"].resolve()
+                expected = original.copy()
+                expected[:, 3:6, 2:6] = (
+                    torch.nn.functional.interpolate(
+                        piece.permute(0, 3, 1, 2),
+                        size=(3, 4),
+                        mode=method,
+                        align_corners=False,
+                        antialias=antialias,
+                    )
+                    .permute(0, 2, 3, 1)
+                    .clamp(0, 1)
+                    .numpy()
+                )
+                np.testing.assert_allclose(actual, expected, atol=1e-7)
+
+    asyncio.run(current_graph_defaults())
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:

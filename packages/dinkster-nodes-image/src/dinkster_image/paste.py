@@ -386,7 +386,7 @@ class PasteBack(Node):
         mask: Any = None,
         feather: int = 0,
         method: str = "bilinear",
-        antialias: bool = False,
+        antialias: bool = True,
         see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
