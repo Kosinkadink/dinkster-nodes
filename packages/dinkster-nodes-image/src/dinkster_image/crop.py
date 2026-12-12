@@ -347,9 +347,7 @@ def _crop_regions(
     multiple: int,
 ) -> Mapping[str, object]:
     regions = cast(Regions, set_by["regions"])
-    if len(regions.frames) not in (1, frame_count):
-        raise ValueError("Crop expects regions for one frame or for every input frame")
-    frames = regions.frames * frame_count if len(regions.frames) == 1 else regions.frames
+    frames = match_batch_counts([regions.frames], count=frame_count)[0]
     areas = cast(Record, set_by["areas"])
     size = cast(Record, areas["size"])
     each = areas.key == "each_one"
