@@ -4,6 +4,7 @@ import asyncio
 
 import numpy as np
 import pytest
+import torch
 from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
@@ -346,6 +347,47 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
                 )
                 imported = PasteBack.execute(**graph.nodes["paste"].inputs)["image"]
                 np.testing.assert_allclose(imported, expected)
+
+    original = np.full((1, 9, 11, 3), 0.2, dtype="f")
+    piece = torch.arange(7 * 5 * 3).reshape(1, 7, 5, 3).remainder(5).float() / 4
+    schema = PasteBack.schema()
+    graph = migrate_node_replacements(
+        Graph(
+            {
+                "paste": GraphNode(
+                    "BatchUncrop",
+                    {
+                        "original_images": original,
+                        "cropped_images": piece,
+                        "bboxes": Regions(((RegionItem(Region(2, 3, 4, 3)),),)),
+                        "border_blending": 0,
+                        "crop_rescale": 1,
+                        "border_top": False,
+                        "border_bottom": False,
+                        "border_left": False,
+                        "border_right": False,
+                    },
+                )
+            }
+        ),
+        {schema.node_type: schema},
+    )
+    for settings, antialias in (({}, True), ({"antialias": False}, False)):
+        actual = PasteBack.execute(**{**graph.nodes["paste"].inputs, **settings})["image"]
+        expected = original.copy()
+        expected[:, 3:6, 2:6] = (
+            torch.nn.functional.interpolate(
+                piece.permute(0, 3, 1, 2),
+                size=(3, 4),
+                mode="bicubic",
+                align_corners=False,
+                antialias=antialias,
+            )
+            .permute(0, 2, 3, 1)
+            .clamp(0, 1)
+            .numpy()
+        )
+        np.testing.assert_allclose(actual, expected, atol=1e-7)
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
