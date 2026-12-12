@@ -24,7 +24,11 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    match_batch_counts,
+    match_image_channels,
+)
 
 
 class VideoDeflicker(Node):
@@ -96,7 +100,9 @@ class VideoDeflicker(Node):
         guide: object = None,
         if_counts_differ: str = "stop at the shorter",
     ) -> Mapping[str, object]:
-        image_value: Any = materialize_image(images)
+        image_value: Any = match_image_channels(
+            [materialize_image(images)], kind="preserve", node="Video deflicker"
+        )[0]
         if strength == 0:
             return cls.outputs(IMAGE=image_value)
         initialize_inference_process()

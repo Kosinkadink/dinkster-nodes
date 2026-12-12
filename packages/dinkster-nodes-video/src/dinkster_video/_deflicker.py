@@ -5,6 +5,7 @@ import math
 from typing import Any
 
 from dinkster_api.v1 import report_progress
+from dinkster_pack_helpers.batch_resize import match_image_channels
 
 from .optical_flow import RaftOpticalFlow
 
@@ -133,7 +134,10 @@ def deflicker(
     def guide_frame(t: int, frame: Any) -> Any:
         if guide is not images:
             frame = guide[t].to(device, torch.float32).movedim(-1, 0)[None]
-        return functional.interpolate(frame[:, :3], size=(fh, fw), mode="area")
+        color = match_image_channels([frame.movedim(1, -1)], kind="color", node="Video deflicker")[
+            0
+        ].movedim(-1, 1)
+        return functional.interpolate(color, size=(fh, fw), mode="area")
 
     def deflicker_pass(order: range) -> Any:
         prev = images[order[0]].to(device, torch.float32).movedim(-1, 0)[None]

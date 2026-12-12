@@ -924,13 +924,17 @@ class CreateMask(Node):
             )
         if frames_from_wires or "values" in counts:
             frames = next(iter(counts.values()), 1)
+        if shape.key == "polygon":
+            polygons = match_batch_counts([polygons], count=frames)[0]
+        elif path:
+            path = match_batch_counts([path], count=frames)[0]
         result: list[Any] = []
         for index in range(frames):
             if shape.key == "polygon":
                 at: tuple[float, float] | None = None
-                frame = polygons[min(index, len(polygons) - 1)]
+                frame = polygons[index]
             else:
-                at = path[index % len(path)] if path else None
+                at = path[index] if path else None
                 frame = []
             mask = _shape_mask(shape.key, fields, w, h, polygon=frame, at=at)
             value = grow_mask(mask, grow_per_frame * index)[0]
