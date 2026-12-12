@@ -130,9 +130,7 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(
-    source: str, *, include_method: bool = False
-) -> tuple[Section | Input | Editor | Choice, ...]:
+def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
     multiple = (
         "fit_to.size_multiple if fit_to == 'custom' else "
         + "".join(
@@ -230,23 +228,17 @@ def window_rows(
             ),
         ),
         *fit_rows(),
-        *(
-            (
-                Input(
-                    "method",
-                    TypeExpr.concrete(CORE_COMBO),
-                    default="lanczos",
-                    widget=ComboWidget(RESIZE_METHODS),
-                    disabled=Formula(
-                        f"width({source}) > 0 and height({source}) > 0 and "
-                        f"width({source}) == {fitted_width} and "
-                        f"height({source}) == {fitted_height}"
-                    ),
-                    disabled_reason="The picture size is unchanged.",
-                ),
-            )
-            if include_method
-            else ()
+        Input(
+            "method",
+            TypeExpr.concrete(CORE_COMBO),
+            default="lanczos",
+            widget=ComboWidget((*RESIZE_METHODS, "bicubic (ffmpeg)")),
+            disabled=Formula(
+                f"width({source}) > 0 and height({source}) > 0 and "
+                f"width({source}) == {fitted_width} and "
+                f"height({source}) == {fitted_height}"
+            ),
+            disabled_reason="The picture size is unchanged.",
         ),
         Editor(
             "picture",
@@ -406,7 +398,8 @@ def window_outputs(
                     "width": out_width,
                     "height": out_height,
                     "fit": "crop",
-                    "method": method,
+                    "method": "bicubic" if method == "bicubic (ffmpeg)" else method,
+                    **({"kernel": "ffmpeg"} if method == "bicubic (ffmpeg)" else {}),
                 }
             },
         )

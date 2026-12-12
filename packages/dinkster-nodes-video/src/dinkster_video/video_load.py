@@ -67,6 +67,9 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
             inputs: dict[str, MappingSource] = {}
             variants = {"frames": "off" if trim else "on"}
             window = "window:" if trim else "frames."
+            inputs[window + "method"] = MappingSource.constant(
+                "bicubic (ffmpeg)" if ffmpeg else "lanczos"
+            )
             variants[window + "fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
             variants[window + "pick"] = "every-frame" if every else "every-nth"
             if not path:
@@ -250,7 +253,7 @@ class LoadVideo(Node):
                         Option(
                             "on",
                             rows=(
-                                *window_rows("file", include_method=True),
+                                *window_rows("file"),
                                 *frame_outputs(),
                             ),
                         ),
