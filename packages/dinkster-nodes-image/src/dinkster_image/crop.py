@@ -691,7 +691,10 @@ class Crop(Node):
                                 ),
                                 Use("box"),
                                 batch_resize_section(
-                                    counts=True, fixed_size=True, fixed_count=True
+                                    counts=True,
+                                    fixed_size=True,
+                                    fixed_count=True,
+                                    input_labels=("input", "mask"),
                                 ),
                                 Output("mask", _MASK, tooltip="The mask cut the same way."),
                             ),

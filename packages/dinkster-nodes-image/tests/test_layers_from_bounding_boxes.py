@@ -75,7 +75,7 @@ def test_layer_normalized_elements_need_canvas_and_resolve_asymmetric_dimensions
     )
 
 
-def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
+def test_content_rectangle_crops_after_fitting_the_full_mask_to_the_picture():
     image = np.arange(105, dtype=np.float32).reshape(1, 5, 7, 3) / 104
     mask = np.arange(140, dtype=np.float32).reshape(1, 10, 14) / 139
     result: Any = LayersFromBoundingBoxes.execute(
@@ -90,8 +90,8 @@ def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
         },
     )["LAYERS"]
     layer = result["layers"][0]
-    np.testing.assert_array_equal(
-        layer["mask"], np.array([[[16, 17, 18], [30, 31, 32]]], dtype=np.float32) / 139
+    np.testing.assert_allclose(
+        layer["mask"], np.array([[[39.5, 41.5, 43.5], [67.5, 69.5, 71.5]]], dtype=np.float32) / 139
     )
     np.testing.assert_array_equal(layer["image"], image[:, 1:3, 2:5])
     assert (layer["x"], layer["y"]) == (10, 10)
@@ -113,6 +113,9 @@ def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
     partial = LayersFromBoundingBoxes.execute(
         image=image,
         mask=np.arange(12, dtype=np.float32).reshape(1, 3, 4) / 20,
+        if_sizes_differ=Record(
+            "resize to the first", {"method": "nearest-exact", "fit": "stretch"}
+        ),
         bboxes={
             "x": 8,
             "y": 9,
@@ -121,7 +124,9 @@ def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
             "metadata": {"content_rect": [3, 2, 3, 2]},
         },
     )["LAYERS"]["layers"][0]
-    np.testing.assert_allclose(partial["mask"], np.full((1, 2, 3), 11 / 20))
+    np.testing.assert_allclose(
+        partial["mask"], np.array([[[6, 6, 7], [10, 10, 11]]], dtype=np.float32) / 20
+    )
     np.testing.assert_array_equal(partial["image"], image[:, 2:4, 3:6])
     assert (partial["x"], partial["y"]) == (11, 11)
 

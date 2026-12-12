@@ -169,7 +169,7 @@ class LayersFromBoundingBoxes(Node):
                     widget=NumberWidget(min=0, max=16_384),
                     tooltip="Document canvas height. 0 derives it from the placed layers.",
                 ),
-                batch_resize_section(counts=True),
+                batch_resize_section(counts=True, fixed_size=True, input_labels=("image", "mask")),
                 Output(
                     "LAYERS",
                     TypeExpr.concrete(LAYERS_TYPE),
@@ -215,6 +215,10 @@ class LayersFromBoundingBoxes(Node):
             image, mask = match_batch_counts(
                 [image, materialize_image(mask)], if_counts_differ, count=len(image)
             )
+            policy = if_sizes_differ
+            if policy is not None and policy.key != "stop":
+                policy = Record("resize to the first", dict(policy))
+            mask = match_media_sizes([mask], policy, target_size=image.shape[1:3])[0]
         image = composite_output_channels(image, original, original)
         if isinstance(bboxes, SlotValue):
             bboxes = bboxes.value
@@ -270,15 +274,6 @@ class LayersFromBoundingBoxes(Node):
                 width = min(max(width, 0), int(frame.shape[2]) - left)
                 height = min(max(height, 0), int(frame.shape[1]) - top)
                 if width > 0 and height > 0:
-                    if frame_mask is not None:
-                        mask_height, mask_width = frame_mask.shape[1:3]
-                        if top >= mask_height or left >= mask_width:
-                            policy = if_sizes_differ
-                            if policy is not None and policy.key != "stop":
-                                policy = Record("resize to the first", dict(policy))
-                            frame_mask = match_media_sizes(
-                                [frame_mask], policy, target_size=frame.shape[1:3]
-                            )[0]
                     frame = frame[:, top : top + height, left : left + width]
                     if frame_mask is not None:
                         frame_mask = frame_mask[:, top : top + height, left : left + width]
@@ -286,14 +281,6 @@ class LayersFromBoundingBoxes(Node):
                         coverage = coverage[:, top : top + height, left : left + width]
                     x, y = x + left, y + top
                     cropped = True
-            if frame_mask is not None:
-                matched = match_media_sizes(
-                    [frame, frame_mask, *([coverage] if coverage is not None else [])],
-                    if_sizes_differ,
-                )
-                frame, frame_mask = matched[:2]
-                if coverage is not None:
-                    coverage = matched[2]
             if coverage is not None:
                 frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             item: dict[str, Any] = {

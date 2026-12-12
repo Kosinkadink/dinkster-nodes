@@ -89,7 +89,7 @@ class BakeTextureFromViews(Node):
                         required=False,
                         tooltip="Edited areas per view. A single mask applies to every view.",
                     ),
-                    batch_resize_section(counts=True),
+                    batch_resize_section(counts=True, input_labels=("images", "mask")),
                     Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="image"),
                     Output("MASK", TypeExpr.concrete(MASK_TYPE), label="confidence"),
                 ),
