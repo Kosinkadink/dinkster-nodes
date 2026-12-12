@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,8 +21,10 @@ from dinkster_latent.latent import (
     TransformLatent,
 )
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat
+from dinkster_latent.latent_operations import LatentApplyOperation, LatentOperationSharpen
 from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_schema.nest import nest_inputs
+from safetensors.torch import load_file
 
 
 def _core(node: Any, source: str, /, **inputs: Any) -> Any:
@@ -335,3 +338,15 @@ def test_info_reports_known_pixels_and_exact_picture_frames_only() -> None:
         )
         assert info["is_video"] is is_video
         assert (info["frames"] if info["is_video"] else info["batch_size"]) == count
+
+
+def test_sharpen_refuses_video_latents_and_keeps_picture_values() -> None:
+    video = load_file(str(Path(__file__).parent / "fixtures/wan21-video.safetensors"))["samples"]
+    operation = LatentOperationSharpen.execute(sharpen_radius=1, sigma=1.0, alpha=0.0)[
+        "LATENT_OPERATION"
+    ]
+    with pytest.raises(ValueError, match="Latent Operation Sharpen takes picture latents only"):
+        LatentApplyOperation.execute(samples={"samples": video}, operation=operation)
+    picture = video[:, :, 1]
+    result = LatentApplyOperation.execute(samples={"samples": picture}, operation=operation)
+    torch.testing.assert_close(result["LATENT"]["samples"], picture)
