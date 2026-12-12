@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -24,6 +25,7 @@ from dinkster_api.v1 import (
     FileReader,
     Input,
     LocalAssetRef,
+    MappingSource,
     MountSnapshotWriter,
     Node,
     NodeSchema,
@@ -399,13 +401,27 @@ class Painter(Node):
                     default="#000000",
                     widget=ColorWidget(),
                 ),
-                batch_resize_section(),
+                batch_resize_section(input_labels=("image", "mask")),
                 Output("IMAGE", _IMAGE),
                 Output("MASK", _MASK),
             ),
             emits_previews=True,
         )
-        return with_identity_replacement(schema, "Painter")
+        schema = with_identity_replacement(schema, "Painter")
+        rule = schema.replacements[0]
+        case = rule.cases[-1]
+        inputs = dict(case.inputs)
+        inputs.update(
+            {
+                "if_sizes_differ.method": MappingSource.constant("lanczos"),
+                "if_sizes_differ.antialias": MappingSource.constant(False),
+                "if_sizes_differ.fit": MappingSource.constant("stretch"),
+            }
+        )
+        return replace(
+            schema,
+            replacements=(replace(rule, cases=(replace(case, inputs=tuple(inputs.items())),)),),
+        )
 
     @classmethod
     def execute(

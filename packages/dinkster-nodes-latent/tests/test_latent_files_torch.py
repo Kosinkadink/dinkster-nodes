@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     AssetRef,
     ExportSnapshot,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -30,7 +31,7 @@ from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_latent.latent_file_tools import LoadLatent, SaveLatent
 from dinkster_schema.reporting import capture_saved_artifacts
 from safetensors import safe_open
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 
 from dinkster.compose import PackSpec, ServingComposer
 
@@ -144,7 +145,9 @@ def test_save_latent_preserves_source_and_writes_versioned_tensors_to_selected_m
     ):
         with safe_open(path, framework="pt", device="cpu") as handle:
             assert set(handle.keys()) == {"latent_tensor", "latent_format_version_0"}
-            assert handle.metadata() == {"prompt": ""}
+            metadata = handle.metadata()
+            assert metadata["prompt"] == ""
+            assert json.loads(metadata["dinkster_latent"]) == {"metadata": {"batch_index": [7]}}
             saved = handle.get_tensor("latent_tensor")
             assert saved.dtype == torch.float64
             assert saved.is_contiguous()
@@ -152,6 +155,74 @@ def test_save_latent_preserves_source_and_writes_versioned_tensors_to_selected_m
             assert handle.get_tensor("latent_format_version_0").numel() == 0
     assert samples["batch_index"] == [7] and samples["origin"] == "source"
     assert not samples["samples"].is_contiguous()
+
+
+@pytest.mark.parametrize("multistream", (False, True))
+@pytest.mark.parametrize("disabled", (False, True))
+def test_latent_file_round_trip_keeps_video_packing_and_attached_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, multistream: bool, disabled: bool
+) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference.cli_args import args
+
+    monkeypatch.setattr(args, "disable_metadata", disabled)
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    table = MountTable(snapshot, index_root=tmp_path / "index")
+    table.add(MountDef("output", output, mode="readwrite"))
+    table.scan("output")
+    table.select_output_mount("output")
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    video = load_file(Path(__file__).parent / "fixtures" / "wan21-video.safetensors")["samples"]
+    video_metadata = {
+        "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 4}},
+        "picture_frames": 9,
+        "frame_count_latent": 3,
+        "downscale_ratio_spacial": 8,
+        "batch_index": [13],
+    }
+    mask = torch.linspace(0, 1, 3 * 8 * 12).reshape(1, 1, 3, 8, 12)
+    samples: dict[str, Any] = {"samples": video, "noise_mask": mask, **video_metadata}
+    audio = torch.arange(34, dtype=torch.float32).reshape(1, 2, 17)
+    audio_mask = torch.linspace(1, 0, 17).reshape(1, 1, 17)
+    audio_metadata = {
+        "description": {
+            "kind": "audio",
+            "temporal": {"axis": 2, "first": 2048, "stride": 2048},
+            "sample_rate": 44100,
+        },
+        "type": "audio",
+        "downscale_ratio_temporal": 2048,
+    }
+    if multistream:
+        samples = {
+            "samples": MultiStreamLatent.from_pairs((("video", video), ("audio", audio))),
+            "noise_mask": MultiStreamLatent.from_pairs((("video", mask), ("audio", audio_mask))),
+            "stream_metadata": {"video": video_metadata, "audio": audio_metadata},
+        }
+    with capture_saved_artifacts():
+        SaveLatent.execute(samples=samples)
+    path = next(output.rglob("*.latent"))
+    asset = AssetRef(
+        digest_file(path),
+        path.name,
+        path.stat().st_size,
+        resolver=SimpleNamespace(resolve=lambda _digest: path),
+    )
+    restored = LoadLatent.execute(latent=asset)["LATENT"]
+    if multistream:
+        assert restored["stream_metadata"] == {"video": video_metadata, "audio": audio_metadata}
+        for role, tensor, noise in (("video", video, mask), ("audio", audio, audio_mask)):
+            torch.testing.assert_close(restored["samples"].by_role(role), tensor, rtol=0, atol=0)
+            torch.testing.assert_close(restored["noise_mask"].by_role(role), noise, rtol=0, atol=0)
+    else:
+        for key, value in video_metadata.items():
+            assert restored[key] == value
+        torch.testing.assert_close(restored["samples"], video, rtol=0, atol=0)
+        torch.testing.assert_close(restored["noise_mask"], mask, rtol=0, atol=0)
 
 
 class LatentInspect(Node):

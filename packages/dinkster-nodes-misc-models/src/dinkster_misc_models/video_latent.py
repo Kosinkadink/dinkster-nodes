@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
@@ -16,6 +15,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -58,35 +58,6 @@ def _schema(
     )
 
 
-def _empty_video_latent(
-    batch_size: int,
-    channels: int,
-    length: int,
-    temporal_ratio: int,
-    height: int,
-    width: int,
-    spatial_ratio: int,
-    downscale_ratio_spacial: int | None = None,
-) -> dict[str, object]:
-    torch = importlib.import_module("torch")
-    management = importlib.import_module("dinkster_inference.model_management")
-    latent: dict[str, object] = {
-        "samples": torch.zeros(
-            [
-                batch_size,
-                channels,
-                ((length - 1) // temporal_ratio) + 1,
-                height // spatial_ratio,
-                width // spatial_ratio,
-            ],
-            device=management.intermediate_device(),
-        )
-    }
-    if downscale_ratio_spacial is not None:
-        latent["downscale_ratio_spacial"] = downscale_ratio_spacial
-    return latent
-
-
 class EmptyARVideoLatent(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -112,4 +83,4 @@ class EmptyARVideoLatent(Node):
         )
 
         initialize_inference_process()
-        return cls.outputs(LATENT=_empty_video_latent(batch_size, 16, length, 4, height, width, 8))
+        return cls.outputs(LATENT=empty_video_latent(batch_size, 16, length, 4, height, width, 8))

@@ -82,4 +82,4 @@ class EmptyQwenImageLayeredLatentImage(Node):
             [batch_size, 16, layers + 1, height // 8, width // 8],
             device=management.intermediate_device(),
         )
-        return cls.outputs(LATENT={"samples": samples})
+        return cls.outputs(LATENT={"samples": samples, "description": {"kind": "layers"}})

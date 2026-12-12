@@ -229,7 +229,7 @@ def test_stitch_growing_items_match_first_and_space_each_pair() -> None:
         torch.testing.assert_close(joined[:, 0], torch.tensor(expected))
 
 
-def test_imported_multi_preserves_filtered_pixels_and_approved_input_losses() -> None:
+def test_imported_multi_preserves_filtered_pixels_without_truncating_inputs() -> None:
     first = torch.full((1, 2, 3, 3), 0.25)
     second = (torch.arange(360).reshape(2, 6, 10, 3) % 17).float() / 16
     filtered = torch.nn.functional.interpolate(
@@ -263,7 +263,7 @@ def test_imported_multi_preserves_filtered_pixels_and_approved_input_losses() ->
             worker=InProcessWorker(build_node_types(nodes), registry),
             cache=MemoryLRUCache(),
         )
-        for count, missing in ((3, ()), (51, (2,))):
+        for count, missing in ((3, (2,)), (50, ()), (51, ())):
             graph = migrate_node_replacements(
                 Graph(
                     {
@@ -285,9 +285,19 @@ def test_imported_multi_preserves_filtered_pixels_and_approved_input_losses() ->
                 ),
                 schemas,
             )
+            if count == 51:
+                retained = graph.nodes["concat"]
+                assert isinstance(retained, GraphNode)
+                assert retained.node_type == "ImageConcatMulti"
+                assert retained.inputs["inputcount"] == 51
+                assert all(
+                    retained.inputs[f"image_{i}"] == Link("source", "first" if i == 1 else "second")
+                    for i in range(1, 52)
+                )
+                continue
             result = await engine.run(graph, ["concat"], cache_enabled=False)
             expected = torch.cat(
-                [first.expand(2, -1, -1, -1)] + [filtered] * (min(count, 50) - 1 - len(missing)),
+                [first.expand(2, -1, -1, -1)] + [filtered] * (count - 1 - len(missing)),
                 dim=2,
             )
             torch.testing.assert_close(

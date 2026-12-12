@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_metadata
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -96,6 +97,13 @@ class LTXVConcatAVLatent(Node):
         audio = cast("Mapping[str, Any]", materialize_latent(audio_latent))
         output = dict(video)
         output.update(audio)
+        video_metadata = latent_metadata(video)
+        if "stream_metadata" in video_metadata:
+            video_metadata = video_metadata["stream_metadata"].get("video", {})
+        audio_metadata = latent_metadata(audio)
+        for key in latent_metadata(output):
+            output.pop(key)
+        output["stream_metadata"] = {"video": video_metadata, "audio": audio_metadata}
         video_samples = video["samples"]
         audio_samples = audio["samples"]
         video_mask = video.get("noise_mask")
@@ -146,6 +154,12 @@ class LTXVSeparateAVLatent(Node):
         video_samples, audio_samples = _streams(latent["samples"])
         video = dict(latent)
         audio = dict(latent)
+        metadata = latent.get("stream_metadata")
+        if metadata is not None:
+            for target, role in ((video, "video"), (audio, "audio")):
+                for key in latent_metadata(latent):
+                    target.pop(key, None)
+                target.update(metadata.get(role, {}))
         video["samples"] = video_samples
         audio["samples"] = audio_samples
         if latent.get("noise_mask") is not None:

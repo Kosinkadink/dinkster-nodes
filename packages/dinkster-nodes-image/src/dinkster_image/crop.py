@@ -106,7 +106,11 @@ def _number(
         default=0.0,
         # Whole pixels, or percent in tenths.
         widget=NumberWidget(
-            min=minimum, step=Formula("1 if set_by.unit == 'pixels' else 0.1"), chain=chain
+            min=minimum,
+            step=Formula("1 if set_by.unit == 'pixels' else 0.1"),
+            precision=Formula("0 if set_by.unit == 'pixels' else 1"),
+            unit=Formula("'%' if set_by.unit == 'percent' else ''"),
+            chain=chain,
         ),
         tooltip=tooltip,
     )
@@ -687,7 +691,10 @@ class Crop(Node):
                                 ),
                                 Use("box"),
                                 batch_resize_section(
-                                    counts=True, fixed_size=True, fixed_count=True
+                                    counts=True,
+                                    fixed_size=True,
+                                    fixed_count=True,
+                                    input_labels=("input", "mask"),
                                 ),
                                 Output("mask", _MASK, tooltip="The mask cut the same way."),
                             ),

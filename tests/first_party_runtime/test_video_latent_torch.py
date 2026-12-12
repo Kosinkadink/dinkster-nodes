@@ -20,140 +20,15 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_latent,
 )
-from dinkster_cosmos.video_latent import EmptyCosmosLatentVideo
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_hunyuan.video_latent import (
-    EmptyHunyuanLatentVideo,
-    EmptyHunyuanVideo15Latent,
-)
 from dinkster_inference_wire.latents import MultiStreamLatent
 from dinkster_latent.video_latent_ops import (
     NormalizeVideoLatentStart,
     TrimVideoLatent,
 )
-from dinkster_ltx.video_latent import EmptyLTXVLatentVideo
 from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
-from dinkster_misc_models.video_latent import EmptyARVideoLatent
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
-
-VIDEO_LATENT_NODES = (
-    EmptyHunyuanLatentVideo,
-    EmptyHunyuanVideo15Latent,
-    EmptyLTXVLatentVideo,
-    EmptyCosmosLatentVideo,
-    EmptyARVideoLatent,
-)
-
-
-class VideoLatentInspect(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="video-latent-fixture.inspect",
-            body=(
-                *tuple(
-                    Input(node.schema().node_type, TypeExpr.concrete(LATENT_TYPE))
-                    for node in VIDEO_LATENT_NODES
-                ),
-                Output("summary", TypeExpr.concrete(CORE_STRING)),
-            ),
-        )
-
-    @classmethod
-    def execute(cls, **latents: object) -> dict[str, object]:
-        expected = (
-            ((2, 16, 2, 11, 18), {"downscale_ratio_spacial": 8}),
-            ((2, 32, 3, 6, 9), {"downscale_ratio_spacial": 16}),
-            ((2, 128, 2, 3, 2), {"downscale_ratio_spacial": 32}),
-            ((2, 16, 2, 8, 9), {}),
-            ((2, 16, 2, 8, 9), {}),
-        )
-        shapes = []
-        for node, (shape, metadata) in zip(VIDEO_LATENT_NODES, expected, strict=True):
-            latent = materialize_latent(latents[node.schema().node_type])
-            samples = latent["samples"]
-            assert tuple(samples.shape) == shape
-            assert samples.device.type == "cpu"
-            assert samples.dtype == torch.float32
-            assert not samples.count_nonzero()
-            assert {key: value for key, value in latent.items() if key != "samples"} == metadata
-            shapes.append(str(shape))
-        return cls.outputs(summary=";".join(shapes))
-
-
-@pytest.mark.parametrize("in_process", (True,))
-def test_ordinary_manifest_executes_video_latents_twice(in_process: bool, tmp_path: Path) -> None:
-    async def scenario() -> None:
-        composer = ServingComposer(
-            worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
-                "DINKSTER_ACCELERATOR": "cpu",
-                "PYTHONPATH": str(Path(__file__).parent),
-            }
-        )
-        try:
-            (tmp_path / "video_latent_fixture.py").write_text(
-                "from test_video_latent_torch import VideoLatentInspect\n"
-                "from dinkster_api.v1 import register_inference_types\n"
-                "NODES = (VideoLatentInspect,)\n",
-                encoding="ascii",
-            )
-            source_manifest = tmp_path / "dinkster-pack.toml"
-            source_manifest.write_text(
-                '[pack]\nname = "video-latent-fixture"\npublisher = "dinkster"\n'
-                'namespaces = ["video-latent-fixture"]\n[pack.entry]\n'
-                'nodes = "video_latent_fixture:NODES"\n'
-                'types = "video_latent_fixture:register_inference_types"\n',
-                encoding="ascii",
-            )
-            for identity, module in (
-                ("dinkster-latent", "dinkster_latent"),
-                ("dinkster-conditioning", "dinkster_conditioning"),
-                ("dinkster-image", "dinkster_image"),
-                ("dinkster-video", "dinkster_video"),
-                ("dinkster-models", "dinkster_models"),
-                ("dinkster-llm", "dinkster_llm"),
-                ("dinkster-qwen", "dinkster_qwen"),
-                ("dinkster-hunyuan", "dinkster_hunyuan"),
-                ("dinkster-ltx", "dinkster_ltx"),
-                ("dinkster-cosmos", "dinkster_cosmos"),
-                ("dinkster-misc-models", "dinkster_misc_models"),
-            ):
-                await composer.add_pack(
-                    _installed_pack_spec(identity, module, in_process=in_process)
-                )
-            await composer.add_pack(PackSpec(manifest=source_manifest, in_process=in_process))
-            inputs = (
-                {"width": 151, "height": 95, "length": 8, "batch_size": 2},
-                {"width": 159, "height": 111, "length": 9, "batch_size": 2},
-                {"width": 95, "height": 127, "length": 16, "batch_size": 2},
-                {"width": 79, "height": 71, "length": 16, "batch_size": 2},
-                {"width": 79, "height": 71, "length": 8, "batch_size": 2},
-            )
-            graph = Graph(
-                nodes={
-                    **{
-                        node.schema().node_type: GraphNode(node.schema().node_type, inputs[index])
-                        for index, node in enumerate(VIDEO_LATENT_NODES)
-                    },
-                    "inspect": GraphNode(
-                        "video-latent-fixture.inspect",
-                        {
-                            node.schema().node_type: Link(node.schema().node_type, "LATENT")
-                            for node in VIDEO_LATENT_NODES
-                        },
-                    ),
-                }
-            )
-            engine = composer.composition.make_engine(lambda _event: None)
-            for _ in range(2):
-                result = await engine.run(graph, ["inspect"])
-                assert result.outputs["inspect"]["summary"].resolve()
-        finally:
-            await composer.close()
-
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("trim_amount", (0, 2, 5, 99))

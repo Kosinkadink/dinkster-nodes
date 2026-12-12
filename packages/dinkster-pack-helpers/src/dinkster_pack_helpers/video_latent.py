@@ -14,6 +14,8 @@ from dinkster_api.v1 import (
     TypeExpr,
 )
 
+from .latent_description import LatentDescription
+
 __all__ = ["video_latent_schema", "empty_video_latent"]
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
@@ -81,8 +83,16 @@ def _empty_video_latent(
             device=management.intermediate_device(),
         )
     }
-    if downscale_ratio_spacial is not None:
-        latent["downscale_ratio_spacial"] = downscale_ratio_spacial
+    latent["downscale_ratio_spacial"] = (
+        spatial_ratio if downscale_ratio_spacial is None else downscale_ratio_spacial
+    )
+    description: LatentDescription = {
+        "kind": "video",
+        "temporal": {"axis": 2, "first": 1, "stride": temporal_ratio},
+    }
+    latent["description"] = description
+    latent["picture_frames"] = 1 + ((length - 1) // temporal_ratio) * temporal_ratio
+    latent["frame_count_latent"] = ((length - 1) // temporal_ratio) + 1
     return latent
 
 

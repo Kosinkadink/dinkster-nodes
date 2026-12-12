@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -16,6 +17,7 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     MESH_TYPE,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
@@ -38,7 +40,7 @@ from dinkster_pack_helpers.batch_resize import (
 class BakeTextureFromViews(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.3d.bake_texture_from_views",
                 display_name="Bake texture from views",
@@ -87,12 +89,26 @@ class BakeTextureFromViews(Node):
                         required=False,
                         tooltip="Edited areas per view. A single mask applies to every view.",
                     ),
-                    batch_resize_section(counts=True),
+                    batch_resize_section(counts=True, input_labels=("images", "mask")),
                     Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="image"),
                     Output("MASK", TypeExpr.concrete(MASK_TYPE), label="confidence"),
                 ),
             ),
             "BakeTextureFromViews",
+        )
+        rule = schema.replacements[0]
+        case = rule.cases[-1]
+        inputs = dict(case.inputs)
+        inputs.update(
+            {
+                "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                "if_sizes_differ.antialias": MappingSource.constant(False),
+                "if_sizes_differ.fit": MappingSource.constant("stretch"),
+            }
+        )
+        return replace(
+            schema,
+            replacements=(replace(rule, cases=(replace(case, inputs=tuple(inputs.items())),)),),
         )
 
     @classmethod

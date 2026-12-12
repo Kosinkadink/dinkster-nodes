@@ -82,4 +82,4 @@ class EmptyFlux2LatentImage(Node):
         samples = torch.zeros(
             [batch_size, 128, height // 16, width // 16], device=management.intermediate_device()
         )
-        return cls.outputs(LATENT={"samples": samples})
+        return cls.outputs(LATENT={"samples": samples, "description": {"kind": "picture"}})

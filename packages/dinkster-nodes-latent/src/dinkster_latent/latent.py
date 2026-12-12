@@ -262,7 +262,13 @@ class EmptyLatentImage(Node):
             device=management.intermediate_device(),
             dtype=management.intermediate_dtype(),
         )
-        return cls.outputs(LATENT={"samples": samples, "downscale_ratio_spacial": 8})
+        return cls.outputs(
+            LATENT={
+                "samples": samples,
+                "downscale_ratio_spacial": 8,
+                "description": {"kind": "picture"},
+            }
+        )
 
 
 class ResizeLatent(Node):
@@ -654,29 +660,58 @@ class SplitLatentBatch(Node):
             category="model/latent/batch",
             body=(
                 Input("batch", _LATENT),
-                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
                 Output("first", _LATENT),
-                Output("first_count", TypeExpr.concrete(CORE_INT)),
-                Output("second", _LATENT),
-                Output("second_count", TypeExpr.concrete(CORE_INT)),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
+                Output("second", _LATENT, own_row=True),
             ),
             replacements=(
                 ReplacementRule(
                     "VHS_SplitLatents",
-                    (
+                    tuple(
                         ReplacementCase.build(
                             target,
+                            when=ReplacementPredicate.all_of(
+                                *((when,) if when is not None else ()),
+                                *(
+                                    ReplacementPredicate.output_connected(count)
+                                    for _, count in counts
+                                ),
+                            )
+                            if when is not None or counts
+                            else None,
+                            nodes={
+                                side: ReplacementNode("dinkster.latent.get_latent_size")
+                                for side, _ in counts
+                            },
                             inputs={
                                 "batch": MappingSource.copy("latents"),
-                                "split_at": MappingSource.copy("split_index"),
+                                "split_at": position,
                             },
+                            links=tuple(
+                                ReplacementLink(side, f"{side}:latent") for side, _ in counts
+                            ),
                             outputs={
                                 "first": "LATENT_A",
-                                "first_count": "A_count",
                                 "second": "LATENT_B",
-                                "second_count": "B_count",
+                                **{f"{side}:batch_size": count for side, count in counts},
                             },
-                        ),
+                        )
+                        for counts in (
+                            (("first", "A_count"), ("second", "B_count")),
+                            (("first", "A_count"),),
+                            (("second", "B_count"),),
+                            (),
+                        )
+                        for when, position in (
+                            (
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("split_index"),
+                                    ReplacementPredicate.value_present("split_index"),
+                                ),
+                                MappingSource.copy("split_index"),
+                            ),
+                            (None, MappingSource.constant(0)),
+                        )
                     ),
                     migration=ReplacementMigration(("latents", "split_index")),
                     source_body=(
@@ -692,7 +727,7 @@ class SplitLatentBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+    def execute(cls, *, batch: Any, split_at: int = 1) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         latent = materialize_latent(batch)
         size = len(latent["samples"])
@@ -700,12 +735,7 @@ class SplitLatentBatch(Node):
         for key, value in latent.items():
             if type(value) is torch.Tensor and len(value) == size:
                 first[key], second[key] = value[:split_at], value[split_at:]
-        return cls.outputs(
-            first=first,
-            first_count=len(first["samples"]),
-            second=second,
-            second_count=len(second["samples"]),
-        )
+        return cls.outputs(first=first, second=second)
 
 
 class RepeatLatentBatch(Node):
@@ -964,22 +994,22 @@ class LatentComposite(Node):
                         "details",
                         label="Details",
                         collapsed=True,
+                        rows=(_integer("feather", 0, 0, 16384),),
+                    ),
+                    Section(
+                        "source_size",
+                        label="Source size",
+                        collapsed=True,
                         rows=(
+                            _combo("fit", ("original size", "stretch", "fill")),
                             batch_count_input(fixed_count=True),
-                            _integer("feather", 0, 0, 16384),
-                            Input(
-                                "resize_source",
-                                TypeExpr.concrete(CORE_BOOLEAN),
-                                default=False,
-                                widget=BooleanWidget(label_on="on", label_off="off"),
-                            ),
                         ),
                     ),
                 ),
             ),
             "LatentComposite",
         )
-        return replacement(
+        schema = replacement(
             schema,
             "LatentCompositeMasked",
             {
@@ -988,8 +1018,69 @@ class LatentComposite(Node):
                 "mask": MappingSource.copy("mask"),
                 "x": MappingSource.copy("x"),
                 "y": MappingSource.copy("y"),
-                "resize_source": MappingSource.copy("resize_source"),
             },
+        )
+        base = schema.replacements[-1].cases[0]
+        native = ReplacementCase.build(
+            schema.node_type,
+            inputs={
+                name: MappingSource.copy(name)
+                for name in (
+                    "samples_to",
+                    "samples_from",
+                    "vae",
+                    "x",
+                    "y",
+                    "mask",
+                    "feather",
+                    "if_counts_differ",
+                )
+            },
+            outputs={"LATENT": "LATENT"},
+        )
+        return replace(
+            schema,
+            version=2,
+            replacements=(
+                schema.replacements[0],
+                *(
+                    ReplacementRule(
+                        source,
+                        migration=ReplacementMigration(("resize_source",)),
+                        cases=tuple(
+                            replace(
+                                case,
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("resize_source")
+                                    ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_controlled("resize_source")
+                                    ),
+                                    ReplacementPredicate.value_equals("resize_source", True)
+                                    if enabled
+                                    else ReplacementPredicate.always(),
+                                ),
+                                inputs=(
+                                    *case.inputs,
+                                    (
+                                        "fit",
+                                        MappingSource.constant(
+                                            resized_fit if enabled else "original size"
+                                        ),
+                                    ),
+                                ),
+                                discard_inputs=("resize_source",),
+                            )
+                            for enabled in (True, False)
+                        ),
+                    )
+                    for source, case, resized_fit in (
+                        ("LatentCompositeMasked", base, "stretch"),
+                        (schema.node_type, native, "fill"),
+                    )
+                ),
+            ),
         )
 
     @classmethod
@@ -1002,7 +1093,7 @@ class LatentComposite(Node):
         y: int = 0,
         mask: Any = None,
         feather: int = 0,
-        resize_source: bool = False,
+        fit: str = "original size",
         vae: Any = None,
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
@@ -1013,7 +1104,7 @@ class LatentComposite(Node):
         target, tensor = destination["samples"], source["samples"]
         if target.shape[1:-2] != tensor.shape[1:-2]:
             raise ValueError("Latent channels and frame counts must match to composite them.")
-        if resize_source:
+        if fit in ("stretch", "fill"):
             tensor = resize_spatial(
                 tensor,
                 target.shape[-2:],
@@ -1021,7 +1112,7 @@ class LatentComposite(Node):
                     "resize to the first",
                     {
                         "method": "bilinear",
-                        "fit": "fill and crop",
+                        "fit": "fill and crop" if fit == "fill" else "stretch",
                         "antialias": False,
                     },
                 ),

@@ -186,7 +186,9 @@ class PorterDuffImageComposite(Node):
                     default=PorterDuffMode.DST.name,
                     widget=ComboWidget(tuple(ComboOption(mode.name) for mode in PorterDuffMode)),
                 ),
-                batch_resize_section(counts=True, reference="destination"),
+                batch_resize_section(
+                    counts=True, reference="destination", input_labels=("destination", "source")
+                ),
                 Output("IMAGE", _IMAGE),
                 Output("MASK", _MASK),
             ),
@@ -240,12 +242,23 @@ class PorterDuffImageComposite(Node):
         )
         source_alpha = materialize_image(source_alpha)
         destination_alpha = materialize_image(destination_alpha)
-        destination, source, destination_alpha, source_alpha = match_media_sizes(
-            match_batch_counts(
-                [destination, source, destination_alpha, source_alpha], if_counts_differ
-            ),
-            if_sizes_differ,
-            reference="destination",
+        destination, source, destination_alpha, source_alpha = match_batch_counts(
+            [destination, source, destination_alpha, source_alpha], if_counts_differ
+        )
+        mask_policy = if_sizes_differ
+        if mask_policy is not None and mask_policy.key != "stop":
+            mask_policy = Record("resize to the first", dict(mask_policy))
+        source_alpha = match_media_sizes(
+            [source_alpha], mask_policy, target_size=source.shape[1:3]
+        )[0]
+        destination_alpha = match_media_sizes(
+            [destination_alpha], mask_policy, target_size=destination.shape[1:3]
+        )[0]
+        destination, source = match_media_sizes(
+            [destination, source], if_sizes_differ, reference="destination"
+        )
+        destination_alpha, source_alpha = match_media_sizes(
+            [destination_alpha, source_alpha], mask_policy, target_size=destination.shape[1:3]
         )
         image, alpha = _porter_duff_composite(
             source,
@@ -328,7 +341,7 @@ class JoinImageWithAlpha(Node):
             body=(
                 Input("image", _IMAGE),
                 Input("alpha", _MASK),
-                batch_resize_section(counts=True),
+                batch_resize_section(counts=True, input_labels=("image", "alpha")),
                 Output("IMAGE", _IMAGE),
             ),
         )

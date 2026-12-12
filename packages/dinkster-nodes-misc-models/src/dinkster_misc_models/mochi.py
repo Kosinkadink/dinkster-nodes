@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
@@ -17,6 +16,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class EmptyMochiLatentVideo(Node):
@@ -60,13 +60,4 @@ class EmptyMochiLatentVideo(Node):
         cls, *, width: int, height: int, length: int, batch_size: int = 1
     ) -> Mapping[str, object]:
         initialize_inference_process()
-        torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        return cls.outputs(
-            LATENT={
-                "samples": torch.zeros(
-                    [batch_size, 12, ((length - 1) // 6) + 1, height // 8, width // 8],
-                    device=management.intermediate_device(),
-                )
-            }
-        )
+        return cls.outputs(LATENT=empty_video_latent(batch_size, 12, length, 6, height, width, 8))

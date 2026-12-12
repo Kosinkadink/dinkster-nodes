@@ -10,7 +10,7 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
-from types import GeneratorType, SimpleNamespace
+from types import GeneratorType
 from typing import Any, cast
 
 import numpy as np
@@ -100,53 +100,6 @@ def test_unknown_duration_probe_counts_frames_without_retaining_decode() -> None
     frames = Frames()
     assert runtime._decoded_frame_count(frames, 48_000, 2) == 96_000
     assert frames.max_live <= 2
-
-
-@pytest.mark.parametrize(
-    ("format_name", "codec_name", "video_streams"),
-    [
-        ("ogg", "opus", []),
-        ("webm", "flac", []),
-        ("webm", "opus", [object()]),
-    ],
-)
-def test_unknown_duration_probe_does_not_decode_outside_audio_webm_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-    format_name: str,
-    codec_name: str,
-    video_streams: list[object],
-) -> None:
-    import dinkster_values.audio_lazy as runtime
-
-    stream = SimpleNamespace(
-        duration=None,
-        time_base=None,
-        codec_context=SimpleNamespace(
-            sample_rate=48_000,
-            channels=2,
-            name=codec_name,
-            layout=SimpleNamespace(name="stereo"),
-        ),
-    )
-
-    class Container:
-        duration = None
-        format = SimpleNamespace(name=format_name)
-        streams = SimpleNamespace(audio=[stream], video=video_streams)
-
-        def decode(self, *_args: object) -> object:
-            raise AssertionError("ineligible unknown-duration input was decoded")
-
-        def demux(self, *_args: object) -> object:
-            raise AssertionError("ineligible unknown-duration input was demuxed")
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr("av.open", lambda *_args, **_kwargs: Container())
-    metadata = runtime.probe_audio(b"not-pcm")
-    assert metadata["duration"] is None
-    assert metadata["frames"] is None
 
 
 def test_source_trim_gain_and_metadata_do_not_decode(

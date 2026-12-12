@@ -11,7 +11,7 @@ dependencies = [
     "dinkster-latent>=0.0.1",
     "dinkster-llm>=0.0.1",
     "dinkster-models>=0.0.1",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.13,<1",
 ]
 
 [build-system]

@@ -63,4 +63,6 @@ class EmptyTrellis2LatentStructure(Node):
     def execute(cls, *, batch_size: int) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         samples = torch.zeros(batch_size, 32, 16, 16, 16)
-        return cls.outputs(LATENT={"samples": samples, "type": "trellis2"})
+        return cls.outputs(
+            LATENT={"samples": samples, "type": "trellis2", "description": {"kind": "volume"}}
+        )
