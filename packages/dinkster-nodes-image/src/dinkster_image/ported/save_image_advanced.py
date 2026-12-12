@@ -56,7 +56,7 @@ class SaveImageAdvanced(Node):
             category="image",
             search_terms=("save", "save image", "export image", "output image", "write image"),
             inputs=(
-                InputSpec("images", _IMAGE, doc="The images to save."),
+                InputSpec("images", _IMAGE, preserve_precision=True, doc="The images to save."),
                 InputSpec(
                     "filename_prefix",
                     _STRING,
