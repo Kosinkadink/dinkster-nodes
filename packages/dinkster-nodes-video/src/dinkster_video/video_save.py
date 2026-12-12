@@ -196,15 +196,16 @@ def _vhs_combine_rule() -> ReplacementRule:
             else {}
         )
         for preview in (True, False):
-            for source_format, codec, dither in (
-                ((None, "", None),)
+            for source_format, codec, dither, bit_depth in (
+                ((None, "", None, None),)
                 if preview
                 else tuple(
-                    (source, codec, dither)
-                    for source, codec in formats
+                    (source, target_codec, dither, bit_depth)
+                    for source, target_codec in formats
                     for dither in (
                         (False, True) if source in ("video/ffmpeg-gif", "video/gifski") else (None,)
                     )
+                    for bit_depth in (("16-bit", "8-bit") if target_codec == "ffv1" else (None,))
                 )
             ):
                 animated = codec in ("gif", "webp")
@@ -251,6 +252,31 @@ def _vhs_combine_rule() -> ReplacementRule:
                         when.append(ReplacementPredicate.value_equals("loop_count", 1))
                     if dither is False:
                         when.append(ReplacementPredicate.value_equals("dither", "none"))
+                    if codec == "ffv1":
+                        for field, default in (
+                            ("level", "3"),
+                            ("coder", "1"),
+                            ("context", "1"),
+                            ("gop_size", 1),
+                            ("slices", "16"),
+                            ("slicecrc", "1"),
+                            ("input_color_depth", "16bit"),
+                            ("pix_fmt", "rgba64le" if bit_depth == "16-bit" else "bgra"),
+                        ):
+                            when.append(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected(field)
+                                )
+                            )
+                            accepted = ReplacementPredicate.value_equals(field, default)
+                            if field != "pix_fmt" or bit_depth == "16-bit":
+                                accepted = ReplacementPredicate.any_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.value_present(field)
+                                    ),
+                                    accepted,
+                                )
+                            when.append(accepted)
                     png = source_format in ("video/8bit-png", "video/16bit-png")
                     target = (
                         "dinkster.utilities.preview"
@@ -314,8 +340,13 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     "Pixel format",
                                     ReplacementPredicate.any_of(
                                         ReplacementPredicate.input_connected("pix_fmt"),
-                                        ReplacementPredicate.not_(
-                                            ReplacementPredicate.value_equals("pix_fmt", "yuv420p")
+                                        ReplacementPredicate.all_of(
+                                            ReplacementPredicate.value_present("pix_fmt"),
+                                            ReplacementPredicate.not_(
+                                                ReplacementPredicate.value_equals(
+                                                    "pix_fmt", "yuv420p"
+                                                )
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -323,15 +354,18 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     "color depth",
                                     ReplacementPredicate.any_of(
                                         ReplacementPredicate.input_connected("input_color_depth"),
-                                        ReplacementPredicate.not_(
-                                            ReplacementPredicate.value_equals(
-                                                "input_color_depth", "8bit"
-                                            )
+                                        ReplacementPredicate.all_of(
+                                            ReplacementPredicate.value_present("input_color_depth"),
+                                            ReplacementPredicate.not_(
+                                                ReplacementPredicate.value_equals(
+                                                    "input_color_depth", "8bit"
+                                                )
+                                            ),
                                         ),
                                     ),
                                 ),
                             )
-                            if not png
+                            if not png and codec != "ffv1"
                             else ()
                         )
                         if source_format is not None and source_format.startswith("video/nvenc_"):
@@ -346,6 +380,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                             variants["video"] = "images"
                             mapped["video.fps"] = MappingSource.copy("frame_rate")
                             mapped["ping_pong"] = MappingSource.copy("pingpong")
+                            if bit_depth is not None:
+                                mapped["format.bit_depth"] = MappingSource.constant(bit_depth)
                             if animated:
                                 mapped["format.loop"] = MappingSource.constant(loop)
                                 if loop == "set number":
@@ -490,6 +526,12 @@ def _vhs_combine_rule() -> ReplacementRule:
                 "pix_fmt",
                 "input_color_depth",
                 "quality",
+                "level",
+                "coder",
+                "context",
+                "gop_size",
+                "slices",
+                "slicecrc",
             )
         ),
         source_body=(
@@ -510,9 +552,15 @@ def _vhs_combine_rule() -> ReplacementRule:
             Input("dither", _STRING, default="sierra2_4a"),
             _switch("save_metadata", True),
             _switch("trim_to_audio", False),
-            Input("pix_fmt", _STRING, default="yuv420p"),
-            Input("input_color_depth", _STRING, default="8bit"),
+            Input("pix_fmt", _STRING),
+            Input("input_color_depth", _STRING),
             _integer("quality", 90, 1, 100),
+            Input("level", _STRING),
+            Input("coder", _STRING),
+            Input("context", _STRING),
+            Input("gop_size", _INT),
+            Input("slices", _STRING),
+            Input("slicecrc", _STRING),
             Output("Filenames", TypeExpr.variable("filenames")),
         ),
         cases=tuple(cases),
@@ -819,7 +867,18 @@ class SaveVideo(Node):
                         Option("h265", label="H.265", rows=quality(18.0, 51.0)),
                         Option("av1", label="AV1", rows=quality(24.0, 63.0)),
                         Option("vp9", label="VP9 (WebM)", rows=quality(32.0, 63.0)),
-                        Option("ffv1", label="FFV1"),
+                        Option(
+                            "ffv1",
+                            label="FFV1",
+                            rows=(
+                                Input(
+                                    "bit_depth",
+                                    TypeExpr.concrete(CORE_COMBO),
+                                    default="16-bit",
+                                    widget=ComboWidget(options=("8-bit", "16-bit")),
+                                ),
+                            ),
+                        ),
                         Option(
                             "prores",
                             label="ProRes (mov)",
@@ -1029,6 +1088,11 @@ class SaveVideo(Node):
                 codec=name,
                 crf=cast(float | None, format.get("crf")),
                 profile=str(format.get("profile", "auto")),
+                bit_depth="16"
+                if name == "ffv1" and format.get("bit_depth", "16-bit") == "16-bit"
+                else "8"
+                if name == "ffv1"
+                else "auto",
                 metadata=embedded,
                 ping_pong=ping_pong,
                 loop_count=loop_count,

@@ -31,37 +31,48 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
     )
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
     images = np.zeros((3, 64, 96, 3), dtype=np.float32)
-    images[0, :, :, 0] = 0.75
+    images[0, :, :, 0] = 0.7501
     images[1, :, :, 1] = 0.5
     images[2, :, :, 2] = 0.25
     video = assemble_video(images, fps=6)
-    for name, extension, expected_codec in (
-        ("auto", "mp4", "h264"),
-        ("h264", "mp4", "h264"),
-        ("h265", "mp4", "hevc"),
-        ("av1", "webm", "av1"),
-        ("vp9", "webm", "vp9"),
-        ("prores", "mov", "prores"),
-        ("ffv1", "mkv", "ffv1"),
+    for name, extension, expected_codec, depth in (
+        ("auto", "mp4", "h264", ""),
+        ("h264", "mp4", "h264", ""),
+        ("h265", "mp4", "hevc", ""),
+        ("av1", "webm", "av1", ""),
+        ("vp9", "webm", "vp9", ""),
+        ("prores", "mov", "prores", ""),
+        ("ffv1", "mkv", "ffv1", "8-bit"),
+        ("ffv1", "mkv", "ffv1", "16-bit"),
     ):
         for kind, value, options in (("images", images, {"fps": 6.0}), ("video", video, {})):
+            prefix = f"{name}-{kind}-{depth}"
             result = SaveVideo.execute(
                 video=SlotValue(kind, value, options),
-                format=Record(name, {}),
-                filename_prefix=f"{name}-{kind}",
+                format=Record(name, {"bit_depth": depth} if depth else {}),
+                filename_prefix=prefix,
             )
             assert result["result"] is value
-            path = next(output.glob(f"{name}-{kind}_*.{extension}"))
+            path = next(output.glob(f"{prefix}_*.{extension}"))
             with av.open(path) as container:
                 stream = container.streams.video[0]
                 assert stream.codec_context.codec.canonical_name == expected_codec
                 assert (stream.width, stream.height, float(stream.average_rate)) == (96, 64, 6.0)
+                high_depth = depth == "16-bit"
+                if name == "ffv1":
+                    assert stream.pix_fmt == ("gbrp16le" if high_depth else "bgr0")
                 frames = np.stack(
-                    [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
+                    [
+                        frame.to_ndarray(format="rgb48le" if high_depth else "rgb24")
+                        for frame in container.decode(stream)
+                    ]
                 )
             if name == "ffv1":
                 np.testing.assert_array_equal(
-                    frames[:, 0, 0], [[191, 0, 0], [0, 128, 0], [0, 0, 64]]
+                    frames[:, 0, 0],
+                    [[49158, 0, 0], [0, 32768, 0], [0, 0, 16384]]
+                    if high_depth
+                    else [[191, 0, 0], [0, 128, 0], [0, 0, 64]],
                 )
             else:
                 np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
@@ -280,6 +291,31 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     assert gif.slot_variants["format"] == "gif"
     assert (gif.inputs["format.colors"], gif.inputs["format.loop"]) == (16, "forever")
 
+    for values, expected in (
+        ({}, "16-bit"),
+        ({"pix_fmt": "rgba64le"}, "16-bit"),
+        ({"pix_fmt": "bgra", "input_color_depth": "16bit"}, "8-bit"),
+    ):
+        combined = imported("VHS_VideoCombine", {}, format="video/ffv1-mkv", **values)
+        assert combined.node_type == "dinkster.video.save_video"
+        assert combined.inputs["format.bit_depth"] == expected
+    for field, default, unsupported in (
+        ("level", "3", "1"),
+        ("coder", "1", "2"),
+        ("context", "1", "0"),
+        ("gop_size", 1, 2),
+        ("slices", "16", "4"),
+        ("slicecrc", "1", "0"),
+        ("pix_fmt", "rgba64le", "yuv420p"),
+        ("input_color_depth", "16bit", "8bit"),
+    ):
+        supported = imported("VHS_VideoCombine", {}, format="video/ffv1-mkv", **{field: default})
+        assert supported.node_type == "dinkster.video.save_video"
+        for value in (unsupported, Link("control", "value")):
+            retained = imported("VHS_VideoCombine", {}, format="video/ffv1-mkv", **{field: value})
+            assert retained.node_type == "VHS_VideoCombine"
+            assert retained.inputs[field] == value
+
     for count, expected in ((0, "forever"), (1, "once"), (3, "set number")):
         for codec in ("gif", "webp", "png"):
             legacy = imported("dinkster.image.save_animated_image", {"format": codec}, loop=count)
@@ -430,7 +466,7 @@ def test_save_video_and_create_video_stream_edited_images(
     # SaveVideo streams EditedImage (file-backed and array-backed) directly into lossless FFV1.
     out_file = SaveVideo.execute(
         video=SlotValue("images", edited, {"fps": 30.0}),
-        format=Record("ffv1", {}),
+        format=Record("ffv1", {"bit_depth": "8-bit"}),
         metadata=False,
         filename_prefix="streamed-file",
     )
@@ -447,7 +483,7 @@ def test_save_video_and_create_video_stream_edited_images(
     )
     SaveVideo.execute(
         video=SlotValue("images", arr_edited, {"fps": 30.0}),
-        format=Record("ffv1", {}),
+        format=Record("ffv1", {"bit_depth": "8-bit"}),
         metadata=False,
         filename_prefix="streamed-array",
     )
