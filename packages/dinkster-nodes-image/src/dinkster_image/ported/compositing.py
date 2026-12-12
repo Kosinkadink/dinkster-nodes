@@ -14,10 +14,13 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementRule,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
@@ -178,6 +181,7 @@ class PorterDuffImageComposite(Node):
                 "blend modes",
                 "layer blend",
                 "transparency blend",
+                "PorterDuffImageComposite",
             ),
             body=(
                 Input("source", _IMAGE),
@@ -194,8 +198,36 @@ class PorterDuffImageComposite(Node):
                 Output("IMAGE", _IMAGE),
                 Output("MASK", _MASK),
             ),
+            replacements=(
+                ReplacementRule(
+                    "PorterDuffImageComposite",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.porter_duff_image_composite",
+                            slot_variants={"if_sizes_differ": "resize to the destination"},
+                            inputs={
+                                **{
+                                    name: MappingSource.copy(name)
+                                    for name in (
+                                        "source",
+                                        "source_alpha",
+                                        "destination",
+                                        "destination_alpha",
+                                        "mode",
+                                    )
+                                },
+                                "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
+                                "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                                "if_counts_differ": MappingSource.constant("stop at the shorter"),
+                            },
+                            outputs={"IMAGE": "IMAGE", "MASK": "MASK"},
+                        ),
+                    ),
+                ),
+            ),
         )
-        return with_identity_replacement(schema, "PorterDuffImageComposite")
+        return schema
 
     @classmethod
     def execute(
