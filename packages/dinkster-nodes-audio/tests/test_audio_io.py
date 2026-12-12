@@ -52,6 +52,33 @@ def test_load_stereo_pcm_and_preview_without_writes(
         node.execute(audio=ref)
 
 
+@pytest.mark.parametrize("file_input", (False, True))
+@pytest.mark.parametrize(
+    ("start", "duration", "first", "last"),
+    ((0.1001875, 0, 801, 16001), (0, 0.0014375, 0, 11), (0.125, 0.25, 1000, 3000)),
+)
+def test_audio_part_preserves_ffmpeg_sample_boundaries(
+    tmp_path: Path, file_input: bool, start: float, duration: float, first: int, last: int
+) -> None:
+    indices = np.arange(16001, dtype=np.int64)
+    samples = np.stack(
+        ((indices * 97 + 19) % 60001 - 30000, (indices * 157 + 811) % 59003 - 29501), axis=-1
+    ).astype("<i2")
+    waveform = samples.T[None].astype(np.float32) / 32768
+    audio = {"waveform": waveform, "sample_rate": 8000}
+    path = tmp_path / "stereo.wav"
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(2)
+        output.setsampwidth(2)
+        output.setframerate(8000)
+        output.writeframes(samples.tobytes())
+    ref = AssetRef(digest_file(path), path.name, path.stat().st_size, resolver=_Resolver(path))
+    result = LoadAudio.execute(audio=ref if file_input else audio, start=start, duration=duration)
+    np.testing.assert_array_equal(result["AUDIO"]["waveform"], waveform[..., first:last])
+    assert result["AUDIO"]["sample_rate"] == 8000
+    assert result["duration"] == (last - first) / 8000
+
+
 @pytest.mark.parametrize("node", (LoadAudio,))
 def test_file_input_rejects_host_path(
     node: type[LoadAudio],
