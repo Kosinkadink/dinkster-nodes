@@ -268,7 +268,14 @@ class ImageStitch(Node):
                             schema.node_type,
                             inputs={
                                 **{name: MappingSource.copy(name) for name in settings},
-                                "antialias": MappingSource.constant(False),
+                                **(
+                                    {
+                                        name: MappingSource.copy(name)
+                                        for name in ("antialias", "if_counts_differ")
+                                    }
+                                    if source == schema.node_type
+                                    else {"antialias": MappingSource.constant(False)}
+                                ),
                             },
                             input_families={"items": pair},
                             outputs={"IMAGE": "IMAGE"},
@@ -312,9 +319,8 @@ class ImageStitch(Node):
         ]
         multi_inputs = tuple(f"image_{index}" for index in range(1, 1001))
         multi_cases: list[ReplacementCase] = []
-        for count in (*range(2, 51), None):
-            retained = count or 50
-            count_guard = ReplacementPredicate.value_equals("inputcount", count) if count else None
+        for count in range(2, 51):
+            count_guard = ReplacementPredicate.value_equals("inputcount", count)
             if count == 2:
                 count_guard = ReplacementPredicate.any_of(
                     ReplacementPredicate.value_equals("inputcount", 2),
@@ -323,18 +329,16 @@ class ImageStitch(Node):
             holes = ReplacementPredicate.any_of(
                 *(
                     ReplacementPredicate.not_(ReplacementPredicate.input_connected(name))
-                    for name in multi_inputs[1:retained]
+                    for name in multi_inputs[1:count]
                 )
             )
             for has_holes in (True, False):
                 guards = tuple(
                     guard for guard in (count_guard, holes if has_holes else None) if guard
                 )
-                warning = "Only the first 50 inputs are kept." if count is None else ""
-                if has_holes:
-                    warning += (" " if warning else "") + (
-                        "Unwired inputs are skipped instead of filled with black."
-                    )
+                warning = (
+                    "Unwired inputs are skipped instead of filled with black." if has_holes else ""
+                )
                 multi_cases.append(
                     ReplacementCase.build(
                         schema.node_type,
@@ -352,12 +356,12 @@ class ImageStitch(Node):
                                     InputFamilyMember.build(
                                         f"item{index}", inputs={"item": MappingSource.copy(name)}
                                     )
-                                    for index, name in enumerate(multi_inputs[:retained])
+                                    for index, name in enumerate(multi_inputs[:count])
                                 )
                             )
                         },
                         outputs={"IMAGE": "output"},
-                        discard_inputs=("inputcount", *multi_inputs[retained:]),
+                        discard_inputs=("inputcount", *multi_inputs[count:]),
                         warning=warning,
                     )
                 )
