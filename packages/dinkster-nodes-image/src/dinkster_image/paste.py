@@ -118,6 +118,7 @@ class PasteBack(Node):
                             combo("method", (*RESIZE_METHODS, "lanczos (full precision)")),
                             default="bilinear",
                         ),
+                        combo("see_through_parts", ("show the original", "stay see-through")),
                         batch_count_input(),
                     ),
                 ),
@@ -156,6 +157,31 @@ class PasteBack(Node):
         return replace(
             schema,
             replacements=(
+                ReplacementRule(
+                    "ImageUncropByMask",
+                    migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
+                    source_body=(
+                        Input("destination", IMAGE),
+                        Input("source", IMAGE),
+                        Input("mask", MASK),
+                        Input("bbox", TypeExpr.concrete(REGION_TYPE)),
+                        Output("image", IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "original": MappingSource.copy("destination"),
+                                "crop": MappingSource.copy("source"),
+                                "mask": MappingSource.copy("mask"),
+                                "region": MappingSource.copy("bbox"),
+                                "method": MappingSource.constant("lanczos"),
+                                "see_through_parts": MappingSource.constant("stay see-through"),
+                            },
+                            outputs={"image": "image"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "BatchUncrop",
                     migration=ReplacementMigration(

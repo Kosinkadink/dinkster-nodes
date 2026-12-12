@@ -327,6 +327,25 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
                 see_through_parts=policy,
             )["image"]
             np.testing.assert_allclose(actual, expected)
+            if policy == "stay see-through":
+                graph = migrate_node_replacements(
+                    Graph(
+                        {
+                            "paste": GraphNode(
+                                "ImageUncropByMask",
+                                {
+                                    "destination": background[..., :background_channels],
+                                    "source": piece[..., :crop_channels],
+                                    "bbox": Regions(((RegionItem(Region(2, 1, 2, 2)),),)),
+                                    "mask": weight,
+                                },
+                            )
+                        }
+                    ),
+                    {PasteBack.schema().node_type: PasteBack.schema()},
+                )
+                imported = PasteBack.execute(**graph.nodes["paste"].inputs)["image"]
+                np.testing.assert_allclose(imported, expected)
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
