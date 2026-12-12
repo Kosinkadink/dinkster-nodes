@@ -33,7 +33,7 @@ from .image_compositor import ImageCompositor
 from .image_files import LoadImage, LoadImages, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
 from .mask_tools import NODES as MASK_NODES
-from .media_batch import Batch, EditBatch, PickFromBatch
+from .media_batch import Batch, EditBatch, PickFromBatch, SplitBatch
 from .media_lists import BatchToList, ListToBatch
 from .paste import CompositeImages, PasteBack
 from .points import PointsAlongPath, PointsToText, TextToPoints
@@ -50,6 +50,7 @@ NODES = (
     SaveImage,
     Batch,
     PickFromBatch,
+    SplitBatch,
     EditBatch,
     ListToBatch,
     BatchToList,

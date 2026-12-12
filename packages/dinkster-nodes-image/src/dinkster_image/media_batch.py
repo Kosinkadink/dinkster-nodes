@@ -397,6 +397,69 @@ class Batch(Node):
         return cls.outputs(batch=torch.cat(match_media_sizes(arrays, if_sizes_differ), dim=0))
 
 
+class SplitBatch(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        target = "dinkster.image.split_batch"
+        return NodeSchema(
+            node_type=target,
+            display_name="Split Batch",
+            category="image/batch",
+            body=(
+                Input("batch", _MEDIA, accepts_edits=True),
+                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
+                Output("first", _MEDIA),
+                Output("first_count", TypeExpr.concrete(CORE_INT)),
+                Output("second", _MEDIA),
+                Output("second_count", TypeExpr.concrete(CORE_INT)),
+            ),
+            replacements=tuple(
+                ReplacementRule(
+                    source,
+                    (
+                        ReplacementCase.build(
+                            target,
+                            inputs={
+                                "batch": MappingSource.copy(name),
+                                "split_at": MappingSource.copy("split_index"),
+                            },
+                            outputs={
+                                "first": f"{output}_A",
+                                "first_count": "A_count",
+                                "second": f"{output}_B",
+                                "second_count": "B_count",
+                            },
+                        ),
+                    ),
+                    migration=ReplacementMigration((name, "split_index")),
+                    source_body=(
+                        Input(name, TypeExpr.concrete(output)),
+                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
+                        Output(f"{output}_A", TypeExpr.concrete(output)),
+                        Output("A_count", TypeExpr.concrete(CORE_INT)),
+                        Output(f"{output}_B", TypeExpr.concrete(output)),
+                        Output("B_count", TypeExpr.concrete(CORE_INT)),
+                    ),
+                )
+                for source, name, output in (
+                    ("VHS_SplitImages", "images", "IMAGE"),
+                    ("VHS_SplitMasks", "mask", "MASK"),
+                )
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+        size, _, _, mask = media_dimensions(batch)
+        cut = slice(None, split_at).indices(size)[1]
+        if is_non_cpu_tensor(batch):
+            first, second = batch[:cut], batch[cut:]
+        else:
+            first = record_media_edits(batch, (select_range_edit(0, cut, 1),), is_mask=mask)
+            second = record_media_edits(batch, (select_range_edit(cut, size, 1),), is_mask=mask)
+        return cls.outputs(first=first, first_count=cut, second=second, second_count=size - cut)
+
+
 class PickFromBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -909,97 +972,6 @@ class PickFromBatch(Node):
                     for source, name, output in (
                         ("VHS_SelectImages", "image", "IMAGE"),
                         ("VHS_SelectMasks", "mask", "MASK"),
-                    )
-                ),
-                *(
-                    ReplacementRule(
-                        source,
-                        (
-                            ReplacementCase.build(
-                                target,
-                                slot_variants={"pick": "range", "second:pick": "range"},
-                                nodes={
-                                    "second": ReplacementNode.build(target),
-                                    "index": ReplacementNode.build(
-                                        "dinkster.utilities.primitive_int"
-                                    ),
-                                    **{
-                                        helper: ReplacementNode.build("dinkster.image.info")
-                                        for helper in ("size", "first_info", "second_info")
-                                    },
-                                    **{
-                                        helper: ReplacementNode.build(
-                                            "dinkster.utilities.math_expression"
-                                        )
-                                        for helper in ("first_count", "second_start")
-                                    },
-                                },
-                                inputs={
-                                    "size:image": MappingSource.copy(name),
-                                    "index:value": MappingSource.copy("split_index"),
-                                    "pick.start": MappingSource.constant(0),
-                                    "stop_if_empty": MappingSource.constant(False),
-                                    "stop_if_missing": MappingSource.constant(False),
-                                    "second:stop_if_empty": MappingSource.constant(False),
-                                    "second:stop_if_missing": MappingSource.constant(False),
-                                    "second:pick.count": MappingSource.constant(16384),
-                                    "first_count:expression": MappingSource.constant(
-                                        "max(1, min(b, a if a >= 0 else max(0, b + a)))"
-                                    ),
-                                    "second_start:expression": MappingSource.constant(
-                                        "min(b - 1, a if a >= 0 else max(0, b + a))"
-                                    ),
-                                },
-                                input_families={
-                                    f"{helper}:values": InputFamilyMapping.from_members(
-                                        *(
-                                            InputFamilyMember.build(member, inputs={})
-                                            for member in ("a", "b")
-                                        )
-                                    )
-                                    for helper in ("first_count", "second_start")
-                                },
-                                links=(
-                                    ReplacementLink("size:image", "batch"),
-                                    ReplacementLink("size:image", "second:batch"),
-                                    ReplacementLink("first_count:INT", "pick.count"),
-                                    ReplacementLink("second_start:INT", "second:pick.start"),
-                                    ReplacementLink("batch", "first_info:image"),
-                                    ReplacementLink("second:batch", "second_info:image"),
-                                    *(
-                                        link
-                                        for helper in ("first_count", "second_start")
-                                        for link in (
-                                            ReplacementLink("size:count", f"{helper}:values.b"),
-                                            ReplacementLink("index:INT", f"{helper}:values.a"),
-                                        )
-                                    ),
-                                ),
-                                outputs={
-                                    "batch": f"{output}_A",
-                                    "second:batch": f"{output}_B",
-                                    "first_info:count": "A_count",
-                                    "second_info:count": "B_count",
-                                },
-                                warning=(
-                                    "With VHS Split Images, Split Masks or Split Latents, "
-                                    "an empty side gets one frame here instead."
-                                ),
-                            ),
-                        ),
-                        migration=ReplacementMigration((name, "split_index")),
-                        source_body=(
-                            Input(name, TypeExpr.concrete(output)),
-                            _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
-                            Output(f"{output}_A", TypeExpr.concrete(output)),
-                            Output("A_count", TypeExpr.concrete(CORE_INT)),
-                            Output(f"{output}_B", TypeExpr.concrete(output)),
-                            Output("B_count", TypeExpr.concrete(CORE_INT)),
-                        ),
-                    )
-                    for source, name, output in (
-                        ("VHS_SplitImages", "images", "IMAGE"),
-                        ("VHS_SplitMasks", "mask", "MASK"),
                     )
                 ),
             ),

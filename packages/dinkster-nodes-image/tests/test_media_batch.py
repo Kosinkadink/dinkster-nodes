@@ -3,10 +3,24 @@
 import pytest
 import torch
 from dinkster_api.v1 import Item, Members, Record, is_edited_media, materialize_image
-from dinkster_image.media_batch import Batch, EditBatch, PickFromBatch
+from dinkster_image.media_batch import Batch, EditBatch, PickFromBatch, SplitBatch
 from dinkster_inference.cli_args import args
 
 args.cpu = True
+
+
+def test_split_preserves_empty_halves_and_all_frames_for_both_kinds() -> None:
+    for channels in ((), (3,)):
+        source = torch.arange(17000 * 6, dtype=torch.float32).reshape(17000, 2, 3)
+        if channels:
+            source = source.unsqueeze(-1).expand(-1, -1, -1, 3)
+        for batch in (source, source[:0]):
+            for position, cut in ((0, 0), (-1, 16999), (2, 2), (18000, 17000), (-18000, 0)):
+                cut = min(cut, len(batch))
+                result = SplitBatch.execute(batch=batch, split_at=position)
+                assert (result["first_count"], result["second_count"]) == (cut, len(batch) - cut)
+                torch.testing.assert_close(materialize_image(result["first"]), batch[:cut])
+                torch.testing.assert_close(materialize_image(result["second"]), batch[cut:])
 
 
 def test_batch_preserves_order_kind_and_normalizes_to_first_dimensions() -> None:
