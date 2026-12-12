@@ -27,6 +27,13 @@ def test_rebatch_preserves_frame_order_and_latent_indices() -> None:
     assert torch.equal(images[0], first)
     assert torch.equal(images[1], second)
 
+    grey = torch.full((2, 3, 5, 1), 0.2)
+    rgba = torch.tensor([0.3, 0.5, 0.7, 0.4]).expand(1, 3, 5, 4)
+    images = RebatchImages.execute(images=[grey[:1], rgba, grey[1:]], batch_size=2)["IMAGE"]
+    torch.testing.assert_close(images[0][0], torch.tensor([0.2, 0.2, 0.2, 1.0]).expand(3, 5, 4))
+    torch.testing.assert_close(images[0][1:], rgba)
+    torch.testing.assert_close(images[1], grey[1:])
+
     samples = torch.arange(3 * 4 * 2 * 5, dtype=torch.float32).reshape(3, 4, 2, 5)
     latents = RebatchLatents.execute(
         latents=[{"samples": samples, "batch_index": [8, 3, 11]}], batch_size=2
@@ -42,6 +49,15 @@ def test_rebatch_preserves_frame_order_and_latent_indices() -> None:
     )["LATENT"]
     assert torch.equal(masked[0]["noise_mask"], mask.repeat(2, 1, 1, 1))
     assert mask.shape == (1, 1, 2, 3)
+
+    unequal_masks = torch.tensor([0.25, 0.75]).reshape(2, 1, 1, 1).expand(2, 1, 2, 5)
+    masked = RebatchLatents.execute(
+        latents=[{"samples": samples, "noise_mask": unequal_masks, "batch_index": [8, 3, 11]}],
+        batch_size=2,
+    )["LATENT"]
+    torch.testing.assert_close(masked[0]["noise_mask"], unequal_masks)
+    torch.testing.assert_close(masked[1]["noise_mask"], unequal_masks[1:])
+    assert [item["batch_index"] for item in masked] == [[8, 3], [11]]
 
 
 class DimensionSource(Node):

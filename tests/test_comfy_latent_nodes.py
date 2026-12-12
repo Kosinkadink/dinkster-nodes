@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 
 import dinkster_3d_models
@@ -21,12 +18,9 @@ from dinkster_api.v1 import Node, NodeSchema, Output, TypeExpr
 from dinkster_graph import Graph, GraphNode, Link
 from dinkster_latent.latent import (
     RepeatLatentBatch,
-    SetLatentNoiseMask,
 )
 from dinkster_misc_models.mochi import EmptyMochiLatentVideo
-from dinkster_values import EncodedLatentTensor, decode_latent, encode_latent
 
-from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 from tests.async_scenarios import run_scenario
 
 
@@ -279,7 +273,6 @@ def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
             "/batch",
             ("samples", "amount"),
         ),
-        ("dinkster.latent.set_latent_noise_mask", "Set Latent Noise Mask", "", ("samples", "mask")),
     ],
 )
 def test_latent_schemas_use_exact_core_interfaces(
@@ -360,112 +353,3 @@ def test_repeat_offsets_nonconsecutive_indices_and_repeats_original_masks() -> N
     assert result["noise_mask"].array.flatten().tolist() == [2, 7] * 3
     assert result["batch_index"] == [4, 9, 6, 10, 15, 12, 16, 21, 18]
     assert latent["batch_index"] == [4, 9, 6]
-
-
-def test_mask_shape_is_batch_channel_height_width_without_changing_samples(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(as_tensor=ArrayTensor))
-    samples = object()
-    mask = np.arange(24).reshape(2, 3, 4)
-    latent = {"samples": samples, "note": "preserved"}
-    result = cast(dict[str, Any], SetLatentNoiseMask.execute(samples=latent, mask=mask)["LATENT"])
-    assert result["samples"] is samples
-    assert result["note"] == "preserved"
-    assert isinstance(result["noise_mask"], ArrayTensor)
-    np.testing.assert_array_equal(result["noise_mask"].array, mask[:, None, :, :])
-    assert "noise_mask" not in latent
-
-
-class PortableLatentSource(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="latent-fixture.source",
-            body=(
-                Output("samples", TypeExpr.concrete("LATENT")),
-                Output("mask", TypeExpr.concrete("MASK")),
-            ),
-        )
-
-    @classmethod
-    def execute(cls) -> dict[str, object]:
-        return {
-            "samples": {
-                "samples": EncodedLatentTensor(
-                    "float32", (1, 2, 2, 3), np.arange(12, dtype=np.float32).tobytes()
-                ),
-                "note": "keep",
-            },
-            "mask": np.arange(6, dtype=np.float32).reshape(1, 2, 3) / 5,
-        }
-
-
-@pytest.mark.parametrize("in_process", (True, False))
-def test_manifest_executes_latent_and_mask_without_host_types(
-    tmp_path: Path, in_process: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(
-        sys.modules,
-        "torch",
-        SimpleNamespace(
-            as_tensor=np.asarray,
-            cuda=SimpleNamespace(is_available=lambda: False),
-            version=SimpleNamespace(hip=None),
-        ),
-    )
-
-    async def scenario() -> None:
-        composer = ServingComposer(worker_env={"PYTHONPATH": str(Path(__file__).parent)})
-        try:
-            (tmp_path / "latent_fixture_sources.py").write_text(
-                "from test_comfy_latent_nodes import PortableLatentSource\n"
-                "from dinkster_api.v1 import register_inference_types\n"
-                "import sys, numpy as np\n"
-                "from types import SimpleNamespace\n"
-                "sys.modules.setdefault('torch', SimpleNamespace(as_tensor=np.asarray, "
-                "cuda=SimpleNamespace(is_available=lambda: False), "
-                "version=SimpleNamespace(hip=None)))\n"
-                "NODES = (PortableLatentSource,)\n",
-                encoding="ascii",
-            )
-            source_manifest = tmp_path / "dinkster-pack.toml"
-            source_manifest.write_text(
-                '[pack]\nname="latent-fixture"\npublisher="dinkster"\n'
-                'namespaces=["latent-fixture"]\n[pack.entry]\n'
-                'nodes="latent_fixture_sources:NODES"\n'
-                'types="latent_fixture_sources:register_inference_types"\n',
-                encoding="ascii",
-            )
-            await composer.add_pack(
-                _installed_pack_spec("dinkster-latent", "dinkster_latent", in_process=in_process)
-            )
-            await composer.add_pack(PackSpec(manifest=source_manifest, in_process=in_process))
-            tensor = EncodedLatentTensor(
-                dtype="float32", shape=(1, 2, 2, 3), data=np.arange(12, dtype=np.float32).tobytes()
-            )
-            mask = np.arange(6, dtype=np.float32).reshape(1, 2, 3) / 5
-            result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "source": GraphNode("latent-fixture.source"),
-                        "masked": GraphNode(
-                            "dinkster.latent.set_latent_noise_mask",
-                            {"samples": Link("source", "samples"), "mask": Link("source", "mask")},
-                        ),
-                    }
-                ),
-                ["masked"],
-            )
-            output = cast(
-                dict[str, Any],
-                decode_latent(encode_latent(result.outputs["masked"]["LATENT"].resolve())),
-            )
-            assert output["samples"] == tensor
-            assert output["noise_mask"].shape == (1, 1, 2, 3)
-            assert output["noise_mask"].data == mask.tobytes()
-            assert output["note"] == "keep"
-        finally:
-            await composer.close()
-
-    run_scenario(scenario())

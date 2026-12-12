@@ -23,11 +23,20 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Record,
     Regions,
     ReplacementCase,
     ReplacementRule,
     SlotValue,
     TypeExpr,
+    materialize_image,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    composite_output_channels,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 from .bounding_boxes import boxes_from_input
@@ -160,6 +169,7 @@ class LayersFromBoundingBoxes(Node):
                     widget=NumberWidget(min=0, max=16_384),
                     tooltip="Document canvas height. 0 derives it from the placed layers.",
                 ),
+                batch_resize_section(counts=True),
                 Output(
                     "LAYERS",
                     TypeExpr.concrete(LAYERS_TYPE),
@@ -175,6 +185,7 @@ class LayersFromBoundingBoxes(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
+                            slot_variants={"if_sizes_differ": "stop"},
                             inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
                             outputs={spec.id: spec.id for spec in schema.outputs},
                         ),
@@ -194,12 +205,22 @@ class LayersFromBoundingBoxes(Node):
         crop_to_content: bool = True,
         canvas_width: int = 0,
         canvas_height: int = 0,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
+        original = materialize_image(image)
+        image = match_image_channels([original], kind="alpha", node="Layers From Bounding Boxes")[0]
+        source_count = len(image)
+        if mask is not None:
+            image, mask = match_batch_counts(
+                [image, materialize_image(mask)], if_counts_differ, count=len(image)
+            )
+        image = composite_output_channels(image, original, original)
         if isinstance(bboxes, SlotValue):
             bboxes = bboxes.value
         placements: list[tuple[int, dict[str, Any]]] = []
         if isinstance(bboxes, Regions):
-            if len(bboxes.frames) not in (0, 1, image.shape[0]):
+            if len(bboxes.frames) not in (0, 1, source_count):
                 raise ValueError("regions must have one frame or match the image count")
             for index in range(image.shape[0]):
                 for area in bboxes.frames[index % len(bboxes.frames)] if bboxes.frames else ():
@@ -228,17 +249,12 @@ class LayersFromBoundingBoxes(Node):
             meta = box.get("metadata")
             meta = cast("dict[str, Any]", meta) if isinstance(meta, dict) else {}
             frame = image[index : index + 1]
-            frame_mask = None
-            if mask is not None:
-                if mask.shape[0] == 1:
-                    frame_mask = mask[:1]
-                elif index < mask.shape[0]:
-                    frame_mask = mask[index : index + 1]
+            frame_mask = None if mask is None else mask[index : index + 1]
+            coverage = None
             if box.get("coverage") is not None:
                 coverage = box["coverage"][None]
                 if hasattr(image, "new_tensor"):
                     coverage = image.new_tensor(coverage)
-                frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             x, y = _integer(box.get("x")), _integer(box.get("y"))
             box_width, box_height = _integer(box.get("width")), _integer(box.get("height"))
             cropped = False
@@ -254,11 +270,31 @@ class LayersFromBoundingBoxes(Node):
                 width = min(max(width, 0), int(frame.shape[2]) - left)
                 height = min(max(height, 0), int(frame.shape[1]) - top)
                 if width > 0 and height > 0:
+                    if frame_mask is not None:
+                        mask_height, mask_width = frame_mask.shape[1:3]
+                        if top >= mask_height or left >= mask_width:
+                            raise ValueError(
+                                f"The content rectangle is outside the {mask_width} x "
+                                f"{mask_height} mask for the {frame.shape[2]} x "
+                                f"{frame.shape[1]} picture."
+                            )
                     frame = frame[:, top : top + height, left : left + width]
                     if frame_mask is not None:
                         frame_mask = frame_mask[:, top : top + height, left : left + width]
+                    if coverage is not None:
+                        coverage = coverage[:, top : top + height, left : left + width]
                     x, y = x + left, y + top
                     cropped = True
+            if frame_mask is not None:
+                matched = match_media_sizes(
+                    [frame, frame_mask, *([coverage] if coverage is not None else [])],
+                    if_sizes_differ,
+                )
+                frame, frame_mask = matched[:2]
+                if coverage is not None:
+                    coverage = matched[2]
+            if coverage is not None:
+                frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             item: dict[str, Any] = {
                 "image": frame,
                 "type": "raster",

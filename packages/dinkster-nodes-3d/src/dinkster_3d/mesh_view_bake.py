@@ -20,11 +20,18 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Record,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     materialize_mesh,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 
@@ -80,6 +87,7 @@ class BakeTextureFromViews(Node):
                         required=False,
                         tooltip="Edited areas per view. A single mask applies to every view.",
                     ),
+                    batch_resize_section(counts=True),
                     Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="image"),
                     Output("MASK", TypeExpr.concrete(MASK_TYPE), label="confidence"),
                 ),
@@ -98,6 +106,8 @@ class BakeTextureFromViews(Node):
         fill_unseen: bool = False,
         camera_info: Any = None,
         mask: object = None,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         initialize_inference_process()
         management = importlib.import_module("dinkster_inference.model_management")
@@ -106,7 +116,9 @@ class BakeTextureFromViews(Node):
         from .mesh_view_bake_ops import bake_views
 
         mesh = materialize_mesh(mesh)
-        images = materialize_image(images)
+        images = match_image_channels(
+            [materialize_image(images)], kind="color", node="Bake texture from views"
+        )[0]
         if mesh.uvs is None:
             raise ValueError(
                 "BakeTextureFromViews: mesh has no UVs. "
@@ -145,12 +157,11 @@ class BakeTextureFromViews(Node):
         masks: Any = materialize_image(mask) if mask is not None else None
         if masks is not None:
             masks = masks if masks.ndim == 3 else masks[None]
-            if int(masks.shape[0]) == 1:
-                masks = masks.expand(len(cameras), -1, -1)
-            elif int(masks.shape[0]) != len(cameras):
-                raise ValueError(
-                    f"BakeTextureFromViews: {int(masks.shape[0])} masks for {len(cameras)} cameras."
-                )
+            images, masks = match_batch_counts(
+                [images, masks], if_counts_differ, count=len(cameras)
+            )
+            images, masks = match_media_sizes([images, masks], if_sizes_differ)
+            cameras = cameras[: len(images)]
 
         def item(value: Any) -> Any:
             return value[0, :n] if value.ndim == 3 else value[:n]

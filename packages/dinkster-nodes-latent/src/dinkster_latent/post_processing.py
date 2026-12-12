@@ -40,10 +40,10 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import (
-    batch_resize_options,
     batch_resize_section,
     batch_size_rule,
     batch_target_size,
+    resize_spatial,
 )
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
@@ -53,12 +53,6 @@ def _sample_parts(value: Any) -> list[Any]:
     if isinstance(value, MultiStreamLatent):
         return [stream.payload for stream in cast(MultiStreamLatent[Any], value).streams]
     return [value]
-
-
-def _common_upscale(value: Any, width: int, height: int, method: str, crop: str) -> Any:
-    return importlib.import_module("dinkster_inference.utils").common_upscale(
-        value, width, height, method, crop
-    )
 
 
 def _join_samples(values: list[Any], if_sizes_differ: Record | None, join_time: bool) -> Any:
@@ -106,11 +100,10 @@ def _join_samples(values: list[Any], if_sizes_differ: Record | None, join_time: 
         spatial_axes = slice(3, None) if join_time else slice(-2, None)
         target = (height, width) if resize_height else (width,) if resize_width else ()
         if samples.shape[spatial_axes] != target:
-            samples = _common_upscale(
+            samples = resize_spatial(
                 samples,
-                width,
-                height if resize_height else samples.shape[-2],
-                *batch_resize_options(if_sizes_differ),
+                (height if resize_height else samples.shape[-2], width),
+                if_sizes_differ,
             )
         tensors.append(samples.to(first))
     return torch.cat(tensors, dim=dim)

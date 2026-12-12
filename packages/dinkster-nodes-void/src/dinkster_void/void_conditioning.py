@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
@@ -182,6 +183,7 @@ class VOIDInpaintConditioning(Node):
             qm = qm.squeeze(-1)
         mask = qm.unsqueeze(-1).expand(-1, -1, -1, 3) if qm.ndim == 3 else qm
         mask_latents = vae.encode(1.0 - mask)
+        vid, mask = match_batch_counts([vid, mask])
         video_latents = vae.encode(vid[:, :, :, :3] * (1.0 - mask))
         matched: list[Any] = []
         for lat in (mask_latents, video_latents):

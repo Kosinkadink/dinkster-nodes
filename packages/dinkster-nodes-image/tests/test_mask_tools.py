@@ -99,6 +99,19 @@ def test_create_mask_follows_wired_points_and_levels() -> None:
     expected[0, 0, 0:2] = 1
     expected[1, 1, 5:7] = 0.5
     np.testing.assert_array_equal(followed, expected)
+    held = CreateMask.execute(
+        size=Record("typed", {"width": 10, "height": 6}),
+        shape=Record(
+            "rectangle",
+            {**bounds, "position": {**path, "frames": [[point(0, 0), point(5, 1)]]}},
+        ),
+        frames=3,
+        frames_from_wires=False,
+    )["mask"]
+    expected = np.zeros((3, 6, 10), dtype="f")
+    expected[0, 0, :2] = 1
+    expected[1:, 1, 5:7] = 1
+    np.testing.assert_array_equal(held, expected)
     # Nothing else wired: a list of levels sets the frame count, one number keeps "frames".
     solid = {
         "size": Record("typed", {"width": 2, "height": 1}),
@@ -157,6 +170,31 @@ def test_mask_from_image_selects_color_and_wrapped_hue() -> None:
     )["mask"]
     np.testing.assert_array_equal(hue, [[[1, 0, 1]]])
 
+    grey_alpha = np.array([[[[0.2, 0.7], [0.6, 0.1]]]], dtype="f")
+    for name, expected_channel in (("green", 0), ("alpha", 1)):
+        mask = MaskFromImage.execute(image=grey_alpha, source=Record("channel", {"channel": name}))[
+            "mask"
+        ]
+        np.testing.assert_array_equal(mask, grey_alpha[..., expected_channel])
+
+    first = np.broadcast_to(np.array([0.1, 0.8, 0.9], dtype="f")[:, None, None, None], (3, 3, 5, 3))
+    second = np.broadcast_to(np.array([0.2, 0.3], dtype="f")[:, None, None, None], (2, 7, 11, 3))
+    for policy, values in (
+        ("repeat the last", [0.1, 0.5, 0.6]),
+        ("cycle", [0.1, 0.5, 0.7]),
+        ("stop at the shorter", [0.1, 0.5]),
+    ):
+        difference = MaskFromImage.execute(
+            image=first.copy(),
+            source=Record("difference", {"second": second.copy()}),
+            if_sizes_differ=Record(
+                "resize to the first", {"method": "nearest-exact", "fit": "stretch"}
+            ),
+            if_counts_differ=policy,
+        )["mask"]
+        expected = np.broadcast_to(np.array(values)[:, None, None], (len(values), 3, 5))
+        np.testing.assert_allclose(difference, expected, atol=1e-7)
+
 
 def test_combine_masks_subtracts_all_inputs_in_order() -> None:
     masks = Members(
@@ -165,6 +203,15 @@ def test_combine_masks_subtracts_all_inputs_in_order() -> None:
     )
     result = CombineMasks.execute(masks=masks, operation="subtract")["mask"]
     np.testing.assert_allclose(result, [[[0.4, 0]]], atol=1e-7)
+
+    first = np.broadcast_to(np.array([0.5, 0.8], dtype="f")[:, None, None], (2, 2, 3)).copy()
+    second = np.array([0.1, 0.2, 0.3], dtype="f")[:, None, None]
+    paired = Members((Item("first", first), Item("second", second)))
+    result = CombineMasks.execute(masks=paired, operation="subtract", x=1)["mask"]
+    expected = first[[0, 1, 1]].copy()
+    expected[:, 0, 1] = [0.4, 0.6, 0.5]
+    np.testing.assert_allclose(result, expected, atol=1e-7)
+    np.testing.assert_array_equal(first[:, 0, 1], np.array([0.5, 0.8], dtype="f"))
 
 
 def test_mask_info_reports_each_frame_region_and_empty_frame() -> None:
@@ -212,6 +259,20 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
     np.testing.assert_array_equal(placed, expected)
     empty = PasteBack.execute(original=original, crop=crop, region=Regions(((),)))["image"]
     np.testing.assert_array_equal(empty, original)
+    three = np.zeros((3, 4, 7, 3), dtype="f")
+    for policy, last_box, last_value, count in (
+        ("repeat the last", (slice(0, 3), slice(4, 6)), 0.5, 3),
+        ("cycle", (slice(1, 3), slice(1, 4)), 1.0, 3),
+        ("stop at the shorter", (slice(0, 3), slice(4, 6)), 0.5, 2),
+    ):
+        actual = PasteBack.execute(
+            original=three, crop=crop, region=boxes, if_counts_differ=policy
+        )["image"]
+        expected = three[:count].copy()
+        expected[0, 1:3, 1:4] = 1
+        expected[1, :3, 4:6] = 0.5
+        expected[-1, last_box[0], last_box[1]] = last_value
+        np.testing.assert_array_equal(actual, expected)
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
@@ -226,6 +287,21 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
     expected = background.copy()
     expected[0, 2, 4] = 0.6
     np.testing.assert_allclose(result, expected)
+    for policy, expected_values in (
+        ("repeat the last", [0.1, 0.6, 0.6]),
+        ("cycle", [0.1, 0.6, 0.1]),
+        ("stop at the shorter", [0.1, 0.6]),
+    ):
+        actual = CompositeImages.execute(
+            background=np.zeros((3, 1, 1, 3), dtype="f"),
+            foreground=np.array([0.4, 0.8], dtype="f").reshape(2, 1, 1, 1).repeat(3, axis=-1),
+            mask=np.array([0.25, 0.75], dtype="f").reshape(2, 1, 1),
+            at=Record("position", {"x": 0, "y": 0}),
+            if_counts_differ=policy,
+        )["image"]
+        np.testing.assert_allclose(
+            actual[:, 0, 0], np.array(expected_values)[:, None].repeat(3, axis=-1)
+        )
 
     class Source(Node):
         @classmethod

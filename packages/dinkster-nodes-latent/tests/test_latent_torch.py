@@ -15,9 +15,10 @@ from dinkster_latent.latent import (
     LatentCrop,
     PickFromLatentBatch,
     ResizeLatent,
+    SetLatentNoiseMask,
     TransformLatent,
 )
-from dinkster_latent.latent_advanced import CombineLatents
+from dinkster_latent.latent_advanced import CombineLatents, LatentConcat
 from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_schema.nest import nest_inputs
 
@@ -86,7 +87,7 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         ]
         torch.testing.assert_close(result["samples"], latent["samples"][indices])
         torch.testing.assert_close(
-            result["noise_mask"], latent["noise_mask"][[i % 2 for i in indices]]
+            result["noise_mask"], latent["noise_mask"][[min(i, 1) for i in indices]]
         )
         assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
     for text, problem in (
@@ -96,6 +97,16 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     ):
         with pytest.raises(ValueError, match=f"input 'pick.indexes': .*{problem}"):
             PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": text}))
+    mask = torch.tensor([0.25, 0.75]).reshape(2, 1, 1)
+    for policy, expected in (
+        ("repeat the last", [0.25, 0.75, 0.75, 0.75]),
+        ("cycle", [0.25, 0.75, 0.25, 0.75]),
+    ):
+        masked = SetLatentNoiseMask.execute(samples=latent, mask=mask, if_counts_differ=policy)[
+            "LATENT"
+        ]
+        torch.testing.assert_close(masked["noise_mask"].flatten(), torch.tensor(expected))
+        torch.testing.assert_close(masked["samples"], latent["samples"])
 
 
 def test_transform_rotates_and_flips_samples_and_masks_together() -> None:
@@ -129,6 +140,21 @@ def test_combine_imports_arithmetic_and_blend_values() -> None:
         samples1=a, samples2=b, how=Record("blend", {"factor": 0.25, "mode": "multiply"})
     )["LATENT"]
     torch.testing.assert_close(multiplied["samples"].flatten(), torch.tensor([0.75, 0.0]))
+    a = {"samples": torch.tensor([10.0, 20.0, 30.0]).reshape(3, 1, 1, 1)}
+    b = {"samples": torch.tensor([2.0, 7.0]).reshape(2, 1, 1, 1)}
+    for first, second, expected in ((a, b, [12.0, 27.0, 37.0]), (b, a, [12.0, 27.0])):
+        result = CombineLatents.execute(samples1=first, samples2=second, how=Record("add", {}))
+        torch.testing.assert_close(result["LATENT"]["samples"].flatten(), torch.tensor(expected))
+    result = CombineLatents.execute(
+        samples1=a, samples2=b, how=Record("add", {}), if_counts_differ="cycle"
+    )
+    torch.testing.assert_close(
+        result["LATENT"]["samples"].flatten(), torch.tensor([12.0, 27.0, 32.0])
+    )
+    joined = LatentConcat.execute(samples1=a, samples2=b, dim="-x")["LATENT"]
+    torch.testing.assert_close(
+        joined["samples"], torch.tensor([[2.0, 10.0], [7.0, 20.0], [7.0, 30.0]]).reshape(3, 1, 1, 2)
+    )
 
 
 def test_crop_resolves_non_eight_pixel_scale() -> None:
@@ -162,6 +188,17 @@ def test_composite_uses_optional_mask_at_pixel_offset() -> None:
     expected[0, 0, 1, 1:3] = torch.tensor([1.0, 3.0])
     torch.testing.assert_close(result["samples"], expected)
     torch.testing.assert_close(target["samples"], torch.zeros_like(expected))
+    target = {"samples": torch.zeros(3, 1, 1, 1), "downscale_ratio_spacial": 8}
+    source = {"samples": torch.tensor([4.0, 8.0]).reshape(2, 1, 1, 1)}
+    mask = torch.tensor([0.25, 0.75]).reshape(2, 1, 1)
+    for policy, expected_values in (
+        ("repeat the last", [1.0, 6.0, 6.0]),
+        ("cycle", [1.0, 6.0, 1.0]),
+    ):
+        result = LatentComposite.execute(
+            samples_to=target, samples_from=source, mask=mask, if_counts_differ=policy
+        )["LATENT"]
+        torch.testing.assert_close(result["samples"].flatten(), torch.tensor(expected_values))
 
 
 def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:

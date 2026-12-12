@@ -87,6 +87,19 @@ def test_wavelet_color_transfer_keeps_alpha_and_reuses_the_last_reference() -> N
     torch.testing.assert_close(result[..., :3], expected[:, None, None].expand(3, 13, 19, 3))
     assert torch.equal(result[..., 3], before[..., 3])
     assert torch.equal(target, before)
+    for policy, rows in (("cycle", [0, 1, 0]), ("stop at the shorter", [0, 1])):
+        result = ColorTransfer.execute(
+            image_target=target,
+            image_ref=reference,
+            method="wavelet",
+            source_stats=Record("per_frame", {}),
+            strength=0.4,
+            if_counts_differ=policy,
+        )["image"]
+        torch.testing.assert_close(
+            result[..., :3], expected[rows, None, None].expand(len(rows), 13, 19, 3)
+        )
+        torch.testing.assert_close(result[..., 3], before[: len(rows), ..., 3])
 
 
 def test_batch_size_choices_keep_order_and_choose_area_with_earliest_ties() -> None:

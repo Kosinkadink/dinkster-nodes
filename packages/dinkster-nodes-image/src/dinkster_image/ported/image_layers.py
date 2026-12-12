@@ -22,9 +22,18 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    Record,
     StringWidget,
     TypeExpr,
+    materialize_image,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    composite_output_channels,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 _BLEND_MODES = (
@@ -185,6 +194,7 @@ class AddLayer(Node):
                     tooltip="Flip the layer vertically.",
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
+                batch_resize_section(counts=True),
                 Output("LAYERS", _LAYERS, tooltip="The layer stack with this layer appended."),
             ),
         )
@@ -208,9 +218,18 @@ class AddLayer(Node):
         z_index: int = 0,
         flip_h: bool = False,
         flip_v: bool = False,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
+        original = materialize_image(image)
+        image = match_image_channels([original], kind="alpha", node="Add Layer")[0]
+        if mask is not None:
+            image, mask = match_batch_counts(
+                [image, materialize_image(mask)], if_counts_differ, count=len(cast(Any, image))
+            )
+            image, mask = match_media_sizes([image, mask], if_sizes_differ)
         item: dict[str, Any] = {
-            "image": image,
+            "image": composite_output_channels(image, original, original),
             "type": "raster",
             "x": int(x),
             "y": int(y),
