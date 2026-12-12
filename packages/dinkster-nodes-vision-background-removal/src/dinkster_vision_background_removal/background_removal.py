@@ -9,15 +9,17 @@ from typing import Any
 from dinkster_api.v1 import (
     ASSET_TYPE,
     BACKGROUND_REMOVAL_TYPE,
+    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     AssetRef,
     AssetWidget,
-    InputSpec,
+    Input,
     LocalAssetRef,
     Node,
     NodeSchema,
-    OutputSpec,
+    NumberWidget,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -32,15 +34,15 @@ class LoadBackgroundRemovalModel(Node):
             node_type="dinkster.vision.background.removal.load_background_removal_model",
             display_name="Load Background Removal Model",
             category="model/loaders",
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "bg_removal_name",
                     TypeExpr.concrete(ASSET_TYPE),
                     widget=AssetWidget(kind="model/background-removal"),
-                    doc="The model used to remove backgrounds from images",
+                    tooltip="The model used to remove backgrounds from images",
                 ),
+                Output("bg_model", TypeExpr.concrete(BACKGROUND_REMOVAL_TYPE)),
             ),
-            outputs=(OutputSpec("bg_model", TypeExpr.concrete(BACKGROUND_REMOVAL_TYPE)),),
         )
         return with_identity_replacement(schema, "LoadBackgroundRemovalModel")
 
@@ -71,27 +73,42 @@ class RemoveBackground(Node):
                 "Generates a foreground mask to remove the background from an image "
                 "using a background removal model."
             ),
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "bg_removal_model",
                     TypeExpr.concrete(BACKGROUND_REMOVAL_TYPE),
-                    doc="Background removal model used to generate the mask",
+                    tooltip="Background removal model used to generate the mask",
                 ),
-                InputSpec(
+                Input(
                     "image",
                     TypeExpr.concrete(IMAGE_TYPE),
-                    doc="Input image to remove the background from",
+                    tooltip="Input image to remove the background from",
                 ),
-            ),
-            outputs=(
-                OutputSpec("mask", TypeExpr.concrete(MASK_TYPE), doc="Generated foreground mask"),
+                Input(
+                    "resolution",
+                    TypeExpr.concrete(CORE_INT),
+                    required=False,
+                    default=1024,
+                    widget=NumberWidget(min=256, max=4096, step=32),
+                    tooltip=(
+                        "Square size the image is resized to before inference. Use the size "
+                        "the model was trained at, e.g. 1024 for BiRefNet and 2048 for BiRefNet_HR."
+                    ),
+                ),
+                Output("mask", TypeExpr.concrete(MASK_TYPE), tooltip="Generated foreground mask"),
             ),
         )
         return with_identity_replacement(schema, "RemoveBackground")
 
     @classmethod
-    def execute(cls, *, bg_removal_model: Any, image: Any) -> Mapping[str, object]:
-        mask = bg_removal_model.encode_image(materialize_image(image))
+    def execute(
+        cls, *, bg_removal_model: Any, image: Any, resolution: int | None = None
+    ) -> Mapping[str, object]:
+        if resolution is not None and (resolution % 32 != 0 or not 256 <= resolution <= 4096):
+            raise ValueError(
+                f"resolution must be a multiple of 32 between 256 and 4096, got {resolution}"
+            )
+        mask = bg_removal_model.encode_image(materialize_image(image), image_size=resolution)
         return cls.outputs(mask=mask)
 
 

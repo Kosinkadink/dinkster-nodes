@@ -7,22 +7,22 @@ import importlib
 from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
-    InputSpec,
+    Input,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
 )
+
+from .latent_description import LatentDescription
 
 __all__ = ["video_latent_schema", "empty_video_latent"]
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
 
-def _integer(
-    name: str, default: int, minimum: int, maximum: int, step: int | None = None
-) -> InputSpec:
-    return InputSpec(
+def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
+    return Input(
         name,
         TypeExpr.concrete(CORE_INT),
         default=default,
@@ -49,13 +49,13 @@ def _schema(
         node_type=node_type,
         display_name=display_name,
         category=category,
-        inputs=(
+        body=(
             _integer("width", width, spatial_minimum, maximum, spatial_step),
             _integer("height", height, spatial_minimum, maximum, spatial_step),
             _integer("length", length, 1, temporal_maximum or maximum, temporal_step),
             _integer("batch_size", 1, 1, batch_maximum),
+            Output("LATENT", _LATENT),
         ),
-        outputs=(OutputSpec("LATENT", _LATENT),),
     )
 
 
@@ -83,8 +83,16 @@ def _empty_video_latent(
             device=management.intermediate_device(),
         )
     }
-    if downscale_ratio_spacial is not None:
-        latent["downscale_ratio_spacial"] = downscale_ratio_spacial
+    latent["downscale_ratio_spacial"] = (
+        spatial_ratio if downscale_ratio_spacial is None else downscale_ratio_spacial
+    )
+    description: LatentDescription = {
+        "kind": "video",
+        "temporal": {"axis": 2, "first": 1, "stride": temporal_ratio},
+    }
+    latent["description"] = description
+    latent["picture_frames"] = 1 + ((length - 1) // temporal_ratio) * temporal_ratio
+    latent["frame_count_latent"] = ((length - 1) // temporal_ratio) + 1
     return latent
 
 

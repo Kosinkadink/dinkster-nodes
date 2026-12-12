@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import InputSpec, Node, NodeSchema, OutputSpec, TypeExpr
+from dinkster_api.v1 import Input, Node, NodeSchema, Output, TypeExpr
 from dinkster_graph import Graph, GraphNode, Link
 from dinkster_latent.latent_operations import (
     LatentApplyOperation,
@@ -20,7 +20,6 @@ from dinkster_latent.latent_operations import (
     LatentOperationTonemapReinhard,
     ReplaceVideoLatentFrames,
 )
-from test_comfy_latent_nodes import ArrayTensor
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -33,9 +32,9 @@ class ResidentSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="resident-fixture.source",
-            outputs=(
-                OutputSpec("operation", TypeExpr.concrete("LATENT_OPERATION")),
-                OutputSpec("conditioning", TypeExpr.concrete("CONDITIONING")),
+            body=(
+                Output("operation", TypeExpr.concrete("LATENT_OPERATION")),
+                Output("conditioning", TypeExpr.concrete("CONDITIONING")),
             ),
         )
 
@@ -56,11 +55,11 @@ class ResidentInspect(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="resident-fixture.inspect",
-            inputs=(
-                InputSpec("operation", TypeExpr.concrete("LATENT_OPERATION")),
-                InputSpec("conditioning", TypeExpr.concrete("CONDITIONING")),
+            body=(
+                Input("operation", TypeExpr.concrete("LATENT_OPERATION")),
+                Input("conditioning", TypeExpr.concrete("CONDITIONING")),
+                Output("value", TypeExpr.concrete("FLOAT")),
             ),
-            outputs=(OutputSpec("value", TypeExpr.concrete("FLOAT")),),
         )
 
     @classmethod
@@ -74,7 +73,7 @@ class ResidentStorage(Node):
         return NodeSchema(
             node_type="resident-fixture.storage",
             idempotent=False,
-            outputs=(OutputSpec("live", TypeExpr.concrete("INT")),),
+            body=(Output("live", TypeExpr.concrete("INT")),),
         )
 
     @classmethod
@@ -175,6 +174,8 @@ def test_latent_operation_interfaces_keep_exact_input_order_and_optional_groups(
 
 
 def test_apply_preserves_metadata_and_zero_strength_operation_keeps_input() -> None:
+    import torch
+
     samples = {"samples": np.array([2, -7]), "note": "keep"}
     result = cast(
         dict[str, Any],
@@ -189,6 +190,12 @@ def test_apply_preserves_metadata_and_zero_strength_operation_keeps_input() -> N
         Any, LatentOperationBlend.execute(reference=samples, strength=0)["LATENT_OPERATION"]
     )
     assert operation(latent=samples["samples"]) is samples["samples"]
+    reference = {"samples": torch.tensor([2.0, 8.0]).reshape(2, 1, 1, 1)}
+    operation = cast(
+        Any, LatentOperationBlend.execute(reference=reference, strength=0.25)["LATENT_OPERATION"]
+    )
+    result = operation(latent=torch.tensor([4.0, 12.0, 20.0]).reshape(3, 1, 1, 1))
+    torch.testing.assert_close(result.flatten(), torch.tensor([3.5, 11.0, 17.0]))
 
 
 class ScalarModel:
@@ -230,18 +237,24 @@ def test_cfg_operation_applies_to_conditional_delta_inside_inclusive_schedule(
 
 
 def test_video_replacement_uses_source_metadata_and_copies_destination_storage() -> None:
-    destination = {"samples": ArrayTensor(np.arange(7).reshape(1, 1, 7, 1, 1)), "note": "dest"}
-    source = {"samples": ArrayTensor(np.array([-2, -9]).reshape(1, 1, 2, 1, 1)), "note": "source"}
+    import torch
+
+    original = torch.arange(21).reshape(3, 1, 7, 1, 1)
+    destination = {"samples": original, "note": "dest"}
+    source = {"samples": torch.tensor([-2, -9, -5, -4]).reshape(2, 1, 2, 1, 1), "note": "source"}
     result = cast(
         dict[str, Any],
         ReplaceVideoLatentFrames.execute(destination=destination, source=source, index=-2)[
             "LATENT"
         ],
     )
-    np.testing.assert_array_equal(result["samples"].array.flatten(), [0, 1, 2, 3, 4, -2, -9])
-    np.testing.assert_array_equal(
-        cast(ArrayTensor, destination["samples"]).array.flatten(), np.arange(7)
+    torch.testing.assert_close(
+        result["samples"].reshape(3, 7),
+        torch.tensor(
+            [[0, 1, 2, 3, 4, -2, -9], [7, 8, 9, 10, 11, -5, -4], [14, 15, 16, 17, 18, -5, -4]]
+        ),
     )
+    torch.testing.assert_close(original, torch.arange(21).reshape(3, 1, 7, 1, 1))
     assert result["note"] == "source"
     assert (
         ReplaceVideoLatentFrames.execute(destination=destination, source=source, index=6)["LATENT"]

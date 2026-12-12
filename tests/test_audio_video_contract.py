@@ -15,10 +15,10 @@ from dinkster_api.v1 import (
     ABSENT,
     AUDIO_TYPE,
     VIDEO_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
 )
 from dinkster_assets import (
@@ -31,6 +31,7 @@ from dinkster_assets import (
 from dinkster_assets.audio import bind_audio_value, register_audio_value_type
 from dinkster_assets.value import bind_video_value
 from dinkster_protocol import Invocation
+from dinkster_schema import elaborate
 from dinkster_values import (
     TypeRegistry,
     decode_video,
@@ -49,7 +50,7 @@ from dinkster_values.audio_codec import (
 )
 from dinkster_values.audio_lazy import LazyAudio
 from dinkster_values.video_codec import validate_video_encoded
-from dinkster_video.video_components import GetVideoComponents
+from dinkster_video.video_frames import GetVideoFrames
 from dinkster_video_runtime import assemble_video, disassemble_video
 from dinkster_workers import RemoteWorker
 from dinkster_workers.devices import DeviceMap
@@ -143,7 +144,7 @@ def decoded_audio_samples(monkeypatch, tmp_path):
 
 @pytest.fixture
 def extract_audio():
-    return lambda video: GetVideoComponents.execute(video=video)["audio"]
+    return lambda video: GetVideoFrames.execute(video=video)["audio"]
 
 
 @pytest.mark.parametrize("concat", [False, True])
@@ -240,7 +241,7 @@ def test_extraction_binding_preserves_standalone_silent_video_above_inline_limit
     with pytest.raises(AssetError, match="DINKSTER_ASSET_VAULT"):
         bind_video_value(video)
     assert bind_video_value(video, for_audio_extraction=True)["source"] is data
-    assert GetVideoComponents.execute(video=video)["audio"] is ABSENT
+    assert GetVideoFrames.execute(video=video)["audio"] is ABSENT
     assert decoded_audio_samples == []
 
 
@@ -591,12 +592,12 @@ class TrimAudioFixture(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="audio-contract.trim",
-            inputs=(
-                InputSpec("audio", TypeExpr.concrete(AUDIO_TYPE)),
-                InputSpec("start", TypeExpr.concrete("FLOAT")),
-                InputSpec("duration", TypeExpr.concrete("FLOAT")),
+            body=(
+                Input("audio", TypeExpr.concrete(AUDIO_TYPE)),
+                Input("start", TypeExpr.concrete("FLOAT")),
+                Input("duration", TypeExpr.concrete("FLOAT")),
+                Output("audio", TypeExpr.concrete(AUDIO_TYPE)),
             ),
-            outputs=(OutputSpec("audio", TypeExpr.concrete(AUDIO_TYPE)),),
         )
 
     @classmethod
@@ -620,8 +621,10 @@ class DecodeAudioFixture(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="audio-contract.decode",
-            inputs=(InputSpec("audio", TypeExpr.concrete(AUDIO_TYPE)),),
-            outputs=(OutputSpec("audio", TypeExpr.concrete(AUDIO_TYPE)),),
+            body=(
+                Input("audio", TypeExpr.concrete(AUDIO_TYPE)),
+                Output("audio", TypeExpr.concrete(AUDIO_TYPE)),
+            ),
         )
 
     @classmethod
@@ -692,7 +695,7 @@ def test_remote_audio_stages_once_and_decodes_exact_edited_window(tmp_path, monk
                                 "start": registry.wrap("FLOAT", 0.113),
                                 "duration": registry.wrap("FLOAT", 0.751),
                             },
-                            effective_schema=worker.schemas["audio-contract.trim"],
+                            effective_schema=elaborate(worker.schemas["audio-contract.trim"], ()),
                         )
                     )
                     assert trimmed.error is None and trimmed.outputs is not None
@@ -705,7 +708,7 @@ def test_remote_audio_stages_once_and_decodes_exact_edited_window(tmp_path, monk
                             node_id="decode",
                             node_type="audio-contract.decode",
                             inputs={"audio": trimmed.outputs["audio"]},
-                            effective_schema=worker.schemas["audio-contract.decode"],
+                            effective_schema=elaborate(worker.schemas["audio-contract.decode"], ()),
                         )
                     )
                     assert decoded.error is None and decoded.outputs is not None

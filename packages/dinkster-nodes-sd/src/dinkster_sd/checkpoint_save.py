@@ -15,15 +15,19 @@ from dinkster_api.v1 import (
     CLIP_VISION_TYPE,
     CORE_STRING,
     MODEL_TYPE,
+    MOUNT_TYPE,
     VAE_TYPE,
     AssetError,
     AssetWriter,
-    InputSpec,
+    Editor,
+    Input,
     MountSnapshotWriter,
     MountWidget,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    Row,
+    SaveTargetWidget,
     TypeExpr,
     attach_saved_artifact,
     initialize_inference_process,
@@ -37,28 +41,34 @@ class ImageOnlyCheckpointSave(Node):
         string = TypeExpr.concrete(CORE_STRING)
         schema = NodeSchema(
             node_type="dinkster.sd.image_only_checkpoint_save",
+            display_name="ImageOnlyCheckpointSave",
             category="model/merging",
-            inputs=(
-                InputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
-                InputSpec("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec(
-                    "filename_prefix",
-                    string,
-                    default="checkpoints/ComfyUI",
+            body=(
+                Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                Output("model", TypeExpr.concrete(MODEL_TYPE)),
+                Input("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
+                Output("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Output("vae", TypeExpr.concrete(VAE_TYPE)),
+                Row(
+                    rows=(
+                        Input(
+                            "filename_prefix",
+                            string,
+                            default="checkpoints/ComfyUI",
+                        ),
+                        Input(
+                            "mount",
+                            TypeExpr.concrete(MOUNT_TYPE),
+                            required=False,
+                            widget=MountWidget(),
+                        ),
+                    )
                 ),
-                InputSpec(
-                    "mount",
-                    string,
-                    required=False,
-                    widget=MountWidget(),
-                    adjacent_to="filename_prefix",
+                Editor(
+                    "target",
+                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
                 ),
-            ),
-            outputs=(
-                OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
-                OutputSpec("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
-                OutputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
             ),
             idempotent=False,
             output_node=True,

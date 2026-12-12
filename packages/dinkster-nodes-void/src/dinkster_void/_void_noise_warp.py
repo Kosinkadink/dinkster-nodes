@@ -2,6 +2,8 @@ import importlib
 import logging
 from typing import Any, cast
 
+from dinkster_video.optical_flow import RaftOpticalFlow
+
 
 def _torch_resize_chw(
     image: Any, size: int | float | tuple[int, int], interp: str, copy: bool = True
@@ -329,56 +331,6 @@ class NoiseWarper:
 
         self._state = warp_state(self._state, flow)
         return self
-
-
-class RaftOpticalFlow:
-    """RAFT-large wrapper around a pre-loaded torchvision model.
-
-    ``model`` must be the ``torchvision.models.optical_flow.raft_large`` module
-    with its weights already populated; this class is load-agnostic so the
-    caller owns downloading/offload concerns (see ``OpticalFlowLoader`` in
-    ``nodes_void.py``).  ``__call__`` returns a ``(2, H, W)`` flow.
-    """
-
-    def __init__(self, model: Any, device: Any = None) -> None:
-        torch = importlib.import_module("torch")
-        if device is None:
-            model_management = importlib.import_module("dinkster_inference.model_management")
-            device = model_management.get_torch_device()
-        device = torch.device(device) if not isinstance(device, torch.device) else device
-
-        model = model.to(device)
-        model.eval()
-        self.device = device
-        self.model = model
-
-    def _preprocess(self, image_chw: Any) -> Any:
-        torch = importlib.import_module("torch")
-        image = image_chw.to(self.device, torch.float32)
-        _, h, w = image.shape
-        new_h = (h // 8) * 8
-        new_w = (w // 8) * 8
-        image = _torch_resize_chw(image, (new_h, new_w), "bilinear", copy=False)
-        image = image * 2 - 1
-        return image[None]
-
-    def __call__(self, from_image: Any, to_image: Any) -> Any:
-        """``from_image``, ``to_image``: CHW float tensors in [0, 1]."""
-        torch = importlib.import_module("torch")
-        if from_image.shape != to_image.shape:
-            raise ValueError(
-                f"RaftOpticalFlow: from_image and to_image must match, "
-                f"got {tuple(from_image.shape)} vs {tuple(to_image.shape)}"
-            )
-        _, h, w = from_image.shape
-        with torch.no_grad():
-            img1 = self._preprocess(from_image)
-            img2 = self._preprocess(to_image)
-            list_of_flows = self.model(img1, img2)
-            flow = list_of_flows[-1][0]  # (2, new_h, new_w)
-            if flow.shape[-2:] != (h, w):
-                flow = _torch_resize_chw(flow, (h, w), "bilinear", copy=False)
-        return flow
 
 
 def get_noise_from_video(

@@ -5,27 +5,20 @@ operations. Implementations use channels-last NumPy arrays on CPU and do not
 import a tensor framework. `dinkster.image` values use BHWC layout and
 `dinkster.mask` values use BHW layout.
 
-The pack owns `dinkster.region`, the shared rectangular spatial value used by
-image, mask, detection, and segmentation operations, along with two typed
-values built on it: `dinkster.pose`, an immutable per-frame keypoint and skeleton
-value whose nodes import and export OpenPose/controlnet_aux JSON and render
-human or AP10K animal control images, and `dinkster.detection`, a labeled and
-scored region with an optional full-frame soft mask. Detections batch as
-`list<dinkster.detection>`; a segmentation result is a list of detections
-carrying masks, so no separate segmentation type exists. The region and
-detection value classes and byte codecs live in `dinkster-values` so detection
-provider packs can produce them in isolated workers; this pack registers the
-type ids and owns their node surface. Image and mask array
+The pack provides construction, selection, drawing and mask conversion for
+`REGION`: areas grouped by frame, each with a box and optional label, score,
+soft or packed mask, and stable tracking id. The value classes and byte codec
+live in `dinkster-values`. The pack also provides `dinkster.pose`, an immutable
+per-frame keypoint and skeleton value whose nodes import and export
+OpenPose/controlnet_aux JSON and render human or AP10K animal control images.
+Image and mask array
 codecs remain owned by `dinkster-nodes-media-io` and compose
 through their registered type ids.
 
-The pack provides consolidated families for image creation and drawing; mask
-creation, text rasterization, morphology and component cleanup, composition,
-conversion, and inspection; image geometry, composition, adjustment, filtering,
-and channel operations; image and mask batch editing and combining; image list conversion
-and rebatching; grid composition and decomposition; stitching and overlapping
-tiles; image transitions; detection creation, inspection, filtering, sorting,
-and mask conversion; and checkpoint-free control-hint preprocessing.
+The pack provides image and mask I/O, resizing, batch editing, composition,
+filtering, color conversion, stitching and overlapping tiles. Mask operations
+cover creation, text rasterization, morphology and component cleanup,
+composition, conversion, and inspection.
 Small-component cleanup classifies pixels strictly above its threshold and
 processes each mask frame independently. Components use selectable 4- or
 8-neighbor connectivity; areas below `minimum_area` are removed, areas equal to
@@ -57,14 +50,10 @@ padding, anchor, apply-condition, and divisibility intents; and provides
 constant, edge-average, edge-pixel, and blurred-background padding. Legacy
 native, KJNodes, and Essentials workflows migrate to this single schema.
 
-`Tracked Crop` and `Tracked Uncrop` process one mask or Region/Detection per
-IMAGE or VIDEO frame without temporal broadcasting. Crops use the largest
-visible padded selection as a fixed pixel-preserving window, retain empty
-frames, and reinsert processed crops with masks and opacity. VIDEO frame rate,
-audio, bit depth, and numeric color metadata are retained. Encoded or edited
-VIDEO is materialized without re-encoding; inputs whose color space is unknown
-or whose bit depth is not 8 or 10 are rejected because component VIDEO cannot
-represent that metadata.
+`Crop` provides steady or following selections for images, masks and videos.
+`Paste Back` places cropped images into each supplied region, with soft mask
+coverage and optional feathering. A single regions frame applies to every
+image in a batch.
 
 Graph-native composition uses `dinkster.layers` as the ordered runtime value and
 keeps source pixels in graph topology. Add Layer appends an image batch and its
@@ -108,17 +97,5 @@ Preprocessor and pose-rendering parity are pinned to comfyui_controlnet_aux comm
 its stored seed for every value, including zero, so cached executions remain
 deterministic instead of inheriting the reference's process-global RNG state.
 
-`dinkster.image.adjust` declares a GLSL mirror covering all four adjustment
-operations (see the GLSL mirror binding contract in the dinkster-schema README).
-The parity corpus is `tests/fixtures/mirror-parity/image_adjust_v1.json`,
-regenerated with `uv run python tools/generate_image_adjust_mirror_vector.py`.
-
-`dinkster.image.filter` declares a GLSL mirror scoped by `applies` to its
-`gaussian_blur` and `sharpen` operations; the remaining filter operations are
-outside the one-shader single-pass contract and render no estimate. The
-parity corpus is
-`tests/fixtures/mirror-parity/image_filter_v1.json`, regenerated with
-`uv run python tools/generate_image_filter_mirror_vector.py`.
-
-`dinkster-pack.toml` is the public composition boundary. `IMAGE_NODES`
-and `register_image_types` are host wiring, not stable Python APIs for other packs.
+`dinkster-pack.toml` is the public composition boundary. `NODES`
+and `register_types` are host wiring, not stable Python APIs for other packs.

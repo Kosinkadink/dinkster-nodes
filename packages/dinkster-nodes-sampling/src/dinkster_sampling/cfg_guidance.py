@@ -4,17 +4,26 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_FLOAT,
+    CORE_INT,
     MODEL_TYPE,
-    InputSpec,
+    BooleanWidget,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
     TypeExpr,
     with_identity_replacement,
 )
@@ -37,14 +46,67 @@ def optimized_scale(positive: Any, negative: Any) -> Any:
 class CFGZeroStar(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.cfg_zero_star",
                 category="advanced/guidance",
-                inputs=(InputSpec("model", _MODEL),),
-                outputs=(OutputSpec("MODEL", _MODEL, display_name="patched_model"),),
+                body=(
+                    Input("model", _MODEL),
+                    Output("MODEL", _MODEL, label="patched model"),
+                ),
             ),
             "CFGZeroStar",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CFGZeroStarAndInit",
+                    migration=ReplacementMigration(("use_zero_init", "zero_init_steps")),
+                    source_body=(
+                        Input("model", _MODEL),
+                        Input(
+                            "use_zero_init",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "zero_init_steps",
+                            TypeExpr.concrete(CORE_INT),
+                            default=0,
+                            widget=NumberWidget(min=0, step=1),
+                        ),
+                        Output("MODEL", _MODEL),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("use_zero_init")
+                                ),
+                                ReplacementPredicate.value_equals("use_zero_init", False),
+                            )
+                            if disabled
+                            else None,
+                            inputs={"model": MappingSource.copy("model")},
+                            outputs={"MODEL": "MODEL"},
+                            discard_inputs=("use_zero_init", "zero_init_steps"),
+                            warning=(
+                                "The guidance correction changes, so sampling results change."
+                                + (
+                                    ""
+                                    if disabled
+                                    else " The first sampling steps are no longer forced to zero."
+                                )
+                            ),
+                        )
+                        for disabled in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -72,19 +134,19 @@ class CFGNorm(Node):
             NodeSchema(
                 node_type="dinkster.sampling.cfg_norm",
                 category="advanced/guidance",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "strength",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=100.0, step=0.01),
                     ),
-                    InputSpec(
+                    Input(
                         "pre_cfg", TypeExpr.concrete(CORE_BOOLEAN), default=False, required=False
                     ),
+                    Output("MODEL", _MODEL, label="patched model"),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL, display_name="patched_model"),),
             ),
             "CFGNorm",
         )
@@ -143,31 +205,35 @@ class APG(Node):
                 node_type="dinkster.sampling.apg",
                 display_name="Adaptive Projected Guidance",
                 category="model/sampling/custom",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
-                        "eta",
-                        _FLOAT,
-                        default=1.0,
-                        advanced=True,
-                        widget=NumberWidget(min=-10.0, max=10.0, step=0.01),
+                body=(
+                    Input("model", _MODEL),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "eta",
+                                _FLOAT,
+                                default=1.0,
+                                widget=NumberWidget(min=-10.0, max=10.0, step=0.01),
+                            ),
+                            Input(
+                                "norm_threshold",
+                                _FLOAT,
+                                default=5.0,
+                                widget=NumberWidget(min=0.0, max=50.0, step=0.1),
+                            ),
+                            Input(
+                                "momentum",
+                                _FLOAT,
+                                default=0.0,
+                                widget=NumberWidget(min=-5.0, max=1.0, step=0.01),
+                            ),
+                        ),
                     ),
-                    InputSpec(
-                        "norm_threshold",
-                        _FLOAT,
-                        default=5.0,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=50.0, step=0.1),
-                    ),
-                    InputSpec(
-                        "momentum",
-                        _FLOAT,
-                        default=0.0,
-                        advanced=True,
-                        widget=NumberWidget(min=-5.0, max=1.0, step=0.01),
-                    ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             "APG",
         )
@@ -182,7 +248,7 @@ class APG(Node):
         def pre_cfg(args: dict[str, Any]) -> Any:
             nonlocal previous_sigma, running_average
             outputs = args["conds_out"]
-            if len(outputs) == 1:
+            if len(outputs) <= 1 or None in args["conds"][:2]:
                 return outputs
             cond, uncond = outputs[:2]
             sigma = args["sigma"][0]
@@ -238,8 +304,10 @@ class TCFG(Node):
                 node_type="dinkster.sampling.tcfg",
                 display_name="Tangential Damping CFG",
                 category="advanced/guidance",
-                inputs=(InputSpec("model", _MODEL),),
-                outputs=(OutputSpec("MODEL", _MODEL, display_name="patched_model"),),
+                body=(
+                    Input("model", _MODEL),
+                    Output("MODEL", _MODEL, label="patched model"),
+                ),
             ),
             "TCFG",
         )
@@ -268,8 +336,10 @@ class Mahiro(Node):
                 node_type="dinkster.sampling.mahiro",
                 display_name="Positive-Biased Guidance",
                 category="experimental",
-                inputs=(InputSpec("model", _MODEL),),
-                outputs=(OutputSpec("MODEL", _MODEL, display_name="patched_model"),),
+                body=(
+                    Input("model", _MODEL),
+                    Output("MODEL", _MODEL, label="patched model"),
+                ),
                 search_terms=(
                     "mahiro",
                     "mahiro cfg",
@@ -313,28 +383,28 @@ class NAGuidance(Node):
                 node_type="dinkster.sampling.na_guidance",
                 display_name="Normalized Attention Guidance",
                 category="advanced/guidance",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "nag_scale",
                         _FLOAT,
                         default=5.0,
                         widget=NumberWidget(min=0.0, max=50.0, step=0.1),
                     ),
-                    InputSpec(
+                    Input(
                         "nag_alpha",
                         _FLOAT,
                         default=0.5,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
-                    InputSpec(
+                    Input(
                         "nag_tau",
                         _FLOAT,
                         default=1.5,
                         widget=NumberWidget(min=1.0, max=10.0, step=0.01),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             "NAGuidance",
         )
@@ -388,24 +458,29 @@ class RenormCFG(Node):
             NodeSchema(
                 node_type="dinkster.sampling.renorm_cfg",
                 category="model/patch",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
-                        "cfg_trunc",
-                        _FLOAT,
-                        default=100,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.01),
+                body=(
+                    Input("model", _MODEL),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "cfg_trunc",
+                                _FLOAT,
+                                default=100,
+                                widget=NumberWidget(min=0.0, max=100.0, step=0.01),
+                            ),
+                            Input(
+                                "renorm_cfg",
+                                _FLOAT,
+                                default=1.0,
+                                widget=NumberWidget(min=0.0, max=100.0, step=0.01),
+                            ),
+                        ),
                     ),
-                    InputSpec(
-                        "renorm_cfg",
-                        _FLOAT,
-                        default=1.0,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.01),
-                    ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             "RenormCFG",
         )

@@ -3,22 +3,15 @@
 from __future__ import annotations
 
 import importlib
-import json
 import os
-import tempfile
-from collections.abc import Iterator, Mapping
-from io import BytesIO
-from typing import Any, BinaryIO, Literal, cast
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
     COLOR_TYPE,
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
-    ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
     IMAGE_WORKING_SET_LIMIT_BYTES,
     MASK_TYPE,
@@ -27,38 +20,37 @@ from dinkster_api.v1 import (
     AssetWidget,
     AssetWriter,
     ColorWidget,
-    ComboWidget,
-    InputSpec,
+    CustomWidgetDescriptor,
+    Editor,
+    FileReader,
+    Input,
     LocalAssetRef,
+    MappingSource,
     MountSnapshotWriter,
-    MountWidget,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Record,
     SourceFilenameSpec,
-    StringWidget,
     TypeExpr,
-    attach_saved_artifact,
-    current_export_snapshot,
-    initialize_inference_process,
     materialize_image,
     open_image_components,
     render_image_png,
     report_preview,
     with_identity_replacement,
 )
-
-from .advanced_image_encoding import inject_png_metadata
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    batch_target_size,
+    composite_output_channels,
+    match_image_channels,
+    match_media_sizes,
+)
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
 _MASK = TypeExpr.concrete(MASK_TYPE)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
 _INT = TypeExpr.concrete(CORE_INT)
-_STRING = TypeExpr.concrete(CORE_STRING)
 _IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff")
 _MAX_IMAGE_DIMENSION = 16_384
 _MAX_IMAGE_FRAMES = 4096
@@ -79,10 +71,17 @@ def _check_dimensions(width: int, height: int) -> None:
         raise ValueError("decoded image exceeds the image working-set limit")
 
 
-def image_batch(images: Any) -> Any:
+def image_batch(
+    images: Any, *, channels: tuple[int, ...] = (1, 3, 4), allow_empty: bool = False
+) -> Any:
     batch = materialize_image(images)
-    if batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[3] not in (1, 3, 4):
-        raise ValueError("images must be a nonempty [B,H,W,1|3|4] batch")
+    if (
+        batch.ndim != 4
+        or (not allow_empty and batch.shape[0] < 1)
+        or batch.shape[3] not in channels
+    ):
+        nonempty = "" if allow_empty else "nonempty "
+        raise ValueError(f"images must be a {nonempty}[B,H,W,{'|'.join(map(str, channels))}] batch")
     if batch.shape[0] > _MAX_IMAGE_FRAMES:
         raise ValueError("image batch exceeds the frame limit")
     _check_dimensions(int(batch.shape[2]), int(batch.shape[1]))
@@ -93,7 +92,17 @@ def image_batch(images: Any) -> Any:
     return batch
 
 
-def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
+def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
+    if not isinstance(asset, (AssetRef, LocalAssetRef)):
+        batch = image_batch(asset)
+        torch = importlib.import_module("torch")
+        if not include_mask:
+            return batch[..., :3].expand(-1, -1, -1, 3), None
+        if batch.shape[-1] == 4:
+            return batch[..., :3], 1.0 - batch[..., 3]
+        return batch.expand(-1, -1, -1, 3), torch.zeros(
+            (batch.shape[0], 64, 64), dtype=batch.dtype, device=batch.device
+        )
     if asset.size > IMAGE_WORKING_SET_LIMIT_BYTES:
         raise ValueError("image asset exceeds the input byte limit")
     with asset.open() as handle:
@@ -110,7 +119,7 @@ def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
     # FFmpeg exposes animated WebP as a zero-dimension stream. Select the
     # fixed-source fallback before decoder admission, without catching refusals.
     if animated_webp:
-        return _load_webp(asset)
+        return _load_webp(asset, include_mask=include_mask)
     torch = importlib.import_module("torch")
     images: list[Any] = []
     masks: list[Any] = []
@@ -138,15 +147,16 @@ def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
                 raise ValueError("decoded image batch exceeds the image working-set limit")
             decoded_bytes += frame_bytes
             images.append(torch.from_numpy(components.pixels))
-            masks.append(
-                1.0 - torch.from_numpy(components.alpha[..., 0])
-                if components.alpha is not None
-                else torch.zeros((64, 64), dtype=torch.float32)
-            )
-    return torch.stack(images), torch.stack(masks)
+            if include_mask:
+                masks.append(
+                    1.0 - torch.from_numpy(components.alpha[..., 0])
+                    if components.alpha is not None
+                    else torch.zeros((64, 64), dtype=torch.float32)
+                )
+    return torch.stack(images), torch.stack(masks) if include_mask else None
 
 
-def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
+def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) -> tuple[Any, Any]:
     image_module = importlib.import_module("PIL.Image")
     image_ops = importlib.import_module("PIL.ImageOps")
     image_sequence = importlib.import_module("PIL.ImageSequence")
@@ -179,6 +189,8 @@ def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
                 decoded_bytes += frame_bytes
                 rgb = frame.convert("RGB")
                 images.append(torch.from_numpy(numpy.asarray(rgb, dtype=numpy.float32) / 255.0))
+                if not include_mask:
+                    continue
                 if has_alpha:
                     alpha = numpy.asarray(frame.getchannel("A"), dtype=numpy.float32) / 255.0
                     masks.append(1.0 - torch.from_numpy(alpha))
@@ -186,336 +198,159 @@ def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
                     masks.append(torch.zeros((64, 64), dtype=torch.float32))
     if not images:
         raise ValueError("image contains no readable frames")
-    return torch.stack(images), torch.stack(masks)
+    return torch.stack(images), torch.stack(masks) if include_mask else None
 
 
-def _asset_input(category: Literal["input", "output"]) -> InputSpec:
-    return InputSpec(
-        "image",
-        _ASSET,
-        widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
-        source_filename=SourceFilenameSpec("media/image", category),
-    )
-
-
-def _save_animation(
-    images: Any,
-    filename_prefix: str,
-    mount: str | None,
-    format_name: str,
-    options: dict[str, object],
-) -> None:
+def load_image_batch(
+    assets: Sequence[AssetRef | LocalAssetRef], *, include_masks: bool = False
+) -> tuple[Any, Any]:
+    """Fill one batch in file/frame order, retaining only decoder scratch beside it."""
+    if not assets:
+        raise ValueError("No pictures in this folder.")
     torch = importlib.import_module("torch")
     image_module = importlib.import_module("PIL.Image")
-    batch = image_batch(images)
-    pixels = torch.floor(torch.clamp(batch, 0, 1) * 255).to(torch.uint8).cpu().numpy()
-    frames = [image_module.fromarray(frame) for frame in pixels]
-    initialize_inference_process()
-    submitted = (
-        None
-        if importlib.import_module("dinkster_inference.cli_args").args.disable_metadata
-        else current_export_snapshot()
+    image_ops = importlib.import_module("PIL.ImageOps")
+    numpy = importlib.import_module("numpy")
+    counts: list[int] = []
+    for asset in assets:
+        if asset.size > IMAGE_WORKING_SET_LIMIT_BYTES:
+            raise ValueError("image asset exceeds the input byte limit")
+        if asset.media_type in {"image/x-exr", "image/exr", "image/vnd.radiance"}:
+            counts.append(1)
+        else:
+            with asset.open() as handle, image_module.open(handle) as source:
+                _check_dimensions(*source.size)
+                counts.append(getattr(source, "n_frames", 1))
+    count = sum(counts)
+    if count > _MAX_IMAGE_FRAMES:
+        raise ValueError("image batch exceeds the frame limit")
+    result = None
+    masks: Any = None
+    position = 0
+    fitting = Record(
+        "resize to the first",
+        {"method": "bilinear", "antialias": False, "fit": "fill and crop"},
     )
-    if format_name == "WEBP":
-        exif = frames[0].getexif()
-        if submitted is not None:
-            if submitted.prompt is not None:
-                exif[0x0110] = f"prompt:{json.dumps(dict(submitted.prompt))}"
-            for index, (key, value) in enumerate((submitted.extra_pnginfo or {}).items()):
-                exif[0x010F - index] = f"{key}:{json.dumps(value)}"
-        options = {**options, "exif": exif}
-    elif submitted is not None:
-        metadata = importlib.import_module("PIL.PngImagePlugin").PngInfo()
-        if submitted.prompt:
-            metadata.add(
-                b"comf",
-                b"prompt\0" + json.dumps(dict(submitted.prompt)).encode("latin-1", "strict"),
-                after_idat=True,
-            )
-        for key, value in (submitted.extra_pnginfo or {}).items():
-            metadata.add(
-                b"comf",
-                key.encode("latin-1", "strict")
-                + b"\0"
-                + json.dumps(value).encode("latin-1", "strict"),
-                after_idat=True,
-            )
-        options = {**options, "pnginfo": metadata}
-    writer = image_writer()
-    suffix, media_type = (".webp", "image/webp") if format_name == "WEBP" else (".png", "image/png")
-    with tempfile.TemporaryFile() as buffer:
-        frames[0].save(
-            buffer, format=format_name, save_all=True, append_images=frames[1:], **options
-        )
-        ref = writer.save_stream(
-            writer.output_target(
-                filename_prefix,
-                mount=mount,
-                image_width=int(batch.shape[2]),
-                image_height=int(batch.shape[1]),
-            ),
-            cast(BinaryIO, buffer),
-            suffix=suffix,
-            media_type=media_type,
-            limit=ENCODED_MEDIA_LIMIT_BYTES,
-        )
-        attach_saved_artifact(ref.to_wire())
 
+    def put(image: Any, alpha: Any = None) -> None:
+        nonlocal result, masks, position
+        if result is None:
+            height, width = image.shape[:2]
+            # Half stays available to the current frame's decoder and resize scratch.
+            if count * (height * width * 3 + (64 * 64 if include_masks else 0)) * 4 > (
+                IMAGE_WORKING_SET_LIMIT_BYTES // 2
+            ):
+                raise ValueError("decoded image batch exceeds the image working-set limit")
+            result = torch.empty((count, height, width, 3), dtype=torch.float32)
+            if include_masks:
+                masks = torch.zeros((count, 64, 64), dtype=torch.float32)
+        if position >= count:
+            raise ValueError("image frame count changed while loading")
+        if image.shape[:2] != result.shape[1:3]:
+            image = match_media_sizes(
+                [image.unsqueeze(0)], fitting, target_size=tuple(result.shape[1:3])
+            )[0][0]
+        result[position].copy_(image)
+        if include_masks and alpha is not None:
+            if masks.shape[1:] != result.shape[1:3]:
+                if count * result.shape[1] * result.shape[2] * 16 > (
+                    IMAGE_WORKING_SET_LIMIT_BYTES // 2
+                ):
+                    raise ValueError("decoded image batch exceeds the image working-set limit")
+                # Real alpha needs picture-sized planes; earlier no-alpha frames stay zero.
+                masks = torch.zeros(result.shape[:3], dtype=torch.float32)
+            mask = 1.0 - alpha
+            if mask.shape != result.shape[1:3]:
+                mask = match_media_sizes(
+                    [mask.unsqueeze(0)], fitting, target_size=tuple(result.shape[1:3])
+                )[0][0]
+            masks[position].copy_(mask)
+        position += 1
 
-class SaveImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.save_image",
-            display_name="Save Image",
-            category="image",
-            description="Saves the input images to your ComfyUI output directory.",
-            inputs=(
-                InputSpec("images", _IMAGE, doc="The images to save."),
-                InputSpec(
-                    "filename_prefix",
-                    _STRING,
-                    default="ComfyUI",
-                    doc=(
-                        "The prefix for the file to save. This may include formatting information "
-                        "such as %date:yyyy-MM-dd% or %Empty Latent Image.width% to include values "
-                        "from nodes."
-                    ),
-                ),
-                InputSpec(
-                    "mount",
-                    _STRING,
-                    required=False,
-                    default=None,
-                    widget=MountWidget(),
-                    adjacent_to="filename_prefix",
-                ),
-            ),
-            outputs=(OutputSpec("images", _IMAGE),),
-            idempotent=False,
-            output_node=True,
-            search_terms=(
-                "save",
-                "save image",
-                "export image",
-                "output image",
-                "write image",
-                "download",
-            ),
-        )
-        return with_identity_replacement(schema, "SaveImage")
-
-    @classmethod
-    def execute(
-        cls, *, images: Any, filename_prefix: str = "ComfyUI", mount: str | None = None
-    ) -> Mapping[str, object]:
-        batch = image_batch(images)
-        initialize_inference_process()
-        submitted = (
-            None
-            if importlib.import_module("dinkster_inference.cli_args").args.disable_metadata
-            else current_export_snapshot()
-        )
-        writer = image_writer()
-        torch = importlib.import_module("torch")
-        target = writer.output_target(
-            filename_prefix,
-            mount=mount,
-            image_width=int(batch.shape[2]),
-            image_height=int(batch.shape[1]),
-        )
-
-        def sources() -> Iterator[BytesIO]:
-            for index in range(batch.shape[0]):
-                image = torch.floor(torch.clamp(batch[index : index + 1], 0, 1) * 255.0) / 255.0
-                encoded = render_image_png(image)
-                if submitted is not None:
-                    encoded = inject_png_metadata(
-                        encoded,
-                        dict(submitted.prompt) if submitted.prompt is not None else None,
-                        dict(submitted.extra_pnginfo)
-                        if submitted.extra_pnginfo is not None
+    for asset, frames in zip(assets, counts, strict=True):
+        if frames > 1:
+            # FFmpeg omits TIFF/AVIF pages and cannot decode animated WebP.
+            # Seek one page at a time; OpenCV retains TIFF depth and orientation.
+            with asset.open() as handle, image_module.open(handle) as source:
+                output_bytes = (
+                    result.numel() * result.element_size()
+                    if result is not None
+                    else count * source.width * source.height * 12
+                )
+                encoded_tiff = None
+                if source.format == "TIFF":
+                    if (
+                        asset.size + output_bytes + source.width * source.height * 96
+                        > IMAGE_WORKING_SET_LIMIT_BYTES
+                    ):
+                        raise ValueError("decoded image batch exceeds the image working-set limit")
+                    handle.seek(0)
+                    encoded_tiff = numpy.frombuffer(handle.read(), dtype=numpy.uint8)
+                for index in range(frames):
+                    source.seek(index)
+                    _check_dimensions(*source.size)
+                    if (
+                        output_bytes
+                        + source.width * source.height * 96
+                        + (0 if encoded_tiff is None else encoded_tiff.nbytes)
+                        > IMAGE_WORKING_SET_LIMIT_BYTES
+                    ):
+                        raise ValueError("decoded image batch exceeds the image working-set limit")
+                    if encoded_tiff is not None:
+                        cv2 = importlib.import_module("cv2")
+                        okay, pages = cv2.imdecodemulti(
+                            encoded_tiff, cv2.IMREAD_UNCHANGED, range=(index, index + 1)
+                        )
+                        if not okay or len(pages) != 1:
+                            raise ValueError("image contains an unreadable TIFF page")
+                        pixels = pages[0]
+                        maximum = numpy.iinfo(pixels.dtype).max if pixels.dtype.kind in "ui" else 1
+                        pixels = pixels.astype(numpy.float32) / maximum
+                        alpha = None
+                        if pixels.ndim == 2:
+                            pixels = numpy.repeat(pixels[..., None], 3, axis=-1)
+                        else:
+                            if include_masks and pixels.shape[-1] == 4:
+                                alpha = torch.from_numpy(pixels[..., 3].copy())
+                            pixels = pixels[..., 2::-1]
+                        put(torch.from_numpy(numpy.ascontiguousarray(pixels)), alpha)
+                        del pages, pixels
+                    else:
+                        frame = image_ops.exif_transpose(source)
+                        alpha = (
+                            torch.from_numpy(
+                                numpy.asarray(
+                                    frame.convert("RGBA").getchannel("A"), dtype=numpy.float32
+                                )
+                                / 255.0
+                            )
+                            if include_masks
+                            and ("A" in frame.getbands() or "transparency" in frame.info)
+                            else None
+                        )
+                        put(
+                            torch.from_numpy(
+                                numpy.asarray(frame.convert("RGB"), dtype=numpy.float32) / 255.0
+                            ),
+                            alpha,
+                        )
+        else:
+            with open_image_components(
+                asset,
+                max_dimension=_MAX_IMAGE_DIMENSION,
+                max_source_bytes=IMAGE_WORKING_SET_LIMIT_BYTES,
+                max_working_set_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 2,
+            ) as decoded:
+                for components in decoded:
+                    put(
+                        torch.from_numpy(components.pixels),
+                        torch.from_numpy(components.alpha[..., 0])
+                        if include_masks and components.alpha is not None
                         else None,
                     )
-                if len(encoded) > ENCODED_MEDIA_LIMIT_BYTES:
-                    raise ValueError("encoded image exceeds the output byte limit")
-                with BytesIO(encoded) as stream:
-                    yield stream
-
-        refs = writer.save_stream_batch(
-            target,
-            sources(),
-            suffix="_.png",
-            media_type="image/png",
-            limit=ENCODED_MEDIA_LIMIT_BYTES,
-        )
-        for ref in refs:
-            attach_saved_artifact(ref.to_wire())
-        return cls.outputs(images=images)
-
-
-class PreviewImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.preview_image",
-            display_name="Preview Image",
-            category="image",
-            description="Preview the images without saving them to the ComfyUI output directory.",
-            inputs=(InputSpec("images", _IMAGE),),
-            outputs=(OutputSpec("images", _IMAGE, preview=True),),
-            output_node=True,
-            search_terms=(
-                "preview",
-                "preview image",
-                "show image",
-                "view image",
-                "display image",
-                "image viewer",
-            ),
-        )
-        return with_identity_replacement(schema, "PreviewImage")
-
-    @classmethod
-    def execute(cls, *, images: Any) -> Mapping[str, object]:
-        materialize_image(images)
-        return cls.outputs(images=images)
-
-
-class SaveAnimatedWEBP(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            "dinkster.image.save_animated_webp",
-            display_name="Save Animated WEBP",
-            category="image",
-            inputs=(
-                InputSpec("images", _IMAGE),
-                InputSpec(
-                    "filename_prefix",
-                    _STRING,
-                    default="ComfyUI",
-                    widget=StringWidget(multiline=False),
-                ),
-                InputSpec(
-                    "fps",
-                    _FLOAT,
-                    default=6.0,
-                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
-                ),
-                InputSpec("lossless", _BOOLEAN, default=True),
-                InputSpec("quality", _INT, default=80, widget=NumberWidget(min=0, max=100)),
-                InputSpec(
-                    "method",
-                    _COMBO,
-                    widget=ComboWidget(options=("default", "fastest", "slowest")),
-                ),
-                InputSpec(
-                    "mount",
-                    _STRING,
-                    required=False,
-                    default=None,
-                    widget=MountWidget(),
-                    adjacent_to="filename_prefix",
-                ),
-            ),
-            outputs=(OutputSpec("images", _IMAGE),),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAnimatedWEBP")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        images: Any,
-        filename_prefix: str,
-        fps: float,
-        lossless: bool,
-        quality: int,
-        method: str,
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        methods = {"default": 4, "fastest": 0, "slowest": 6}
-        if method not in methods:
-            raise ValueError("unknown WebP compression method")
-        _save_animation(
-            images,
-            filename_prefix,
-            mount,
-            "WEBP",
-            {
-                "duration": int(1000 / fps),
-                "lossless": lossless,
-                "quality": quality,
-                "method": methods[method],
-            },
-        )
-        return cls.outputs(images=images)
-
-
-class SaveAnimatedPNG(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            "dinkster.image.save_animated_png",
-            display_name="Save Animated PNG",
-            category="image",
-            inputs=(
-                InputSpec("images", _IMAGE),
-                InputSpec(
-                    "filename_prefix",
-                    _STRING,
-                    default="ComfyUI",
-                    widget=StringWidget(multiline=False),
-                ),
-                InputSpec(
-                    "fps",
-                    _FLOAT,
-                    default=6.0,
-                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
-                ),
-                InputSpec(
-                    "compress_level",
-                    _INT,
-                    default=4,
-                    advanced=True,
-                    widget=NumberWidget(min=0, max=9),
-                ),
-                InputSpec(
-                    "mount",
-                    _STRING,
-                    required=False,
-                    default=None,
-                    widget=MountWidget(),
-                    adjacent_to="filename_prefix",
-                ),
-            ),
-            outputs=(OutputSpec("images", _IMAGE),),
-            idempotent=False,
-            output_node=True,
-        )
-        return with_identity_replacement(schema, "SaveAnimatedPNG")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        images: Any,
-        filename_prefix: str = "ComfyUI",
-        fps: float = 6.0,
-        compress_level: int = 4,
-        mount: str | None = None,
-    ) -> Mapping[str, object]:
-        _save_animation(
-            images,
-            filename_prefix,
-            mount,
-            "PNG",
-            {"duration": int(1000 / fps), "compress_level": compress_level},
-        )
-        return cls.outputs(images=images)
+    if result is None or position != count:
+        raise ValueError("image frame count changed while loading")
+    return result, masks
 
 
 class Painter(Node):
@@ -525,54 +360,84 @@ class Painter(Node):
             node_type="dinkster.image.painter",
             display_name="Painter",
             category="image",
-            inputs=(
-                InputSpec("image", _IMAGE, required=False, default=None),
-                InputSpec(
+            body=(
+                Input("image", _IMAGE, required=False, default=None),
+                Input(
                     "mask",
-                    _ASSET,
+                    TypeExpr.union(ASSET_TYPE, IMAGE_TYPE),
                     required=False,
                     default=None,
-                    socketless=True,
                     widget=AssetWidget(_IMAGE_MEDIA_TYPES, kind="media/image", allow_upload=True),
                     source_filename=SourceFilenameSpec("media/image", "input"),
+                    file_reader=FileReader("dinkster.image.load_image", "image", "images"),
+                ),
+                Editor(
+                    "painter",
+                    CustomWidgetDescriptor(
+                        "PAINTER",
+                        writes={"mask": "mask"},
+                        reads={
+                            "width": "width",
+                            "height": "height",
+                            "image": "image",
+                            "bg_color": "bg_color",
+                        },
+                    ),
                 ),
                 *(
-                    InputSpec(
+                    Input(
                         name,
                         _INT,
                         default=512,
                         widget=NumberWidget(min=64, max=4096, step=64),
-                        socketless=True,
+                        pin=False,
                         hidden=True,
                     )
                     for name in ("width", "height")
                 ),
-                InputSpec(
+                Input(
                     "bg_color",
                     TypeExpr.concrete(COLOR_TYPE),
                     default="#000000",
                     widget=ColorWidget(),
                 ),
+                batch_resize_section(input_labels=("image", "mask")),
+                Output("IMAGE", _IMAGE),
+                Output("MASK", _MASK),
             ),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
             emits_previews=True,
         )
-        return with_identity_replacement(schema, "Painter")
+        schema = with_identity_replacement(schema, "Painter")
+        rule = schema.replacements[0]
+        case = rule.cases[-1]
+        inputs = dict(case.inputs)
+        inputs.update(
+            {
+                "if_sizes_differ.method": MappingSource.constant("lanczos"),
+                "if_sizes_differ.antialias": MappingSource.constant(False),
+                "if_sizes_differ.fit": MappingSource.constant("stretch"),
+            }
+        )
+        return replace(
+            schema,
+            replacements=(replace(rule, cases=(replace(case, inputs=tuple(inputs.items())),)),),
+        )
 
     @classmethod
     def execute(
         cls,
         *,
-        mask: AssetRef | None = None,
+        mask: object = None,
         width: int = 512,
         height: int = 512,
         bg_color: str = "#000000",
         image: object = None,
+        if_sizes_differ: Record | None = None,
     ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         numpy = importlib.import_module("numpy")
         if image is not None:
-            base_image = image_batch(image)[:1]
+            base_image = image_batch(image, channels=(1, 2, 3, 4))[:1]
             height, width = base_image.shape[1:3]
         else:
             _check_dimensions(width, height)
@@ -595,123 +460,61 @@ class Painter(Node):
         if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
             raise ValueError("Painter exceeds the image working-set limit")
         if mask is None:
-            out_image = base_image
+            out_image = match_image_channels([base_image], kind="preserve", node="Painter")[0]
             mask_tensor = torch.zeros((1, height, width), dtype=torch.float32)
         else:
-            if not isinstance(cast("object", mask), AssetRef):
-                raise TypeError("Painter mask must be a granted asset")
-            if mask.size > IMAGE_WORKING_SET_LIMIT_BYTES:
-                raise ValueError("Painter mask exceeds the input byte limit")
-            image_module = importlib.import_module("PIL.Image")
-            with mask.open() as handle:
-                source_bytes = os.fstat(handle.fileno()).st_size
-                if source_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+            if not isinstance(mask, (AssetRef, LocalAssetRef)):
+                painted = image_batch(mask, channels=(1, 2, 3, 4))[:1]
+                peak_bytes += painted.untyped_storage().nbytes()
+            else:
+                if mask.size > IMAGE_WORKING_SET_LIMIT_BYTES:
                     raise ValueError("Painter mask exceeds the input byte limit")
-                with image_module.open(handle) as source:
-                    _check_dimensions(*source.size)
-                    # Source decode/conversion can coexist with resized target
-                    # buffers and the retained base; individual raster caps do not suffice.
-                    peak_bytes += source.width * source.height * 96 + max(mask.size, source_bytes)
-                    if source.size != (width, height):
-                        # Separable RGBA resampling also retains a mixed-size intermediate.
-                        peak_bytes += max(width * source.height, source.width * height) * 8
-                    if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
-                        raise ValueError("Painter exceeds the image working-set limit")
-                    painted = source.convert("RGBA")
-                    if painted.size != (width, height):
-                        painted = painted.resize((width, height), image_module.Resampling.LANCZOS)
-                    pixels = numpy.array(painted).astype(numpy.float32) / 255.0
-            alpha = pixels[..., 3:4]
-            composited = pixels[..., :3] * alpha + base_image[0].cpu().numpy() * (1.0 - alpha)
-            out_image = torch.from_numpy(composited).unsqueeze(0)
-            mask_tensor = torch.from_numpy(pixels[..., 3]).unsqueeze(0)
+                image_module = importlib.import_module("PIL.Image")
+                with mask.open() as handle:
+                    source_bytes = os.fstat(handle.fileno()).st_size
+                    if source_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+                        raise ValueError("Painter mask exceeds the input byte limit")
+                    with image_module.open(handle) as source:
+                        _check_dimensions(*source.size)
+                        # Decode/conversion and retained source pixels coexist with output scratch.
+                        peak_bytes += source.width * source.height * 96 + max(
+                            mask.size, source_bytes
+                        )
+                        if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+                            raise ValueError("Painter exceeds the image working-set limit")
+                        pixels = numpy.array(source.convert("RGBA")).astype(numpy.float32) / 255.0
+                painted = torch.from_numpy(pixels).unsqueeze(0)
+            target_height, target_width = batch_target_size(
+                [(height, width), tuple(painted.shape[1:3])], if_sizes_differ, "pictures"
+            )
+            peak_bytes += (
+                max(0, target_height * target_width - height * width)
+                * 48
+                * max(4, base_image.element_size())
+            )
+            if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+                raise ValueError("Painter exceeds the image working-set limit")
+            original_base, original_painted = base_image, painted
+            base_image, painted = match_media_sizes(
+                match_image_channels([base_image, painted], kind="alpha", node="Painter"),
+                if_sizes_differ,
+            )
+            base_image = base_image.to(painted.device)
+            alpha, base_alpha = painted[..., 3:4], base_image[..., 3:4]
+            output_alpha = alpha + base_alpha * (1 - alpha)
+            premultiplied = painted[..., :3] * alpha + base_image[..., :3] * base_alpha * (
+                1 - alpha
+            )
+            rgb = torch.where(output_alpha > 0, premultiplied / output_alpha.clamp_min(1e-12), 0)
+            out_image = composite_output_channels(
+                torch.cat((rgb, output_alpha), dim=-1), original_base, original_painted
+            )
+            mask_tensor = alpha[..., 0]
+            height, width = target_height, target_width
         report_preview(render_image_png(out_image), mime="image/png", width=width, height=height)
         return cls.outputs(IMAGE=out_image, MASK=mask_tensor)
 
 
-class LoadImage(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image",
-            display_name="Load Image",
-            category="image",
-            inputs=(_asset_input("input"),),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
-            search_terms=(
-                "load image",
-                "open image",
-                "import image",
-                "image input",
-                "upload image",
-                "read image",
-                "image loader",
-            ),
-        )
-        return with_identity_replacement(schema, "LoadImage")
-
-    @classmethod
-    def execute(cls, *, image: AssetRef | LocalAssetRef) -> Mapping[str, object]:
-        images, masks = _load_image(image)
-        return cls.outputs(IMAGE=images, MASK=masks)
-
-
-class LoadImageMask(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image_mask",
-            display_name="Load Image (as Mask)",
-            category="image",
-            inputs=(
-                _asset_input("input"),
-                InputSpec(
-                    "channel",
-                    _COMBO,
-                    widget=ComboWidget(options=("alpha", "red", "green", "blue")),
-                ),
-            ),
-            outputs=(OutputSpec("MASK", _MASK),),
-            search_terms=("import mask", "alpha mask", "channel mask"),
-        )
-        return with_identity_replacement(schema, "LoadImageMask")
-
-    @classmethod
-    def execute(cls, *, image: AssetRef, channel: str) -> Mapping[str, object]:
-        images, alpha = _load_image(image)
-        if channel == "alpha":
-            return cls.outputs(MASK=alpha)
-        channels = {"red": 0, "green": 1, "blue": 2}
-        if channel not in channels:
-            raise ValueError("channel must be alpha, red, green or blue")
-        return cls.outputs(MASK=images[..., channels[channel]].clone())
-
-
-class LoadImageOutput(LoadImage):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.image.load_image_output",
-            display_name="Load Image (from Outputs)",
-            category="image",
-            description=(
-                "Load an image from the output folder. When the refresh button is clicked, the "
-                "node will update the image list and automatically select the first image, "
-                "allowing for easy iteration."
-            ),
-            inputs=(_asset_input("output"),),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
-            search_terms=("output image", "previous generation"),
-        )
-        return with_identity_replacement(schema, "LoadImageOutput")
-
-
 __all__ = [
-    "LoadImage",
-    "LoadImageMask",
-    "LoadImageOutput",
-    "PreviewImage",
-    "SaveAnimatedPNG",
-    "SaveAnimatedWEBP",
-    "SaveImage",
+    "Painter",
 ]

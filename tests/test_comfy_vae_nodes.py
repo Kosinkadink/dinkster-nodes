@@ -5,40 +5,19 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from dinkster_api.v1 import Node, inference_nodes, initialize_inference_process
-from dinkster_latent import NODES
-from dinkster_latent.vae import VAEDecode, VAEDecodeTiled, VAEEncode, VAEEncodeTiled
+from dinkster_latent.vae import VAEDecode, VAEEncode
 
 
-def test_vae_core_interfaces() -> None:
-    nodes = (VAEDecode, VAEEncode, VAEDecodeTiled, VAEEncodeTiled)
-    assert [node.schema().node_type for node in nodes] == [
-        "dinkster.latent.vae_decode",
-        "dinkster.latent.vae_encode",
-        "dinkster.latent.vae_decode_tiled",
-        "dinkster.latent.vae_encode_tiled",
-    ]
-    for node in nodes:
-        assert node in NODES
-        schema = node.schema()
-        encode = "_encode" in schema.node_type
-        tiled = schema.node_type.endswith("_tiled")
-        assert [field.id for field in schema.inputs] == [
-            "pixels" if encode else "samples",
-            "vae",
-            *(["tile_size", "overlap", "temporal_size", "temporal_overlap"] if tiled else []),
-        ]
-        assert [field.id for field in schema.outputs] == ["LATENT" if encode else "IMAGE"]
-        assert schema.category == "model/latent"
-
-
-def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
+@pytest.fixture
+def tiny_vae(request: pytest.FixtureRequest) -> Any:
     torch = pytest.importorskip("torch")
     initialize_inference_process()
     runtime = importlib.import_module("dinkster_inference.sd")
+    compression = getattr(request, "param", 1)
     vae = runtime.VAE(
         sd={},
         device=torch.device("cpu"),
@@ -53,12 +32,12 @@ def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
                     "in_channels": 3,
                     "out_ch": 3,
                     "ch": 32,
-                    "ch_mult": [1],
+                    "ch_mult": [1] if compression == 1 else [1, 1, 1],
                     "num_res_blocks": 1,
                     "attn_resolutions": [],
                     "dropout": 0.0,
                     "conv3d": True,
-                    "time_compress": 1,
+                    "time_compress": compression,
                 },
             }
         },
@@ -72,11 +51,17 @@ def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
     vae.upscale_ratio = (lambda size: size, 1, 1)
     vae.downscale_ratio = (lambda size: size, 1, 1)
     vae.latent_dim = 3
+    return vae
+
+
+def test_tiled_image_vae_runtime_decodes_on_cpu(tiny_vae: Any) -> None:
+    torch = pytest.importorskip("torch")
     samples = torch.linspace(-1, 1, 4 * 3 * 5 * 7).reshape(1, 4, 3, 5, 7)
     assert not torch.is_inference_mode_enabled()
-    result = VAEDecodeTiled.execute(
-        vae=vae,
+    result = VAEDecode.execute(
+        vae=tiny_vae,
         samples={"samples": samples},
+        tiles=True,
         tile_size=4,
         overlap=1,
         temporal_size=2,
@@ -85,6 +70,57 @@ def test_tiled_image_vae_runtime_decodes_on_cpu() -> None:
     assert not torch.is_inference_mode_enabled()
     expected = torch.tensor([0.0, 0.5, 1.0]).expand(3, 5, 7, 3)
     torch.testing.assert_close(result, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("tiny_vae", [4], indirect=True)
+def test_loop_decode_splices_video_and_leaves_short_video_alone(tiny_vae: Any) -> None:
+    torch = pytest.importorskip("torch")
+    generator = torch.Generator().manual_seed(2279)
+    with torch.no_grad():
+        for parameter in tiny_vae.first_stage_model.parameters():
+            parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.05)
+    samples = torch.linspace(-2, 3, 4 * 9 * 3 * 5).reshape(1, 4, 9, 3, 5)
+    with torch.inference_mode():
+        normal = tiny_vae.decode(samples)
+        for overlap, temp_start, main_start in ((1, 5, 3), (2, 9, 5), (3, 13, 10)):
+            seam = tiny_vae.decode(
+                torch.cat((samples[:, :, -(overlap + 1) :], samples[:, :, :overlap]), dim=2)
+            )
+            expected = torch.cat((seam[:, temp_start:], normal[:, main_start:]), dim=1)
+            actual = VAEDecode.execute(
+                vae=tiny_vae, samples={"samples": samples}, loop_overlap=overlap
+            )["IMAGE"]
+            torch.testing.assert_close(actual, expected.flatten(0, 1), rtol=0, atol=0)
+        for tensor in (samples, samples[:, :, :4]):
+            baseline = VAEDecode.execute(vae=tiny_vae, samples={"samples": tensor})["IMAGE"]
+            if tensor is samples:
+                torch.testing.assert_close(baseline, normal.flatten(0, 1), rtol=0, atol=0)
+                continue
+            actual = VAEDecode.execute(vae=tiny_vae, samples={"samples": tensor}, loop_overlap=2)[
+                "IMAGE"
+            ]
+            torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
+
+
+def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> None:
+    torch = pytest.importorskip("torch")
+    pixels = torch.linspace(0, 1, 3 * 5 * 7 * 3).reshape(3, 5, 7, 3)
+    for tiles in (False, True):
+        result = cast(
+            dict[str, Any],
+            VAEEncode.execute(
+                vae=tiny_vae,
+                pixels=pixels,
+                tiles=tiles,
+                tile_size=4,
+                overlap=1,
+                temporal_size=2,
+                temporal_overlap=1,
+            )["LATENT"],
+        )
+        torch.testing.assert_close(result["samples"], torch.zeros(1, 4, 3, 5, 7))
+        assert result["downscale_ratio_spacial"] == 1
+        assert result["picture_frames"] == 3 and result["frame_count_latent"] == 3
 
 
 @pytest.mark.parametrize("fail", (False, True))

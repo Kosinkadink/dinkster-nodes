@@ -10,15 +10,21 @@ from dinkster_api.v1 import (
     CORE_INT,
     IMAGE_TYPE,
     LATENT_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Record,
     TypeExpr,
     materialize_image,
     materialize_latent,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    match_batch_counts,
+    match_image_channels,
+    resize_spatial,
 )
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
@@ -36,8 +42,8 @@ _LATENTS = TypeExpr.list_of(_LATENT)
 _INT = TypeExpr.concrete(CORE_INT)
 
 
-def _batch_size() -> InputSpec:
-    return InputSpec("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096))
+def _batch_size() -> Input:
+    return Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096))
 
 
 class RebatchLatents(Node):
@@ -48,8 +54,11 @@ class RebatchLatents(Node):
                 node_type="dinkster.latent.rebatch_latents",
                 display_name="Rebatch Latents",
                 category="model/latent/batch",
-                inputs=(InputSpec("latents", _LATENTS), _batch_size()),
-                outputs=(OutputSpec("LATENT", _LATENTS),),
+                body=(
+                    Input("latents", _LATENTS),
+                    _batch_size(),
+                    Output("LATENT", _LATENTS),
+                ),
             ),
             "RebatchLatents",
         )
@@ -64,16 +73,21 @@ class RebatchLatents(Node):
         mask = (
             latents[index]["noise_mask"]
             if "noise_mask" in latents[index]
-            else torch.ones((shape[0], 1, shape[2] * 8, shape[3] * 8), device="cpu")
+            else torch.ones((shape[0], 1, *shape[2:]), device=samples.device)
         )
-        if mask.shape[-1] != shape[-1] * 8 or mask.shape[-2] != shape[-2]:
-            torch.nn.functional.interpolate(
-                mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])),
-                size=(shape[-2] * 8, shape[-1] * 8),
-                mode="bilinear",
-            )
-        if mask.shape[0] < samples.shape[0]:
-            mask = mask.repeat((shape[0] - 1) // mask.shape[0] + 1, 1, 1, 1)[: shape[0]]
+        if mask.ndim == 3:
+            mask = mask.unsqueeze(1)
+        if samples.ndim == 5 and mask.ndim == 4:
+            mask = mask.unsqueeze(2).expand(-1, -1, shape[2], -1, -1)
+        mask = resize_spatial(
+            mask,
+            (shape[-2], shape[-1]),
+            Record(
+                "resize to the first", {"method": "bilinear", "fit": "stretch", "antialias": False}
+            ),
+            mask=True,
+        )
+        mask = match_batch_counts([mask], count=shape[0])[0]
         batch_indices = latents[index].get(
             "batch_index", [value + offset for value in range(shape[0])]
         )
@@ -152,8 +166,11 @@ class RebatchImages(Node):
                 node_type="dinkster.latent.rebatch_images",
                 display_name="Rebatch Images",
                 category="image/batch",
-                inputs=(InputSpec("images", _IMAGES), _batch_size()),
-                outputs=(OutputSpec("IMAGE", _IMAGES),),
+                body=(
+                    Input("images", _IMAGES),
+                    _batch_size(),
+                    Output("IMAGE", _IMAGES),
+                ),
             ),
             "RebatchImages",
         )
@@ -170,7 +187,12 @@ class RebatchImages(Node):
         ]
         return cls.outputs(
             IMAGE=[
-                torch.cat(frames[index : index + size], dim=0)
+                torch.cat(
+                    match_image_channels(
+                        frames[index : index + size], kind="join", node="Rebatch Images"
+                    ),
+                    dim=0,
+                )
                 for index in range(0, len(frames), size)
             ]
         )

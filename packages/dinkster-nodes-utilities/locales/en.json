@@ -1,7 +1,7 @@
 {
   "nodes": {
     "dinkster.utilities.make_list": {
-      "displayName": "Create List"
+      "displayName": "Create Nested List"
     },
     "dinkster.utilities.list_element": {
       "displayName": "List Element"
@@ -10,13 +10,13 @@
       "displayName": "Color Picker"
     },
     "dinkster.utilities.resolution_selector": {
-      "displayName": "Resolution Selector"
+      "displayName": "Resolution"
     },
     "dinkster.utilities.curve_editor": {
       "displayName": "Curve Editor"
     },
-    "dinkster.utilities.primitive_bounding_box": {
-      "displayName": "Bounding Box"
+    "dinkster.utilities.sample_curve": {
+      "displayName": "Sample curve"
     },
     "dinkster.utilities.create_list": {
       "displayName": "Create List"
@@ -24,41 +24,26 @@
     "dinkster.utilities.get_item_from_list": {
       "displayName": "Get Item From List"
     },
-    "dinkster.utilities.comfy_not_node": {
+    "dinkster.utilities.list_length": {
+      "displayName": "List Length"
+    },
+    "dinkster.utilities.not": {
       "displayName": "Not"
     },
-    "dinkster.utilities.comfy_and_node": {
+    "dinkster.utilities.and": {
       "displayName": "And"
     },
-    "dinkster.utilities.comfy_or_node": {
+    "dinkster.utilities.or": {
       "displayName": "Or"
     },
     "dinkster.utilities.custom_combo": {
       "displayName": "Custom Combo"
     },
-    "dinkster.utilities.start_loop": {
-      "displayName": "Start Loop"
-    },
-    "dinkster.utilities.loop_iteration": {
-      "displayName": "Loop Iteration"
-    },
-    "dinkster.utilities.loop_progress": {
-      "displayName": "Loop Progress"
-    },
-    "dinkster.utilities.loop_result": {
-      "displayName": "Loop Result"
-    },
-    "dinkster.utilities.end_loop": {
-      "displayName": "End Loop"
-    },
-    "dinkster.utilities.comfy_math_expression": {
+    "dinkster.utilities.math_expression": {
       "displayName": "Math Expression"
     },
     "dinkster.utilities.primitive_string": {
       "displayName": "Text"
-    },
-    "dinkster.utilities.primitive_string_multiline": {
-      "displayName": "Text (Multiline)"
     },
     "dinkster.utilities.primitive_int": {
       "displayName": "Int"
@@ -69,17 +54,32 @@
     "dinkster.utilities.primitive_boolean": {
       "displayName": "Boolean"
     },
-    "dinkster.utilities.comfy_switch_node": {
-      "displayName": "If/Else Switch"
+    "dinkster.utilities.primitive_choice": {
+      "displayName": "Choice"
     },
-    "dinkster.utilities.comfy_number_convert": {
+    "dinkster.utilities.primitive": {
+      "displayName": "Primitive"
+    },
+    "dinkster.utilities.switch": {
+      "displayName": "Switch"
+    },
+    "dinkster.utilities.convert_number": {
       "displayName": "Convert Number"
     },
-    "dinkster.utilities.seed_node": {
+    "dinkster.utilities.seed": {
       "displayName": "Seed"
     },
-    "dinkster.utilities.preview_any": {
-      "displayName": "Preview as Text"
+    "dinkster.utilities.preview": {
+      "displayName": "Preview"
+    },
+    "dinkster.utilities.or_else": {
+      "displayName": "Or else"
+    },
+    "dinkster.utilities.has_value": {
+      "displayName": "Has value"
+    },
+    "dinkster.utilities.only_if": {
+      "displayName": "Only if"
     }
   },
   "searchTerms": {
@@ -92,81 +92,112 @@
     "dinkster.utilities.curve_editor": [
       "CurveEditor"
     ],
-    "dinkster.utilities.primitive_bounding_box": [
-      "PrimitiveBoundingBox"
-    ],
     "dinkster.utilities.create_list": [
       "Image Iterator",
       "Text Iterator",
       "Iterator",
+      "flatten",
+      "combine",
+      "merge",
+      "concat",
       "CreateList"
     ],
     "dinkster.utilities.get_item_from_list": [
       "GetItemFromList"
     ],
-    "dinkster.utilities.comfy_not_node": [
+    "dinkster.utilities.not": [
       "ComfyNotNode"
     ],
-    "dinkster.utilities.comfy_and_node": [
+    "dinkster.utilities.and": [
       "ComfyAndNode"
     ],
-    "dinkster.utilities.comfy_or_node": [
+    "dinkster.utilities.or": [
       "ComfyOrNode"
     ],
     "dinkster.utilities.custom_combo": [
       "CustomCombo"
     ],
-    "dinkster.utilities.start_loop": [
-      "StartLoop"
-    ],
-    "dinkster.utilities.loop_iteration": [
-      "LoopIteration"
-    ],
-    "dinkster.utilities.loop_progress": [
-      "LoopProgress"
-    ],
-    "dinkster.utilities.loop_result": [
-      "LoopResult"
-    ],
-    "dinkster.utilities.end_loop": [
-      "EndLoop"
-    ],
-    "dinkster.utilities.comfy_math_expression": [
+    "dinkster.utilities.math_expression": [
       "ComfyMathExpression"
     ],
     "dinkster.utilities.primitive_string": [
-      "PrimitiveString"
-    ],
-    "dinkster.utilities.primitive_string_multiline": [
+      "string",
+      "PrimitiveString",
       "PrimitiveStringMultiline"
     ],
     "dinkster.utilities.primitive_int": [
+      "integer",
+      "number",
       "PrimitiveInt"
     ],
     "dinkster.utilities.primitive_float": [
+      "number",
+      "decimal",
       "PrimitiveFloat"
     ],
     "dinkster.utilities.primitive_boolean": [
+      "bool",
+      "toggle",
       "PrimitiveBoolean"
     ],
-    "dinkster.utilities.comfy_switch_node": [
-      "ComfySwitchNode"
+    "dinkster.utilities.primitive_choice": [
+      "dropdown",
+      "combo",
+      "select",
+      "options"
     ],
-    "dinkster.utilities.comfy_number_convert": [
+    "dinkster.utilities.primitive": [
+      "value",
+      "constant"
+    ],
+    "dinkster.utilities.switch": [
+      "If/Else Switch",
+      "If",
+      "Else",
+      "Select",
+      "Route"
+    ],
+    "dinkster.utilities.convert_number": [
       "ComfyNumberConvert"
     ],
-    "dinkster.utilities.seed_node": [
+    "dinkster.utilities.seed": [
       "SeedNode"
     ],
-    "dinkster.utilities.preview_any": [
+    "dinkster.utilities.preview": [
       "preview",
-      "preview text",
-      "show output",
+      "preview image",
+      "preview mask",
+      "preview audio",
+      "preview video",
+      "preview as text",
+      "preview any",
+      "show",
+      "view",
+      "display",
       "inspect",
       "debug",
-      "print value",
-      "show text",
+      "PreviewImage",
+      "MaskPreview",
+      "PreviewAudio",
       "PreviewAny"
+    ],
+    "dinkster.utilities.or_else": [
+      "coalesce",
+      "fallback",
+      "first non-empty",
+      "default"
+    ],
+    "dinkster.utilities.has_value": [
+      "is empty",
+      "is nothing",
+      "exists",
+      "is set"
+    ],
+    "dinkster.utilities.only_if": [
+      "gate",
+      "when",
+      "if",
+      "condition"
     ]
   }
 }

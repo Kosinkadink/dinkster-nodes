@@ -69,6 +69,9 @@ class _TinyModel(torch.nn.Module):
     def get_dtype(self) -> torch.dtype:
         return torch.float32
 
+    def get_writable_model(self, *_args: object) -> None:
+        return None
+
     def memory_required(self, *_args: object, **_kwargs: object) -> int:
         return 0
 
@@ -187,8 +190,8 @@ def test_advanced_partial_interval_distinguishes_leftover_from_full_denoise(
     torch.testing.assert_close(result["samples"], original * (1 - scale * source["noise_mask"]))
     assert torch.equal(source["samples"], original)
     assert result["preserved"] == "metadata"
-    assert "downscale_ratio_spacial" not in result
-    assert "downscale_ratio_temporal" not in result
+    assert result["downscale_ratio_spacial"] == 8
+    assert result["downscale_ratio_temporal"] == 1
 
 
 def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:

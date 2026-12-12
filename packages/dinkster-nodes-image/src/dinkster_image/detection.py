@@ -1,9 +1,10 @@
-"""Deterministic CPU detection construction, inspection, and mask conversion."""
+"""Region construction, selection and full-frame mask conversion."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
+from dataclasses import replace
 
 import numpy as np
 from dinkster_api.v1 import (
@@ -13,136 +14,257 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     MASK_TYPE,
-    InputSpec,
+    REGION_TYPE,
+    BooleanWidget,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    MappingSource,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    Region,
+    RegionItem,
+    Regions,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
 )
+from scipy import ndimage
 
-from .mask import dilate_mask
 from .support import MAX_DIMENSION
 from .support import combo_input as _combo
 from .support import mask_array as _mask_array
 from .support import number_input as _number
 from .support import validate_canvas as _validate_canvas
-from .types import DETECTION_TYPE, REGION_TYPE, Detection, Region
 
 MASK = TypeExpr.concrete(MASK_TYPE)
-REGION = TypeExpr.concrete(REGION_TYPE)
-DETECTION = TypeExpr.concrete(DETECTION_TYPE)
-DETECTIONS = TypeExpr.list_of(DETECTION)
-MASKS = TypeExpr.list_of(MASK)
+REGIONS = TypeExpr.concrete(REGION_TYPE)
 BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 INT = TypeExpr.concrete(CORE_INT)
 FLOAT = TypeExpr.concrete(CORE_FLOAT)
 STRING = TypeExpr.concrete(CORE_STRING)
-
+_SEARCH = ("box", "bbox", "bounding box", "detection", "region", "segs")
 _SORT_KEYS = ("score", "area", "left", "top", "label")
 
 
-def _detection_items(detections: Sequence[object]) -> list[Detection]:
-    items: list[Detection] = []
-    for index, item in enumerate(detections):
-        if not isinstance(item, Detection):
-            raise TypeError(f"detections[{index}] must be a detection, got {type(item).__name__}")
-        items.append(item)
-    return items
-
-
-class MakeDetection(Node):
+class CreateRegion(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.detection.make",
-            display_name="Create Detection",
-            category="image/detection",
-            inputs=(
-                InputSpec("region", REGION),
-                InputSpec("label", STRING, required=False, default="object", widget=StringWidget()),
-                _number("score", FLOAT, 1.0, minimum=0.0, maximum=1.0, step=0.01),
-                InputSpec("mask", MASK, required=False),
+            node_type="dinkster.image.region.create",
+            display_name="Create Region",
+            category="image/region",
+            search_terms=_SEARCH,
+            body=(
+                _number("x", FLOAT, 0.0, step=1.0),
+                _number("y", FLOAT, 0.0, step=1.0),
+                _number("width", FLOAT, 512.0, minimum=0.0, step=1.0),
+                _number("height", FLOAT, 512.0, minimum=0.0, step=1.0),
+                Input("label", STRING, required=False, default="", widget=StringWidget()),
+                Input("mask", MASK, required=False),
+                Output("regions", REGIONS),
             ),
-            outputs=(OutputSpec("detection", DETECTION),),
-            search_terms=("bbox annotation", "SEGS", "labeled region"),
+            replacements=(
+                ReplacementRule(
+                    "PrimitiveBoundingBox",
+                    source_body=(
+                        *(
+                            _number(name, INT, 0 if name in ("x", "y") else 512, step=1)
+                            for name in ("x", "y", "width", "height")
+                        ),
+                        Output("BOUNDING_BOX", REGIONS),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.region.create",
+                            inputs={
+                                name: MappingSource.copy(name)
+                                for name in ("x", "y", "width", "height")
+                            },
+                            outputs={"regions": "BOUNDING_BOX"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
     def execute(
         cls,
         *,
-        region: Region,
-        label: str = "object",
-        score: float = 1.0,
+        x: float = 0.0,
+        y: float = 0.0,
+        width: float = 512.0,
+        height: float = 512.0,
+        label: str = "",
         mask: object = ABSENT,
     ) -> Mapping[str, object]:
-        detection_mask: np.ndarray | None = None
-        if mask is not ABSENT:
+        pixels = None
+        size = None
+        if mask is not ABSENT and mask is not None:
             array = _mask_array(mask)
-            if array.shape[0] != 1:
-                raise ValueError(
-                    f"detection mask must be a single mask, got batch {array.shape[0]}"
-                )
-            detection_mask = array[0]
+            if len(array) != 1:
+                raise ValueError("Create Region expects one mask")
+            pixels = array[0]
+            size = (pixels.shape[0], pixels.shape[1])
         return cls.outputs(
-            detection=Detection(label=label, score=score, region=region, mask=detection_mask)
+            regions=Regions(
+                ((RegionItem(Region(x, y, width, height), label or None, mask=pixels),),), size
+            )
         )
 
 
-class DetectionInfo(Node):
+class RegionInformation(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        coordinates = ("x", "y", "width", "height", "center_x", "center_y")
+        source_outputs = ("x_min", "y_min", "width", "height", "center_x", "center_y")
         return NodeSchema(
-            node_type="dinkster.detection.info",
-            display_name="Detection Information",
-            category="image/detection",
-            inputs=(InputSpec("detection", DETECTION),),
-            outputs=(
-                OutputSpec("region", REGION),
-                OutputSpec("label", STRING),
-                OutputSpec("score", FLOAT),
-                OutputSpec("area", FLOAT),
-                OutputSpec("has_mask", BOOLEAN),
+            node_type="dinkster.image.region.information",
+            display_name="Region Information",
+            category="image/region",
+            search_terms=_SEARCH,
+            body=(
+                Input("regions", REGIONS),
+                Output("regions", REGIONS),
+                *(
+                    Output(
+                        name, TypeExpr.list_of(TypeExpr.list_of(kind)), label=name.replace("_", " ")
+                    )
+                    for name, kind in (
+                        ("x", FLOAT),
+                        ("y", FLOAT),
+                        ("width", FLOAT),
+                        ("height", FLOAT),
+                        ("center_x", FLOAT),
+                        ("center_y", FLOAT),
+                        ("label", STRING),
+                        ("score", FLOAT),
+                        ("area", FLOAT),
+                        ("has_mask", BOOLEAN),
+                    )
+                ),
             ),
-            search_terms=("detection label", "detection score", "bbox info"),
+            replacements=(
+                ReplacementRule(
+                    "BboxToInt",
+                    source_body=(
+                        Input("bboxes", REGIONS),
+                        _number("index", INT, 0, minimum=0, maximum=99999999, step=1),
+                        *(Output(name, INT) for name in source_outputs),
+                    ),
+                    migration=ReplacementMigration(("bboxes", "index")),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.region.information",
+                            nodes={
+                                "index": ReplacementNode("dinkster.utilities.primitive_int"),
+                                **{
+                                    f"{name}_{part}": ReplacementNode(node_type)
+                                    for name in coordinates
+                                    for part, node_type in (
+                                        ("frame", "dinkster.utilities.get_item_from_list"),
+                                        ("box", "dinkster.utilities.get_item_from_list"),
+                                        ("integer", "dinkster.utilities.math_expression"),
+                                    )
+                                },
+                            },
+                            inputs={
+                                "regions": MappingSource.copy("bboxes"),
+                                "index:value": MappingSource.copy("index"),
+                                **{
+                                    f"{name}_{part}:{field}": MappingSource.constant(value)
+                                    for name in coordinates
+                                    for part, field, value in (
+                                        ("box", "index", 0),
+                                        ("integer", "expression", "a"),
+                                    )
+                                },
+                            },
+                            input_families={
+                                f"{name}_integer:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build("a", inputs={})
+                                )
+                                for name in coordinates
+                            },
+                            links=tuple(
+                                link
+                                for name in coordinates
+                                for link in (
+                                    ReplacementLink(name, f"{name}_frame:list"),
+                                    ReplacementLink("index:INT", f"{name}_frame:index"),
+                                    ReplacementLink(f"{name}_frame:item", f"{name}_box:list"),
+                                    ReplacementLink(f"{name}_box:item", f"{name}_integer:values.a"),
+                                )
+                            ),
+                            outputs={
+                                f"{name}_integer:INT": source
+                                for name, source in zip(coordinates, source_outputs, strict=True)
+                            },
+                            warning="With several boxes in a frame, the selection counts frames "
+                            "instead of boxes.",
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
-    def execute(cls, *, detection: Detection) -> Mapping[str, object]:
-        return cls.outputs(
-            region=detection.region,
-            label=detection.label,
-            score=float(detection.score),
-            area=detection.area,
-            has_mask=detection.mask is not None,
-        )
+    def execute(cls, *, regions: Regions) -> Mapping[str, object]:
+        values: dict[str, object] = {"regions": regions}
+        for name in ("x", "y", "width", "height"):
+            values[name] = [
+                [float(getattr(item.box, name)) for item in frame] for frame in regions.frames
+            ]
+        values["center_x"] = [
+            [float(item.box.x + item.box.width / 2) for item in frame] for frame in regions.frames
+        ]
+        values["center_y"] = [
+            [float(item.box.y + item.box.height / 2) for item in frame] for frame in regions.frames
+        ]
+        values["label"] = [[item.label or "" for item in frame] for frame in regions.frames]
+        values["score"] = [
+            [item.score if item.score is not None else 0.0 for item in frame]
+            for frame in regions.frames
+        ]
+        values["area"] = [
+            [float(item.box.width * item.box.height) for item in frame] for frame in regions.frames
+        ]
+        values["has_mask"] = [[item.mask is not None for item in frame] for frame in regions.frames]
+        return cls.outputs(**values)
 
 
-class DetectionFilter(Node):
+class FilterRegions(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.detection.filter",
-            display_name="Filter Detections",
-            category="image/detection",
-            inputs=(
-                InputSpec("detections", DETECTIONS),
-                InputSpec("labels", STRING, required=False, default="", widget=StringWidget()),
+            node_type="dinkster.image.region.filter",
+            display_name="Filter Regions",
+            category="image/region",
+            search_terms=_SEARCH,
+            body=(
+                Input("regions", REGIONS),
+                Input("labels", STRING, required=False, default="", widget=StringWidget()),
+                Input(
+                    "object_indices",
+                    STRING,
+                    required=False,
+                    default="",
+                    widget=StringWidget(),
+                    tooltip="Zero-based numbers, e.g. 0,2,3. Empty selects all.",
+                ),
                 _number("min_score", FLOAT, 0.0, minimum=0.0, maximum=1.0, step=0.01),
                 _number("min_area", FLOAT, 0.0, minimum=0.0, step=1.0),
                 _number("max_area", FLOAT, 0.0, minimum=0.0, step=1.0),
                 _number("max_results", INT, 0, minimum=0, step=1),
-            ),
-            outputs=(
-                OutputSpec("detections", DETECTIONS),
-                OutputSpec("count", INT),
-            ),
-            search_terms=(
-                "SEGS filter",
-                "detection threshold",
-                "filter by label",
-                "confidence filter",
+                Output("regions", REGIONS),
+                Output("count", TypeExpr.list_of(INT)),
             ),
         )
 
@@ -150,93 +272,149 @@ class DetectionFilter(Node):
     def execute(
         cls,
         *,
-        detections: Sequence[object],
+        regions: Regions,
         labels: str = "",
+        object_indices: str = "",
         min_score: float = 0.0,
         min_area: float = 0.0,
         max_area: float = 0.0,
         max_results: int = 0,
     ) -> Mapping[str, object]:
         if not all(math.isfinite(value) for value in (min_score, min_area, max_area)):
-            raise ValueError("detection filter bounds must be finite")
+            raise ValueError("region filter bounds must be finite")
         if max_results < 0:
             raise ValueError("max_results must be non-negative")
         allowed = frozenset(part.strip() for part in labels.split(",") if part.strip())
-        kept: list[Detection] = []
-        for detection in _detection_items(detections):
-            if allowed and detection.label not in allowed:
-                continue
-            if detection.score < min_score:
-                continue
-            if detection.area < min_area:
-                continue
-            if max_area > 0.0 and detection.area > max_area:
-                continue
-            kept.append(detection)
-        if max_results > 0:
-            kept = kept[:max_results]
-        return cls.outputs(detections=kept, count=len(kept))
+        indices = None
+        if object_indices.strip():
+            indices = frozenset(
+                int(part.strip()) for part in object_indices.split(",") if part.strip()
+            )
+            if any(index < 0 for index in indices):
+                raise ValueError("region numbers must be zero or greater")
+        frames: list[tuple[RegionItem, ...]] = []
+        for frame in regions.frames:
+            kept: list[RegionItem] = []
+            for index, item in enumerate(frame):
+                area = item.box.width * item.box.height
+                if indices is not None and index not in indices:
+                    continue
+                if allowed and item.label not in allowed:
+                    continue
+                if (item.score if item.score is not None else 0.0) < min_score:
+                    continue
+                if area < min_area or (max_area > 0 and area > max_area):
+                    continue
+                kept.append(item)
+            frames.append(tuple(kept[:max_results] if max_results else kept))
+        return cls.outputs(
+            regions=Regions(tuple(frames), regions.image_size),
+            count=[len(frame) for frame in frames],
+        )
 
 
-class DetectionSort(Node):
+class SortRegions(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
-            node_type="dinkster.detection.sort",
-            display_name="Sort Detections",
-            category="image/detection",
-            inputs=(
-                InputSpec("detections", DETECTIONS),
+            node_type="dinkster.image.region.sort",
+            display_name="Sort Regions",
+            category="image/region",
+            search_terms=_SEARCH,
+            body=(
+                Input("regions", REGIONS),
                 _combo("key", _SORT_KEYS, "score"),
-                InputSpec("descending", BOOLEAN, required=False, default=True),
+                Input("descending", BOOLEAN, required=False, default=True),
+                Output("regions", REGIONS),
             ),
-            outputs=(OutputSpec("detections", DETECTIONS),),
-            search_terms=("SEGS ordered filter", "sort by confidence", "largest detection"),
         )
 
     @classmethod
     def execute(
-        cls, *, detections: Sequence[object], key: str = "score", descending: bool = True
+        cls, *, regions: Regions, key: str = "score", descending: bool = True
     ) -> Mapping[str, object]:
         if key not in _SORT_KEYS:
-            raise ValueError(f"unknown detection sort key: {key}")
-        items = _detection_items(detections)
-        if key == "label":
-            ordered = sorted(items, key=lambda detection: detection.label, reverse=descending)
-        else:
-            numeric: dict[str, Callable[[Detection], float]] = {
-                "score": lambda detection: detection.score,
-                "area": lambda detection: detection.area,
-                "left": lambda detection: float(detection.region.x),
-                "top": lambda detection: float(detection.region.y),
-            }
-            ordered = sorted(items, key=numeric[key], reverse=descending)
-        return cls.outputs(detections=ordered)
+            raise ValueError(f"unknown region sort key: {key}")
+
+        def value(item: RegionItem) -> float | str:
+            if key == "label":
+                return item.label or ""
+            if key == "score":
+                return item.score if item.score is not None else 0.0
+            if key == "area":
+                return float(item.box.width * item.box.height)
+            return float(item.box.x if key == "left" else item.box.y)
+
+        return cls.outputs(
+            regions=Regions(
+                tuple(
+                    tuple(sorted(frame, key=value, reverse=descending)) for frame in regions.frames
+                ),
+                regions.image_size,
+            )
+        )
 
 
-class DetectionsToMasks(Node):
+class RegionsToMasks(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.detection.to_masks",
-            display_name="Detections to Masks",
-            category="image/detection",
-            inputs=(
-                InputSpec("detections", DETECTIONS),
+        schema = NodeSchema(
+            node_type="dinkster.image.region.to_masks",
+            display_name="Regions to Masks",
+            category="image/region",
+            search_terms=_SEARCH,
+            body=(
+                Input("regions", REGIONS),
                 _number("width", INT, 512, minimum=1, maximum=MAX_DIMENSION, step=1),
                 _number("height", INT, 512, minimum=1, maximum=MAX_DIMENSION, step=1),
                 _number("dilation", INT, 0, minimum=-4096, maximum=4096, step=1),
-                InputSpec("tapered_corners", BOOLEAN, required=False, default=True, advanced=True),
+                Input(
+                    "tapered_corners",
+                    BOOLEAN,
+                    required=False,
+                    default=True,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
+                ),
+                Output("masks", TypeExpr.list_of(TypeExpr.list_of(MASK))),
+                Output("combined", MASK, preview=True),
             ),
-            outputs=(
-                OutputSpec("masks", MASKS),
-                OutputSpec("combined", MASK, preview=True),
+        )
+        selected = ReplacementCase.build(
+            schema.node_type,
+            when=ReplacementPredicate.any_of(
+                ReplacementPredicate.input_connected("object_indices"),
+                ReplacementPredicate.all_of(
+                    ReplacementPredicate.value_present("object_indices"),
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.value_equals("object_indices", "")
+                    ),
+                ),
             ),
-            search_terms=(
-                "SegsToCombinedMask",
-                "SEGS to mask list",
-                "detection mask",
-                "bbox to mask",
+            nodes={"select": ReplacementNode("dinkster.image.region.filter")},
+            inputs={
+                "select:regions": MappingSource.copy("track_data"),
+                "select:object_indices": MappingSource.copy("object_indices"),
+            },
+            links=(ReplacementLink("select:regions", "regions"),),
+            outputs={"combined": "masks"},
+        )
+        all_regions = ReplacementCase.build(
+            schema.node_type,
+            inputs={"regions": MappingSource.copy("track_data")},
+            outputs={"combined": "masks"},
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="SAM3_TrackToMask",
+                    source_body=(
+                        Input("track_data", REGIONS),
+                        Input("object_indices", STRING, default="", widget=StringWidget()),
+                        Output("masks", MASK),
+                    ),
+                    cases=(selected, all_regions),
+                ),
             ),
         )
 
@@ -244,57 +422,36 @@ class DetectionsToMasks(Node):
     def execute(
         cls,
         *,
-        detections: Sequence[object],
+        regions: Regions,
         width: int = 512,
         height: int = 512,
         dilation: int = 0,
         tapered_corners: bool = True,
     ) -> Mapping[str, object]:
-        _validate_canvas(width, height, 1)
-        items = _detection_items(detections)
-        masks: list[np.ndarray] = []
-        combined = np.zeros((1, height, width), dtype=np.float32)
-        for index, detection in enumerate(items):
-            if detection.mask is not None:
-                if detection.mask.shape != (height, width):
-                    raise ValueError(
-                        f"detections[{index}] mask shape {detection.mask.shape} does not match "
-                        f"the ({height}, {width}) canvas"
-                    )
-                mask = detection.mask.reshape(1, height, width).copy()
-            else:
-                mask = np.zeros((1, height, width), dtype=np.float32)
-                region = detection.region
-                if region.width > 0 and region.height > 0:
-                    # Clamp raw extents to the canvas before floor/ceil:
-                    # right/bottom of a finite region can overflow to float
-                    # infinity or to an int beyond float range.
-                    left = math.floor(min(max(region.x, 0), width))
-                    top = math.floor(min(max(region.y, 0), height))
-                    right = math.ceil(min(max(region.right, 0), width))
-                    bottom = math.ceil(min(max(region.bottom, 0), height))
-                    if left < right and top < bottom:
-                        mask[:, top:bottom, left:right] = 1.0
-            mask = dilate_mask(mask, dilation, tapered_corners)
-            masks.append(mask)
-            np.maximum(combined, mask, out=combined)
+        if regions.image_size is not None:
+            height, width = regions.image_size
+        _validate_canvas(width, height, max(1, len(regions.frames)))
+        masks: list[list[np.ndarray]] = []
+        combined = np.zeros((len(regions.frames), height, width), dtype=np.float32)
+        for index, frame in enumerate(regions.frames):
+            frame_masks: list[np.ndarray] = []
+            for item in frame:
+                pixels = item.to_mask(width, height)
+                if dilation:
+                    footprint = ndimage.generate_binary_structure(2, 1 if tapered_corners else 2)
+                    operation = ndimage.maximum_filter if dilation > 0 else ndimage.minimum_filter
+                    for _ in range(abs(dilation)):
+                        pixels = operation(pixels, footprint=footprint, mode="constant", cval=0)
+                frame_masks.append(pixels[None])
+                np.maximum(combined[index], pixels, out=combined[index])
+            masks.append(frame_masks)
         return cls.outputs(masks=masks, combined=combined)
 
 
-DETECTION_NODES: tuple[type[Node], ...] = (
-    MakeDetection,
-    DetectionInfo,
-    DetectionFilter,
-    DetectionSort,
-    DetectionsToMasks,
+REGION_NODES: tuple[type[Node], ...] = (
+    CreateRegion,
+    RegionInformation,
+    FilterRegions,
+    SortRegions,
+    RegionsToMasks,
 )
-
-
-__all__ = [
-    "DETECTION_NODES",
-    "DetectionFilter",
-    "DetectionInfo",
-    "DetectionSort",
-    "DetectionsToMasks",
-    "MakeDetection",
-]

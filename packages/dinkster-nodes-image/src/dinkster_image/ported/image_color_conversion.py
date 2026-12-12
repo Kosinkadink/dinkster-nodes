@@ -5,21 +5,30 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import replace
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     IMAGE_TYPE,
+    Choice,
     ComboOption,
     ComboWidget,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Option,
+    Output,
+    Record,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -93,8 +102,8 @@ _LOTTES_HDR_PARAMETERS = (
 _COLOR_SPACES = ("sRGB", "HDR", "HDR ACEScct", "HDR LogC3", "HDR PQ", "linear", "linear ACEScg")
 
 
-def _combo(name: str, options: tuple[str, ...], default: str) -> InputSpec:
-    return InputSpec(
+def _combo(name: str, options: tuple[str, ...], default: str) -> Input:
+    return Input(
         name,
         _COMBO,
         default=default,
@@ -190,20 +199,20 @@ class ImageSDRToHDR(Node):
                 "Expand sRGB brightness into Rec.2020 HLG HDR. Save the result with the HDR "
                 "color space selected. Alpha is preserved."
             ),
-            inputs=(InputSpec("image", _IMAGE, doc="SDR image(s) in sRGB."),),
-            combos=(
-                DynamicComboSpec(
+            body=(
+                Input("image", _IMAGE, tooltip="SDR image(s) in sRGB."),
+                Choice(
                     "algorithm",
-                    (
-                        DynamicComboOption(
+                    options=(
+                        Option(
                             "lottes",
-                            (
-                                InputSpec(
+                            rows=(
+                                Input(
                                     "target_luminance",
                                     _FLOAT,
                                     default=650.0,
                                     widget=NumberWidget(min=0.0, max=10000.0, step=1.0),
-                                    doc=(
+                                    tooltip=(
                                         "Peak-white target in nits. 0 keeps the calibrated "
                                         "rendering. Dark "
                                         "images are not normalized to this peak."
@@ -212,22 +221,26 @@ class ImageSDRToHDR(Node):
                             ),
                         ),
                     ),
-                    doc=(
+                    tooltip=(
                         "Lottes-style rational expansion blended with a calibrated monotonic "
                         "log-gain curve."
                     ),
                 ),
+                Output("IMAGE", _IMAGE),
             ),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
-            input_order=("image", "algorithm"),
         )
         return with_identity_replacement(schema, "ImageSDRToHDR")
 
     @classmethod
-    def execute(cls, *, image: Any, algorithm: str, **inputs: Any) -> Mapping[str, object]:
-        if algorithm != "lottes":
-            raise ValueError(f"Unsupported HDR algorithm: {algorithm}")
-        target_luminance = inputs["algorithm.target_luminance"] or None
+    def execute(
+        cls,
+        *,
+        image: Any,
+        algorithm: Record,
+    ) -> Mapping[str, object]:
+        if algorithm.key != "lottes":
+            raise ValueError(f"Unsupported HDR algorithm: {algorithm.key}")
+        target_luminance = cast("float", algorithm["target_luminance"]) or None
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
@@ -258,14 +271,118 @@ class ImageColorSpace(Node):
                 "HDR LogC3, linear ACEScg, and HDR ACEScct. Straight alpha is not "
                 "color-transformed."
             ),
-            inputs=(
-                InputSpec("image", _IMAGE),
+            body=(
+                Input("image", _IMAGE),
                 _combo("source", _COLOR_SPACES, "sRGB"),
                 _combo("destination", _COLOR_SPACES, "sRGB"),
+                Output("IMAGE", _IMAGE),
             ),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
         )
-        return with_identity_replacement(schema, "ImageColorSpace")
+        schema = with_identity_replacement(schema, "ImageColorSpace")
+        default_controls = ReplacementPredicate.all_of(
+            ReplacementPredicate.value_equals("exposure", 0.0),
+            ReplacementPredicate.value_equals("saturation", 1.0),
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("exposure")),
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("saturation")),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "HDRPreviewKJ",
+                    migration=ReplacementMigration(
+                        ("image", "exposure", "saturation", "fps", "input_space")
+                    ),
+                    source_body=(
+                        Input("image", _IMAGE),
+                        Input("exposure", _FLOAT, default=0.0),
+                        Input("saturation", _FLOAT, default=1.0),
+                        Input("fps", _FLOAT, default=24.0, required=False),
+                        Input(
+                            "input_space",
+                            _COMBO,
+                            default="logc3",
+                            required=False,
+                            widget=ComboWidget(
+                                tuple(ComboOption(space) for space in ("logc3", "linear", "srgb"))
+                            ),
+                        ),
+                        Output("image", _IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals("input_space", source),
+                                *(
+                                    ReplacementPredicate.input_connected(field)
+                                    if wired
+                                    else ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(field)
+                                    )
+                                    for field, wired in (
+                                        ("input_space", space_wired),
+                                        ("fps", rate_wired),
+                                    )
+                                ),
+                                ReplacementPredicate.not_(default_controls)
+                                if controls_lost
+                                else default_controls,
+                            )
+                            if source != "logc3" or space_wired or rate_wired or controls_lost
+                            else None,
+                            nodes={"preview": ReplacementNode("dinkster.utilities.preview")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "source": MappingSource.constant(target),
+                                "destination": MappingSource.constant("sRGB"),
+                                "preview:frame_rate": MappingSource.from_value("fps"),
+                            },
+                            links=(ReplacementLink("IMAGE", "preview:input"),),
+                            outputs={"IMAGE": "image"},
+                            warning=" ".join(
+                                sentence
+                                for enabled, sentence in (
+                                    (
+                                        controls_lost,
+                                        "Exposure and saturation controls are not kept.",
+                                    ),
+                                    (
+                                        source != "srgb",
+                                        "For HDR input the output image "
+                                        "is tone mapped differently.",
+                                    ),
+                                    (
+                                        space_wired,
+                                        "The input space could not be read from its wire; "
+                                        "the saved input space was used.",
+                                    ),
+                                    (
+                                        rate_wired,
+                                        "The frame rate could not be read from its wire; "
+                                        "the saved frame rate was used.",
+                                    ),
+                                )
+                                if enabled
+                            ),
+                        )
+                        for source, target in (
+                            ("linear", "linear"),
+                            ("srgb", "sRGB"),
+                            ("logc3", "HDR LogC3"),
+                        )
+                        for space_wired, rate_wired in (
+                            (True, True),
+                            (True, False),
+                            (False, True),
+                            (False, False),
+                        )
+                        for controls_lost in (True, False)
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, image: Any, source: str, destination: str) -> Mapping[str, object]:

@@ -1,29 +1,30 @@
-"""Load VAEs and Diffusers trees selected inside exact-kind grants."""
+"""Load VAEs selected inside exact-kind grants."""
 
 from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from pathlib import Path
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    CLIP_TYPE,
     CORE_COMBO,
-    MODEL_TYPE,
     VAE_TYPE,
     AssetRef,
     AssetWidget,
-    Deprecation,
-    InputSpec,
+    ComboWidget,
+    Input,
     LocalAssetRef,
+    MappingSource,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
-    mount_roots_for_kind,
     resolve_asset_selection,
     with_identity_replacement,
 )
@@ -32,23 +33,56 @@ from dinkster_api.v1 import (
 class VAELoader(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.vae_loader",
                 display_name="Load VAE",
                 category="model/loaders",
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "vae_name",
                         TypeExpr.union(CORE_COMBO, ASSET_TYPE),
                         widget=AssetWidget(kind="model/vae", selection=True),
                     ),
+                    Output("VAE", TypeExpr.concrete(VAE_TYPE)),
                 ),
-                outputs=(OutputSpec("VAE", TypeExpr.concrete(VAE_TYPE)),),
-                # Source strings name live grants, not immutable file revisions.
                 idempotent=False,
             ),
             "VAELoader",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "VAELoaderKJ",
+                    source_body=(
+                        Input("vae_name", TypeExpr.concrete(CORE_COMBO), widget=ComboWidget(())),
+                        Input(
+                            "device",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="main_device",
+                            widget=ComboWidget(("main_device", "cpu")),
+                        ),
+                        Input(
+                            "weight_dtype",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="bf16",
+                            widget=ComboWidget(("bf16", "fp16", "fp32")),
+                        ),
+                        Output("VAE", TypeExpr.concrete(VAE_TYPE)),
+                    ),
+                    migration=ReplacementMigration(("vae_name", "device", "weight_dtype")),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"vae_name": MappingSource.copy("vae_name")},
+                            outputs={"VAE": "VAE"},
+                            warning="The device and precision choices are not preserved.",
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -107,47 +141,3 @@ class VAELoader(Node):
         if path is not None:
             vae.patcher.cached_patcher_init = (sd.load_vae_patcher, (path, metadata, None))
         return cls.outputs(VAE=vae)
-
-
-class DiffusersLoader(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.diffusers_loader",
-                display_name="Load Diffusers Model (DEPRECATED)",
-                category="model/loaders",
-                inputs=(
-                    InputSpec(
-                        "model_path",
-                        TypeExpr.concrete(CORE_COMBO),
-                        widget=AssetWidget(kind="model/diffusers", selection=True),
-                    ),
-                ),
-                outputs=(
-                    OutputSpec("MODEL", TypeExpr.concrete(MODEL_TYPE)),
-                    OutputSpec("CLIP", TypeExpr.concrete(CLIP_TYPE)),
-                    OutputSpec("VAE", TypeExpr.concrete(VAE_TYPE)),
-                ),
-                idempotent=False,
-                deprecation=Deprecation("Deprecated in ComfyUI."),
-                search_visibility="deprecated",
-                search_terms=("load diffusers model",),
-            ),
-            "DiffusersLoader",
-        )
-
-    @classmethod
-    def execute(cls, *, model_path: str) -> Mapping[str, object]:
-        path = resolve_asset_selection("model/diffusers", model_path)
-        if not isinstance(path, Path):
-            raise TypeError("Diffusers selection requires a directory subtree")
-        initialize_inference_process()
-        diffusers_load = importlib.import_module("dinkster_inference.diffusers_load")
-        model, clip, vae = diffusers_load.load_diffusers(
-            str(path),
-            output_vae=True,
-            output_clip=True,
-            embedding_directory=[str(root) for root in mount_roots_for_kind("model/embedding")],
-        )
-        return cls.outputs(MODEL=model, CLIP=clip, VAE=vae)

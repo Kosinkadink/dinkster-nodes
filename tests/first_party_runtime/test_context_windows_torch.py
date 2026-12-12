@@ -13,15 +13,16 @@ import torch
 from dinkster_api.v1 import (
     CORE_STRING,
     MODEL_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
 )
 from dinkster_graph import Graph, GraphNode, Link
 from dinkster_ltx.context_windows import LTXVContextWindows
+from dinkster_minimax.context_windows import MiniMaxH3ContextWindows
 from dinkster_models.context_windows import ContextWindowsManual
 from dinkster_wan.context_windows import WanContextWindowsManual
 
@@ -108,12 +109,37 @@ def test_context_window_nodes_clone_and_configure_model_patcher(
     assert handler.causal_window_fix is (inputs.get("causal_window_fix") is not False)
 
 
+@pytest.mark.parametrize(
+    ("frames", "window_size", "starts"),
+    ((38, 7, (0, 5, 10, 15, 20)), (39, 12, (0, 5, 10, 15))),
+)
+def test_minimax_windows_snap_to_chunks_and_bound_overlap_without_mutating_source(
+    frames: int, window_size: int, starts: tuple[int, ...]
+) -> None:
+    source = _model_patcher()
+    patched = MiniMaxH3ContextWindows.execute(
+        model=source,
+        context_length=frames,
+        context_overlap=124,
+        fuse_method="pyramid",
+        freenoise=True,
+    )["MODEL"]
+    video = torch.arange(27, dtype=torch.float32).reshape(1, 1, 27, 1, 1)
+    handler = patched.model_options["context_handler"]
+    windows = handler.get_context_windows(patched.model, video, patched.model_options)
+    assert [window.index_list for window in windows] == [
+        list(range(start, start + window_size)) for start in starts
+    ]
+    assert "context_handler" not in source.model_options
+    assert handler.causal_window_fix is False
+
+
 class ContextWindowSource(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="context-window-fixture.source",
-            outputs=(OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),),
+            body=(Output("model", TypeExpr.concrete(MODEL_TYPE)),),
         )
 
     @classmethod
@@ -126,12 +152,12 @@ class ContextWindowConsumer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="context-window-fixture.consumer",
-            inputs=(
-                InputSpec("manual", TypeExpr.concrete(MODEL_TYPE)),
-                InputSpec("wan", TypeExpr.concrete(MODEL_TYPE)),
-                InputSpec("ltxv", TypeExpr.concrete(MODEL_TYPE)),
+            body=(
+                Input("manual", TypeExpr.concrete(MODEL_TYPE)),
+                Input("wan", TypeExpr.concrete(MODEL_TYPE)),
+                Input("ltxv", TypeExpr.concrete(MODEL_TYPE)),
+                Output("summary", TypeExpr.concrete(CORE_STRING)),
             ),
-            outputs=(OutputSpec("summary", TypeExpr.concrete(CORE_STRING)),),
         )
 
     @classmethod

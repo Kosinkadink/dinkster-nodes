@@ -6,17 +6,18 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     LATENT_TYPE,
-    InputSpec,
+    Input,
     LatentStream,
     MultiStreamLatent,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_metadata
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -46,11 +47,11 @@ class LTXVConcatAVLatent(Node):
                 "(any AV model, e.g. LTXV or MiniMax H3)."
             ),
             category="model/latent/ltxv",
-            inputs=(
-                InputSpec("video_latent", _LATENT),
-                InputSpec("audio_latent", _LATENT),
+            body=(
+                Input("video_latent", _LATENT),
+                Input("audio_latent", _LATENT),
+                Output("LATENT", _LATENT, label="latent"),
             ),
-            outputs=(OutputSpec("LATENT", _LATENT, display_name="latent"),),
         )
         return with_identity_replacement(schema, "LTXVConcatAVLatent")
 
@@ -96,6 +97,13 @@ class LTXVConcatAVLatent(Node):
         audio = cast("Mapping[str, Any]", materialize_latent(audio_latent))
         output = dict(video)
         output.update(audio)
+        video_metadata = latent_metadata(video)
+        if "stream_metadata" in video_metadata:
+            video_metadata = video_metadata["stream_metadata"].get("video", {})
+        audio_metadata = latent_metadata(audio)
+        for key in latent_metadata(output):
+            output.pop(key)
+        output["stream_metadata"] = {"video": video_metadata, "audio": audio_metadata}
         video_samples = video["samples"]
         audio_samples = audio["samples"]
         video_mask = video.get("noise_mask")
@@ -131,10 +139,10 @@ class LTXVSeparateAVLatent(Node):
                 "(any AV model, e.g. LTXV or MiniMax H3)."
             ),
             category="model/latent/ltxv",
-            inputs=(InputSpec("av_latent", _LATENT),),
-            outputs=(
-                OutputSpec("VIDEO_LATENT", _LATENT, display_name="video_latent"),
-                OutputSpec("AUDIO_LATENT", _LATENT, display_name="audio_latent"),
+            body=(
+                Input("av_latent", _LATENT),
+                Output("VIDEO_LATENT", _LATENT),
+                Output("AUDIO_LATENT", _LATENT),
             ),
         )
         return with_identity_replacement(schema, "LTXVSeparateAVLatent")
@@ -146,6 +154,12 @@ class LTXVSeparateAVLatent(Node):
         video_samples, audio_samples = _streams(latent["samples"])
         video = dict(latent)
         audio = dict(latent)
+        metadata = latent.get("stream_metadata")
+        if metadata is not None:
+            for target, role in ((video, "video"), (audio, "audio")):
+                for key in latent_metadata(latent):
+                    target.pop(key, None)
+                target.update(metadata.get(role, {}))
         video["samples"] = video_samples
         audio["samples"] = audio_samples
         if latent.get("noise_mask") is not None:

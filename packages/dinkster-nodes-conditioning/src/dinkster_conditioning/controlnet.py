@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -16,15 +17,23 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
     TypeExpr,
+    ValueTransform,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -53,8 +62,8 @@ _UNION_CONTROLNET_TYPES = {
 }
 
 
-def _strength() -> InputSpec:
-    return InputSpec(
+def _strength() -> Input:
+    return Input(
         "strength",
         TypeExpr.concrete(CORE_FLOAT),
         default=1.0,
@@ -62,84 +71,56 @@ def _strength() -> InputSpec:
     )
 
 
-def _range(*, advanced: bool = False) -> tuple[InputSpec, ...]:
+def _range() -> tuple[Input, ...]:
     return tuple(
-        InputSpec(
+        Input(
             name,
             TypeExpr.concrete(CORE_FLOAT),
             default=default,
             widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-            advanced=advanced,
         )
         for name, default in (("start_percent", 0.0), ("end_percent", 1.0))
     )
 
 
-class ControlNetApply(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.conditioning.control_net_apply",
-                display_name="Apply ControlNet (DEPRECATED)",
-                category=_CATEGORY,
-                inputs=(
-                    InputSpec("conditioning", _CONDITIONING),
-                    InputSpec("control_net", _CONTROL_NET),
-                    InputSpec("image", _IMAGE),
-                    _strength(),
-                ),
-                outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
-            ),
-            "ControlNetApply",
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        conditioning: Sequence[Sequence[Any]],
-        control_net: Any,
-        image: object,
-        strength: float = 1.0,
-    ) -> Mapping[str, object]:
-        if strength == 0:
-            return cls.outputs(CONDITIONING=conditioning)
-        hint: Any = materialize_image(image)
-        hint = hint.movedim(-1, 1)
-        result: list[list[Any]] = []
-        for text, metadata in conditioning:
-            control = control_net.copy().set_cond_hint(hint, strength)
-            if "control" in metadata:
-                control.set_previous_controlnet(metadata["control"])
-            result.append([text, {**metadata, "control": control, "control_apply_to_uncond": True}])
-        return cls.outputs(CONDITIONING=result)
-
-
 class ControlNetApplyAdvanced(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.conditioning.control_net_apply_advanced",
                 display_name="Apply ControlNet",
                 category=_CATEGORY,
                 search_terms=("controlnet", "apply controlnet", "use controlnet", "control net"),
-                inputs=(
-                    InputSpec("positive", _CONDITIONING),
-                    InputSpec("negative", _CONDITIONING),
-                    InputSpec("control_net", _CONTROL_NET),
-                    InputSpec("image", _IMAGE),
+                body=(
+                    Input("positive", _CONDITIONING),
+                    Input("negative", _CONDITIONING),
+                    Input("control_net", _CONTROL_NET),
+                    Input("image", _IMAGE),
                     _strength(),
                     *_range(),
-                    InputSpec("vae", _VAE, required=False),
-                ),
-                outputs=(
-                    OutputSpec("positive", _CONDITIONING),
-                    OutputSpec("negative", _CONDITIONING),
+                    Input("vae", _VAE, required=False),
+                    Output("positive", _CONDITIONING),
+                    Output("negative", _CONDITIONING),
                 ),
             ),
             "ControlNetApplyAdvanced",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    from_type="ControlNetApplySD3",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={port.id: MappingSource.copy(port.id) for port in schema.inputs},
+                            outputs={"positive": "positive", "negative": "negative"},
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -188,25 +169,73 @@ class ControlNetApplyAdvanced(Node):
 class SetUnionControlNetType(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.conditioning.set_union_control_net_type",
                 display_name="Set Union ControlNet Type",
                 category=_CATEGORY,
                 search_terms=("set controlnet type", "union controlnet type"),
-                inputs=(
-                    InputSpec("control_net", _CONTROL_NET),
-                    InputSpec(
+                body=(
+                    Input("control_net", _CONTROL_NET),
+                    Input(
                         "type",
                         TypeExpr.concrete(CORE_COMBO),
                         widget=ComboWidget(
                             tuple(ComboOption(name) for name in ("auto", *_UNION_CONTROLNET_TYPES))
                         ),
                     ),
+                    Output("CONTROL_NET", _CONTROL_NET),
                 ),
-                outputs=(OutputSpec("CONTROL_NET", _CONTROL_NET),),
             ),
             "SetUnionControlNetType",
+        )
+        types = {
+            "auto": "auto",
+            "canny": "openpose",
+            "tile": "depth",
+            "depth": "hed/pidi/scribble/ted",
+            "blur": "canny/lineart/anime_lineart/mlsd",
+            "pose": "normal",
+            "gray": "segment",
+            "low quality": "tile",
+        }
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SetShakkerLabsUnionControlNetType",
+                    migration=ReplacementMigration(("control_net", "type")),
+                    source_body=(
+                        Input("control_net", _CONTROL_NET),
+                        Input(
+                            "type",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="auto",
+                            widget=ComboWidget(tuple(types)),
+                        ),
+                        Output("CONTROL_NET", _CONTROL_NET),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "control_net": MappingSource.copy("control_net"),
+                                "type": MappingSource.from_value(
+                                    "type", ValueTransform.enum_rename(types)
+                                ),
+                            },
+                            outputs={"CONTROL_NET": "CONTROL_NET"},
+                            when=ReplacementPredicate.input_connected("type") if wired else None,
+                            warning="The type could not be read from its wire; "
+                            "the saved type was used."
+                            if wired
+                            else "",
+                        )
+                        for wired in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -226,19 +255,17 @@ class ControlNetInpaintingAliMamaApply(Node):
                 display_name="Apply ControlNet Inpainting (AliMama)",
                 category=_CATEGORY,
                 search_terms=("masked controlnet",),
-                inputs=(
-                    InputSpec("positive", _CONDITIONING),
-                    InputSpec("negative", _CONDITIONING),
-                    InputSpec("control_net", _CONTROL_NET),
-                    InputSpec("vae", _VAE),
-                    InputSpec("image", _IMAGE),
-                    InputSpec("mask", TypeExpr.concrete(MASK_TYPE)),
+                body=(
+                    Input("positive", _CONDITIONING),
+                    Input("negative", _CONDITIONING),
+                    Input("control_net", _CONTROL_NET),
+                    Input("vae", _VAE),
+                    Input("image", _IMAGE),
+                    Input("mask", TypeExpr.concrete(MASK_TYPE)),
                     _strength(),
-                    *_range(advanced=True),
-                ),
-                outputs=(
-                    OutputSpec("positive", _CONDITIONING),
-                    OutputSpec("negative", _CONDITIONING),
+                    Section("advanced", label="Advanced", collapsed=True, rows=(*_range(),)),
+                    Output("positive", _CONDITIONING),
+                    Output("negative", _CONDITIONING),
                 ),
             ),
             "ControlNetInpaintingAliMamaApply",
@@ -263,6 +290,7 @@ class ControlNetInpaintingAliMamaApply(Node):
         if control_net.concat_mask:
             utils = importlib.import_module("dinkster_inference.utils")
             mask_value: Any = materialize_image(mask)
+            image_value, mask_value = match_batch_counts([image_value, mask_value])
             inverse_mask = 1.0 - mask_value.reshape(
                 (-1, 1, mask_value.shape[-2], mask_value.shape[-1])
             )

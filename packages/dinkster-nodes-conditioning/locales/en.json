@@ -69,9 +69,6 @@
     "dinkster.conditioning.inpaint_model_conditioning": {
       "displayName": "InpaintModelConditioning"
     },
-    "dinkster.conditioning.control_net_apply": {
-      "displayName": "Apply ControlNet (DEPRECATED)"
-    },
     "dinkster.conditioning.control_net_apply_advanced": {
       "displayName": "Apply ControlNet"
     },
@@ -166,9 +163,6 @@
     ],
     "dinkster.conditioning.inpaint_model_conditioning": [
       "InpaintModelConditioning"
-    ],
-    "dinkster.conditioning.control_net_apply": [
-      "ControlNetApply"
     ],
     "dinkster.conditioning.control_net_apply_advanced": [
       "controlnet",

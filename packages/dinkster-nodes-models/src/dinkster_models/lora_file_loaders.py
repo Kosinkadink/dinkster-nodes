@@ -5,23 +5,37 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
     CLIP_TYPE,
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
+    CORE_STRING,
     MODEL_TYPE,
     AssetRef,
     AssetWidget,
-    InputFamilySpec,
-    InputSpec,
+    ComboWidget,
+    Group,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     LocalAssetRef,
+    MappingSource,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Record,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     obtain_resident,
@@ -71,18 +85,18 @@ class _Tensor(Protocol):
     def untyped_storage(self) -> _Storage: ...
 
 
-def _strength(name: str, *, doc: str = "") -> InputSpec:
-    return InputSpec(
+def _strength(name: str, *, doc: str = "") -> Input:
+    return Input(
         name,
         _FLOAT,
         default=1.0,
         widget=NumberWidget(min=-100.0, max=100.0, step=0.01),
-        doc=doc,
+        tooltip=doc,
     )
 
 
-def _asset_input(*, doc: str = _LORA_TOOLTIP) -> InputSpec:
-    return InputSpec("lora_name", _ASSET, widget=AssetWidget(kind="model/lora"), doc=doc)
+def _asset_input(*, doc: str = _LORA_TOOLTIP) -> Input:
+    return Input("lora_name", _ASSET, widget=AssetWidget(kind="model/lora"), tooltip=doc)
 
 
 def _ram_bytes(value: Any) -> int:
@@ -164,8 +178,12 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
             search_terms=()
             if bypass
             else ("lora", "load lora", "apply lora", "lora loader", "lora model"),
-            inputs=(InputSpec("model", _MODEL), _asset_input(doc=""), _strength("strength_model")),
-            outputs=(OutputSpec("MODEL", _MODEL),),
+            body=(
+                Input("model", _MODEL),
+                _asset_input(doc=""),
+                _strength("strength_model"),
+                Output("MODEL", _MODEL),
+            ),
         )
     return NodeSchema(
         node_type=node_type,
@@ -185,16 +203,14 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
         search_terms=()
         if bypass
         else ("lora", "load lora", "apply lora", "lora loader", "lora model"),
-        inputs=(
-            InputSpec("model", _MODEL, doc=_MODEL_TOOLTIP),
-            InputSpec("clip", _CLIP, doc=_CLIP_TOOLTIP),
+        body=(
+            Input("model", _MODEL, tooltip=_MODEL_TOOLTIP),
+            Input("clip", _CLIP, tooltip=_CLIP_TOOLTIP),
             _asset_input(),
             _strength("strength_model", doc=_STRENGTH_TOOLTIP.format("diffusion model")),
             _strength("strength_clip", doc=_STRENGTH_TOOLTIP.format("CLIP model")),
-        ),
-        outputs=(
-            OutputSpec("MODEL", _MODEL, doc="The modified diffusion model."),
-            OutputSpec("CLIP", _CLIP, doc="The modified CLIP model."),
+            Output("MODEL", _MODEL, tooltip="The modified diffusion model."),
+            Output("CLIP", _CLIP, tooltip="The modified CLIP model."),
         ),
     )
 
@@ -281,43 +297,34 @@ class LoraLoaderBypassModelOnly(Node):
         return cls.outputs(MODEL=model)
 
 
-def _stack_family(doc: str) -> InputFamilySpec:
-    return InputFamilySpec(
+def _stack_family(doc: str) -> Group:
+    return Group(
         "loras",
-        (
-            InputSpec(
+        member=(
+            Input(
                 "lora_name",
                 _ASSET,
                 widget=AssetWidget(kind="model/lora"),
-                doc="The name of the LoRA file to apply.",
+                tooltip="The name of the LoRA file to apply.",
             ),
             _strength("strength", doc=_STACK_STRENGTH_TOOLTIP),
-            InputSpec(
+            Input(
                 "enabled",
                 TypeExpr.concrete(CORE_BOOLEAN),
                 default=True,
-                doc="Turn off to skip this LoRA without changing its file or strength.",
+                tooltip="Turn off to skip this LoRA without changing its file or strength.",
             ),
         ),
         min_members=1,
         max_members=20,
-        doc=doc,
-        display_name="LoRA",
+        tooltip=doc,
+        label="LoRA",
+        keys=Numbered("", start=0),
     )
 
 
-def _rows(loras: Mapping[str, object]) -> tuple[dict[str, object], ...]:
-    rows: dict[str, dict[str, object]] = {}
-    for input_id, value in loras.items():
-        row, separator, field = input_id.partition(".")
-        if not separator:
-            continue
-        rows.setdefault(row, {})[field] = value
-    return tuple(rows.values())
-
-
-def _row_strength(row: Mapping[str, object]) -> float:
-    strength = row.get("strength", 1.0)
+def _row_strength(row: Record) -> float:
+    strength = row["strength"]
     if isinstance(strength, bool) or not isinstance(strength, (int, float)):
         raise TypeError("LoRA strength must be a number")
     return float(strength)
@@ -326,7 +333,7 @@ def _row_strength(row: Mapping[str, object]) -> float:
 class LoadLoraModel(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.load_lora_model",
                 display_name="Load LoRA (Model)",
@@ -337,23 +344,146 @@ class LoadLoraModel(Node):
                     "a LoRA file and its strength."
                 ),
                 search_terms=("lora", "load lora", "apply lora", "lora model", "lora stack"),
-                inputs=(
-                    InputSpec(
-                        "model", _MODEL, doc="The diffusion model the LoRAs will be applied to."
+                body=(
+                    Input(
+                        "model", _MODEL, tooltip="The diffusion model the LoRAs will be applied to."
                     ),
+                    _stack_family("Each row applies one LoRA to the model."),
+                    Output("MODEL", _MODEL, tooltip="The modified diffusion model."),
                 ),
-                input_families=(_stack_family("Each row applies one LoRA to the model."),),
-                outputs=(OutputSpec("MODEL", _MODEL, doc="The modified diffusion model."),),
             ),
             "LoadLoraModel",
         )
+        rules: list[ReplacementRule] = []
+        for source in ("DiTBlockLoraLoader", "LTX2LoraLoaderAdvanced"):
+            layer_names = (
+                ("video", "video_to_audio", "audio", "audio_to_video", "other")
+                if source == "LTX2LoraLoaderAdvanced"
+                else ()
+            )
+            filename = Input(
+                "lora_name", TypeExpr.concrete(CORE_COMBO), default="", widget=ComboWidget(())
+            )
+            model = Input("model", _MODEL)
+            strength = _strength("strength_model")
+            path = Input(
+                "opt_lora_path",
+                TypeExpr.concrete(CORE_STRING),
+                required=False,
+                default=None,
+                pin_first=True,
+            )
+            blocks = Input("blocks", TypeExpr.variable("blocks"), required=False, pin_first=True)
+            layers = tuple(
+                Input(name, _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0))
+                for name in layer_names
+            )
+            has_path = ReplacementPredicate.any_of(
+                ReplacementPredicate.input_connected("opt_lora_path"),
+                ReplacementPredicate.all_of(
+                    ReplacementPredicate.value_present("opt_lora_path"),
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.value_equals("opt_lora_path", None)
+                    ),
+                    ReplacementPredicate.not_(
+                        ReplacementPredicate.value_equals("opt_lora_path", "")
+                    ),
+                ),
+            )
+            has_weights = ReplacementPredicate.any_of(
+                ReplacementPredicate.input_connected("blocks"),
+                *(
+                    ReplacementPredicate.any_of(
+                        ReplacementPredicate.input_connected(name),
+                        ReplacementPredicate.not_(ReplacementPredicate.value_equals(name, 1.0)),
+                    )
+                    for name in layer_names
+                ),
+            )
+            rules.append(
+                ReplacementRule(
+                    source,
+                    source_body=(
+                        *(
+                            (filename, model, strength)
+                            if layer_names
+                            else (model, strength, filename)
+                        ),
+                        path,
+                        blocks,
+                        *layers,
+                        Output("model", _MODEL),
+                        Output("rank", TypeExpr.concrete(CORE_STRING)),
+                        *(
+                            (Output("loaded_keys_info", TypeExpr.concrete(CORE_STRING)),)
+                            if layer_names
+                            else ()
+                        ),
+                    ),
+                    migration=ReplacementMigration(
+                        ("lora_name", "strength_model", *layer_names)
+                        if layer_names
+                        else ("strength_model", "lora_name")
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                has_path if drop_path else ReplacementPredicate.not_(has_path),
+                                has_weights
+                                if drop_weights
+                                else ReplacementPredicate.not_(has_weights),
+                            )
+                            if not (drop_path and drop_weights)
+                            else None,
+                            inputs={"model": MappingSource.copy("model")},
+                            input_families={
+                                "loras": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build(
+                                        "0",
+                                        inputs={
+                                            "lora_name": MappingSource.copy("lora_name"),
+                                            "strength": MappingSource.copy("strength_model"),
+                                            "enabled": MappingSource.constant(True),
+                                        },
+                                    )
+                                )
+                            },
+                            outputs={"MODEL": "model"},
+                            discard_inputs=("opt_lora_path", "blocks", *layer_names),
+                            warning=" ".join(
+                                text
+                                for text in (
+                                    "The LoRA file path is not preserved; "
+                                    "choose a granted LoRA file."
+                                    if drop_path
+                                    else "",
+                                    "Per-block and layer strengths are not preserved."
+                                    if drop_weights and layer_names
+                                    else "Per-block strengths are not preserved."
+                                    if drop_weights
+                                    else "",
+                                )
+                                if text
+                            ),
+                        )
+                        for drop_path, drop_weights in (
+                            (False, False),
+                            (False, True),
+                            (True, False),
+                            (True, True),
+                        )
+                    ),
+                )
+            )
+        return replace(schema, replacements=(*schema.replacements, *rules))
 
     @classmethod
-    def execute(cls, *, model: Any, loras: Mapping[str, object]) -> Mapping[str, object]:
-        for row in _rows(loras):
+    def execute(cls, *, model: Any, loras: Members[Record]) -> Mapping[str, object]:
+        for row in loras:
             lora_name = row.get("lora_name")
             strength = _row_strength(row)
-            if not lora_name or not row.get("enabled", True) or strength == 0:
+            if not lora_name or not row["enabled"] or strength == 0:
                 continue
             model, _ = _apply_lora(model, None, lora_name, strength, 0.0, bypass=False)
         return cls.outputs(MODEL=model)
@@ -373,23 +503,23 @@ class LoadLoraTextEncoder(Node):
                     "a LoRA file and its strength."
                 ),
                 search_terms=("lora", "load lora", "apply lora", "clip lora", "lora stack"),
-                inputs=(
-                    InputSpec(
-                        "clip", _CLIP, doc="The CLIP text encoder the LoRAs will be applied to."
+                body=(
+                    Input(
+                        "clip", _CLIP, tooltip="The CLIP text encoder the LoRAs will be applied to."
                     ),
+                    _stack_family("Each row applies one LoRA to the text encoder."),
+                    Output("CLIP", _CLIP, tooltip="The modified CLIP text encoder."),
                 ),
-                input_families=(_stack_family("Each row applies one LoRA to the text encoder."),),
-                outputs=(OutputSpec("CLIP", _CLIP, doc="The modified CLIP text encoder."),),
             ),
             "LoadLoraTextEncoder",
         )
 
     @classmethod
-    def execute(cls, *, clip: Any, loras: Mapping[str, object]) -> Mapping[str, object]:
-        for row in _rows(loras):
+    def execute(cls, *, clip: Any, loras: Members[Record]) -> Mapping[str, object]:
+        for row in loras:
             lora_name = row.get("lora_name")
             strength = _row_strength(row)
-            if not lora_name or not row.get("enabled", True) or strength == 0:
+            if not lora_name or not row["enabled"] or strength == 0:
                 continue
             _, clip = _apply_lora(None, clip, lora_name, 0.0, strength, bypass=False)
         return cls.outputs(CLIP=clip)

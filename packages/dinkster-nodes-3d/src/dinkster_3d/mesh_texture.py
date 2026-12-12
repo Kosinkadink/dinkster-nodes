@@ -10,16 +10,18 @@ from typing import Any
 from dinkster_api.v1 import (
     IMAGE_TYPE,
     MESH_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    Record,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     materialize_mesh,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import resize_spatial
 
 
 class MeshTextureToImage(Node):
@@ -34,10 +36,12 @@ class MeshTextureToImage(Node):
                 "roughness, occlusion and normal_map. Channels with nothing baked come back "
                 "neutral (occlusion white, normal flat)."
             ),
-            inputs=(InputSpec("mesh", TypeExpr.concrete(MESH_TYPE)),),
-            outputs=tuple(
-                OutputSpec(name, TypeExpr.concrete(IMAGE_TYPE))
-                for name in ("base_color", "metallic", "roughness", "occlusion", "normal_map")
+            body=(
+                Input("mesh", TypeExpr.concrete(MESH_TYPE)),
+                *tuple(
+                    Output(name, TypeExpr.concrete(IMAGE_TYPE))
+                    for name in ("base_color", "metallic", "roughness", "occlusion", "normal_map")
+                ),
             ),
         )
         return with_identity_replacement(schema, "MeshTextureToImage")
@@ -138,15 +142,15 @@ class ApplyTextureToMesh(Node):
                 "Attaches baked texture IMAGEs to a mesh's UV layout for SaveGLB. "
                 "Feed the SAME mesh you baked"
             ),
-            inputs=(
-                InputSpec("mesh", TypeExpr.concrete(MESH_TYPE)),
-                InputSpec("base_color", TypeExpr.concrete(IMAGE_TYPE)),
+            body=(
+                Input("mesh", TypeExpr.concrete(MESH_TYPE)),
+                Input("base_color", TypeExpr.concrete(IMAGE_TYPE)),
                 *(
-                    InputSpec(name, TypeExpr.concrete(IMAGE_TYPE), required=False)
+                    Input(name, TypeExpr.concrete(IMAGE_TYPE), required=False)
                     for name in ("metallic", "roughness", "occlusion", "normal_map")
                 ),
+                Output("mesh", TypeExpr.concrete(MESH_TYPE)),
             ),
-            outputs=(OutputSpec("mesh", TypeExpr.concrete(MESH_TYPE)),),
         )
         return with_identity_replacement(schema, "ApplyTextureToMesh")
 
@@ -240,14 +244,14 @@ class ApplyTextureToMesh(Node):
                 if image is None:
                     return torch.full((batch, height, width, 1), default)
                 value = image[..., 0:1].float().clamp(0.0, 1.0).cpu()
-                if int(value.shape[1]) != height or int(value.shape[2]) != width:
-                    value = torch.nn.functional.interpolate(
-                        value.permute(0, 3, 1, 2),
-                        size=(height, width),
-                        mode="bilinear",
-                        align_corners=False,
-                    ).permute(0, 2, 3, 1)
-                return value
+                return resize_spatial(
+                    value.movedim(-1, 1),
+                    (height, width),
+                    Record(
+                        "resize to the first",
+                        {"method": "bilinear", "antialias": False, "fit": "stretch"},
+                    ),
+                ).movedim(1, -1)
 
             out.metallic_roughness = torch.cat(
                 [channel(maps[2], 1.0), channel(maps[1], 1.0), channel(maps[0], 0.0)], dim=-1

@@ -14,7 +14,14 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from dinkster_assets import AssetError, AssetRef, AssetVault, LibraryStore, digest_bytes
 from dinkster_assets.scratch import claim_inactive_produced_job
-from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, graph_to_wire
+from dinkster_graph import (
+    Graph,
+    GraphNode,
+    Link,
+    TypedLiteral,
+    graph_to_wire,
+    migrate_node_replacements,
+)
 from dinkster_schema import Node
 from dinkster_server import ServerLibrary, create_app
 from dinkster_values import TypeRegistry, Value
@@ -190,8 +197,8 @@ def test_composed_server_end_to_end(tmp_path: Path) -> None:
             assert data["nodes"]["dinkster.text.string_concatenate"]["pack"] == "dinkster-text"
             blob_size = next(
                 item
-                for item in data["nodes"]["iso.blob_out"]["interface"]
-                if item["role"] == "input" and item["id"] == "size"
+                for item in data["nodes"]["iso.blob_out"]["body"]
+                if item["kind"] == "input" and item["id"] == "size"
             )
             assert blob_size["widget"] == {
                 "type": "isopack.size",
@@ -321,28 +328,33 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                     ),
                     "false": GraphNode("dinkster.utilities.primitive_boolean", {"value": False}),
                     "not": GraphNode(
-                        "dinkster.utilities.comfy_not_node", {"value": Link("length", "length")}
+                        "ComfyNotNode",
+                        {"value": Link("length", "length")},
                     ),
                     "and": GraphNode(
-                        "dinkster.utilities.comfy_and_node",
+                        "ComfyAndNode",
                         {
                             "values.value0": Link("length", "length"),
                             "values.value1": Link("false", "BOOLEAN"),
                         },
                     ),
                     "or": GraphNode(
-                        "dinkster.utilities.comfy_or_node",
+                        "ComfyOrNode",
                         {
                             "values.value0": Link("false", "BOOLEAN"),
                             "values.value1": Link("length", "length"),
                         },
                     ),
-                    "combo_default": GraphNode("dinkster.utilities.custom_combo", {"choice": ""}),
+                    "combo_default": GraphNode(
+                        "dinkster.utilities.custom_combo",
+                        {"choice": "", "options": TypedLiteral("list<STRING>", [""])},
+                    ),
                     "combo_index": GraphNode("dinkster.utilities.primitive_int", {"value": 205}),
                     "combo": GraphNode(
                         "dinkster.utilities.custom_combo",
                         {
-                            "choice": "outside-menu",
+                            "choice": "Final",
+                            "options": TypedLiteral("list<STRING>", ["Quick", "Detailed", "Final"]),
                             "index": Link("combo_index", "INT"),
                             "2": TypedLiteral("STRING", "unused sparse option"),
                             "205": Link("text", "STRING"),
@@ -353,6 +365,7 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
                 }
             )
             targets = ["length", "not", "and", "or", "combo_default", "combo"]
+            graph = migrate_node_replacements(graph, composer.composition.schemas)
             result = await engine.run(graph, targets)
             assert result.outputs["length"]["length"].resolve() == 2
             assert result.outputs["not"]["BOOLEAN"].resolve() is False
@@ -360,21 +373,24 @@ def test_pack_namespace_compose_reload_execute_and_reject_second_owner(
             assert result.outputs["or"]["BOOLEAN"].resolve() is True
             assert result.outputs["combo_default"]["STRING"].resolve() == ""
             assert result.outputs["combo_default"]["INDEX"].resolve() == 0
-            assert result.outputs["combo"]["STRING"].resolve() == "outside-menu"
-            assert result.outputs["combo"]["INDEX"].resolve() == 205
+            assert result.outputs["combo"]["STRING"].resolve() == "Final"
+            assert result.outputs["combo"]["INDEX"].resolve() == 2
             repeated = await engine.run(graph, targets)
             assert repeated.executed == ()
             assert "combo" in repeated.cached
-            assert repeated.outputs["combo"]["INDEX"].resolve() == 205
+            assert repeated.outputs["combo"]["INDEX"].resolve() == 2
+            reordered = TypedLiteral("list<STRING>", ["Final", "Quick", "Detailed"])
+            combo = graph.nodes["combo"]
+            assert isinstance(combo, GraphNode)
             changed = Graph(
                 nodes={
                     **graph.nodes,
-                    "combo_index": GraphNode("dinkster.utilities.primitive_int", {"value": -7}),
+                    "combo": GraphNode(combo.node_type, {**combo.inputs, "options": reordered}),
                 }
             )
             changed_result = await engine.run(changed, ["combo"])
-            assert changed_result.outputs["combo"]["STRING"].resolve() == "outside-menu"
-            assert changed_result.outputs["combo"]["INDEX"].resolve() == -7
+            assert changed_result.outputs["combo"]["STRING"].resolve() == "Final"
+            assert changed_result.outputs["combo"]["INDEX"].resolve() == 0
             assert "combo" in changed_result.executed
             with pytest.raises(
                 CompositionError, match="declared by both 'dinkster-utilities' and 'other-owner'"
@@ -563,7 +579,7 @@ def test_lazy_image_pack_resolves_assets_after_host_registration(
                 ),
                 ["load"],
             )
-            loaded = cast("np.ndarray", result.outputs["load"]["IMAGE"].resolve())
+            loaded = cast("np.ndarray", result.outputs["load"]["images"].resolve())
             np.testing.assert_array_equal(cast("np.ndarray", image_input(loaded))[0] * 255, pixels)
         finally:
             await composer.close()
@@ -627,45 +643,17 @@ def test_models_pack_preserves_host_bound_assets(
     run_scenario(scenario())
 
 
-@pytest.mark.parametrize("in_process", (True, False))
-def test_native_comfy_pack_registers_container_literals(in_process: bool) -> None:
-    async def scenario() -> None:
-        composer = ServingComposer(worker_env=WORKER_ENV)
-        try:
-            manifest = TESTS_DIR.parent / "packages/dinkster-nodes-text/dinkster-pack.toml"
-            await composer.add_pack(
-                PackSpec(manifest=manifest, in_process=in_process, trust_reserved=True)
-            )
-            result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "dictionary": GraphNode(
-                            "dinkster.text.convert_dictionary_to_string",
-                            {"dictionary": {"key": [3, True]}, "indent": 0},
-                        ),
-                        "array": GraphNode(
-                            "dinkster.text.convert_array_to_string",
-                            {"array": [3, {"key": False}], "indent": 0},
-                        ),
-                    }
-                ),
-                ["dictionary", "array"],
-            )
-            assert result.outputs["dictionary"]["STRING"].resolve() == '{"key": [3, true]}'
-            assert result.outputs["array"]["STRING"].resolve() == '[3, {"key": false}]'
-        finally:
-            await composer.close()
-
-    run_scenario(scenario())
-
-
 @pytest.mark.parametrize("source", ["image-list", "video-asset"])
-def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: str) -> None:
+def test_subprocess_official_pack_values_through_jobs(
+    tmp_path: Path, source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import io
 
     import av
     import numpy as np
     from PIL import Image
+
+    monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
 
     async def scenario() -> None:
         vault = AssetVault(tmp_path / "vault")
@@ -710,11 +698,9 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                             "dinkster.utilities.list_element",
                             {"list": Link("list", "list"), "index": -1},
                         ),
-                        "info": GraphNode(
-                            "dinkster.image.get_image_size", {"image": Link("select", "item")}
-                        ),
+                        "info": GraphNode("dinkster.image.info", {"image": Link("select", "item")}),
                     }
-                    expected = {"width": 7, "height": 3, "batch_size": 1}
+                    expected = {"width": 7, "height": 3, "count": 1}
                 else:
                     path = tmp_path / "input.mp4"
                     with av.open(str(path), "w") as container:
@@ -734,16 +720,18 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                         "source": GraphNode(
                             "dinkster.video.load_video",
                             {"file": TypedLiteral("ASSET", {"digest": uploaded["digest"]})},
+                            slot_variants={"frames": "off"},
                         ),
                         "frames": GraphNode(
-                            "dinkster.video.get_video_components",
-                            {"video": Link("source", "VIDEO")},
+                            "dinkster.video.get_video_frames",
+                            {"video": Link("source", "video")},
+                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
                         ),
                         "info": GraphNode(
-                            "dinkster.image.get_image_size", {"image": Link("frames", "images")}
+                            "dinkster.image.info", {"image": Link("frames", "images")}
                         ),
                     }
-                    expected = {"width": 32, "height": 16, "batch_size": 2}
+                    expected = {"width": 32, "height": 16, "count": 2}
                 response = await client.post(
                     "/api/jobs",
                     json={
@@ -780,70 +768,5 @@ def test_subprocess_official_pack_values_through_jobs(tmp_path: Path, source: st
                     assert np.array_equal(pixels, np.full((16, 32, 3), 31, dtype=np.uint8))
         finally:
             await composition.close()
-
-    run_scenario(scenario())
-
-
-@pytest.mark.parametrize(
-    "compositor_value, width",
-    [
-        ({"version": 2, "documentDigest": None, "commands": []}, 7),
-        ({}, 7),
-        (None, 7),
-        (
-            {
-                "version": 2,
-                "documentDigest": None,
-                "commands": [{"op": "canvas", "changes": {"width": 5}}],
-            },
-            5,
-        ),
-    ],
-)
-def test_lazy_image_pack_composes_nonempty_layers_with_literal_delta(
-    compositor_value: object, width: int
-) -> None:
-    import numpy as np
-
-    async def scenario() -> None:
-        image = replace(default_pack_spec("dinkster-image"), require_catalog=True)
-        assert not image.in_process
-        assert prepare_catalog(image.manifest, environment=os.environ).ok
-        composer = ServingComposer()
-        try:
-            await composer.add_pack(image)
-            assert composer._records["dinkster-image"].worker.cold
-            result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "image": GraphNode(
-                            "dinkster.image.empty_image",
-                            {"width": 7, "height": 3, "batch_size": 1, "color": 0x123456},
-                        ),
-                        "layer": GraphNode(
-                            "dinkster.image.add_layer", {"image": Link("image", "IMAGE")}
-                        ),
-                        "compose": GraphNode(
-                            "dinkster.image.image_compositor",
-                            {
-                                "layers": Link("layer", "LAYERS"),
-                                **(
-                                    {"compositor": compositor_value}
-                                    if compositor_value is not None
-                                    else {}
-                                ),
-                            },
-                        ),
-                    }
-                ),
-                ["compose"],
-            )
-            pixels = np.asarray(image_input(result.outputs["compose"]["IMAGE"].resolve()))
-            assert pixels.shape == (1, 3, width, 3)
-            expected = np.broadcast_to(np.asarray([0x12, 0x34, 0x56]), pixels.shape)
-            np.testing.assert_array_equal(np.rint(pixels * 255).astype(np.uint8), expected)
-            assert result.diagnostics == ()
-        finally:
-            await composer.close()
 
     run_scenario(scenario())

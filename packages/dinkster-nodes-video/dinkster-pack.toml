@@ -1,7 +1,7 @@
 [pack]
 name = "dinkster-video"
-version = "0.0.8"
-engine = ">=0.0.3,<0.1"
+version = "0.0.12"
+engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.video"]
 type-namespaces = ["INTERP_MODEL", "OPTICAL_FLOW"]
@@ -13,6 +13,9 @@ gpu = true
 [pack.contracts]
 host = "dinkster-pack-host/1"
 api = "dinkster-api/v1"
+
+[pack.dependencies]
+dinkster-image = ">=0.0.1,<1"
 
 [pack.entry]
 nodes = "dinkster_video:NODES"

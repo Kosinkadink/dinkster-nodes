@@ -11,51 +11,19 @@ import torch
 from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
-    InputSpec,
+    Input,
     MultiStreamLatent,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     materialize_latent,
 )
-from dinkster_audio_models.audio_latent import (
-    EmptyAceStep15LatentAudio,
-    EmptyAceStepLatentAudio,
-    EmptyYuE2LatentAudio,
-)
 from dinkster_engine import ExecutionError
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_latent.audio_latent import EmptyLatentAudio, GetAudioLatentSize
+from dinkster_latent.audio_latent import GetAudioLatentSize
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
-
-
-@pytest.mark.parametrize(
-    ("node", "seconds", "shape", "ratio"),
-    (
-        (EmptyLatentAudio, 1.068, (2, 64, 22), 2048),
-        (EmptyLatentAudio, 1.07, (2, 64, 24), 2048),
-        (EmptyAceStepLatentAudio, 1.02, (2, 8, 16, 10), None),
-        (EmptyAceStepLatentAudio, 1.03, (2, 8, 16, 11), None),
-        (EmptyAceStep15LatentAudio, 1.02, (2, 64, 26), 1764),
-        (EmptyAceStep15LatentAudio, 1.06, (2, 64, 26), 1764),
-        (EmptyYuE2LatentAudio, 1.02, (2, 64, 26), 1920),
-        (EmptyYuE2LatentAudio, 1.06, (2, 64, 26), 1920),
-        (EmptyYuE2LatentAudio, 0.0, (2, 64, 1), 1920),
-    ),
-)
-def test_audio_duration_rounding_and_metadata(node, seconds, shape, ratio) -> None:
-    latent = node.execute(seconds=seconds, batch_size=2)["LATENT"]
-    samples = latent["samples"]
-    assert samples.shape == shape
-    assert samples.device.type == "cpu"
-    assert samples.dtype == torch.float32
-    assert not samples.count_nonzero()
-    expected = {"type": "audio"}
-    if ratio is not None:
-        expected["downscale_ratio_temporal"] = ratio
-    assert {key: value for key, value in latent.items() if key != "samples"} == expected
 
 
 @pytest.mark.parametrize("in_process", (True,))
@@ -154,9 +122,11 @@ class SizeSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "audio-size-fixture.source",
-            outputs=tuple(
-                OutputSpec(name, TypeExpr.concrete(LATENT_TYPE))
-                for name in ("plain", "channel", "joint", "reverse")
+            body=(
+                *tuple(
+                    Output(name, TypeExpr.concrete(LATENT_TYPE))
+                    for name in ("plain", "channel", "joint", "reverse")
+                ),
             ),
         )
 
@@ -177,11 +147,13 @@ class SizeInspect(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "audio-size-fixture.inspect",
-            inputs=tuple(
-                InputSpec(name, TypeExpr.concrete(CORE_INT))
-                for name in ("length", "audio_channels", "batch_size")
+            body=(
+                *tuple(
+                    Input(name, TypeExpr.concrete(CORE_INT))
+                    for name in ("length", "audio_channels", "batch_size")
+                ),
+                Output("length", TypeExpr.concrete(CORE_INT)),
             ),
-            outputs=(OutputSpec("length", TypeExpr.concrete(CORE_INT)),),
         )
 
     @classmethod

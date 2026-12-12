@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ARRAY_TYPE,
     CLIP_TYPE,
     CONDITIONING_TYPE,
     CORE_COMBO,
@@ -18,14 +17,19 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
+    REGION_TYPE,
     VAE_TYPE,
     ComboWidget,
-    InputFamilySpec,
-    InputSpec,
+    Group,
+    Input,
+    Item,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Regions,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
@@ -36,6 +40,7 @@ from dinkster_pack_helpers.conditioning import (
     conditioning_set_values,
     conditioning_set_values_with_timestep_range,
 )
+from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
 
 _STRING = TypeExpr.concrete(CORE_STRING)
 
@@ -59,38 +64,34 @@ class MOSSImageLayoutPrompt(Node):
                 "Builds a MOSS-Image layout prompt from the prompt and the boxes from "
                 "Create Bounding Boxes."
             ),
-            inputs=(
-                InputSpec(
-                    "prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)
-                ),
-                InputSpec("element", TypeExpr.concrete(ARRAY_TYPE)),
-                InputSpec(
+            body=(
+                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("regions", TypeExpr.concrete(REGION_TYPE)),
+                Input(
                     "width",
                     TypeExpr.concrete(CORE_INT),
                     default=1024,
                     widget=NumberWidget(min=16, max=16384, step=16),
                 ),
-                InputSpec(
+                Input(
                     "height",
                     TypeExpr.concrete(CORE_INT),
                     default=1024,
                     widget=NumberWidget(min=16, max=16384, step=16),
                 ),
-                InputSpec(
-                    "character_boxes", _STRING, default="", widget=StringWidget(multiline=False)
-                ),
+                Input("character_boxes", _STRING, default="", widget=StringWidget(multiline=False)),
+                Output("prompt", _STRING, label="prompt"),
             ),
-            outputs=(OutputSpec("prompt", _STRING, display_name="prompt"),),
         )
-        return with_identity_replacement(schema, "MOSSImageLayoutPrompt")
+        return with_layout_prompt_replacement(schema, "MOSSImageLayoutPrompt")
 
     @classmethod
     def execute(
-        cls, *, prompt: str, element: Any, width: int, height: int, character_boxes: str = ""
+        cls, *, prompt: str, regions: Regions, width: int, height: int, character_boxes: str = ""
     ) -> Mapping[str, object]:
         characters = {int(index) for index in re.findall(r"\d+", character_boxes)}
         items: list[dict[str, Any]] = []
-        elements = cast("list[dict[str, Any]]", element) if isinstance(element, list) else []
+        elements = layout_elements(regions)
         for index, el in enumerate(elements):
             label = (
                 "text"
@@ -102,7 +103,7 @@ class MOSSImageLayoutPrompt(Node):
                 item["text"] = el.get("text", "")
             if el.get("color_palette"):
                 item["palette"] = el["color_palette"]
-            y0, x0, y1, x1 = el["bbox"]
+            y0, x0, y1, x1 = cast("list[int]", el["bbox"])
             item["bbox"] = [
                 math.floor(round(y0 * height / 1000, 9)) - height // 2,
                 math.floor(round(x0 * width / 1000, 9)) - width // 2,
@@ -132,56 +133,54 @@ class MOSSImageControl(Node):
                 "Adds the color region and depth maps for a MOSS-Image color/depth control "
                 "adapter loaded with a LoRA loader."
             ),
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec(
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input(
                     "color_map",
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
-                    doc=(
+                    tooltip=(
                         "One flat color per region, at the output size. "
                         "The colors are only region IDs."
                     ),
                 ),
-                InputSpec(
+                Input(
                     "depth_map",
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
-                    doc="Depth map at the output size, near is white.",
+                    tooltip="Depth map at the output size, near is white.",
                 ),
-                InputSpec(
+                Input(
                     "strength",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=1.0,
                     widget=NumberWidget(min=0.0, max=10.0, step=0.01),
-                    doc=(
+                    tooltip=(
                         "Scales the maps' contribution to the image tokens. 0.0 is the same "
                         "as no maps, 1.0 is the trained strength."
                     ),
                 ),
-                InputSpec(
+                Input(
                     "start_percent",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=0.0,
                     widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-                    doc="Sampling percent at which the control starts.",
+                    tooltip="Sampling percent at which the control starts.",
                 ),
-                InputSpec(
+                Input(
                     "end_percent",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=1.0,
                     widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-                    doc=(
+                    tooltip=(
                         "Sampling percent at which the control ends. Ending early keeps the "
                         "layout and depth while the rest of the steps loosen the shapes."
                     ),
                 ),
-            ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
             ),
         )
         return with_identity_replacement(schema, "MOSSImageControl")
@@ -245,31 +244,43 @@ class TextEncodeMOSSImageEdit(Node):
             description=(
                 "Encodes an edit instruction with reference images for a MOSS-Image edit LoRA, "
                 "use it for the negative prompt too. The references are used at the size they "
-                "come in, scale them first."
+                "come in, scale them first. Without a VAE, the images only go to the text encoder."
             ),
-            inputs=(
-                InputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
-                InputSpec(
-                    "prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)
+            body=(
+                Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input(
+                    "vae",
+                    TypeExpr.concrete(VAE_TYPE),
+                    required=False,
+                    tooltip="Encodes the images as reference latents for the edit LoRA.",
                 ),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec(
+                Input(
                     "edit_format",
                     TypeExpr.concrete(CORE_COMBO),
                     widget=ComboWidget(tuple(_EDIT_FORMATS)),
                 ),
-            ),
-            input_families=(
-                InputFamilySpec(
+                Group(
                     "images",
-                    (InputSpec("image", TypeExpr.concrete(IMAGE_TYPE)),),
-                    member_prefix="image_",
+                    value=Input("image", TypeExpr.concrete(IMAGE_TYPE)),
                     min_members=1,
                     max_members=10,
                     optional_after_minimum=True,
+                    keys=Numbered("image_", start=0),
                 ),
+                Input(
+                    "image_strength",
+                    TypeExpr.concrete(CORE_FLOAT),
+                    default=1.0,
+                    widget=NumberWidget(min=0.0, max=100.0, step=0.05),
+                    tooltip=(
+                        "Scales how much the model attends to the images the text encoder sees "
+                        "(ai-toolkit formats, or no VAE): 0 ignores them, 1 is unchanged, "
+                        "above 1 emphasizes them."
+                    ),
+                ),
+                Output("CONDITIONING", _CONDITIONING),
             ),
-            outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
         )
         return with_identity_replacement(schema, "TextEncodeMOSSImageEdit")
 
@@ -279,16 +290,15 @@ class TextEncodeMOSSImageEdit(Node):
         *,
         clip: Any,
         prompt: str,
-        vae: Any,
         edit_format: str,
-        images: Mapping[str, object],
+        images: Members[Item],
+        vae: Any = None,
+        image_strength: float = 1.0,
     ) -> Mapping[str, object]:
         method, vision = _EDIT_FORMATS[edit_format]
-        pixels = [
-            materialize_image(images[name]) for name in sorted(images) if images[name] is not None
-        ]
+        pixels = [materialize_image(member.value) for member in images if member.value is not None]
         vl: list[Any] = []
-        if vision:
+        if (vision or vae is None) and image_strength > 0:
             initialize_inference_process()
             utils = importlib.import_module("dinkster_inference.utils")
             for image in pixels:
@@ -309,7 +319,24 @@ class TextEncodeMOSSImageEdit(Node):
                 )
                 + prompt
             )
-        conditioning = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=vl))
+        tokens = clip.tokenize(prompt, images=vl)
+        conditioning = clip.encode_from_tokens_scheduled(tokens)
+        if vl and image_strength != 1.0:
+            torch = importlib.import_module("torch")
+            qwen_vl = importlib.import_module("dinkster_inference.text_encoders.qwen_vl")
+            weight = math.log(image_strength)
+            bias: list[float] = []
+            for token in next(iter(tokens.values()))[0]:
+                if isinstance(token[0], dict):
+                    _, grid = qwen_vl.process_qwen2vl_images(token[0]["data"], patch_size=16)
+                    bias.extend([weight] * (int(grid[0, 1] * grid[0, 2]) // 4))
+                else:
+                    bias.append(0.0)
+            conditioning = conditioning_set_values(
+                conditioning, {"context_attention_bias": torch.tensor([bias])}
+            )
+        if vae is None:
+            return cls.outputs(CONDITIONING=conditioning)
         refs = [vae.encode(image[:, :, :, :3]) for image in pixels]
         return cls.outputs(
             CONDITIONING=conditioning_set_values(

@@ -5,20 +5,31 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_STRING,
+    MOUNT_TYPE,
     AssetError,
     AssetWriter,
     ComboWidget,
-    InputSpec,
+    Editor,
+    Input,
+    MappingSource,
     MountSnapshotWriter,
+    MountWidget,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
+    SaveTargetWidget,
     StringWidget,
     TypeExpr,
+    ValueTransform,
     attach_saved_artifact,
     with_identity_replacement,
 )
@@ -55,33 +66,110 @@ class SaveText(Node):
             category="text",
             description="Save text content to a file in the output directory.",
             search_terms=("save text", "write text", "export text"),
-            inputs=(
-                InputSpec("text", _STRING, force_input=True, widget=StringWidget(multiline=False)),
-                InputSpec(
+            body=(
+                Input("text", _STRING, pin_first=True, widget=StringWidget(multiline=False)),
+                Input(
                     "filename_prefix",
                     _STRING,
                     default="ComfyUI",
                     widget=StringWidget(multiline=False),
                 ),
-                InputSpec(
+                Input(
                     "format",
                     _COMBO,
                     default="txt",
                     widget=ComboWidget(options=_FORMATS),
                 ),
-                InputSpec(
+                Input(
                     "mount",
-                    _STRING,
+                    TypeExpr.concrete(MOUNT_TYPE),
                     required=False,
                     default=None,
-                    widget=StringWidget(multiline=False),
+                    widget=MountWidget(),
                 ),
+                Editor(
+                    "target",
+                    SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                ),
+                Output("text", _STRING),
             ),
-            outputs=(OutputSpec("text", _STRING),),
             idempotent=False,
             output_node=True,
         )
-        return with_identity_replacement(schema, "SaveText")
+        schema = with_identity_replacement(schema, "SaveText")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "SaveStringKJ",
+                    source_body=(
+                        Input("string", _STRING, pin_first=True),
+                        Input("filename_prefix", _STRING, default="text"),
+                        Input("output_folder", _STRING, default="output"),
+                        Input("file_extension", _STRING, default=".txt", required=False),
+                        Output("filename", _STRING),
+                    ),
+                    migration=ReplacementMigration(
+                        ("string", "filename_prefix", "output_folder", "file_extension")
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.input_connected("file_extension"),)
+                                    if mode == "wired"
+                                    else (
+                                        ReplacementPredicate.value_equals(
+                                            "file_extension", ".json"
+                                        ),
+                                    )
+                                    if mode == "json"
+                                    else ()
+                                ),
+                                *(
+                                    (ReplacementPredicate.output_connected("filename"),)
+                                    if filename_connected
+                                    else ()
+                                ),
+                            )
+                            if mode != "saved" or filename_connected
+                            else None,
+                            inputs={
+                                "text": MappingSource.copy("string"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                                "format": MappingSource.constant("txt")
+                                if mode == "wired"
+                                else MappingSource.from_value(
+                                    "file_extension",
+                                    ValueTransform.enum_rename(
+                                        {f".{kind}": kind for kind in _FORMATS}
+                                    ),
+                                ),
+                            },
+                            warning=(
+                                "The output folder is not preserved."
+                                + (
+                                    " The file name output is not kept."
+                                    if filename_connected
+                                    else ""
+                                )
+                                + (
+                                    " A wired extension is dropped and the file is saved as txt."
+                                    if mode == "wired"
+                                    else " Valid JSON is saved pretty-printed."
+                                    if mode == "json"
+                                    else ""
+                                )
+                            ),
+                        )
+                        for mode in ("wired", "json", "saved")
+                        for filename_connected in (True, False)
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(

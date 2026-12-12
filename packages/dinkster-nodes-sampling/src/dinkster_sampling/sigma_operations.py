@@ -6,6 +6,7 @@ import importlib
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -16,13 +17,20 @@ from dinkster_api.v1 import (
     CORE_STRING,
     MODEL_TYPE,
     SIGMAS_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
     materialize_latent,
@@ -60,11 +68,12 @@ class SplitSigmas(Node):
             NodeSchema(
                 node_type="dinkster.sampling.split_sigmas",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("sigmas", _SIGMAS),
-                    InputSpec("step", _INT, default=0, widget=NumberWidget(min=0, max=10_000)),
+                body=(
+                    Input("sigmas", _SIGMAS),
+                    Input("step", _INT, default=0, widget=NumberWidget(min=0, max=10_000)),
+                    Output("high_sigmas", _SIGMAS),
+                    Output("low_sigmas", _SIGMAS),
                 ),
-                outputs=(OutputSpec("high_sigmas", _SIGMAS), OutputSpec("low_sigmas", _SIGMAS)),
             ),
             "SplitSigmas",
         )
@@ -82,16 +91,17 @@ class SplitSigmasDenoise(Node):
             NodeSchema(
                 node_type="dinkster.sampling.split_sigmas_denoise",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("sigmas", _SIGMAS),
-                    InputSpec(
+                body=(
+                    Input("sigmas", _SIGMAS),
+                    Input(
                         "denoise",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
+                    Output("high_sigmas", _SIGMAS),
+                    Output("low_sigmas", _SIGMAS),
                 ),
-                outputs=(OutputSpec("high_sigmas", _SIGMAS), OutputSpec("low_sigmas", _SIGMAS)),
             ),
             "SplitSigmasDenoise",
         )
@@ -108,14 +118,47 @@ class SplitSigmasDenoise(Node):
 class FlipSigmas(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.flip_sigmas",
                 category=_CATEGORY,
-                inputs=(InputSpec("sigmas", _SIGMAS),),
-                outputs=(OutputSpec("sigmas", _SIGMAS),),
+                body=(
+                    Input("sigmas", _SIGMAS),
+                    Output("sigmas", _SIGMAS),
+                ),
             ),
             "FlipSigmas",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "FlipSigmasAdjusted",
+                    source_body=(
+                        Input("sigmas", _SIGMAS),
+                        Input("divide_by_last_sigma", _BOOLEAN, default=False),
+                        Input("divide_by", _FLOAT, default=1.0),
+                        Input("offset_by", _INT, default=1),
+                        Output("SIGMAS", _SIGMAS),
+                        Output("sigmas_string", _STRING),
+                    ),
+                    migration=ReplacementMigration(
+                        ("sigmas", "divide_by_last_sigma", "divide_by", "offset_by")
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={"sigmas": MappingSource.copy("sigmas")},
+                            outputs={"sigmas": "SIGMAS"},
+                            warning=(
+                                "Sigma offsets and division adjustments are not preserved. "
+                                "The sigmas_string text output is not preserved."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -136,16 +179,16 @@ class SetFirstSigma(Node):
             NodeSchema(
                 node_type="dinkster.sampling.set_first_sigma",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("sigmas", _SIGMAS),
-                    InputSpec(
+                body=(
+                    Input("sigmas", _SIGMAS),
+                    Input(
                         "sigma",
                         _FLOAT,
                         default=136.0,
-                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.001, round=False),
+                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.001),
                     ),
+                    Output("sigmas", _SIGMAS),
                 ),
-                outputs=(OutputSpec("sigmas", _SIGMAS),),
             ),
             "SetFirstSigma",
         )
@@ -165,30 +208,30 @@ class ExtendIntermediateSigmas(Node):
                 node_type="dinkster.sampling.extend_intermediate_sigmas",
                 category=_CATEGORY,
                 search_terms=("interpolate sigmas",),
-                inputs=(
-                    InputSpec("sigmas", _SIGMAS),
-                    InputSpec("steps", _INT, default=2, widget=NumberWidget(min=1, max=100)),
-                    InputSpec(
+                body=(
+                    Input("sigmas", _SIGMAS),
+                    Input("steps", _INT, default=2, widget=NumberWidget(min=1, max=100)),
+                    Input(
                         "start_at_sigma",
                         _FLOAT,
                         default=-1.0,
-                        widget=NumberWidget(min=-1.0, max=20_000.0, step=0.01, round=False),
+                        widget=NumberWidget(min=-1.0, max=20_000.0, step=0.01),
                     ),
-                    InputSpec(
+                    Input(
                         "end_at_sigma",
                         _FLOAT,
                         default=12.0,
-                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.01, round=False),
+                        widget=NumberWidget(min=0.0, max=20_000.0, step=0.01),
                     ),
-                    InputSpec(
+                    Input(
                         "spacing",
                         _COMBO,
                         widget=ComboWidget(
                             tuple(ComboOption(option) for option in ("linear", "cosine", "sine"))
                         ),
                     ),
+                    Output("sigmas", _SIGMAS),
                 ),
-                outputs=(OutputSpec("sigmas", _SIGMAS),),
             ),
             "ExtendIntermediateSigmas",
         )
@@ -234,26 +277,27 @@ class SamplingPercentToSigma(Node):
             NodeSchema(
                 node_type="dinkster.sampling.sampling_percent_to_sigma",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "sampling_percent",
                         _FLOAT,
                         default=0.0,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.0001),
+                        widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
-                    InputSpec(
+                    Input(
                         "return_actual_sigma",
                         _BOOLEAN,
                         default=False,
-                        doc=(
+                        tooltip=(
                             "Return the actual sigma value instead of the value used for interval "
                             "checks.\n"
                             "This only affects results at 0.0 and 1.0."
                         ),
+                        widget=BooleanWidget(label_on="on", label_off="off"),
                     ),
+                    Output("sigma_value", _FLOAT),
                 ),
-                outputs=(OutputSpec("sigma_value", _FLOAT),),
             ),
             "SamplingPercentToSigma",
         )
@@ -275,19 +319,67 @@ class SamplingPercentToSigma(Node):
 class ManualSigmas(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.manual_sigmas",
                 category=_CATEGORY,
                 search_terms=("custom noise schedule", "define sigmas"),
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "sigmas", _STRING, default="1, 0.5", widget=StringWidget(multiline=False)
                     ),
+                    Output("sigmas", _SIGMAS),
                 ),
-                outputs=(OutputSpec("sigmas", _SIGMAS),),
             ),
             "ManualSigmas",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "CustomSigmas",
+                    migration=ReplacementMigration(("sigmas_string", "interpolate_to_steps")),
+                    source_body=(
+                        Input(
+                            "sigmas_string",
+                            _STRING,
+                            default=(
+                                "14.615, 6.475, 3.861, 2.697, 1.886, 1.396, "
+                                "0.963, 0.652, 0.399, 0.152, 0.029"
+                            ),
+                            widget=StringWidget(multiline=True),
+                        ),
+                        Input("interpolate_to_steps", _INT, default=10),
+                        Output("SIGMAS", _SIGMAS),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            nodes={
+                                "reverse": ReplacementNode("dinkster.sampling.flip_sigmas"),
+                                "zero": ReplacementNode("dinkster.sampling.set_first_sigma"),
+                                "restore": ReplacementNode("dinkster.sampling.flip_sigmas"),
+                            },
+                            inputs={
+                                "sigmas": MappingSource.copy("sigmas_string"),
+                                "zero:sigma": MappingSource.constant(0),
+                            },
+                            links=(
+                                ReplacementLink("sigmas", "reverse:sigmas"),
+                                ReplacementLink("reverse:sigmas", "zero:sigmas"),
+                                ReplacementLink("zero:sigmas", "restore:sigmas"),
+                            ),
+                            outputs={"restore:sigmas": "SIGMAS"},
+                            warning=(
+                                "The sigma list is not resampled to a step count. "
+                                "A leading zero becomes 0.0001. A single value becomes 0.0001 "
+                                "instead of zero."
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
 
     @classmethod

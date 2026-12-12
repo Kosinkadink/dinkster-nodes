@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
 import pytest
-from dinkster_graph import Graph, GraphNode, Link
+from dinkster_api.v1 import CORE_INT, Item, Members
+from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
 from dinkster_utilities.math import ComfyMathExpression
 from simpleeval import FeatureNotAvailable
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
+
+
+def _members(values: Mapping[str, object]) -> Members[Item]:
+    return Members(Item(key, value) for key, value in values.items())
 
 
 @pytest.mark.parametrize(
@@ -43,7 +49,7 @@ def test_expression_results(
     int_value: int,
     bool_value: bool,
 ) -> None:
-    result = ComfyMathExpression.execute(expression=expression, values=values)
+    result = ComfyMathExpression.execute(expression=expression, values=_members(values))
     assert result == {"FLOAT": float_value, "INT": int_value, "BOOL": bool_value}
     assert type(result["FLOAT"]) is float
     assert type(result["INT"]) is int
@@ -68,26 +74,65 @@ def test_expression_rejects_invalid_results_and_exponent_overflow(
     expression: str, message: str
 ) -> None:
     with pytest.raises(ValueError) as raised:
-        ComfyMathExpression.execute(expression=expression, values={"a": 0})
+        ComfyMathExpression.execute(expression=expression, values=_members({"a": 0}))
     assert str(raised.value) == message
 
 
 def test_float_overflow_does_not_truncate_or_accept_large_result() -> None:
     with pytest.raises(ValueError) as raised:
-        ComfyMathExpression.execute(expression="a", values={"a": 10**400})
+        ComfyMathExpression.execute(expression="a", values=_members({"a": 10**400}))
     assert str(raised.value) == (
         "Math Expression 'a' produced a result too large to represent as a float: " + str(10**400)
     )
 
 
 def test_value_named_values_is_replaced_by_ordered_input_list() -> None:
-    result = ComfyMathExpression.execute(expression="sum(values)", values={"values": 7, "a": -3})
+    result = ComfyMathExpression.execute(
+        expression="sum(values)", values=_members({"values": 7, "a": -3})
+    )
     assert result == {"FLOAT": 4.0, "INT": 4, "BOOL": True}
 
 
 def test_expression_keeps_simpleeval_attribute_access_restrictions() -> None:
     with pytest.raises(FeatureNotAvailable):
-        ComfyMathExpression.execute(expression="a.__class__", values={"a": 1})
+        ComfyMathExpression.execute(expression="a.__class__", values=_members({"a": 1}))
+
+
+@pytest.mark.parametrize(
+    ("node", "expected"),
+    [
+        (
+            GraphNode(
+                "dinkster.utilities.math_expression",
+                {"values.a": TypedLiteral(CORE_INT, 7)},
+            ),
+            7,
+        ),
+        (GraphNode("dinkster.utilities.math_expression", {"expression": "17"}), 17),
+    ],
+)
+def test_expression_compiles_and_evaluates_with_or_without_values(
+    node: GraphNode, expected: int
+) -> None:
+    async def scenario() -> None:
+        composer = ServingComposer()
+        try:
+            manifest = (
+                Path(__file__).resolve().parents[1]
+                / "packages/dinkster-nodes-utilities/dinkster-pack.toml"
+            )
+            await composer.add_pack(PackSpec(manifest=manifest, trust_reserved=True))
+            result = await composer.composition.make_engine(lambda _event: None).run(
+                Graph(nodes={"math": node}),
+                ["math"],
+            )
+            assert result.outputs["math"]["FLOAT"].resolve() == float(expected)
+            assert result.outputs["math"]["INT"].resolve() == expected
+            assert result.outputs["math"]["BOOL"].resolve() is True
+        finally:
+            await composer.close()
+
+    run_scenario(scenario())
 
 
 def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:
@@ -100,21 +145,28 @@ def test_isolated_manifest_evaluates_ordered_numeric_union_family() -> None:
             )
             await composer.add_pack(PackSpec(manifest=manifest, trust_reserved=True))
             result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(
-                    nodes={
-                        "int": GraphNode("dinkster.utilities.primitive_int", {"value": 9}),
-                        "float": GraphNode("dinkster.utilities.primitive_float", {"value": -2.5}),
-                        "bool": GraphNode("dinkster.utilities.primitive_boolean", {"value": True}),
-                        "math": GraphNode(
-                            "dinkster.utilities.comfy_math_expression",
-                            {
-                                "expression": "a - b * c",
-                                "values.a": Link("int", "INT"),
-                                "values.b": Link("float", "FLOAT"),
-                                "values.c": Link("bool", "BOOLEAN"),
-                            },
-                        ),
-                    }
+                migrate_node_replacements(
+                    Graph(
+                        nodes={
+                            "int": GraphNode("dinkster.utilities.primitive_int", {"value": 9}),
+                            "float": GraphNode(
+                                "dinkster.utilities.primitive_float", {"value": -2.5}
+                            ),
+                            "bool": GraphNode(
+                                "dinkster.utilities.primitive_boolean", {"value": True}
+                            ),
+                            "math": GraphNode(
+                                "ComfyMathExpression",
+                                {
+                                    "expression": "a - b * c",
+                                    "values.a": Link("int", "INT"),
+                                    "values.b": Link("float", "FLOAT"),
+                                    "values.c": Link("bool", "BOOLEAN"),
+                                },
+                            ),
+                        }
+                    ),
+                    composer.composition.schemas,
                 ),
                 ["math"],
             )

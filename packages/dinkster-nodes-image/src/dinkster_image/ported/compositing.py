@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from enum import Enum
 from typing import Any
 
@@ -13,13 +14,23 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    Record,
+    ReplacementCase,
+    ReplacementRule,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -46,15 +57,6 @@ class PorterDuffMode(Enum):
     SRC_OUT = 15
     SRC_OVER = 16
     XOR = 17
-
-
-def _resize_mask(mask: Any, shape: tuple[int, int]) -> Any:
-    torch = importlib.import_module("torch")
-    return torch.nn.functional.interpolate(
-        mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])),
-        size=(shape[0], shape[1]),
-        mode="bilinear",
-    ).squeeze(1)
 
 
 def _porter_duff_composite(
@@ -171,22 +173,55 @@ class PorterDuffImageComposite(Node):
                 "blend modes",
                 "layer blend",
                 "transparency blend",
+                "PorterDuffImageComposite",
             ),
-            inputs=(
-                InputSpec("source", _IMAGE),
-                InputSpec("source_alpha", _MASK),
-                InputSpec("destination", _IMAGE),
-                InputSpec("destination_alpha", _MASK),
-                InputSpec(
+            body=(
+                Input("source", _IMAGE),
+                Input("source_alpha", _MASK),
+                Input("destination", _IMAGE),
+                Input("destination_alpha", _MASK),
+                Input(
                     "mode",
                     _COMBO,
                     default=PorterDuffMode.DST.name,
                     widget=ComboWidget(tuple(ComboOption(mode.name) for mode in PorterDuffMode)),
                 ),
+                batch_resize_section(
+                    counts=True, reference="destination", input_labels=("destination", "source")
+                ),
+                Output("IMAGE", _IMAGE),
+                Output("MASK", _MASK),
             ),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
+            replacements=(
+                ReplacementRule(
+                    "PorterDuffImageComposite",
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.porter_duff_image_composite",
+                            slot_variants={"if_sizes_differ": "resize to the destination"},
+                            inputs={
+                                **{
+                                    name: MappingSource.copy(name)
+                                    for name in (
+                                        "source",
+                                        "source_alpha",
+                                        "destination",
+                                        "destination_alpha",
+                                        "mode",
+                                    )
+                                },
+                                "if_sizes_differ.method": MappingSource.constant("bicubic"),
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
+                                "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                                "if_counts_differ": MappingSource.constant("stop at the shorter"),
+                            },
+                            outputs={"IMAGE": "IMAGE", "MASK": "MASK"},
+                        ),
+                    ),
+                ),
+            ),
         )
-        return with_identity_replacement(schema, "PorterDuffImageComposite")
+        return schema
 
     @classmethod
     def execute(
@@ -197,72 +232,42 @@ class PorterDuffImageComposite(Node):
         destination: Any,
         destination_alpha: Any,
         mode: str,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        source, destination = materialize_image(source), materialize_image(destination)
+        source, destination = match_image_channels(
+            [materialize_image(source), materialize_image(destination)],
+            kind="join",
+            node="Porter-Duff Image Composite",
+        )
         source_alpha = materialize_image(source_alpha)
         destination_alpha = materialize_image(destination_alpha)
-        batch_size = min(len(source), len(source_alpha), len(destination), len(destination_alpha))
-        output_images: list[Any] = []
-        output_alphas: list[Any] = []
-
-        for index in range(batch_size):
-            source_image = source[index]
-            destination_image = destination[index]
-            if source_image.shape[2] != destination_image.shape[2]:
-                raise AssertionError("source and destination must have the same number of channels")
-
-            source_mask = source_alpha[index].unsqueeze(2)
-            destination_mask = destination_alpha[index].unsqueeze(2)
-            if destination_mask.shape[:2] != destination_image.shape[:2]:
-                destination_mask = (
-                    utils.common_upscale(
-                        destination_mask.unsqueeze(0).permute(0, 3, 1, 2),
-                        destination_image.shape[1],
-                        destination_image.shape[0],
-                        "bicubic",
-                        "center",
-                    )
-                    .permute(0, 2, 3, 1)
-                    .squeeze(0)
-                )
-            if source_image.shape != destination_image.shape:
-                source_image = (
-                    utils.common_upscale(
-                        source_image.unsqueeze(0).permute(0, 3, 1, 2),
-                        destination_image.shape[1],
-                        destination_image.shape[0],
-                        "bicubic",
-                        "center",
-                    )
-                    .permute(0, 2, 3, 1)
-                    .squeeze(0)
-                )
-            if source_mask.shape != destination_mask.shape:
-                source_mask = (
-                    utils.common_upscale(
-                        source_mask.unsqueeze(0).permute(0, 3, 1, 2),
-                        destination_mask.shape[1],
-                        destination_mask.shape[0],
-                        "bicubic",
-                        "center",
-                    )
-                    .permute(0, 2, 3, 1)
-                    .squeeze(0)
-                )
-
-            output_image, output_alpha = _porter_duff_composite(
-                source_image,
-                source_mask,
-                destination_image,
-                destination_mask,
-                PorterDuffMode[mode],
-            )
-            output_images.append(output_image)
-            output_alphas.append(output_alpha.squeeze(2))
-
-        return cls.outputs(IMAGE=torch.stack(output_images), MASK=torch.stack(output_alphas))
+        destination, source, destination_alpha, source_alpha = match_batch_counts(
+            [destination, source, destination_alpha, source_alpha], if_counts_differ
+        )
+        mask_policy = if_sizes_differ
+        if mask_policy is not None and mask_policy.key != "stop":
+            mask_policy = Record("resize to the first", dict(mask_policy))
+        source_alpha = match_media_sizes(
+            [source_alpha], mask_policy, target_size=source.shape[1:3]
+        )[0]
+        destination_alpha = match_media_sizes(
+            [destination_alpha], mask_policy, target_size=destination.shape[1:3]
+        )[0]
+        destination, source = match_media_sizes(
+            [destination, source], if_sizes_differ, reference="destination"
+        )
+        destination_alpha, source_alpha = match_media_sizes(
+            [destination_alpha, source_alpha], mask_policy, target_size=destination.shape[1:3]
+        )
+        image, alpha = _porter_duff_composite(
+            source,
+            source_alpha.unsqueeze(-1),
+            destination,
+            destination_alpha.unsqueeze(-1),
+            PorterDuffMode[mode],
+        )
+        return cls.outputs(IMAGE=image, MASK=alpha.squeeze(-1))
 
 
 class SplitImageWithAlpha(Node):
@@ -273,8 +278,7 @@ class SplitImageWithAlpha(Node):
             display_name="Split Image with Alpha",
             category="image/compositing",
             search_terms=("extract alpha", "separate transparency", "remove alpha"),
-            inputs=(InputSpec("image", _IMAGE),),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
+            body=(Input("image", _IMAGE), Output("IMAGE", _IMAGE), Output("MASK", _MASK)),
         )
         return with_identity_replacement(schema, "SplitImageWithAlpha")
 
@@ -289,6 +293,43 @@ class SplitImageWithAlpha(Node):
         return cls.outputs(IMAGE=torch.stack(images), MASK=1.0 - torch.stack(alphas))
 
 
+class SplitImageChannels(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return with_identity_replacement(
+            NodeSchema(
+                node_type="dinkster.image.split_image_channels",
+                display_name="Split image channels",
+                category="image/compositing",
+                description="Splits an image into red, green, and blue images and an alpha mask.",
+                search_terms=("grayscale", "extract channels", "RGB channels"),
+                body=(
+                    Input("image", _IMAGE),
+                    Output("red", _IMAGE),
+                    Output("green", _IMAGE),
+                    Output("blue", _IMAGE),
+                    Output("alpha", _MASK),
+                ),
+            ),
+            "SplitImageChannels",
+        )
+
+    @classmethod
+    def execute(cls, *, image: Any) -> Mapping[str, object]:
+        torch = importlib.import_module("torch")
+        image = materialize_image(image)
+        if image.shape[-1] == 1:
+            image = image.expand(*image.shape[:-1], 3)
+        alpha = 1.0 - image[..., 3] if image.shape[-1] > 3 else torch.zeros_like(image[..., 0])
+        shape = (*image.shape[:-1], 3)
+        return cls.outputs(
+            red=image[..., 0:1].expand(shape),
+            green=image[..., 1:2].expand(shape),
+            blue=image[..., 2:3].expand(shape),
+            alpha=alpha,
+        )
+
+
 class JoinImageWithAlpha(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -297,19 +338,59 @@ class JoinImageWithAlpha(Node):
             display_name="Join Image with Alpha",
             category="image/compositing",
             search_terms=("add transparency", "apply alpha", "composite alpha", "RGBA"),
-            inputs=(InputSpec("image", _IMAGE), InputSpec("alpha", _MASK)),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
+            body=(
+                Input("image", _IMAGE),
+                Input("alpha", _MASK),
+                batch_resize_section(counts=True, input_labels=("image", "alpha")),
+                Output("IMAGE", _IMAGE),
+            ),
         )
-        return with_identity_replacement(schema, "JoinImageWithAlpha")
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="JoinImageWithAlpha",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "alpha": MappingSource.copy("alpha"),
+                                "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
+                                "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                            },
+                            slot_variants={"if_sizes_differ": "resize to the first"},
+                            outputs={"IMAGE": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
-    def execute(cls, *, image: Any, alpha: Any) -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        image: Any,
+        alpha: Any,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
+    ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        image = materialize_image(image)
+        image = match_image_channels(
+            [materialize_image(image)], kind="color", node="Join Image with Alpha"
+        )[0]
         alpha = materialize_image(alpha)
-        batch_size = max(len(image), len(alpha))
-        alpha = 1.0 - _resize_mask(alpha.to(image), image.shape[1:3])
-        alpha = utils.repeat_to_batch_size(alpha, batch_size)
-        image = utils.repeat_to_batch_size(image, batch_size)
-        return cls.outputs(IMAGE=torch.cat((image[..., :3], alpha.unsqueeze(-1)), dim=-1))
+        full_precision = (
+            if_sizes_differ is not None
+            and if_sizes_differ.get("method") == "lanczos (full precision)"
+        )
+        if full_precision:
+            # Invert and scale before filtering to preserve saved alpha at byte boundaries.
+            alpha = 255.0 * (1.0 - alpha.float())
+        image, alpha = match_media_sizes(
+            match_batch_counts([image, alpha.to(image)], if_counts_differ), if_sizes_differ
+        )
+        alpha = alpha / 255.0 if full_precision else 1.0 - alpha
+        return cls.outputs(IMAGE=torch.cat((image, alpha.unsqueeze(-1)), dim=-1))

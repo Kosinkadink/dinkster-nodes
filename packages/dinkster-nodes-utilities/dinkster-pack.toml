@@ -1,7 +1,7 @@
 [pack]
 name = "dinkster-utilities"
-version = "0.0.10"
-engine = ">=0.0.3,<0.1"
+version = "0.0.22"
+engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.utilities"]
 requires = ["simpleeval==1.0.8"]

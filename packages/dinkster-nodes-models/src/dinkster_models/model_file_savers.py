@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -16,15 +17,24 @@ from dinkster_api.v1 import (
     CLIP_TYPE,
     CORE_STRING,
     MODEL_TYPE,
+    MOUNT_TYPE,
     VAE_TYPE,
     AssetError,
     AssetWriter,
-    InputSpec,
+    Editor,
+    Input,
+    MappingSource,
     MountSnapshotWriter,
     MountWidget,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
+    Row,
+    SaveTargetWidget,
     TypeExpr,
     attach_saved_artifact,
     current_export_snapshot,
@@ -35,13 +45,12 @@ from dinkster_api.v1 import (
 _STRING = TypeExpr.concrete(CORE_STRING)
 
 
-_MOUNT = InputSpec(
+_MOUNT = Input(
     "mount",
-    _STRING,
+    TypeExpr.concrete(MOUNT_TYPE),
     required=False,
     default=None,
     widget=MountWidget(),
-    adjacent_to="filename_prefix",
 )
 
 
@@ -149,17 +158,23 @@ class CheckpointSave(Node):
                 node_type="dinkster.models.checkpoint_save",
                 display_name="Save Checkpoint",
                 category="model/merging",
-                inputs=(
-                    InputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
-                    InputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
-                    InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                    InputSpec("filename_prefix", _STRING, default="checkpoints/ComfyUI"),
-                    _MOUNT,
-                ),
-                outputs=(
-                    OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
-                    OutputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
-                    OutputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
+                body=(
+                    Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                    Output("model", TypeExpr.concrete(MODEL_TYPE)),
+                    Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Output("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Output("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Row(
+                        rows=(
+                            Input("filename_prefix", _STRING, default="checkpoints/ComfyUI"),
+                            _MOUNT,
+                        )
+                    ),
+                    Editor(
+                        "target",
+                        SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                    ),
                 ),
                 output_node=True,
                 idempotent=False,
@@ -185,21 +200,74 @@ class CheckpointSave(Node):
 class ModelSave(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.model_save",
                 category="model/merging",
-                inputs=(
-                    InputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
-                    InputSpec("filename_prefix", _STRING, default="diffusion_models/ComfyUI"),
-                    _MOUNT,
+                body=(
+                    Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                    Output("model", TypeExpr.concrete(MODEL_TYPE)),
+                    Row(
+                        rows=(
+                            Input("filename_prefix", _STRING, default="diffusion_models/ComfyUI"),
+                            _MOUNT,
+                        )
+                    ),
+                    Editor(
+                        "target",
+                        SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                    ),
                 ),
-                outputs=(OutputSpec("model", TypeExpr.concrete(MODEL_TYPE)),),
                 output_node=True,
                 idempotent=False,
                 search_terms=("export model", "checkpoint save"),
             ),
             "ModelSave",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ModelSaveKJ",
+                    migration=ReplacementMigration(("filename_prefix", "model_key_prefix")),
+                    source_body=(
+                        Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                        Input("filename_prefix", _STRING, default="diffusion_models/ComfyUI"),
+                        Input("model_key_prefix", _STRING, default="model.diffusion_model."),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=when,
+                            inputs={
+                                "model": MappingSource.copy("model"),
+                                "filename_prefix": MappingSource.copy("filename_prefix"),
+                            },
+                            outputs={},
+                            warning=warning,
+                        )
+                        for when, warning in (
+                            (
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("model_key_prefix")
+                                    ),
+                                    ReplacementPredicate.value_equals(
+                                        "model_key_prefix", "model.diffusion_model."
+                                    ),
+                                ),
+                                "",
+                            ),
+                            (
+                                None,
+                                "The saved model uses the standard weight names instead of the "
+                                "chosen prefix.",
+                            ),
+                        )
+                    ),
+                ),
+            ),
         )
 
     @classmethod
@@ -221,12 +289,20 @@ class CLIPSave(Node):
             NodeSchema(
                 node_type="dinkster.models.clip_save",
                 category="model/merging",
-                inputs=(
-                    InputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
-                    InputSpec("filename_prefix", _STRING, default="clip/ComfyUI"),
-                    _MOUNT,
+                body=(
+                    Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Output("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Row(
+                        rows=(
+                            Input("filename_prefix", _STRING, default="clip/ComfyUI"),
+                            _MOUNT,
+                        )
+                    ),
+                    Editor(
+                        "target",
+                        SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                    ),
                 ),
-                outputs=(OutputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),),
                 output_node=True,
                 idempotent=False,
             ),
@@ -267,6 +343,7 @@ class CLIPSave(Node):
                 if importlib.import_module("dinkster_inference.cli_args").args.disable_metadata
                 else {"format": "pt"}
             )
+            metadata.update(clip.tokenizer_metadata)
             _save_tensors(selected, metadata, target_prefix, mount)
         return cls.outputs(clip=clip)
 
@@ -278,12 +355,20 @@ class VAESave(Node):
             NodeSchema(
                 node_type="dinkster.models.vae_save",
                 category="model/merging",
-                inputs=(
-                    InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                    InputSpec("filename_prefix", _STRING, default="vae/ComfyUI_vae"),
-                    _MOUNT,
+                body=(
+                    Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Output("vae", TypeExpr.concrete(VAE_TYPE)),
+                    Row(
+                        rows=(
+                            Input("filename_prefix", _STRING, default="vae/ComfyUI_vae"),
+                            _MOUNT,
+                        )
+                    ),
+                    Editor(
+                        "target",
+                        SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
+                    ),
                 ),
-                outputs=(OutputSpec("vae", TypeExpr.concrete(VAE_TYPE)),),
                 output_node=True,
                 idempotent=False,
             ),

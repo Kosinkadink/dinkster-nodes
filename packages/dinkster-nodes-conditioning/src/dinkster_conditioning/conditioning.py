@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -13,11 +14,18 @@ from dinkster_api.v1 import (
     CORE_INT,
     MASK_TYPE,
     ComboWidget,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
@@ -49,8 +57,8 @@ def _number(
     minimum: float | int,
     maximum: float | int,
     step: float | int,
-) -> InputSpec:
-    return InputSpec(
+) -> Input:
+    return Input(
         name,
         type_,
         default=default,
@@ -58,29 +66,108 @@ def _number(
     )
 
 
-def _schema(node_type: str, display_name: str, inputs: tuple[InputSpec, ...]) -> NodeSchema:
+def _schema(node_type: str, display_name: str, inputs: tuple[Input, ...]) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         display_name=display_name,
         category=_CATEGORY,
-        inputs=inputs,
-        outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
+        body=(
+            *inputs,
+            Output("CONDITIONING", _CONDITIONING),
+        ),
     )
 
 
 class ConditioningCombine(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             _schema(
                 "dinkster.conditioning.conditioning_combine",
                 "Conditioning (Combine)",
                 (
-                    InputSpec("conditioning_1", _CONDITIONING),
-                    InputSpec("conditioning_2", _CONDITIONING),
+                    Input("conditioning_1", _CONDITIONING),
+                    Input("conditioning_2", _CONDITIONING),
                 ),
             ),
             "ConditioningCombine",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ConditioningMultiCombine",
+                    migration=ReplacementMigration(
+                        ("inputcount", "operation", *(f"conditioning_{i}" for i in range(1, 21)))
+                    ),
+                    source_body=(
+                        _number("inputcount", _INT, 2, 2, 20, 1),
+                        Input(
+                            "operation",
+                            _COMBO,
+                            default="combine",
+                            widget=ComboWidget(("combine", "concat")),
+                        ),
+                        *(
+                            Input(f"conditioning_{i}", _CONDITIONING, required=i <= 2)
+                            for i in range(1, 21)
+                        ),
+                        Output("combined", _CONDITIONING),
+                        Output("inputcount", _INT),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("inputcount")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("operation")
+                                ),
+                                ReplacementPredicate.value_equals("inputcount", count),
+                                ReplacementPredicate.value_equals("operation", operation),
+                            ),
+                            nodes={
+                                **{f"step{i}": ReplacementNode(target) for i in range(2, count)},
+                                "count": ReplacementNode("dinkster.utilities.primitive_int"),
+                            },
+                            inputs={
+                                f"{'step2:' if count > 2 else ''}{left}": MappingSource.copy(
+                                    "conditioning_1"
+                                ),
+                                **{
+                                    f"{'step' + str(i) + ':' if i < count else ''}{right}": (
+                                        MappingSource.copy(f"conditioning_{i}")
+                                    )
+                                    for i in range(2, count + 1)
+                                },
+                                "count:value": MappingSource.constant(count),
+                            },
+                            links=tuple(
+                                ReplacementLink(
+                                    f"step{i}:CONDITIONING",
+                                    f"{'step' + str(i + 1) + ':' if i + 1 < count else ''}{left}",
+                                )
+                                for i in range(2, count)
+                            ),
+                            outputs={"CONDITIONING": "combined", "count:INT": "inputcount"},
+                        )
+                        for operation, target, left, right in (
+                            ("combine", schema.node_type, "conditioning_1", "conditioning_2"),
+                            (
+                                "concat",
+                                "dinkster.conditioning.conditioning_concat",
+                                "conditioning_to",
+                                "conditioning_from",
+                            ),
+                        )
+                        for count in range(2, 21)
+                    )
+                    + (ReplacementCase.build("ConditioningMultiCombine"),),
+                ),
+            ),
         )
 
     @classmethod
@@ -98,8 +185,8 @@ class ConditioningAverage(Node):
                 "dinkster.conditioning.conditioning_average",
                 "Conditioning (Average)",
                 (
-                    InputSpec("conditioning_to", _CONDITIONING),
-                    InputSpec("conditioning_from", _CONDITIONING),
+                    Input("conditioning_to", _CONDITIONING),
+                    Input("conditioning_from", _CONDITIONING),
                     _number("conditioning_to_strength", _FLOAT, 1.0, 0.0, 1.0, 0.01),
                 ),
             ),
@@ -151,8 +238,8 @@ class ConditioningConcat(Node):
                 "dinkster.conditioning.conditioning_concat",
                 "Conditioning (Concat)",
                 (
-                    InputSpec("conditioning_to", _CONDITIONING),
-                    InputSpec("conditioning_from", _CONDITIONING),
+                    Input("conditioning_to", _CONDITIONING),
+                    Input("conditioning_from", _CONDITIONING),
                 ),
             ),
             "ConditioningConcat",
@@ -180,7 +267,7 @@ class ConditioningMultiply(Node):
                 "dinkster.conditioning.conditioning_multiply",
                 "Conditioning (Multiply)",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
+                    Input("conditioning", _CONDITIONING),
                     _number("multiplier", _FLOAT, 1.0, -100.0, 100.0, 0.01),
                 ),
             ),
@@ -209,7 +296,7 @@ class ConditioningSetArea(Node):
                 "dinkster.conditioning.conditioning_set_area",
                 "Conditioning (Set Area)",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
+                    Input("conditioning", _CONDITIONING),
                     _number("width", _INT, 64, 64, 16384, 8),
                     _number("height", _INT, 64, 64, 16384, 8),
                     _number("x", _INT, 0, 0, 16384, 8),
@@ -251,7 +338,7 @@ class ConditioningSetAreaPercentage(Node):
                 "dinkster.conditioning.conditioning_set_area_percentage",
                 "Conditioning (Set Area with Percentage)",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
+                    Input("conditioning", _CONDITIONING),
                     _number("width", _FLOAT, 1.0, 0.0, 1.0, 0.01),
                     _number("height", _FLOAT, 1.0, 0.0, 1.0, 0.01),
                     _number("x", _FLOAT, 0.0, 0.0, 1.0, 0.01),
@@ -293,7 +380,7 @@ class ConditioningSetAreaPercentageVideo(Node):
                 "dinkster.conditioning.conditioning_set_area_percentage_video",
                 "Conditioning (Set Area with Percentage for Video)",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
+                    Input("conditioning", _CONDITIONING),
                     _number("width", _FLOAT, 1.0, 0.0, 1.0, 0.01),
                     _number("height", _FLOAT, 1.0, 0.0, 1.0, 0.01),
                     _number("temporal", _FLOAT, 1.0, 0.0, 1.0, 0.01),
@@ -339,7 +426,7 @@ class ConditioningSetAreaStrength(Node):
                 "dinkster.conditioning.conditioning_set_area_strength",
                 "Conditioning (Set Area Strength)",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
+                    Input("conditioning", _CONDITIONING),
                     _number("strength", _FLOAT, 1.0, 0.0, 10.0, 0.01),
                 ),
             ),
@@ -363,12 +450,10 @@ class ConditioningSetMask(Node):
                 "dinkster.conditioning.conditioning_set_mask",
                 "Conditioning (Set Mask)",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
-                    InputSpec("mask", _MASK),
+                    Input("conditioning", _CONDITIONING),
+                    Input("mask", _MASK),
                     _number("strength", _FLOAT, 1.0, 0.0, 10.0, 0.01),
-                    InputSpec(
-                        "set_cond_area", _COMBO, widget=ComboWidget(("default", "mask bounds"))
-                    ),
+                    Input("set_cond_area", _COMBO, widget=ComboWidget(("default", "mask bounds"))),
                 ),
             ),
             "ConditioningSetMask",
@@ -398,7 +483,7 @@ class ConditioningZeroOut(Node):
             _schema(
                 "dinkster.conditioning.conditioning_zero_out",
                 "Conditioning Zero Out",
-                (InputSpec("conditioning", _CONDITIONING),),
+                (Input("conditioning", _CONDITIONING),),
             ),
             "ConditioningZeroOut",
         )
@@ -430,7 +515,7 @@ class ConditioningSetTimestepRange(Node):
                 "dinkster.conditioning.conditioning_set_timestep_range",
                 "",
                 (
-                    InputSpec("conditioning", _CONDITIONING),
+                    Input("conditioning", _CONDITIONING),
                     _number("start", _FLOAT, 0.0, 0.0, 1.0, 0.001),
                     _number("end", _FLOAT, 1.0, 0.0, 1.0, 0.001),
                 ),

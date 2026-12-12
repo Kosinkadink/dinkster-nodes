@@ -4,15 +4,30 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
+    CORE_COMBO,
+    CORE_FLOAT,
+    CORE_INT,
     IMAGE_TYPE,
     UPSCALE_MODEL_TYPE,
-    InputSpec,
+    ComboWidget,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    MappingSource,
     Node,
     NodeSchema,
-    OutputSpec,
+    NumberWidget,
+    Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -40,10 +55,124 @@ class ImageUpscaleWithModel(Node):
                 "superres",
                 "increase resolution",
             ),
-            inputs=(InputSpec("upscale_model", _UPSCALE_MODEL), InputSpec("image", _IMAGE)),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
+            body=(
+                Input("upscale_model", _UPSCALE_MODEL),
+                Input("image", _IMAGE),
+                Output("IMAGE", _IMAGE),
+            ),
         )
-        return with_identity_replacement(schema, "ImageUpscaleWithModel")
+        schema = with_identity_replacement(schema, "ImageUpscaleWithModel")
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "ImageUpscaleWithModelBatched",
+                    migration=ReplacementMigration(
+                        ("per_batch", "downscale_ratio", "downscale_method", "precision")
+                    ),
+                    source_body=(
+                        Input("upscale_model", _UPSCALE_MODEL),
+                        Input("images", _IMAGE),
+                        Input("per_batch", TypeExpr.concrete(CORE_INT), default=16),
+                        Input(
+                            "downscale_ratio",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=0.01, max=1.0, step=0.01),
+                        ),
+                        Input(
+                            "downscale_method",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="lanczos",
+                            widget=ComboWidget(
+                                ("nearest-exact", "bilinear", "area", "bicubic", "lanczos")
+                            ),
+                        ),
+                        Input(
+                            "precision",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="float32",
+                            widget=ComboWidget(("float32", "float16", "bfloat16")),
+                        ),
+                        Output("IMAGE", _IMAGE),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=(
+                                ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("downscale_ratio")
+                                    ),
+                                    ReplacementPredicate.value_equals("downscale_ratio", 1.0),
+                                )
+                                if not downscale
+                                else None
+                            ),
+                            nodes=(
+                                {
+                                    "resize": ReplacementNode("dinkster.image.resize"),
+                                    "info": ReplacementNode("dinkster.image.info"),
+                                    "ratio": ReplacementNode("dinkster.utilities.primitive_float"),
+                                    **{
+                                        side: ReplacementNode("dinkster.utilities.math_expression")
+                                        for side in ("width", "height")
+                                    },
+                                }
+                                if downscale
+                                else {}
+                            ),
+                            inputs={
+                                "upscale_model": MappingSource.copy("upscale_model"),
+                                "image": MappingSource.copy("images"),
+                                **(
+                                    {
+                                        "ratio:value": MappingSource.copy("downscale_ratio"),
+                                        "resize:method": MappingSource.copy("downscale_method"),
+                                        **{
+                                            f"{side}:expression": MappingSource.constant("a * b")
+                                            for side in ("width", "height")
+                                        },
+                                    }
+                                    if downscale
+                                    else {}
+                                ),
+                            },
+                            slot_variants={"resize:to": "size", "resize:to.fit": "stretch"}
+                            if downscale
+                            else {},
+                            input_families={
+                                f"{side}:values": InputFamilyMapping.from_members(
+                                    *(InputFamilyMember.build(key, inputs={}) for key in ("a", "b"))
+                                )
+                                for side in ("width", "height")
+                            }
+                            if downscale
+                            else {},
+                            links=(
+                                ReplacementLink("IMAGE", "info:image"),
+                                ReplacementLink("info:image", "resize:input"),
+                                *(
+                                    link
+                                    for side in ("width", "height")
+                                    for link in (
+                                        ReplacementLink(f"info:{side}", f"{side}:values.a"),
+                                        ReplacementLink("ratio:FLOAT", f"{side}:values.b"),
+                                        ReplacementLink(f"{side}:INT", f"resize:to.{side}"),
+                                    )
+                                ),
+                            )
+                            if downscale
+                            else (),
+                            outputs={"resize:output" if downscale else "IMAGE": "IMAGE"},
+                            warning="The precision choice is not preserved.",
+                        )
+                        for downscale in (False, True)
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(cls, *, upscale_model: Any, image: Any) -> Mapping[str, object]:

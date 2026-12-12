@@ -113,3 +113,29 @@ def test_render_mesh_camera_zoom_transform_and_auto_fallback() -> None:
     default = RenderMesh.execute(mesh=mesh, **args)
     assert default["MASK"].sum() > 0
     assert torch.isfinite(default["IMAGE"]).all()
+
+
+def test_camera_list_keeps_order_and_orthographic_framing_with_texture_override() -> None:
+    mesh = source()
+    mesh.vertices[0, 2] = torch.tensor([0.2, 0.8, 0.0])
+    mesh.vertex_counts = torch.tensor([3])
+    mesh.face_counts = torch.tensor([1])
+    args = parameters()
+    camera = args["camera_info"]
+    rotated = {
+        **camera,
+        "cameraType": "orthographic",
+        "frustum": {"left": -1.5, "right": 1.5, "top": 1.5, "bottom": -1.5},
+        "up": {"x": 1.0, "y": 0.0, "z": 0.0},
+    }
+    distant = {**rotated, "position": {"x": 0.0, "y": 0.0, "z": 30.0}}
+    args["camera_info"] = [camera, rotated, distant]
+    result = RenderMesh.execute(mesh=mesh, texture=torch.tensor([[[[0.8, 0.1, 0.4]]]]), **args)
+    mask, image = result["MASK"], result["IMAGE"]
+    assert not torch.equal(mask[0], mask[1])
+    torch.testing.assert_close(mask[1], mask[2], atol=0, rtol=0)
+    torch.testing.assert_close(image[1], image[2], atol=0, rtol=0)
+    for view in range(3):
+        assert mask[view, 32, 40] == 1
+        torch.testing.assert_close(image[view, 32, 40], torch.tensor([0.8, 0.1, 0.4]))
+    torch.testing.assert_close(mesh.texture, torch.tensor([[[[0.1, 0.7, 0.3]]]]))

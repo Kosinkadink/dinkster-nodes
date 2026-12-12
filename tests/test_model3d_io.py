@@ -26,11 +26,11 @@ from dinkster_api.v1 import (
     FILE_3D_POINT_CLOUD_ANY_TYPE,
     FILE_3D_SPLAT_ANY_TYPE,
     FILE_3D_TYPE,
-    LOAD_3D_TYPE,
-    InputSpec,
+    JSON_TYPE,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
 )
 from dinkster_assets import (
@@ -42,11 +42,11 @@ from dinkster_assets import (
     MountDef,
     MountSnapshotResolver,
     MountTable,
+    bind_asset_reference,
     digest_bytes,
     load_file3d,
     register_asset_type,
     register_file3d_types,
-    register_load3d_type,
     resolver_from_env,
 )
 from dinkster_assets.declared import produced_output_scratch
@@ -159,7 +159,7 @@ def test_native_advanced_loader_runs_after_common_source_preflight(
                     schema.node_type,
                     {
                         "model_file": selection,
-                        "viewport_state": TypedLiteral(LOAD_3D_TYPE, viewport),
+                        "viewport_state": TypedLiteral(JSON_TYPE, viewport),
                         "width": 37,
                         "height": 91,
                     },
@@ -354,7 +354,7 @@ def test_file3d_source_preflight_grants_declared_unindexed_resources(
     selection: object = source.to_wire() if bound_identity else "nested/scene.gltf"
     if preview_union:
         schema = NodeSchema(
-            "preview-file", inputs=(InputSpec("model", TypeExpr.union(CORE_STRING, FILE_3D_TYPE)),)
+            "preview-file", body=(Input("model", TypeExpr.union(CORE_STRING, FILE_3D_TYPE)),)
         )
         if bound_identity:
             packet = load_file3d(source)
@@ -419,7 +419,7 @@ def test_file3d_source_preflight_normalizes_empty_before_asset_wrapping(
     input_name = "model" if preview_union else "model_file"
     if preview_union:
         schema = NodeSchema(
-            "preview-file", inputs=(InputSpec("model", TypeExpr.union(CORE_STRING, FILE_3D_TYPE)),)
+            "preview-file", body=(Input("model", TypeExpr.union(CORE_STRING, FILE_3D_TYPE)),)
         )
     graph = Graph({"load": GraphNode(schema.node_type, {input_name: selection})})
     prepared, missing = bind_model_names(graph, {schema.node_type: schema}, None)
@@ -438,8 +438,10 @@ def test_file3d_source_preflight_normalizes_empty_before_asset_wrapping(
         def define_schema(cls) -> NodeSchema:
             return NodeSchema(
                 schema.node_type,
-                inputs=tuple(spec for spec in schema.inputs if spec.id == input_name),
-                outputs=(OutputSpec("file", TypeExpr.concrete(FILE_3D_TYPE)),),
+                body=(
+                    *tuple(spec for spec in schema.inputs if spec.id == input_name),
+                    Output("file", TypeExpr.concrete(FILE_3D_TYPE)),
+                ),
             )
 
         @classmethod
@@ -475,8 +477,8 @@ def test_file3d_source_preflight_distinguishes_empty_default_from_missing_requir
     ):
         schema = NodeSchema(
             "preview-file",
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "model",
                     TypeExpr.union(CORE_STRING, FILE_3D_TYPE),
                     default=default,
@@ -511,7 +513,7 @@ def test_file3d_submission_rejects_missing_companions_as_client_error(
     input_name = "model" if preview_union else "model_file"
     if preview_union:
         schema = NodeSchema(
-            "preview-file", inputs=(InputSpec("model", TypeExpr.union(CORE_STRING, FILE_3D_TYPE)),)
+            "preview-file", body=(Input("model", TypeExpr.union(CORE_STRING, FILE_3D_TYPE)),)
         )
     schemas = {schema.node_type: schema}
     library = ServerLibrary(
@@ -810,11 +812,11 @@ class Preview3DFileSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "preview-3d-source.make",
-            outputs=(
-                OutputSpec("Preview3DAdvanced", TypeExpr.concrete(FILE_3D_TYPE)),
-                OutputSpec("PreviewGaussianSplat", TypeExpr.concrete(FILE_3D_SPLAT_ANY_TYPE)),
-                OutputSpec("PreviewPointCloud", TypeExpr.concrete(FILE_3D_POINT_CLOUD_ANY_TYPE)),
-                OutputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),
+            body=(
+                Output("Preview3DAdvanced", TypeExpr.concrete(FILE_3D_TYPE)),
+                Output("PreviewGaussianSplat", TypeExpr.concrete(FILE_3D_SPLAT_ANY_TYPE)),
+                Output("PreviewPointCloud", TypeExpr.concrete(FILE_3D_POINT_CLOUD_ANY_TYPE)),
+                Output("viewport", TypeExpr.concrete(JSON_TYPE)),
             ),
         )
 
@@ -1117,10 +1119,10 @@ class Advanced3DFileSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "advanced-3d-source.make",
-            inputs=(InputSpec("case", TypeExpr.concrete(CORE_STRING), default="viewport"),),
-            outputs=(
-                OutputSpec("file", TypeExpr.concrete(FILE_3D_TYPE)),
-                OutputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),
+            body=(
+                Input("case", TypeExpr.concrete(CORE_STRING), default="viewport"),
+                Output("file", TypeExpr.concrete(FILE_3D_TYPE)),
+                Output("viewport", TypeExpr.concrete(JSON_TYPE)),
             ),
         )
 
@@ -1576,8 +1578,10 @@ class File3DProducer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="file3d-source.make",
-            inputs=(InputSpec("empty", TypeExpr.concrete("BOOLEAN"), default=False),),
-            outputs=(OutputSpec("file", TypeExpr.concrete(FILE_3D_GLTF_TYPE)),),
+            body=(
+                Input("empty", TypeExpr.concrete("BOOLEAN"), default=False),
+                Output("file", TypeExpr.concrete(FILE_3D_GLTF_TYPE)),
+            ),
         )
 
     @classmethod
@@ -1603,8 +1607,10 @@ class File3DConsumer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="file3d-consumer.read",
-            inputs=(InputSpec("file", TypeExpr.concrete(FILE_3D_GLTF_TYPE)),),
-            outputs=(OutputSpec("file", TypeExpr.concrete(FILE_3D_GLTF_TYPE)),),
+            body=(
+                Input("file", TypeExpr.concrete(FILE_3D_GLTF_TYPE)),
+                Output("file", TypeExpr.concrete(FILE_3D_GLTF_TYPE)),
+            ),
         )
 
     @classmethod
@@ -1686,7 +1692,10 @@ def test_file3d_sources_and_sidecars_survive_workers_and_persistent_cache(
             if empty:
                 assert value.type_id == FILE_3D_GLTF_TYPE
                 assert value.resolve() is None
-                assert value.meta.entries == {"asset_refs": []}
+                assert value.meta.entries == {
+                    "asset_refs": [],
+                    "producer.pack": "file3d-consumer",
+                }
                 continue
             restored = cast(dict[str, object], value.resolve())
             source = cast(AssetRef, restored["source"])
@@ -1714,55 +1723,6 @@ def test_schemas_declare_upload_save_and_preview_intent() -> None:
     assert preview_output is not None and preview_output.preview
 
 
-def test_authored_viewport_captures_rebind_without_granting_paths(tmp_path: Path) -> None:
-    sender = AssetVault(tmp_path / "sender")
-    receiver = AssetVault(tmp_path / "receiver")
-    captures = {}
-    for index, name in enumerate(("image", "mask", "normal", "recording")):
-        data = bytes([index, 17, 93]) * (index + 2)
-        digest = digest_bytes(data)
-        for vault in (sender, receiver):
-            with vault.writer(digest) as writer:
-                writer.write(data)
-                writer.commit()
-        captures[name] = AssetRef(digest, name, len(data), resolver=sender)
-    source_registry = TypeRegistry()
-    register_asset_type(source_registry, sender)
-    source = register_load3d_type(source_registry)
-    target_registry = TypeRegistry()
-    register_asset_type(target_registry, receiver)
-    target = register_load3d_type(target_registry)
-    state = {
-        **captures,
-        "camera_info": {"position": {"x": 3, "y": -2, "z": 7}, "zoom": 1.75},
-        "model_3d_info": [{"position": {"x": -4, "y": 8, "z": 1}}],
-        "background": {"enabled": True, "color": "#182c67"},
-    }
-    encoded = source.encode(state)
-    decoded = cast(dict[str, object], target.decode(encoded))
-    assert decoded["camera_info"] == state["camera_info"]
-    assert decoded["model_3d_info"] == state["model_3d_info"]
-    assert decoded["background"] == state["background"]
-    for name, original in captures.items():
-        received = decoded[name]
-        assert isinstance(received, AssetRef)
-        assert received.resolver is receiver
-        assert received.read_bytes() == original.read_bytes()
-    assert source.fingerprint is not None and target.fingerprint is not None
-    assert source.fingerprint(state) == target.fingerprint(decoded)
-    assert target.meta is not None and target.validate_encoded is not None
-    target.validate_encoded(encoded, target.meta(decoded))
-    with pytest.raises(AssetError, match="metadata"):
-        target.validate_encoded(encoded, {"asset_refs": []})
-    with pytest.raises(AssetError, match="asset inputs"):
-        source.encode({"image": "/tmp/ungranted.png"})
-    assert target.decode(source.encode({"recording": "", "camera_info": None})) == {
-        "recording": "",
-        "camera_info": None,
-    }
-    assert target.decode(source.encode({})) == {}
-
-
 @pytest.mark.parametrize("change", ("revoke", "replace", "index"))
 def test_viewport_captures_retain_local_grant_authority(tmp_path: Path, change: str) -> None:
     root = tmp_path / "captures"
@@ -1774,21 +1734,14 @@ def test_viewport_captures_retain_local_grant_authority(tmp_path: Path, change: 
     mounts.add(MountDef(id="captures", path=root), kind="media/image")
     ref = mounts.bind_name("frame.png", "media/image")
     assert isinstance(ref, LocalAssetRef)
-    registry = TypeRegistry()
-    register_asset_type(registry, MountSnapshotResolver(snapshot))
-    spec = register_load3d_type(registry)
-    value = {"image": ref, "recording": ""}
-    payload = spec.encode(value)
-    foreign = TypeRegistry()
-    register_asset_type(foreign, MountSnapshotResolver(tmp_path / "foreign.json"))
-    foreign_spec = register_load3d_type(foreign)
+    wire = ref.to_wire()
+    resolver = MountSnapshotResolver(snapshot)
     with pytest.raises(AssetError, match="unavailable, revoked or changed"):
-        foreign_spec.decode(payload)
-    restored = cast(dict[str, object], spec.decode(payload))
-    assert cast(LocalAssetRef, restored["image"]).read_bytes() == b"original capture bytes"
+        bind_asset_reference(wire, MountSnapshotResolver(tmp_path / "foreign.json"))
+    assert bind_asset_reference(wire, resolver).read_bytes() == b"original capture bytes"
     if change == "index":
         mounts.scan("captures")
-        indexed = cast(dict[str, object], spec.decode(payload))["image"]
+        indexed = bind_asset_reference(wire, resolver)
         assert isinstance(indexed, AssetRef)
         assert indexed.digest == digest_bytes(b"original capture bytes")
         assert indexed.read_bytes() == b"original capture bytes"
@@ -1798,7 +1751,7 @@ def test_viewport_captures_retain_local_grant_authority(tmp_path: Path, change: 
         else:
             capture.write_bytes(b"replacement bytes")
         with pytest.raises(AssetError, match="unavailable, revoked or changed"):
-            spec.decode(payload)
+            bind_asset_reference(wire, resolver)
 
 
 VIEWPORT_CAPTURE = b"\x01\xff\x03\x00asymmetric capture"
@@ -1807,7 +1760,6 @@ VIEWPORT_CAMERA = {"position": {"x": 3, "y": -7, "z": 2}, "zoom": 1.25}
 
 def register_viewport_fixture_types(registry: TypeRegistry) -> None:
     register_asset_type(registry, resolver_from_env())
-    register_load3d_type(registry)
 
 
 class ViewportCaptureProducer(Node):
@@ -1815,7 +1767,7 @@ class ViewportCaptureProducer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="viewport-source.make",
-            outputs=(OutputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),),
+            body=(Output("viewport", TypeExpr.concrete(JSON_TYPE)),),
         )
 
     @classmethod
@@ -1828,7 +1780,7 @@ class ViewportCaptureProducer(Node):
             writer.commit()
         return cls.outputs(
             viewport={
-                "image": AssetRef(digest, "frame.png", len(VIEWPORT_CAPTURE), resolver=vault),
+                "image": AssetRef(digest, "frame.png", len(VIEWPORT_CAPTURE)).to_wire(),
                 "camera_info": VIEWPORT_CAMERA,
                 "recording": "",
             }
@@ -1840,13 +1792,20 @@ class ViewportCaptureConsumer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="viewport-consumer.read",
-            inputs=(InputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),),
-            outputs=(OutputSpec("viewport", TypeExpr.concrete(LOAD_3D_TYPE)),),
+            body=(
+                Input("viewport", TypeExpr.concrete(JSON_TYPE)),
+                Output("viewport", TypeExpr.concrete(JSON_TYPE)),
+            ),
         )
 
     @classmethod
     def execute(cls, *, viewport: dict[str, object]) -> Mapping[str, object]:
-        assert cast(AssetRef, viewport["image"]).read_bytes() == VIEWPORT_CAPTURE
+        assert (
+            AssetRef.from_wire(
+                cast(dict[str, object], viewport["image"]), resolver=resolver_from_env()
+            ).read_bytes()
+            == VIEWPORT_CAPTURE
+        )
         assert viewport["camera_info"] == VIEWPORT_CAMERA
         assert viewport["recording"] == ""
         return cls.outputs(viewport=viewport)
@@ -1890,7 +1849,6 @@ def test_viewport_capture_survives_workers_and_persistent_cache(
             registry = TypeRegistry()
             register_core_types(registry)
             register_asset_type(registry, vault)
-            register_load3d_type(registry)
             composer = ServingComposer(
                 registry=registry,
                 cache_mode="layered",
@@ -1919,7 +1877,7 @@ def test_viewport_capture_survives_workers_and_persistent_cache(
                 await composer.close()
             shutil.rmtree(tmp_path / "scratch")
             restored = cast(dict[str, object], value.resolve())
-            capture = cast(AssetRef, restored["image"])
+            capture = AssetRef.from_wire(cast(dict[str, object], restored["image"]), resolver=vault)
             assert capture.read_bytes() == VIEWPORT_CAPTURE
             assert restored["camera_info"] == VIEWPORT_CAMERA
             assert vault.has(capture.digest)

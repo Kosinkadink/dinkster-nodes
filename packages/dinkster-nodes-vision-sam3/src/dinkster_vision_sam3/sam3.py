@@ -4,23 +4,25 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
     CONDITIONING_TYPE,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
     MASK_TYPE,
     MODEL_TYPE,
-    SAM3_TRACK_DATA_TYPE,
-    InputSpec,
+    REGION_TYPE,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    StringWidget,
+    Output,
+    PackedRegionMask,
+    RegionItem,
+    Regions,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -65,64 +67,87 @@ class SAM3_VideoTrack(Node):
             node_type="dinkster.vision.sam3.sam3_video_track",
             display_name="Run SAM3 Video Track",
             category="image/detection",
-            search_terms=("sam3", "video", "track", "propagate"),
-            inputs=(
-                InputSpec(
+            search_terms=(
+                "sam3",
+                "video",
+                "track",
+                "propagate",
+                "box",
+                "bbox",
+                "bounding box",
+                "detection",
+                "region",
+                "segs",
+            ),
+            body=(
+                Input(
                     "images",
                     TypeExpr.concrete(IMAGE_TYPE),
-                    display_name="images",
-                    doc="Video frames as batched images",
+                    label="images",
+                    tooltip="Video frames as batched images",
                 ),
-                InputSpec("model", TypeExpr.concrete(MODEL_TYPE), display_name="model"),
-                InputSpec(
+                Input("model", TypeExpr.concrete(MODEL_TYPE), label="model"),
+                Input(
                     "initial_mask",
                     TypeExpr.concrete(MASK_TYPE),
-                    display_name="initial_mask",
                     required=False,
-                    doc="Mask(s) for the first frame to track (one per object)",
+                    tooltip="Mask(s) for the first frame to track (one per object)",
                 ),
-                InputSpec(
+                Input(
                     "conditioning",
                     TypeExpr.concrete(CONDITIONING_TYPE),
-                    display_name="conditioning",
+                    label="conditioning",
                     required=False,
-                    doc="Text conditioning for detecting new objects during tracking",
+                    tooltip="Text conditioning for detecting new objects during tracking",
                 ),
-                InputSpec(
+                Input(
                     "detection_threshold",
                     TypeExpr.concrete(CORE_FLOAT),
-                    display_name="detection_threshold",
                     default=0.5,
                     widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                    doc="Score threshold for text-prompted detection.",
+                    tooltip="Score threshold for text-prompted detection.",
                 ),
-                InputSpec(
+                Input(
                     "max_objects",
                     TypeExpr.concrete(CORE_INT),
-                    display_name="max_objects",
                     default=4,
                     widget=NumberWidget(min=0, max=64),
-                    doc=(
+                    tooltip=(
                         "Max tracked objects. Initial masks count toward this limit. "
                         "0 uses the internal cap of 64."
                     ),
                 ),
-                InputSpec(
+                Input(
                     "detect_interval",
                     TypeExpr.concrete(CORE_INT),
-                    display_name="detect_interval",
                     default=1,
                     widget=NumberWidget(min=1),
-                    doc="Run detection every N frames (1=every frame). Higher values save compute.",
+                    tooltip="Run detection every N frames (1=every frame). Higher values save "
+                    "compute.",
                 ),
+                Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
-            outputs=(
-                OutputSpec(
-                    "track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE), display_name="track_data"
+        )
+        declared = with_identity_replacement(schema, "SAM3_VideoTrack")
+        rule = declared.replacements[0]
+        return replace(
+            declared,
+            replacements=(
+                replace(
+                    rule,
+                    source_body=tuple(
+                        replace(row, id="track_data") if isinstance(row, Output) else row
+                        for row in schema.body
+                    ),
+                    cases=(
+                        replace(
+                            rule.cases[0],
+                            outputs=(("regions", "track_data"),),
+                        ),
+                    ),
                 ),
             ),
         )
-        return with_identity_replacement(schema, "SAM3_VideoTrack")
 
     @classmethod
     def execute(
@@ -170,74 +195,25 @@ class SAM3_VideoTrack(Node):
             target_device=device,
             target_dtype=dtype,
         )
-        result["orig_size"] = (height, width)
-        return cls.outputs(track_data=result)
-
-
-class SAM3_TrackToMask(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.vision.sam3.sam3_track_to_mask",
-            display_name="SAM3 Track to Mask",
-            category="image/detection",
-            inputs=(
-                InputSpec(
-                    "track_data", TypeExpr.concrete(SAM3_TRACK_DATA_TYPE), display_name="track_data"
-                ),
-                InputSpec(
-                    "object_indices",
-                    TypeExpr.concrete(CORE_STRING),
-                    display_name="object_indices",
-                    default="",
-                    widget=StringWidget(multiline=False),
-                    doc=(
-                        "Comma-separated object indices to include (e.g. '0,2,3'). "
-                        "Empty = all objects."
-                    ),
-                ),
-            ),
-            outputs=(OutputSpec("masks", TypeExpr.concrete(MASK_TYPE), display_name="masks"),),
-        )
-        return with_identity_replacement(schema, "SAM3_TrackToMask")
-
-    @classmethod
-    def execute(cls, *, track_data: Any, object_indices: str = "") -> Mapping[str, object]:
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        functional = importlib.import_module("torch.nn.functional")
-        tracker = importlib.import_module("dinkster_inference.ldm.sam3.tracker")
-        management = importlib.import_module("dinkster_inference.model_management")
-        track_data = materialize_latent(track_data)
-        packed = track_data["packed_masks"]
-        height, width = track_data["orig_size"]
+        packed = result["packed_masks"]
+        region_frames: list[tuple[RegionItem, ...]] = []
         if packed is None:
-            return cls.outputs(
-                masks=torch.zeros(
-                    track_data["n_frames"], height, width, device=management.intermediate_device()
-                )
-            )
-        count, objects = packed.shape[:2]
-        if object_indices.strip():
-            indices = [
-                int(index.strip()) for index in object_indices.split(",") if index.strip().isdigit()
-            ]
-            indices = [index for index in indices if 0 <= index < objects]
+            region_frames = [()] * count
         else:
-            indices = list(range(objects))
-        if not indices:
-            return cls.outputs(
-                masks=torch.zeros(count, height, width, device=management.intermediate_device())
-            )
-        union_packed = packed[:, indices[0]].clone()
-        for index in indices[1:]:
-            union_packed |= packed[:, index]
-        union = tracker.unpack_masks(union_packed).unsqueeze(1).float()
-        return cls.outputs(
-            masks=functional.interpolate(
-                union, size=(height, width), mode="bilinear", align_corners=False
-            )[:, 0]
-        )
+            packed = packed.detach().cpu().numpy()
+            scores = result["scores"]
+            for frame in packed:
+                areas = tuple(
+                    RegionItem.from_mask(
+                        PackedRegionMask(mask.tobytes(), mask.shape[0], mask.shape[1] * 8),
+                        image_size=(height, width),
+                        score=float(scores[index]) if index < len(scores) else None,
+                        track_id=index,
+                    )
+                    for index, mask in enumerate(frame)
+                )
+                region_frames.append(areas)
+        return cls.outputs(regions=Regions(tuple(region_frames), (height, width)))
 
 
-SAM3_TRACKING_NODES = (SAM3_VideoTrack, SAM3_TrackToMask)
+SAM3_TRACKING_NODES = (SAM3_VideoTrack,)

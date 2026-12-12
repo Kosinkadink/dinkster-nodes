@@ -10,16 +10,17 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
-from types import GeneratorType, SimpleNamespace
+from types import GeneratorType
 from typing import Any, cast
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import AUDIO_TYPE
+from dinkster_api.v1 import AUDIO_TYPE, Record
 from dinkster_assets import AssetError, AssetIntegrityError, AssetRef, AssetVault, digest_bytes
 from dinkster_assets.audio import bind_audio_value, register_audio_value_type
 from dinkster_assets.value import value_asset_references
-from dinkster_audio.audio_save import SaveAudio, SaveAudioMP3, SaveAudioOpus
+from dinkster_audio.audio_save import SaveAudio
+from dinkster_schema.reporting import capture_saved_artifacts
 from dinkster_values import TypeRegistry
 from dinkster_values.audio_codec import (
     AUDIO_INLINE_LIMIT,
@@ -46,7 +47,6 @@ from dinkster_values.audio_codec import (
 )
 from PIL import Image
 
-from tests.async_scenarios import run_scenario
 from tests.test_audio_io import _bound, _mount, _save
 
 pytestmark = pytest.mark.usefixtures("saved_artifact_context")
@@ -100,53 +100,6 @@ def test_unknown_duration_probe_counts_frames_without_retaining_decode() -> None
     frames = Frames()
     assert runtime._decoded_frame_count(frames, 48_000, 2) == 96_000
     assert frames.max_live <= 2
-
-
-@pytest.mark.parametrize(
-    ("format_name", "codec_name", "video_streams"),
-    [
-        ("ogg", "opus", []),
-        ("webm", "flac", []),
-        ("webm", "opus", [object()]),
-    ],
-)
-def test_unknown_duration_probe_does_not_decode_outside_audio_webm_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-    format_name: str,
-    codec_name: str,
-    video_streams: list[object],
-) -> None:
-    import dinkster_values.audio_lazy as runtime
-
-    stream = SimpleNamespace(
-        duration=None,
-        time_base=None,
-        codec_context=SimpleNamespace(
-            sample_rate=48_000,
-            channels=2,
-            name=codec_name,
-            layout=SimpleNamespace(name="stereo"),
-        ),
-    )
-
-    class Container:
-        duration = None
-        format = SimpleNamespace(name=format_name)
-        streams = SimpleNamespace(audio=[stream], video=video_streams)
-
-        def decode(self, *_args: object) -> object:
-            raise AssertionError("ineligible unknown-duration input was decoded")
-
-        def demux(self, *_args: object) -> object:
-            raise AssertionError("ineligible unknown-duration input was demuxed")
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr("av.open", lambda *_args, **_kwargs: Container())
-    metadata = runtime.probe_audio(b"not-pcm")
-    assert metadata["duration"] is None
-    assert metadata["frames"] is None
 
 
 def test_source_trim_gain_and_metadata_do_not_decode(
@@ -760,12 +713,21 @@ def test_flac_seek_windows_are_sample_exact_and_decoder_bounded(
     assert coerce_audio(value).get("sample_rate") == 8000
 
 
-@pytest.mark.parametrize("saver", [SaveAudioMP3, SaveAudioOpus])
-def test_compressed_seek_windows_preserve_decoder_preroll(source, tmp_path, monkeypatch, saver):
+@pytest.mark.parametrize(
+    "format", (Record("mp3", {"quality": "V0"}), Record("opus", {"quality": "128k"}))
+)
+def test_compressed_seek_windows_preserve_decoder_preroll(source, tmp_path, monkeypatch, format):
     import dinkster_values.audio_lazy as runtime
 
     _, snapshot = _mount(tmp_path, monkeypatch)
-    saved = _save(saver, audio=audio_from_source(source[0]), mount="comfy-output")[0]
+    with capture_saved_artifacts() as claims:
+        SaveAudio.execute(
+            audio=audio_from_source(source[0]),
+            format=format,
+            filename_prefix="clip",
+            mount="comfy-output",
+        )
+    saved = AssetRef.from_wire(claims[0])
     value = audio_from_source(_bound(saved, snapshot))
     facts = effective_audio_facts(value)
     full = audio_window(value, 0, facts["frames"])["waveform"]
@@ -893,78 +855,6 @@ def test_audio_pack_registration_is_torch_free() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
-
-
-@pytest.mark.parametrize("concat", [False, True])
-def test_lazy_audio_chain_matches_across_worker_shared_memory(source, concat) -> None:
-    from dinkster_audio import NODES, register_types
-    from dinkster_audio.audio_effects import TrimAudioDuration
-    from dinkster_protocol import Invocation
-    from dinkster_schema import build_node_types
-    from dinkster_values import register_core_types
-    from dinkster_workers import BoundaryDiagnostic, InProcessWorker, IsolatedWorker
-
-    asset, pcm = source
-    value = audio_from_source(asset)
-    if concat:
-        value = append_audio_edit(value, {"trim": {"start_sample": 0, "sample_count": 1100}})
-        value = append_audio_edit(value, {"concat": [{"waveform": pcm, "sample_rate": 8000}]})
-
-    async def scenario() -> None:
-        registry = TypeRegistry()
-        register_core_types(registry)
-        register_audio_value_type(registry, AUDIO_TYPE, asset.resolver)
-        register_types(registry)
-        node_type = TrimAudioDuration.define_schema().node_type
-
-        async def run(worker: InProcessWorker | IsolatedWorker) -> object:
-            result = await worker.invoke(
-                Invocation(
-                    invocation_id="trim",
-                    node_id="trim",
-                    node_type=node_type,
-                    inputs={
-                        "audio": registry.wrap(AUDIO_TYPE, value),
-                        "start_index": registry.wrap("FLOAT", 0.113),
-                        "duration": registry.wrap("FLOAT", 0.751),
-                    },
-                    effective_schema=worker.schemas[node_type],
-                )
-            )
-            assert result.error is None
-            assert result.outputs is not None
-            return result.outputs["AUDIO"].resolve()
-
-        expected = await run(InProcessWorker(build_node_types(NODES), registry))
-        diagnostics: list[BoundaryDiagnostic] = []
-        manifest = (
-            Path(__file__).resolve().parents[1] / "packages/dinkster-nodes-audio/dinkster-pack.toml"
-        )
-        worker = IsolatedWorker(
-            manifest,
-            registry,
-            shm_threshold=64,
-            on_diagnostic=diagnostics.append,
-            extra_env={"DINKSTER_ASSET_VAULT": str(cast(AssetVault, asset.resolver).root)},
-        )
-        await worker.start()
-        try:
-            actual = await run(worker)
-            assert encode_audio(actual) == encode_audio(expected)
-            np.testing.assert_array_equal(
-                audio_window(actual, 77, 317)["waveform"],
-                audio_window(expected, 77, 317)["waveform"],
-            )
-            assert [
-                crossing.transport
-                for diagnostic in diagnostics
-                for crossing in diagnostic.inputs
-                if crossing.type_id == AUDIO_TYPE
-            ] == ["shm"]
-        finally:
-            await worker.close()
-
-    run_scenario(scenario())
 
 
 def _audio_header(wire: bytes) -> tuple[dict[str, Any], bytes]:

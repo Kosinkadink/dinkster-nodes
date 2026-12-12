@@ -4,6 +4,7 @@ from dinkster_api.v1 import (
     ASSET_TYPE,
     AUDIO_TYPE,
     INTERP_MODEL_TYPE,
+    MOUNT_TYPE,
     OPTICAL_FLOW_TYPE,
     VIDEO_TYPE,
     TypeRegistry,
@@ -13,39 +14,56 @@ from dinkster_api.v1 import (
     register_asset_type,
     register_audio_value_type,
     register_media_types,
+    register_mount_type,
     register_resident_type,
     register_video_edit_type,
     register_video_value_type,
     resolver_from_env,
 )
 
+from .deflicker import VideoDeflicker
 from .interpolation import FrameInterpolate
 from .interpolation_loader import FrameInterpolationModelLoader
 from .optical_flow import OpticalFlowLoader
-from .video_components import ConcatenateVideo, CreateVideo, GetVideoComponents
-from .video_edits import VideoCrop, VideoSlice, VideoTrim
+from .video_components import ConcatenateVideo, CreateVideo, PreviewVideo
+from .video_edits import (
+    ChangeVideoRate,
+    OrientVideo,
+    RepeatVideo,
+    ReverseVideo,
+    SelectVideoFrames,
+    TrimVideo,
+)
+from .video_frames import GetVideoFrames
+from .video_info import VideoInfo
 from .video_load import LoadVideo
 from .video_save import SaveVideo
-from .webm_save import SaveWEBM
 
 NODES = (
+    ChangeVideoRate,
     ConcatenateVideo,
     CreateVideo,
     FrameInterpolate,
     FrameInterpolationModelLoader,
-    GetVideoComponents,
+    GetVideoFrames,
     LoadVideo,
     OpticalFlowLoader,
+    OrientVideo,
+    PreviewVideo,
+    RepeatVideo,
+    ReverseVideo,
     SaveVideo,
-    SaveWEBM,
-    VideoCrop,
-    VideoSlice,
-    VideoTrim,
+    SelectVideoFrames,
+    TrimVideo,
+    VideoDeflicker,
+    VideoInfo,
 )
 
 
 def register_types(registry: TypeRegistry) -> None:
     """Keep media authority and model objects in their existing codec owners."""
+    if MOUNT_TYPE not in registry:
+        register_mount_type(registry)
     if ASSET_TYPE not in registry:
         register_asset_type(registry, resolver_from_env())
     if AUDIO_TYPE not in registry:

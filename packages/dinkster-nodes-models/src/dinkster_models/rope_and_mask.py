@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
 from dinkster_api.v1 import (
     CORE_FLOAT,
+    LATENT_TYPE,
+    MASK_TYPE,
     MODEL_TYPE,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
+    Section,
     TypeExpr,
     with_identity_replacement,
 )
@@ -29,31 +38,37 @@ class ScaleROPE(Node):
                 node_type="dinkster.models.scale_rope",
                 category="model/patch",
                 description="Scale and shift the ROPE of the model.",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    *(
-                        InputSpec(
-                            name,
-                            TypeExpr.concrete(CORE_FLOAT),
-                            default=0.0 if name.startswith("shift") else 1.0,
-                            advanced=True,
-                            widget=NumberWidget(
-                                min=-256.0 if name.startswith("shift") else 0.0,
-                                max=256.0 if name.startswith("shift") else 100.0,
-                                step=0.1,
+                body=(
+                    Input("model", _MODEL),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            *(
+                                Input(
+                                    name,
+                                    TypeExpr.concrete(CORE_FLOAT),
+                                    default=0.0 if name.startswith("shift") else 1.0,
+                                    widget=NumberWidget(
+                                        min=-256.0 if name.startswith("shift") else 0.0,
+                                        max=256.0 if name.startswith("shift") else 100.0,
+                                        step=0.1,
+                                    ),
+                                )
+                                for name in (
+                                    "scale_x",
+                                    "shift_x",
+                                    "scale_y",
+                                    "shift_y",
+                                    "scale_t",
+                                    "shift_t",
+                                )
                             ),
-                        )
-                        for name in (
-                            "scale_x",
-                            "shift_x",
-                            "scale_y",
-                            "shift_y",
-                            "scale_t",
-                            "shift_t",
-                        )
+                        ),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             "ScaleROPE",
         )
@@ -78,25 +93,73 @@ class ScaleROPE(Node):
 class DifferentialDiffusion(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.differential_diffusion",
                 display_name="Differential Diffusion",
                 category="experimental",
                 search_terms=("inpaint gradient", "variable denoise strength"),
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "strength",
                         TypeExpr.concrete(CORE_FLOAT),
                         default=1.0,
                         required=False,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             "DifferentialDiffusion",
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    "DifferentialDiffusionAdvanced",
+                    source_body=(
+                        Input("model", _MODEL),
+                        Input("samples", TypeExpr.concrete(LATENT_TYPE)),
+                        Input("mask", TypeExpr.concrete(MASK_TYPE)),
+                        Input(
+                            "multiplier",
+                            TypeExpr.concrete(CORE_FLOAT),
+                            default=1.0,
+                            widget=NumberWidget(min=-10.0, max=10.0, step=0.001),
+                        ),
+                        Output("MODEL", _MODEL),
+                        Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("multiplier")
+                                ),
+                                ReplacementPredicate.value_equals("multiplier", 1.0),
+                            )
+                            if unchanged
+                            else None,
+                            nodes={
+                                "mask": ReplacementNode("dinkster.latent.set_latent_noise_mask"),
+                            },
+                            inputs={
+                                "model": MappingSource.link("model"),
+                                "strength": MappingSource.constant(1.0),
+                                "mask:samples": MappingSource.link("samples"),
+                                "mask:mask": MappingSource.link("mask"),
+                            },
+                            outputs={"MODEL": "MODEL", "mask:LATENT": "LATENT"},
+                            discard_inputs=("multiplier",),
+                            warning="" if unchanged else "The mask multiplier is not kept.",
+                        )
+                        for unchanged in (True, False)
+                    ),
+                ),
+            ),
         )
 
     @classmethod

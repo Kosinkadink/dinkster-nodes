@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-3d"
-version = "0.0.10"
+version = "0.0.12"
 description = "ComfyUI-origin 3d nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
     "tqdm>=4",
     "pillow>=10",
     "dinkster-image>=0.0.1,<1",
+    "dinkster-pack-helpers>=0.0.2,<1",
 ]
 
 [project.optional-dependencies]
@@ -31,3 +32,4 @@ packages = ["src/dinkster_3d"]
 
 [tool.uv.sources]
 dinkster-image = { workspace = true }
+dinkster-pack-helpers = { workspace = true }

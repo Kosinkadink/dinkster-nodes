@@ -9,16 +9,18 @@ from dataclasses import dataclass
 import numpy as np
 from dinkster_api.v1 import (
     CORE_STRING,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
-    OutputSpec,
+    Output,
+    RegionItem,
+    Regions,
     TypeExpr,
 )
 from PIL import Image, ImageFilter
 
-from .filters import MAX_FILTER_RADIUS
 from .geometry import BOOLEAN, INT, MASK, REGION
 from .support import MAX_DIMENSION
 from .support import combo_input as _combo
@@ -27,11 +29,11 @@ from .support import validate_canvas as _validate_canvas
 from .types import Region
 
 STRING = TypeExpr.concrete(CORE_STRING)
-REGION_LIST = TypeExpr.list_of(REGION)
 INT_LIST = TypeExpr.list_of(INT)
 STRING_LIST = TypeExpr.list_of(STRING)
 
 MAX_TILE_SIZE = 8192
+MAX_FILTER_RADIUS = 31
 _PHASES = ("redraw", "seam_fix")
 _REDRAW_MODES = ("linear", "chess", "none")
 _SEAM_FIX_MODES = ("none", "band_pass", "half_tile", "half_tile_intersections")
@@ -221,16 +223,26 @@ class TileRefinePlan(Node):
             node_type="dinkster.image.tile_refine_plan",
             display_name="Plan Tiled Refine",
             category="image/tiles",
-            inputs=(
-                InputSpec("width", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
-                InputSpec("height", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
-                _number("tile_width", INT, 512, minimum=8, maximum=MAX_TILE_SIZE, step=1),
-                _number("tile_height", INT, 512, minimum=8, maximum=MAX_TILE_SIZE, step=1),
+            body=(
+                Input("width", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
+                Input("height", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
+                *(
+                    _number(
+                        side,
+                        INT,
+                        512,
+                        minimum=8,
+                        maximum=MAX_TILE_SIZE,
+                        step=1,
+                        chain=NumberChain(("tile_width", "tile_height"), "keep_ratio"),
+                    )
+                    for side in ("tile_width", "tile_height")
+                ),
                 _combo("phase", _PHASES, "redraw"),
                 _combo("mode", _REDRAW_MODES, "linear"),
                 _number("mask_blur", INT, 8, minimum=0, maximum=MAX_FILTER_RADIUS, step=1),
                 _number("tile_padding", INT, 32, minimum=0, maximum=MAX_TILE_SIZE, step=1),
-                InputSpec("force_uniform_tiles", BOOLEAN, required=False, default=True),
+                Input("force_uniform_tiles", BOOLEAN, required=False, default=True),
                 _combo("seam_fix_mode", _SEAM_FIX_MODES, "none"),
                 _number("seam_fix_width", INT, 64, minimum=8, maximum=MAX_TILE_SIZE, step=1),
                 _number(
@@ -242,15 +254,13 @@ class TileRefinePlan(Node):
                     step=1,
                 ),
                 _number("seam_fix_padding", INT, 16, minimum=0, maximum=MAX_TILE_SIZE, step=1),
-            ),
-            outputs=(
-                OutputSpec("regions", REGION_LIST),
-                OutputSpec("crops", REGION_LIST),
-                OutputSpec("sample_widths", INT_LIST),
-                OutputSpec("sample_heights", INT_LIST),
-                OutputSpec("mask_kinds", STRING_LIST),
-                OutputSpec("mask_blurs", INT_LIST),
-                OutputSpec("count", INT),
+                Output("regions", REGION),
+                Output("crops", REGION),
+                Output("sample_widths", INT_LIST),
+                Output("sample_heights", INT_LIST),
+                Output("mask_kinds", STRING_LIST),
+                Output("mask_blurs", INT_LIST),
+                Output("count", INT),
             ),
             search_terms=("UltimateSDUpscale", "upscale tiles", "seam fix"),
         )
@@ -431,8 +441,8 @@ class TileRefinePlan(Node):
                             )
 
         return cls.outputs(
-            regions=[job.region for job in jobs],
-            crops=[job.crop for job in jobs],
+            regions=Regions((tuple(RegionItem(job.region) for job in jobs),), (height, width)),
+            crops=Regions((tuple(RegionItem(job.crop) for job in jobs),), (height, width)),
             sample_widths=[job.sample_width for job in jobs],
             sample_heights=[job.sample_height for job in jobs],
             mask_kinds=[job.mask_kind for job in jobs],
@@ -467,14 +477,14 @@ class TileBlendMask(Node):
             node_type="dinkster.mask.tile_blend",
             display_name="Tile Blend Mask",
             category="mask/create",
-            inputs=(
-                InputSpec("width", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
-                InputSpec("height", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
-                InputSpec("region", REGION),
+            body=(
+                Input("width", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
+                Input("height", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
+                Input("region", REGION),
                 _combo("kind", _MASK_KINDS, "rectangle"),
                 _number("blur", INT, 0, minimum=0, maximum=MAX_FILTER_RADIUS, step=1),
+                Output("mask", MASK, preview=True),
             ),
-            outputs=(OutputSpec("mask", MASK, preview=True),),
             search_terms=("UltimateSDUpscale", "tile mask", "seam mask"),
         )
 
@@ -484,18 +494,38 @@ class TileBlendMask(Node):
         *,
         width: int,
         height: int,
-        region: object,
+        region: Regions,
         kind: str = "rectangle",
         blur: int = 0,
     ) -> Mapping[str, object]:
         _bounded_integer("width", width, 1, MAX_DIMENSION)
         _bounded_integer("height", height, 1, MAX_DIMENSION)
-        _validate_canvas(width, height, 1)
+        _validate_canvas(width, height, max(1, len(region.frames)))
         _bounded_integer("blur", blur, 0, MAX_FILTER_RADIUS)
-        if not isinstance(region, Region):
-            raise TypeError("region must be a Region")
         if kind not in _MASK_KINDS:
             raise ValueError(f"unknown tile blend mask kind: {kind}")
+        output = np.zeros((len(region.frames), height, width), dtype=np.float32)
+        for index, frame in enumerate(region.frames):
+            for item in frame:
+                if item.box.width == 0 or item.box.height == 0:
+                    continue
+                profile = cls._profile(
+                    width=width, height=height, region=item.box, kind=kind, blur=blur
+                )
+                if item.mask is not None:
+                    profile *= item.to_mask(width, height)
+                np.maximum(output[index], profile, out=output[index])
+        return cls.outputs(mask=output)
+
+    @staticmethod
+    def _profile(
+        *,
+        width: int,
+        height: int,
+        region: Region,
+        kind: str = "rectangle",
+        blur: int = 0,
+    ) -> np.ndarray:
         x, y, region_width, region_height = _integer_mask_region(region)
         left, top = max(0, x), max(0, y)
         right, bottom = min(width, x + region_width), min(height, y + region_height)
@@ -523,7 +553,7 @@ class TileBlendMask(Node):
             raster = np.rint(np.clip(output[0], 0.0, 1.0) * 255.0).astype(np.uint8)
             blurred = Image.fromarray(raster, mode="L").filter(ImageFilter.GaussianBlur(blur))
             output = np.asarray(blurred, dtype=np.float32)[None, ...] / 255.0
-        return cls.outputs(mask=np.ascontiguousarray(output, dtype=np.float32))
+        return np.ascontiguousarray(output[0], dtype=np.float32)
 
 
 REFINE_NODES: tuple[type[Node], ...] = (TileRefinePlan, TileBlendMask)
