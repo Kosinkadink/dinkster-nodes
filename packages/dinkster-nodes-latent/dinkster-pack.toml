@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-latent"
-version = "0.0.15"
+version = "0.0.16"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.latent"]

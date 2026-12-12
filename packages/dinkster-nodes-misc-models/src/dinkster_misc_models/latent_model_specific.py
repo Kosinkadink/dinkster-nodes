@@ -81,4 +81,4 @@ class EmptyChromaRadianceLatentImage(Node):
         samples = torch.zeros(
             (batch_size, 3, height, width), device=management.intermediate_device()
         )
-        return cls.outputs(LATENT={"samples": samples})
+        return cls.outputs(LATENT={"samples": samples, "description": {"kind": "picture"}})
