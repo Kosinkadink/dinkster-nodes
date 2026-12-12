@@ -69,10 +69,17 @@ def _check_dimensions(width: int, height: int) -> None:
         raise ValueError("decoded image exceeds the image working-set limit")
 
 
-def image_batch(images: Any, *, channels: tuple[int, ...] = (1, 3, 4)) -> Any:
+def image_batch(
+    images: Any, *, channels: tuple[int, ...] = (1, 3, 4), allow_empty: bool = False
+) -> Any:
     batch = materialize_image(images)
-    if batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[3] not in channels:
-        raise ValueError(f"images must be a nonempty [B,H,W,{'|'.join(map(str, channels))}] batch")
+    if (
+        batch.ndim != 4
+        or (not allow_empty and batch.shape[0] < 1)
+        or batch.shape[3] not in channels
+    ):
+        nonempty = "" if allow_empty else "nonempty "
+        raise ValueError(f"images must be a {nonempty}[B,H,W,{'|'.join(map(str, channels))}] batch")
     if batch.shape[0] > _MAX_IMAGE_FRAMES:
         raise ValueError("image batch exceeds the frame limit")
     _check_dimensions(int(batch.shape[2]), int(batch.shape[1]))
@@ -218,38 +225,43 @@ def load_image_batch(
     result = None
     masks: Any = None
     position = 0
+    fitting = Record(
+        "resize to the first",
+        {"method": "bilinear", "antialias": False, "fit": "fill and crop"},
+    )
 
     def put(image: Any, alpha: Any = None) -> None:
         nonlocal result, masks, position
         if result is None:
             height, width = image.shape[:2]
             # Half stays available to the current frame's decoder and resize scratch.
-            if count * height * width * (4 if include_masks else 3) * 4 > (
+            if count * (height * width * 3 + (64 * 64 if include_masks else 0)) * 4 > (
                 IMAGE_WORKING_SET_LIMIT_BYTES // 2
             ):
                 raise ValueError("decoded image batch exceeds the image working-set limit")
             result = torch.empty((count, height, width, 3), dtype=torch.float32)
             if include_masks:
-                masks = torch.zeros((count, height, width), dtype=torch.float32)
+                masks = torch.zeros((count, 64, 64), dtype=torch.float32)
         if position >= count:
             raise ValueError("image frame count changed while loading")
         if image.shape[:2] != result.shape[1:3]:
-            utils = importlib.import_module("dinkster_inference.utils")
-            image = utils.common_upscale(
-                image.movedim(-1, 0).unsqueeze(0),
-                result.shape[2],
-                result.shape[1],
-                "bilinear",
-                "center",
-            )[0].movedim(0, -1)
+            image = match_media_sizes(
+                [image.unsqueeze(0)], fitting, target_size=tuple(result.shape[1:3])
+            )[0][0]
         result[position].copy_(image)
         if include_masks and alpha is not None:
+            if masks.shape[1:] != result.shape[1:3]:
+                if count * result.shape[1] * result.shape[2] * 16 > (
+                    IMAGE_WORKING_SET_LIMIT_BYTES // 2
+                ):
+                    raise ValueError("decoded image batch exceeds the image working-set limit")
+                # Real alpha needs picture-sized planes; earlier no-alpha frames stay zero.
+                masks = torch.zeros(result.shape[:3], dtype=torch.float32)
             mask = 1.0 - alpha
             if mask.shape != result.shape[1:3]:
-                utils = importlib.import_module("dinkster_inference.utils")
-                mask = utils.common_upscale(
-                    mask[None, None], result.shape[2], result.shape[1], "bilinear", "center"
-                )[0, 0]
+                mask = match_media_sizes(
+                    [mask.unsqueeze(0)], fitting, target_size=tuple(result.shape[1:3])
+                )[0][0]
             masks[position].copy_(mask)
         position += 1
 

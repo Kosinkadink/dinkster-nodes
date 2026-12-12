@@ -1150,9 +1150,14 @@ class SaveImage(Node):
                             inputs={
                                 "alpha:image": MappingSource.copy("images"),
                                 "alpha:alpha": MappingSource.copy("mask"),
-                                "alpha:if_sizes_differ.method": MappingSource.constant("bilinear"),
+                                "alpha:if_sizes_differ.method": MappingSource.constant(
+                                    "lanczos (full precision)"
+                                ),
                                 "alpha:if_sizes_differ.antialias": MappingSource.constant(False),
                                 "alpha:if_sizes_differ.fit": MappingSource.constant("stretch"),
+                                "alpha:if_counts_differ": MappingSource.constant(
+                                    "stop at the shorter"
+                                ),
                                 "filename_prefix": MappingSource.copy("filename_prefix"),
                             },
                             slot_variants={
@@ -1160,10 +1165,6 @@ class SaveImage(Node):
                                 "alpha:if_sizes_differ": "resize to the first",
                             },
                             links=(ReplacementLink("alpha:IMAGE", "images"),),
-                            warning=(
-                                "The file count changes when image and mask counts differ. "
-                                "Resized masks give different alpha."
-                            ),
                         ),
                     ),
                 ),
@@ -1421,7 +1422,7 @@ class SaveImage(Node):
         pil = importlib.import_module("PIL.Image")
         torch = importlib.import_module("torch")
         for index, source in enumerate(items):
-            batch = image_batch(source)
+            batch = image_batch(source, allow_empty=True)
             prefix = filename_prefix
             if file_names is not None:
                 name = file_names[index].replace("\\", "/").rsplit("/", 1)[-1]

@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    NumberChain,
     Option,
     Output,
     Regions,
@@ -160,8 +161,18 @@ class MakeImage(Node):
                 display_name="Create Image",
                 category="image/create",
                 body=(
-                    _number("width", INT, 512, minimum=1, maximum=MAX_DIMENSION, step=1),
-                    _number("height", INT, 512, minimum=1, maximum=MAX_DIMENSION, step=1),
+                    *(
+                        _number(
+                            side,
+                            INT,
+                            512,
+                            minimum=1,
+                            maximum=MAX_DIMENSION,
+                            step=1,
+                            chain=NumberChain(("width", "height"), "keep_ratio"),
+                        )
+                        for side in ("width", "height")
+                    ),
                     _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
                     _combo("channels", ("rgb", "rgba"), "rgb"),
                     Choice(

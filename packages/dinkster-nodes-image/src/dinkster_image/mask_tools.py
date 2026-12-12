@@ -38,6 +38,7 @@ from dinkster_api.v1 import (
     Members,
     Node,
     NodeSchema,
+    NumberChain,
     Numbered,
     NumberWidget,
     Option,
@@ -78,12 +79,21 @@ POINTS = TypeExpr.concrete(POINTS_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 
-def number(name: str, default: float | int, minimum: float = 0, maximum: float = 16384) -> Input:
+def number(
+    name: str,
+    default: float | int,
+    minimum: float = 0,
+    maximum: float = 16384,
+    *,
+    chain: NumberChain | None = None,
+) -> Input:
     return Input(
         name,
         INT if isinstance(default, int) else FLOAT,
         default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=1 if isinstance(default, int) else 0.01),
+        widget=NumberWidget(
+            min=minimum, max=maximum, step=1 if isinstance(default, int) else 0.01, chain=chain
+        ),
     )
 
 
@@ -580,7 +590,18 @@ class CreateMask(Node):
                     "size",
                     default="typed",
                     options=(
-                        Option("typed", rows=(number("width", 512, 1), number("height", 512, 1))),
+                        Option(
+                            "typed",
+                            rows=tuple(
+                                number(
+                                    side,
+                                    512,
+                                    1,
+                                    chain=NumberChain(("width", "height"), "keep_ratio"),
+                                )
+                                for side in ("width", "height")
+                            ),
+                        ),
                         Option("image", rows=(Input("image", IMAGE),)),
                     ),
                 ),

@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
     Option,
     Output,
@@ -96,13 +97,17 @@ def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Inp
     )
 
 
-def _number(name: str, tooltip: str, *, minimum: float | None = None) -> Input:
+def _number(
+    name: str, tooltip: str, *, minimum: float | None = None, chain: NumberChain | None = None
+) -> Input:
     return Input(
         name,
         _FLOAT,
         default=0.0,
         # Whole pixels, or percent in tenths.
-        widget=NumberWidget(min=minimum, step=Formula("1 if set_by.unit == 'pixels' else 0.1")),
+        widget=NumberWidget(
+            min=minimum, step=Formula("1 if set_by.unit == 'pixels' else 0.1"), chain=chain
+        ),
         tooltip=tooltip,
     )
 
@@ -600,8 +605,18 @@ class Crop(Node):
                                 ),
                                 Row(
                                     rows=(
-                                        _number("width", "Width kept.", minimum=0.0),
-                                        _number("height", "Height kept.", minimum=0.0),
+                                        _number(
+                                            "width",
+                                            "Width kept.",
+                                            minimum=0.0,
+                                            chain=NumberChain(("width", "height"), "keep_ratio"),
+                                        ),
+                                        _number(
+                                            "height",
+                                            "Height kept.",
+                                            minimum=0.0,
+                                            chain=NumberChain(("width", "height"), "keep_ratio"),
+                                        ),
                                     )
                                 ),
                             ),
@@ -612,14 +627,30 @@ class Crop(Node):
                                 Use("unit", on_edit=_unit_steps(EDGES)),
                                 Row(
                                     rows=(
-                                        _number("left", "Removed from the left."),
-                                        _number("top", "Removed from the top."),
+                                        _number(
+                                            "left",
+                                            "Removed from the left.",
+                                            chain=NumberChain(EDGES, "share_number"),
+                                        ),
+                                        _number(
+                                            "top",
+                                            "Removed from the top.",
+                                            chain=NumberChain(EDGES, "share_number"),
+                                        ),
                                     )
                                 ),
                                 Row(
                                     rows=(
-                                        _number("right", "Removed from the right."),
-                                        _number("bottom", "Removed from the bottom."),
+                                        _number(
+                                            "right",
+                                            "Removed from the right.",
+                                            chain=NumberChain(EDGES, "share_number"),
+                                        ),
+                                        _number(
+                                            "bottom",
+                                            "Removed from the bottom.",
+                                            chain=NumberChain(EDGES, "share_number"),
+                                        ),
                                     )
                                 ),
                             ),
