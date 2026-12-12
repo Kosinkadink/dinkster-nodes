@@ -1035,6 +1035,9 @@ class LatentComposite(Node):
                                     ReplacementPredicate.not_(
                                         ReplacementPredicate.input_connected("resize_source")
                                     ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_controlled("resize_source")
+                                    ),
                                     ReplacementPredicate.value_equals("resize_source", True)
                                     if enabled
                                     else ReplacementPredicate.always(),
