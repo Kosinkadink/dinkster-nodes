@@ -6,7 +6,7 @@ import importlib
 import json
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -22,6 +22,7 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     MountSnapshotWriter,
     MountWidget,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -35,6 +36,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_metadata
 
 _ASSET = TypeExpr.concrete(ASSET_TYPE)
 
@@ -71,11 +73,34 @@ class LoadLatent(Node):
 
     @classmethod
     def execute(cls, *, latent: AssetRef | LocalAssetRef) -> Mapping[str, object]:
-        tensors = importlib.import_module("safetensors.torch").load_file(
-            str(latent.local_path()), device="cpu"
-        )
+        with importlib.import_module("safetensors").safe_open(
+            str(latent.local_path()), framework="pt", device="cpu"
+        ) as handle:
+            tensors = {key: handle.get_tensor(key) for key in handle.keys()}
+            metadata: dict[str, str] = handle.metadata() or {}
+        stored = json.loads(metadata.get("dinkster_latent", "{}"))
         multiplier = 1.0 if "latent_format_version_0" in tensors else 1.0 / 0.18215
-        return cls.outputs(LATENT={"samples": tensors["latent_tensor"].float() * multiplier})
+        result = dict(stored.get("metadata", {}))
+        roles = stored.get("sample_roles")
+        if roles:
+            result["samples"] = MultiStreamLatent[Any].from_pairs(
+                (
+                    role,
+                    tensors["latent_tensor" if index == 0 else f"latent_stream_{index}"].float()
+                    * multiplier,
+                )
+                for index, role in enumerate(roles)
+            )
+        else:
+            result["samples"] = tensors["latent_tensor"].float() * multiplier
+        mask_roles = stored.get("mask_roles")
+        if mask_roles:
+            result["noise_mask"] = MultiStreamLatent[Any].from_pairs(
+                (role, tensors[f"noise_mask_{index}"]) for index, role in enumerate(mask_roles)
+            )
+        elif "noise_mask" in tensors:
+            result["noise_mask"] = tensors["noise_mask"]
+        return cls.outputs(LATENT=result)
 
 
 class SaveLatent(Node):
@@ -136,11 +161,31 @@ class SaveLatent(Node):
                 metadata.update(
                     {key: json.dumps(value) for key, value in submitted.extra_pnginfo.items()}
                 )
+        stored: dict[str, Any] = {"metadata": latent_metadata(latent)}
+        tensors = {"latent_format_version_0": torch.tensor([])}
+        value = latent["samples"]
+        if isinstance(value, MultiStreamLatent):
+            value = cast("MultiStreamLatent[Any]", value)
+            stored["sample_roles"] = list(value.roles)
+            for index, stream in enumerate(value.streams):
+                key = "latent_tensor" if index == 0 else f"latent_stream_{index}"
+                tensors[key] = stream.payload.contiguous()
+        else:
+            tensors["latent_tensor"] = value.contiguous()
+        mask = latent.get("noise_mask")
+        if isinstance(mask, MultiStreamLatent):
+            mask = cast("MultiStreamLatent[Any]", mask)
+            stored["mask_roles"] = list(mask.roles)
+            for index, stream in enumerate(mask.streams):
+                tensors[f"noise_mask_{index}"] = stream.payload.contiguous()
+        elif mask is not None:
+            tensors["noise_mask"] = mask.contiguous()
+        if stored["metadata"] or "sample_roles" in stored or mask is not None:
+            # Packing is required data even when exporting without workflow metadata.
+            metadata = dict(metadata or {})
+            metadata["dinkster_latent"] = json.dumps(stored)
         data = importlib.import_module("safetensors.torch").save(
-            {
-                "latent_tensor": latent["samples"].contiguous(),
-                "latent_format_version_0": torch.tensor([]),
-            },
+            tensors,
             metadata=metadata,
         )
         snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
