@@ -222,6 +222,27 @@ def test_composite_uses_optional_mask_at_pixel_offset() -> None:
         )["LATENT"]
         torch.testing.assert_close(result["samples"].flatten(), torch.tensor(expected_values))
 
+    target = {"samples": torch.zeros(2, 4, 3, 5), "downscale_ratio_spacial": 8}
+    values = (torch.arange(2 * 4 * 9 * 7).reshape(2, 4, 9, 7) % 17).float() / 17
+    source = {"samples": values}
+    stretched = torch.nn.functional.interpolate(values, size=(3, 5), mode="bilinear")
+    filled = torch.nn.functional.interpolate(values[..., 2:7, :], size=(3, 5), mode="bilinear")
+    imported = _core(
+        LatentComposite,
+        "LatentCompositeMasked",
+        destination=target,
+        source=source,
+        resize_source=True,
+    )
+    torch.testing.assert_close(imported["samples"], stretched, rtol=0, atol=0)
+    for fit, expected in (
+        ("stretch", stretched),
+        ("fill", filled),
+        ("original size", values[..., :3, :5]),
+    ):
+        result = LatentComposite.execute(samples_to=target, samples_from=source, fit=fit)["LATENT"]
+        torch.testing.assert_close(result["samples"], expected, rtol=0, atol=0)
+
 
 def test_batch_keeps_each_video_mask_and_explains_incompatible_inputs() -> None:
     first = {"samples": torch.ones(1, 2, 3, 2, 4), "noise_mask": torch.full((1, 1, 2, 4), 0.25)}
