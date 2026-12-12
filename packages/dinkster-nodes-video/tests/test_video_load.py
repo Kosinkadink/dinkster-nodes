@@ -122,3 +122,70 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     path.write_bytes(original + b"changed")
     with pytest.raises(AssetIntegrityError):
         LoadVideo.execute(file=selected)
+
+
+@pytest.mark.parametrize(
+    "source,start",
+    [
+        ("VHS_LoadVideo", 0),
+        ("VHS_LoadVideoPath", 0),
+        ("VHS_LoadVideoFFmpeg", 0),
+        ("VHS_LoadVideoFFmpeg", 0.5),
+        ("VHS_LoadVideoFFmpegPath", 0),
+        ("VHS_LoadVideoFFmpegPath", 0.5),
+    ],
+)
+def test_video_import_preserves_model_fit(source: str, start: float) -> None:
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_schema import build_schemas
+    from dinkster_video import NODES
+
+    schemas = build_schemas(NODES)
+    for saved, expected in (
+        (None, "AnimateDiff"),
+        ("None", "nothing"),
+        ("AnimateDiff", "AnimateDiff"),
+        ("Mochi", "Mochi"),
+        ("LTXV", "LTXV"),
+        ("Hunyuan", "Hunyuan"),
+        ("Cosmos", "Cosmos"),
+        ("Wan", "Wan"),
+        ("H3", "MiniMax H3"),
+        ("external model", None),
+        (Link("format", "value"), None),
+    ):
+        original = GraphNode(
+            source,
+            {
+                "video": "clip.mp4",
+                "start_time": start,
+                "custom_width": 34,
+                "frame_load_cap": 19,
+                "select_every_nth": 3,
+                **({"format": saved} if saved is not None else {}),
+            },
+        )
+        migrated = migrate_node_replacements(Graph({"load": original}), schemas)
+        if expected is None:
+            assert migrated.nodes["load"] == original
+            continue
+        assert migrated.nodes["load"].node_type == "dinkster.video.load_video"
+        if "FFmpeg" in source and start:
+            frames = next(
+                node
+                for node in migrated.nodes.values()
+                if node.node_type == "dinkster.video.get_video_frames"
+            )
+            prefix = ""
+        else:
+            frames = migrated.nodes["load"]
+            prefix = "frames."
+        assert frames.slot_variants[prefix + "fit_to"] == expected
+        assert frames.inputs[prefix + "width"] == 34
+        assert frames.inputs[prefix + "frame_count"] == 19
+        assert frames.inputs[prefix + "method"] == (
+            "bicubic (ffmpeg)" if "FFmpeg" in source else "lanczos"
+        )
+        if "FFmpeg" not in source:
+            assert frames.slot_variants[prefix + "pick"] == "every-nth"
+            assert frames.inputs[prefix + "pick.nth"] == 3

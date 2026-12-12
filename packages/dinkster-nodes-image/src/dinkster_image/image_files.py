@@ -591,74 +591,33 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
     for source in ("VHS_LoadImages", "VHS_LoadImagesPath"):
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for mode, condition_input, condition_default in (
-            ("all", "select_every_nth", 1),
-            ("wired cap", "image_load_cap", 0),
-            ("every nth", "image_load_cap", 0),
-            ("capped", "image_load_cap", 0),
-        ):
-            picked = mode != "all"
-            wired_cap = mode == "wired cap"
-            capped = mode in {"capped", "wired cap"}
-            image = "cap:batch" if capped else "pick:batch" if picked else "load_as.images"
-            warning = "The transparency mask was not kept."
-            if path:
-                warning = "The folder must be chosen again. " + warning
-            if picked:
-                warning += (
-                    " Every picture is loaded before every nth is picked, which uses more memory."
-                )
+        for picked in (False, True):
             cases.append(
                 ReplacementCase.build(
                     "dinkster.image.load_images",
                     when=ReplacementPredicate.all_of(
                         ReplacementPredicate.not_(
-                            ReplacementPredicate.input_connected(condition_input)
+                            ReplacementPredicate.input_connected("select_every_nth")
                         ),
                         ReplacementPredicate.any_of(
-                            ReplacementPredicate.value_equals(condition_input, condition_default),
+                            ReplacementPredicate.value_equals("select_every_nth", 1),
                             ReplacementPredicate.not_(
-                                ReplacementPredicate.value_present(condition_input)
+                                ReplacementPredicate.value_present("select_every_nth")
                             ),
                         ),
                     )
-                    if mode in {"all", "every nth"}
-                    else ReplacementPredicate.input_connected("image_load_cap")
-                    if wired_cap
+                    if not picked
                     else None,
                     nodes={
                         "info": ReplacementNode.build("dinkster.image.info"),
-                        **(
-                            {"pick": ReplacementNode.build("dinkster.image.pick_from_batch")}
-                            if picked
-                            else {}
-                        ),
-                        **(
-                            {"cap": ReplacementNode.build("dinkster.image.pick_from_batch")}
-                            if capped
-                            else {}
-                        ),
-                        **(
-                            {
-                                "selected": ReplacementNode.build("dinkster.image.info"),
-                                "count": ReplacementNode.build(
-                                    "dinkster.utilities.math_expression"
-                                ),
-                            }
-                            if wired_cap
-                            else {}
-                        ),
                     },
                     slot_variants={
                         "load_as": "batch",
-                        **({"pick:pick": "every nth"} if picked else {}),
-                        **({"cap:pick": "range"} if capped else {}),
+                        "pick": "every-nth" if picked else "every-file",
                     },
                     inputs={
                         "start": MappingSource.copy("skip_first_images"),
-                        "limit": MappingSource.constant(0)
-                        if picked
-                        else MappingSource.copy("image_load_cap"),
+                        "limit": MappingSource.copy("image_load_cap"),
                         **(
                             {}
                             if path
@@ -668,61 +627,15 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                                 )
                             }
                         ),
-                        **(
-                            {
-                                "pick:pick.nth": MappingSource.copy("select_every_nth"),
-                            }
-                            if picked
-                            else {}
-                        ),
-                        **(
-                            {
-                                "cap:skip_missing": MappingSource.constant(True),
-                            }
-                            if capped
-                            else {}
-                        ),
-                        **(
-                            {"cap:pick.count": MappingSource.copy("image_load_cap")}
-                            if mode == "capped"
-                            else {}
-                        ),
-                        **(
-                            {
-                                "count:expression": MappingSource.constant(
-                                    "max(1, a if a > 0 else b)"
-                                )
-                            }
-                            if wired_cap
-                            else {}
-                        ),
+                        **({"pick.nth": MappingSource.copy("select_every_nth")} if picked else {}),
                     },
-                    input_families={
-                        "count:values": InputFamilyMapping.from_members(
-                            InputFamilyMember.build(
-                                "a", inputs={"value": MappingSource.link("image_load_cap")}
-                            ),
-                            InputFamilyMember.build("b", inputs={}),
-                        ),
-                    }
-                    if wired_cap
-                    else {},
-                    links=(
-                        ReplacementLink(image, "info:image"),
-                        *((ReplacementLink("load_as.images", "pick:batch"),) if picked else ()),
-                        *((ReplacementLink("pick:batch", "cap:batch"),) if capped else ()),
-                        *(
-                            (
-                                ReplacementLink("pick:batch", "selected:image"),
-                                ReplacementLink("selected:count", "count:values.b"),
-                                ReplacementLink("count:INT", "cap:pick.count"),
-                            )
-                            if wired_cap
-                            else ()
-                        ),
-                    ),
-                    outputs={image: "IMAGE", "info:count": "frame_count"},
-                    warning=warning,
+                    links=(ReplacementLink("load_as.images", "info:image"),),
+                    outputs={
+                        "load_as.images": "IMAGE",
+                        "load_as.masks": "MASK",
+                        "info:count": "frame_count",
+                    },
+                    warning="The folder must be chosen again." if path else "",
                     discard_inputs=("meta_batch", "directory") if path else ("meta_batch",),
                 )
             )
@@ -775,6 +688,25 @@ class LoadImages(Node):
                             default=0,
                             widget=NumberWidget(min=0, max=2**31 - 1, special={0: "all"}),
                         ),
+                        Choice(
+                            "pick",
+                            default="every-file",
+                            options=(
+                                Option("every-file", label="every file"),
+                                Option(
+                                    "every-nth",
+                                    label="every nth",
+                                    rows=(
+                                        Input(
+                                            "nth",
+                                            _INT,
+                                            default=2,
+                                            widget=NumberWidget(min=1, step=1),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
                         Input(
                             "include_subfolders",
                             _BOOL,
@@ -818,7 +750,7 @@ class LoadImages(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            slot_variants={"load_as": "list"},
+                            slot_variants={"load_as": "list", "pick": "every-file"},
                             inputs={
                                 name: MappingSource.copy(name)
                                 for name in (
@@ -846,11 +778,15 @@ class LoadImages(Node):
         sort: str = "name",
         start: int = 0,
         limit: int = 0,
+        pick: Record | None = None,
         include_subfolders: bool = False,
     ) -> Mapping[str, object]:
+        nth = cast(int, pick.get("nth", 2)) if pick is not None and pick.key == "every-nth" else 1
+        if nth < 1:
+            raise ValueError("nth must be at least 1")
         files = image_place_files(
-            place, recursive=include_subfolders, sort=sort, start=start, limit=limit
-        )
+            place, recursive=include_subfolders, sort=sort, start=start, limit=limit * nth
+        )[::nth]
         if load_as is not None and load_as.key == "batch" and not files:
             raise ValueError("input 'place': No pictures in this folder.")
         needed = needed_outputs()
@@ -1274,6 +1210,16 @@ class SaveImage(Node):
                                     ReplacementPredicate.value_equals(
                                         "format.save_mode", "animated"
                                     ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(
+                                            "format.save_mode.loop_count"
+                                        )
+                                    ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_controlled(
+                                            "format.save_mode.loop_count"
+                                        )
+                                    ),
                                     *(
                                         (ReplacementPredicate.input_connected("images"),)
                                         if wired
@@ -1289,9 +1235,6 @@ class SaveImage(Node):
                                         else ()
                                     ),
                                 ),
-                                warning=""
-                                if count is not None
-                                else "A set number of loops is not offered; this plays once.",
                                 inputs={
                                     "video": MappingSource.copy("images"),
                                     **(
@@ -1301,6 +1244,15 @@ class SaveImage(Node):
                                     ),
                                     "filename_prefix": MappingSource.copy("filename_prefix"),
                                     "format.loop": MappingSource.constant(loop),
+                                    **(
+                                        {
+                                            "format.plays": MappingSource.copy(
+                                                "format.save_mode.loop_count"
+                                            )
+                                        }
+                                        if loop == "set number"
+                                        else {}
+                                    ),
                                     **_avif_import("format"),
                                 },
                                 slot_variants={"video": "images", "format": "avif"},
@@ -1308,14 +1260,26 @@ class SaveImage(Node):
                             )
                             # Save Video's fps row exists only while images are wired.
                             for wired in (True, False)
-                            for count, loop in ((0, "forever"), (1, "once"), (None, "once"))
+                            for count, loop in ((0, "forever"), (1, "once"), (None, "set number"))
                         ),
                         *(
                             ReplacementCase.build(
                                 "dinkster.image.save_image",
-                                when=None
-                                if key == "png"
-                                else ReplacementPredicate.value_equals("format", key),
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.all_of(
+                                            ReplacementPredicate.value_equals("format", "avif"),
+                                            ReplacementPredicate.value_equals(
+                                                "format.save_mode", "animated"
+                                            ),
+                                        )
+                                    ),
+                                    *(
+                                        (ReplacementPredicate.value_equals("format", key),)
+                                        if key != "png"
+                                        else ()
+                                    ),
+                                ),
                                 inputs={
                                     **{
                                         name: MappingSource.copy(name)

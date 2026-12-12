@@ -575,7 +575,7 @@ def encode_animation(
     *,
     ping_pong: bool = False,
 ) -> bytes:
-    """Animated gif, webp or png bytes. ``loop`` 0 plays forever, 1 plays once."""
+    """Animated gif, webp or png bytes. ``loop`` is total plays; 0 plays forever."""
     pil, torch = importlib.import_module("PIL.Image"), _torch()
     pixels = (images.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
     frames = [pil.fromarray(frame[..., 0] if frame.shape[-1] == 1 else frame) for frame in pixels]
@@ -586,7 +586,7 @@ def encode_animation(
         frames = [frame.convert("RGB").quantize(colors=colors, dither=dither) for frame in frames]
         # A GIF without a loop count plays once.
         if loop != 1:
-            settings["loop"] = loop
+            settings["loop"] = loop - 1 if loop else 0
     elif file_format == "png":
         settings.update(loop=loop, compress_level=settings.pop("compression", 4))
     elif file_format == "webp":

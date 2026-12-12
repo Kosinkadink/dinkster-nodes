@@ -6,6 +6,7 @@ import importlib
 import math
 from collections.abc import Mapping
 from dataclasses import replace
+from fractions import Fraction
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -35,6 +36,13 @@ from dinkster_api.v1 import (
 )
 
 _AUDIO = TypeExpr.concrete(AUDIO_TYPE)
+
+
+def _sample_at_time(seconds: float, rate: int) -> int:
+    # FFmpeg parses decimal seconds at microsecond precision, then rescales
+    # to samples with nearest rounding and ties away from zero.
+    microseconds = int(Fraction(str(seconds)) * 1_000_000)
+    return (microseconds * rate + 500_000) // 1_000_000
 
 
 class LoadAudio(Node):
@@ -141,8 +149,8 @@ class LoadAudio(Node):
             value = cast(dict[str, Any], audio)
             waveform = value["waveform"]
             rate = int(value["sample_rate"])
-            first = round(start * rate)
-            last = first + round(duration * rate) if duration else None
+            first = _sample_at_time(start, rate)
+            last = first + _sample_at_time(duration, rate) if duration else None
             if not start and not duration:
                 return cls.outputs(AUDIO=value, duration=waveform.shape[-1] / rate)
             waveform = waveform[..., first:last]
@@ -161,8 +169,8 @@ class LoadAudio(Node):
             sample_rate = stream.codec_context.sample_rate
             channels = stream.channels
             frames: list[Any] = []
-            first = round(start * sample_rate)
-            last = first + round(duration * sample_rate) if duration else None
+            first = _sample_at_time(start, sample_rate)
+            last = first + _sample_at_time(duration, sample_rate) if duration else None
             position = 0
             origin = (stream.start_time or 0) * (stream.time_base or 0)
             # Compressed streams need decoder preroll before the selected samples.

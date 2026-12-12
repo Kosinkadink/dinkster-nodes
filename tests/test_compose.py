@@ -725,7 +725,7 @@ def test_subprocess_official_pack_values_through_jobs(
                         "frames": GraphNode(
                             "dinkster.video.get_video_frames",
                             {"video": Link("source", "video")},
-                            slot_variants={"pick": "every-nth", "fit_to": "nothing"},
+                            slot_variants={"pick": "every-frame", "fit_to": "nothing"},
                         ),
                         "info": GraphNode(
                             "dinkster.image.info", {"image": Link("frames", "images")}
