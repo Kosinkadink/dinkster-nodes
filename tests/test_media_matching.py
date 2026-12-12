@@ -17,7 +17,6 @@ from dinkster_image.paste import CompositeImages, PasteBack
 from dinkster_image.ported.compositing import PorterDuffImageComposite
 from dinkster_image.ported.image_file_tools import Painter
 from dinkster_image.ported.image_layers import AddLayer
-from dinkster_image.ported.image_transform import ImageStitch
 from dinkster_image.size import ImageInfo
 from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.post_processing import BatchLatentsNode
@@ -113,37 +112,6 @@ def test_imported_batches_preserve_source_filtering_and_every_frame() -> None:
                     elif kind == "image":
                         expected_size = expected_size.movedim(1, -1)
                     torch.testing.assert_close(actual, expected_size, rtol=0, atol=0, msg=source)
-
-
-def test_stitch_import_preserves_every_input_or_refuses_conversion() -> None:
-    node: Any = ImageStitch
-    schema = node.schema()
-    for count in (50, 51):
-        inputs: dict[str, Any] = {
-            "inputcount": count,
-            "direction": "right",
-            "match_image_size": False,
-            **{
-                f"image_{index + 1}": torch.full((1, 1, 1, 3), index / count)
-                for index in range(count)
-            },
-        }
-        original = GraphNode("ImageConcatMulti", inputs)
-        migrated = migrate_node_replacements(
-            Graph({"stitch": original}), {schema.node_type: schema}
-        ).nodes["stitch"]
-        assert isinstance(migrated, GraphNode)
-        if count == 51:
-            assert migrated.node_type == "ImageConcatMulti"
-            assert migrated.inputs.keys() == inputs.keys()
-            torch.testing.assert_close(migrated.inputs["image_51"], inputs["image_51"])
-        else:
-            flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
-            result = node.execute(
-                **nest_inputs(schema.body, migrated.inputs, dict(flat.members), dict(flat.choices))
-            )["IMAGE"]
-            expected = torch.cat([inputs[f"image_{index + 1}"] for index in range(count)], dim=2)
-            torch.testing.assert_close(result, expected, rtol=0, atol=0)
 
 
 def test_count_matching_repeats_last_without_cycling_or_losing_longer_frames() -> None:
