@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     Input,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
     Output,
     RegionItem,
@@ -225,8 +226,18 @@ class TileRefinePlan(Node):
             body=(
                 Input("width", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
                 Input("height", INT, widget=NumberWidget(min=1, max=MAX_DIMENSION, step=1)),
-                _number("tile_width", INT, 512, minimum=8, maximum=MAX_TILE_SIZE, step=1),
-                _number("tile_height", INT, 512, minimum=8, maximum=MAX_TILE_SIZE, step=1),
+                *(
+                    _number(
+                        side,
+                        INT,
+                        512,
+                        minimum=8,
+                        maximum=MAX_TILE_SIZE,
+                        step=1,
+                        chain=NumberChain(("tile_width", "tile_height"), "keep_ratio"),
+                    )
+                    for side in ("tile_width", "tile_height")
+                ),
                 _combo("phase", _PHASES, "redraw"),
                 _combo("mode", _REDRAW_MODES, "linear"),
                 _number("mask_blur", INT, 8, minimum=0, maximum=MAX_FILTER_RADIUS, step=1),
