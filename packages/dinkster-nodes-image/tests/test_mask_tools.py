@@ -294,6 +294,40 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
             expected[index, 1:3, 1:4] = weight
         np.testing.assert_array_equal(actual, expected)
 
+    weight = np.array([[[0, 0.5], [1, 0.25]]], dtype="f")
+    for background_channels, crop_channels in ((3, 3), (3, 4), (4, 3), (4, 4)):
+        background = np.broadcast_to([0.25, 0.5, 0.75, 0.5], (1, 4, 5, 4)).copy()
+        piece = np.broadcast_to([0.75, 0.25, 0.5, 0.25], (1, 2, 2, 4)).copy()
+        if background_channels == 3:
+            background[..., 3] = 1
+        if crop_channels == 3:
+            piece[..., 3] = 1
+        for policy in ("show the original", "stay see-through"):
+            expected = background.copy()
+            if policy == "stay see-through":
+                patch = (
+                    background[:, 1:3, 2:4] * (1 - weight[..., None]) + piece * weight[..., None]
+                )
+            else:
+                alpha = piece[..., 3:] * weight[..., None]
+                output_alpha = alpha + background[:, 1:3, 2:4, 3:] * (1 - alpha)
+                colors = (
+                    piece[..., :3] * alpha
+                    + background[:, 1:3, 2:4, :3] * background[:, 1:3, 2:4, 3:] * (1 - alpha)
+                ) / output_alpha
+                patch = np.concatenate((colors, output_alpha), axis=-1)
+            expected[:, 1:3, 2:4] = patch
+            if background_channels == 3 and (policy == "show the original" or crop_channels == 3):
+                expected = expected[..., :3]
+            actual = PasteBack.execute(
+                original=background[..., :background_channels],
+                crop=piece[..., :crop_channels],
+                region=Regions(((RegionItem(Region(2, 1, 2, 2)),),)),
+                mask=weight,
+                see_through_parts=policy,
+            )["image"]
+            np.testing.assert_allclose(actual, expected)
+
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
     background = np.full((1, 4, 7, 3), 0.2, dtype="f")

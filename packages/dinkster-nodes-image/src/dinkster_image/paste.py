@@ -55,6 +55,7 @@ def place(
     mask: Any = None,
     opacity: float = 1,
     mode: str = "normal",
+    preserve_transparency: bool = False,
 ) -> Any:
     """Clip source coordinates before blending, including negative placements."""
     result = destination.copy()
@@ -66,6 +67,14 @@ def place(
     sx, sy = left - x, top - y
     src = source[sy : sy + bottom - top, sx : sx + right - left]
     dst = result[top:bottom, left:right]
+    if preserve_transparency:
+        weight = (
+            opacity
+            if mask is None
+            else opacity * mask[sy : sy + bottom - top, sx : sx + right - left, None]
+        )
+        dst[...] = dst * (1 - weight) + src * weight
+        return np.clip(result, 0, 1)
     alpha = src[..., 3:4] if src.shape[-1] == 4 else np.ones((*src.shape[:2], 1), dtype="f")
     alpha = alpha * opacity
     if mask is not None:
@@ -321,6 +330,7 @@ class PasteBack(Node):
         mask: Any = None,
         feather: int = 0,
         method: str = "bilinear",
+        see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         original, crop = array(original), array(crop)
@@ -365,9 +375,23 @@ class PasteBack(Node):
                         (w, h),
                     )
                 weight = feather_mask(weight[None], *([feather] * 4))[0]
-                placed = place(placed, source, x, y, weight)
+                placed = place(
+                    placed,
+                    source,
+                    x,
+                    y,
+                    weight,
+                    preserve_transparency=see_through_parts == "stay see-through",
+                )
             result.append(placed)
-        return cls.outputs(image=composite_output_channels(np.stack(result), original, crop))
+        return cls.outputs(
+            image=composite_output_channels(
+                np.stack(result),
+                original,
+                crop,
+                preserve_foreground_alpha=see_through_parts == "stay see-through",
+            )
+        )
 
 
 class CompositeImages(Node):

@@ -262,10 +262,14 @@ def match_image_channels(
     return result
 
 
-def composite_output_channels(result: Any, background: Any, foreground: Any) -> Any:
-    """Keep background alpha and expand grey only when either picture is color."""
+def composite_output_channels(
+    result: Any, background: Any, foreground: Any, *, preserve_foreground_alpha: bool = False
+) -> Any:
+    """Keep required alpha and expand grey only when either picture is color."""
     indexes = [0, 1, 2] if max(background.shape[-1], foreground.shape[-1]) >= 3 else [0]
-    if background.shape[-1] in (2, 4):
+    if background.shape[-1] in (2, 4) or (
+        preserve_foreground_alpha and foreground.shape[-1] in (2, 4)
+    ):
         indexes.append(3)
     return result[..., indexes]
 
