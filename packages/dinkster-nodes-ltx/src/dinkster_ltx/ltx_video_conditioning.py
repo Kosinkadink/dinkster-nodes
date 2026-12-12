@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
@@ -113,15 +114,12 @@ class LTXVImgToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         pixels = materialize_image(image)
         upscale = importlib.import_module("dinkster_inference.utils").common_upscale
         pixels = upscale(pixels.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
         encoded = vae.encode(pixels[:, :, :, :3])
-        samples = torch.zeros(
-            [batch_size, 128, ((length - 1) // 8) + 1, height // 32, width // 32],
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 128, length, 8, height, width, 32)
+        samples: Any = latent["samples"]
         samples[:, :, : encoded.shape[2]] = encoded
         noise_mask = torch.ones(
             (batch_size, 1, samples.shape[2], 1, 1), dtype=torch.float32, device=samples.device
@@ -130,7 +128,7 @@ class LTXVImgToVideo(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": samples, "noise_mask": noise_mask},
+            latent={**latent, "noise_mask": noise_mask},
         )
 
 
@@ -178,7 +176,7 @@ class LTXVImgToVideoInplace(Node):
         torch = importlib.import_module("torch")
         noise_mask = get_noise_mask(source, torch)
         noise_mask[:, :, : encoded.shape[2]] = 1.0 - strength
-        return cls.outputs(latent={"samples": samples, "noise_mask": noise_mask})
+        return cls.outputs(latent={**source, "samples": samples, "noise_mask": noise_mask})
 
 
 class LTXVConditioning(Node):
