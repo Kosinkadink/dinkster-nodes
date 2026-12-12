@@ -88,7 +88,7 @@ def fill_choice(*, mirror: bool) -> Choice:
                         "color",
                         TypeExpr.concrete(COLOR_TYPE),
                         default="#000000",
-                        widget=ColorWidget(),
+                        widget=ColorWidget(alpha=True),
                     ),
                 ),
             ),
@@ -109,10 +109,10 @@ def tensor(value: Any) -> tuple[Any, bool]:
     return (value.unsqueeze(-1) if mask else value), mask
 
 
-def resize(value: Any, width: int, height: int, method: str) -> Any:
+def resize(value: Any, width: int, height: int, method: str, *, antialias: bool = True) -> Any:
     import torch.nn.functional as F
 
-    if value.shape[1:3] == (height, width):
+    if value.shape[1:3] == (height, width) and method != "lanczos":
         return value
     planes = value.movedim(-1, 1)
     if method == "lanczos":
@@ -120,7 +120,7 @@ def resize(value: Any, width: int, height: int, method: str) -> Any:
         return utils.common_upscale(planes, width, height, method, "disabled").movedim(1, -1)
     options: dict[str, Any] = {}
     if method in ("bilinear", "bicubic"):
-        options = {"align_corners": False, "antialias": True}
+        options = {"align_corners": False, "antialias": antialias}
     return F.interpolate(planes, size=(height, width), mode=method, **options).movedim(1, -1)
 
 
@@ -141,12 +141,18 @@ def pad_media(
         folded = index.remainder(period)
         return torch.minimum(folded, period - folded)
 
-    result = value[:, indexes(ys, height)[:, None], indexes(xs, width)[None, :]].clone()
     if fill.key == "color":
         text = str(fill["color"]).lstrip("#")
         rgb = [int(text[i : i + 2], 16) / 255 for i in (0, 2, 4)]
-        result[:] = torch.tensor(
-            (rgb + [1.0] * channels)[:channels], dtype=value.dtype, device=value.device
+        alpha = int(text[6:8], 16) / 255 if len(text) == 8 else 1.0
+        result = (
+            torch.tensor(
+                (rgb + [alpha] + [1.0] * channels)[:channels],
+                dtype=value.dtype,
+                device=value.device,
+            )
+            .expand(batch, height + top + bottom, width + left + right, channels)
+            .clone()
         )
     elif fill.key == "blurred":
         gaussian_blur = importlib.import_module("torchvision.transforms.functional").gaussian_blur
@@ -155,6 +161,8 @@ def pad_media(
         # Replicated borders support even one-pixel inputs and large padding.
         planes = torch.nn.functional.pad(background.movedim(-1, 1), (8, 8, 8, 8), mode="replicate")
         result = gaussian_blur(planes, [17, 17], [5.0, 5.0])[:, :, 8:-8, 8:-8].movedim(1, -1)
+    else:
+        result = value[:, indexes(ys, height)[:, None], indexes(xs, width)[None, :]].clone()
     added = torch.ones(
         (batch, result.shape[1], result.shape[2]), dtype=value.dtype, device=value.device
     )
@@ -221,6 +229,8 @@ class Resize(Node):
                                                 f"{other}(input)))"
                                             ),
                                         ),
+                                        tooltip="0 is auto: this side is worked out from the other "
+                                        "one, so the picture keeps its shape.",
                                     )
                                     for side, other in (("width", "height"), ("height", "width"))
                                 ),
@@ -239,7 +249,7 @@ class Resize(Node):
                                             rows=(fill_choice(mirror=False), Output("mask", MASK)),
                                         ),
                                     ),
-                                    default="stretch",
+                                    default="fill and crop",
                                 ),
                             ),
                         ),
@@ -275,6 +285,24 @@ class Resize(Node):
                             "method",
                             RESIZE_METHODS,
                             "bicubic",
+                        ),
+                        Input(
+                            "antialias",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
+                        ),
+                        Input(
+                            "multiple_by",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="lower, crop",
+                            widget=ComboWidget(
+                                ("lower, crop", "lower, stretch", "nearest, stretch"),
+                                fit_options=True,
+                            ),
+                            label="multiple by",
+                            disabled=Formula("multiple == 1"),
                         ),
                     ),
                 ),
@@ -323,6 +351,8 @@ class Resize(Node):
                                 "method": MappingSource.constant("lanczos")
                                 if source == "ResizeImagesByLongerEdge"
                                 else MappingSource.copy("upscale_method"),
+                                "antialias": MappingSource.constant(False),
+                                "multiple_by": MappingSource.constant("nearest, stretch"),
                                 **{
                                     target: MappingSource.copy(old)
                                     for target, old in fields.items()
@@ -353,6 +383,7 @@ class Resize(Node):
                         inputs={
                             "input": MappingSource.copy("image"),
                             "method": MappingSource.copy("upscale_method"),
+                            "antialias": MappingSource.constant(False),
                             "to.width": MappingSource.copy("width"),
                             "to.height": MappingSource.copy("height"),
                         },
@@ -363,75 +394,177 @@ class Resize(Node):
             )
         )
         resize_mask_cases: list[ReplacementCase] = []
-        for keep, zero_sides, fit in (
-            (True, ("width", "height"), "fit inside"),
-            (True, ("width",), "fit inside"),
-            (True, ("height",), "fit inside"),
-            (True, (), "fit inside"),
-            (False, (), "fill and crop"),
-            (False, (), "stretch"),
+        for keep, fit in (
+            (True, "fit inside"),
+            (False, "fill and crop"),
+            (False, "stretch"),
         ):
-            predicates = (
-                [ReplacementPredicate.value_equals("keep_proportions", True)]
-                if keep
-                else [ReplacementPredicate.value_equals("crop", "center")]
-                if fit == "fill and crop"
-                else []
+            side_states = (
+                product(("wired", "zero", "value"), repeat=2) if keep else (("value", "value"),)
             )
-            for side in zero_sides:
-                predicates.extend(
-                    (
-                        ReplacementPredicate.value_equals(side, 0),
-                        ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
+            for states, size_outputs in product(side_states, (True, False)):
+                predicates = (
+                    [ReplacementPredicate.value_equals("keep_proportions", True)]
+                    if keep
+                    else [ReplacementPredicate.value_equals("crop", "center")]
+                    if fit == "fill and crop"
+                    else []
+                )
+                connected_size = ReplacementPredicate.any_of(
+                    ReplacementPredicate.output_connected("width"),
+                    ReplacementPredicate.output_connected("height"),
+                )
+                if size_outputs:
+                    predicates.append(connected_size)
+                wired = "wired" in states
+                inputs = {
+                    "original:image" if wired else "input": MappingSource.copy("mask"),
+                    "method": MappingSource.copy("upscale_method"),
+                    "antialias": MappingSource.constant(False),
+                }
+                if keep and "zero" in states:
+                    inputs["only_when"] = MappingSource.constant("bigger")
+                nodes = {
+                    name: ReplacementNode.build("dinkster.image.info")
+                    for name, needed in (("original", wired), ("result", size_outputs))
+                    if needed
+                }
+                families: dict[str, InputFamilyMapping] = {}
+                mask_links = [
+                    link
+                    for link, needed in (
+                        (ReplacementLink("original:image", "input"), wired),
+                        (ReplacementLink("output", "result:image"), size_outputs),
+                    )
+                    if needed
+                ]
+                for side, state in zip(("width", "height"), states, strict=True):
+                    if keep:
+                        connected = ReplacementPredicate.input_connected(side)
+                        zero = ReplacementPredicate.value_equals(side, 0)
+                        predicates.append(
+                            connected if state == "wired" else ReplacementPredicate.not_(connected)
+                        )
+                        if state != "wired":
+                            predicates.append(
+                                zero if state == "zero" else ReplacementPredicate.not_(zero)
+                            )
+                    if state == "wired":
+                        nodes[side] = ReplacementNode.build("dinkster.utilities.math_expression")
+                        inputs[f"{side}:expression"] = MappingSource.constant("a if a else b")
+                        families[f"{side}:values"] = InputFamilyMapping.from_members(
+                            InputFamilyMember.build(
+                                "a", inputs={"value": MappingSource.copy(side)}
+                            ),
+                            InputFamilyMember.build("b", inputs={}),
+                        )
+                        mask_links.extend(
+                            (
+                                ReplacementLink(f"original:{side}", f"{side}:values.b"),
+                                ReplacementLink(f"{side}:INT", f"to.{side}"),
+                            )
+                        )
+                    else:
+                        inputs[f"to.{side}"] = MappingSource.copy(side)
+                loss_condition = ReplacementPredicate.any_of(
+                    *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
+                    *(ReplacementPredicate.value_equals(side, 0) for side in ("width", "height")),
+                )
+                typed_zero = ReplacementPredicate.any_of(
+                    *(
+                        ReplacementPredicate.all_of(
+                            ReplacementPredicate.value_equals(side, 0),
+                            ReplacementPredicate.not_(ReplacementPredicate.input_connected(side)),
+                        )
+                        for side in ("width", "height")
                     )
                 )
-            loss_condition = ReplacementPredicate.any_of(
-                *(ReplacementPredicate.input_connected(side) for side in ("width", "height")),
-                *(
-                    (ReplacementPredicate.value_equals(side, 0) for side in ("width", "height"))
-                    if not keep
-                    else ()
-                ),
-            )
-            resize_mask_cases.extend(
-                ReplacementCase.build(
-                    schema.node_type,
-                    when=ReplacementPredicate.all_of(
-                        *predicates, *((loss_condition,) if show_loss else ())
-                    )
-                    if predicates or show_loss
-                    else None,
-                    slot_variants={"to": "size", "to.fit": fit},
-                    inputs={
-                        "original:image": MappingSource.copy("mask"),
-                        "method": MappingSource.copy("upscale_method"),
-                        **{
-                            f"to.{side}": MappingSource.copy(side)
-                            for side in ("width", "height")
-                            if side not in zero_sides
+                resize_mask_cases.extend(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.all_of(
+                            *predicates, *((condition,) if condition is not None else ())
+                        )
+                        if predicates or condition is not None
+                        else None,
+                        slot_variants={"to": "size", "to.fit": fit},
+                        inputs=inputs,
+                        nodes=nodes,
+                        input_families=families,
+                        links=tuple(mask_links),
+                        outputs={
+                            "output": "mask",
+                            **(
+                                {"result:width": "width", "result:height": "height"}
+                                if size_outputs
+                                else {}
+                            ),
                         },
-                    },
-                    nodes={
-                        name: ReplacementNode.build("dinkster.image.info")
-                        for name in ("original", "result")
-                    },
-                    links=(
-                        ReplacementLink("original:image", "input"),
-                        ReplacementLink("output", "result:image"),
-                        *(ReplacementLink(f"original:{side}", f"to.{side}") for side in zero_sides),
-                    ),
-                    outputs={"output": "mask", "result:width": "width", "result:height": "height"},
-                    discard_inputs=("keep_proportions", "crop"),
-                    warning=(
-                        "A wired size of 0 keeps the aspect ratio."
-                        if keep
-                        else "With proportions off, a size of 0 resizes instead of failing."
+                        discard_inputs=("keep_proportions", "crop"),
+                        warning=warning,
                     )
-                    if show_loss
-                    else "",
+                    for condition, warning in (
+                        tuple(
+                            (
+                                ReplacementPredicate.all_of(
+                                    *(
+                                        predicate
+                                        for applies, predicate in (
+                                            (
+                                                center,
+                                                ReplacementPredicate.value_equals("crop", "center"),
+                                            ),
+                                            (
+                                                lanczos,
+                                                ReplacementPredicate.value_equals(
+                                                    "upscale_method", "lanczos"
+                                                ),
+                                            ),
+                                        )
+                                        if applies
+                                    )
+                                )
+                                if center or lanczos
+                                else None,
+                                "\n".join(
+                                    text
+                                    for applies, text in (
+                                        (
+                                            center,
+                                            "The original also cropped from the centre. "
+                                            "Resize fits inside instead, so the mask's edges "
+                                            "can differ by less than a pixel.",
+                                        ),
+                                        (
+                                            lanczos,
+                                            "With Lanczos, a mask that does not need resizing "
+                                            "is left exactly as it came. The original changed "
+                                            "its values by up to one step in 255.",
+                                        ),
+                                    )
+                                    if applies
+                                ),
+                            )
+                            for center, lanczos in product(
+                                (True, False), (True, False) if "zero" in states else (False,)
+                            )
+                        )
+                        if keep
+                        else (
+                            (
+                                typed_zero,
+                                "A side was 0 with keep proportions off. The original node errored "
+                                "or returned an empty mask; Resize works that side out "
+                                "from the other one.",
+                            ),
+                            (
+                                loss_condition,
+                                "With proportions off, a size of 0 resizes instead of failing.",
+                            ),
+                            (None, ""),
+                        )
+                    )
                 )
-                for show_loss in (True, False)
-            )
         rules.append(
             ReplacementRule(
                 "ResizeMask",
@@ -477,13 +610,14 @@ class Resize(Node):
                         inputs={
                             "input": MappingSource.copy("image"),
                             "method": MappingSource.copy("interpolation"),
+                            "antialias": MappingSource.constant(False),
                             "to.width": MappingSource.copy("target_width"),
                             "to.height": MappingSource.copy("target_height"),
                             "to.fit.fill.color": MappingSource.constant(hex_value),
                         },
                         outputs={"output": "IMAGE"},
                     )
-                    for color, hex_value in (("white", "#ffffff"), ("black", "#000000"))
+                    for color, hex_value in (("white", "#ffffffff"), ("black", "#00000000"))
                 ),
             )
         )
@@ -497,6 +631,7 @@ class Resize(Node):
             ("scale width", "size", {"to.width": "width"}),
             ("scale height", "size", {"to.height": "height"}),
             ("scale to multiple", "scale", {"multiple": "multiple"}),
+            ("stretch to multiple", "scale", {"multiple": "multiple"}),
             ("scale dimensions", "size", {"to.width": "width", "to.height": "height"}),
         ):
             fits = (
@@ -514,6 +649,13 @@ class Resize(Node):
                 inputs = {
                     "input": MappingSource.copy("input"),
                     "method": MappingSource.copy("scale_method"),
+                    "antialias": MappingSource.constant(False),
+                    "multiple_by": MappingSource.constant(
+                        "lower, stretch" if source == "stretch to multiple" else "lower, crop"
+                    ),
+                    "only_when": MappingSource.constant(
+                        "bigger" if source == "scale to multiple" else "always"
+                    ),
                     **{
                         name: MappingSource.copy(f"resize_type.{old}")
                         for name, old in fields.items()
@@ -557,6 +699,7 @@ class Resize(Node):
                         shared=(
                             number("width", 512),
                             number("height", 512),
+                            number("multiple", 8),
                             combo("crop", ("disabled", "center"), "center"),
                         ),
                         options=(
@@ -577,7 +720,8 @@ class Resize(Node):
                                     Use("crop"),
                                 ),
                             ),
-                            Option("scale to multiple", rows=(number("multiple", 8),)),
+                            Option("scale to multiple", rows=(Use("multiple"),)),
+                            Option("stretch to multiple", rows=(Use("multiple"),)),
                         ),
                         default="scale dimensions",
                     ),
@@ -602,20 +746,24 @@ class Resize(Node):
         multiple: int = 1,
         only_when: str = "always",
         method: str = "bicubic",
+        antialias: bool = True,
+        multiple_by: str = "lower, crop",
     ) -> Mapping[str, object]:
         import torch
 
         _, height, width, mask = media_dimensions(input)
         target_width, target_height = width, height
         fit = "stretch"
+        preserves_shape = to.key not in ("size", "match")
         if to.key == "size":
             target_width, target_height = int(to["width"]), int(to["height"])
+            preserves_shape = not target_width or not target_height or to["fit"].key == "fit inside"
             if not target_width and not target_height:
                 target_width, target_height = width, height
             elif not target_width:
-                target_width = round(width * target_height / height)
+                target_width = max(1, round(width * target_height / height))
             elif not target_height:
-                target_height = round(height * target_width / width)
+                target_height = max(1, round(height * target_width / width))
             fit = to["fit"].key
         elif to.key == "match":
             _, target_height, target_width, _ = media_dimensions(to["match"])
@@ -628,71 +776,102 @@ class Resize(Node):
                 else float(to["length"])
                 / (max(width, height) if to.key == "longest side" else min(width, height))
             )
-            target_width, target_height = round(width * factor), round(height * factor)
-        target_width = max(multiple, round(target_width / multiple) * multiple)
-        target_height = max(multiple, round(target_height / multiple) * multiple)
+            target_width, target_height = width * factor, height * factor
+        if fit == "fit inside":
+            factor = min(target_width / width, target_height / height)
+            target_width, target_height = (
+                max(1, round(width * factor)),
+                max(1, round(height * factor)),
+            )
+        round_multiple = round if multiple == 1 or multiple_by == "nearest, stretch" else math.floor
+        unaligned_width, unaligned_height = target_width, target_height
+        target_width = round_multiple(target_width / multiple) * multiple
+        target_height = round_multiple(target_height / multiple) * multiple
+        crop_multiple = (
+            preserves_shape and fit != "pad" and multiple > 1 and multiple_by == "lower, crop"
+        )
+        if crop_multiple and (target_width == 0 or target_height == 0):
+            target_width, target_height = round(unaligned_width), round(unaligned_height)
+            crop_multiple = False
+        elif preserves_shape and fit != "pad" and multiple > 1 and multiple_by == "lower, stretch":
+            target_width, target_height = max(multiple, target_width), max(multiple, target_height)
+        out_width, out_height = target_width, target_height
+        crop_left = crop_top = 0
+        if crop_multiple:
+            if target_width / width >= target_height / height:
+                out_height = math.ceil(height * (target_width / width))
+            else:
+                out_width = math.ceil(width * (target_height / height))
+            crop_left, crop_top = (out_width - target_width) // 2, (out_height - target_height) // 2
         allowed = (
             only_when == "always"
             or (only_when == "bigger" and width * height > target_width * target_height)
             or (only_when == "smaller" and width * height < target_width * target_height)
         )
-        if fit != "pad" and not is_non_cpu_tensor(input):
+        if (target_width, target_height) == (width, height):
+            if fit != "pad":
+                return cls.outputs(output=input)
+            value, _ = tensor(input)
+            added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
+            return cls.outputs(
+                output=input, to=Record("size", {"fit": Record("pad", {"mask": added})})
+            )
+        left = top = 0
+        if fit == "fill and crop" and not crop_multiple:
+            old_aspect = width / height
+            new_aspect = target_width / target_height
+            if old_aspect > new_aspect:
+                left = round((width - width * (new_aspect / old_aspect)) / 2)
+            elif old_aspect < new_aspect:
+                top = round((height - height * (old_aspect / new_aspect)) / 2)
+        cropped_width, cropped_height = width - 2 * left, height - 2 * top
+        needs_resize = (out_width, out_height) != (cropped_width, cropped_height) or (
+            method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch")
+        )
+        if fit != "pad" and target_width > 0 and target_height > 0 and not is_non_cpu_tensor(input):
             if not allowed:
                 return cls.outputs(output=input)
-            out_width, out_height = target_width, target_height
-            if fit != "stretch":
-                factor = (max if fit == "fill and crop" else min)(
-                    target_width / width, target_height / height
-                )
-                out_width, out_height = (
-                    max(1, round(width * factor)),
-                    max(1, round(height * factor)),
-                )
-                if fit == "fit inside":
-                    out_width = max(multiple, round(out_width / multiple) * multiple)
-                    out_height = max(multiple, round(out_height / multiple) * multiple)
             edits: list[dict[str, object]] = []
-            if (out_width, out_height) != (width, height):
-                antialias = method in ("bilinear", "bicubic")
-                align_corners = False if antialias else None
+            if left or top:
+                edits.append(crop_edit(left, top, cropped_width, cropped_height))
+            if needs_resize:
+                supports_antialias = method in ("bilinear", "bicubic")
+                align_corners = False if supports_antialias else None
                 edits.append(
                     resize_edit(
                         out_width,
                         out_height,
                         method=method,
                         kernel="torch",
-                        antialias=antialias,
+                        antialias=antialias and supports_antialias,
                         align_corners=align_corners,
                         fit="stretch",
                     )
                 )
-            if fit == "fill and crop" and (out_width, out_height) != (target_width, target_height):
-                left, top = (out_width - target_width) // 2, (out_height - target_height) // 2
-                edits.append(crop_edit(left, top, target_width, target_height))
+            if (out_width, out_height) != (target_width, target_height):
+                edits.append(crop_edit(crop_left, crop_top, target_width, target_height))
             output = record_media_edits(input, edits, is_mask=mask) if edits else input
             return cls.outputs(output=output)
 
         value, mask = tensor(input)
         added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
         if allowed:
-            out_width, out_height = target_width, target_height
-            if fit != "stretch":
-                factor = (max if fit == "fill and crop" else min)(
-                    target_width / width, target_height / height
-                )
+            if left or top:
+                value = value[:, top : top + cropped_height, left : left + cropped_width]
+            if fit == "pad":
+                factor = min(target_width / width, target_height / height)
                 out_width, out_height = (
-                    max(1, round(width * factor)),
-                    max(1, round(height * factor)),
+                    int(width * factor),
+                    int(height * factor),
                 )
-                if fit == "fit inside":
-                    out_width = max(multiple, round(out_width / multiple) * multiple)
-                    out_height = max(multiple, round(out_height / multiple) * multiple)
-            value = resize(value, out_width, out_height, method)
+            if needs_resize or fit == "pad":
+                value = resize(value, out_width, out_height, method, antialias=antialias)
+            if crop_multiple:
+                value = value[
+                    :, crop_top : crop_top + target_height, crop_left : crop_left + target_width
+                ]
             added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
-            if fit == "fill and crop":
-                left, top = (out_width - target_width) // 2, (out_height - target_height) // 2
-                value = value[:, top : top + target_height, left : left + target_width]
-            elif fit == "pad":
+            if fit == "pad":
                 dx, dy = target_width - out_width, target_height - out_height
                 value, added = pad_media(
                     value, (dx // 2, dy // 2, dx - dx // 2, dy - dy // 2), to["fit"]["fill"]
