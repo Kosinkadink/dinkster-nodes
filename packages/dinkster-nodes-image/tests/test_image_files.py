@@ -1,5 +1,6 @@
 """Image file nodes preserve pixels, ordering and mounted export names."""
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -8,12 +9,29 @@ import cv2
 import numpy as np
 import pytest
 import torch
-from dinkster_api.v1 import ExportSnapshot, Members, Record
+from dinkster_api.v1 import (
+    ExportSnapshot,
+    Input,
+    Members,
+    Node,
+    NodeSchema,
+    Output,
+    Record,
+    TypeExpr,
+)
 from dinkster_assets import MountDef, MountTable
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_image import register_types
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
+from dinkster_image.size import ImageInfo
 from dinkster_protocol import use_export_snapshot
+from dinkster_schema import build_node_types, build_schemas
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.reporting import capture_saved_artifacts
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
 from PIL import Image
 
 
@@ -122,6 +140,107 @@ def test_load_images_picks_files_before_decoding_and_limits_the_selection(
     for pick in (Record("every-file", {}), Record("every-nth", {"nth": 1})):
         all_files = LoadImages.execute(place="mounts/images", limit=2, pick=pick)
         assert all_files["file_names"] == ["0.png", "1.png"]
+
+
+@pytest.mark.parametrize("wired", (False, True))
+def test_imported_vhs_folder_preserves_selected_pixels_masks_and_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wired: bool
+) -> None:
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    for index in range(6):
+        if index in (2, 4):
+            (folder / f"{index}.png").write_bytes(b"unselected corrupt picture")
+        else:
+            Image.new("RGBA", (3, 2), (index * 31, 73, 127, index * 40)).save(
+                folder / f"{index}.png"
+            )
+    table = _mount(tmp_path, monkeypatch)
+    table.add(MountDef("input", tmp_path, mode="readwrite", kind="media/image"))
+    table.scan("input")
+
+    class Values(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.folder_values",
+                body=tuple(
+                    Output(name, TypeExpr.concrete("INT")) for name in ("cap", "nth", "start")
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(cap=cap, nth=2, start=1)
+
+    observed = {}
+
+    class Observe(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.folder_observe",
+                body=tuple(
+                    Input(name, TypeExpr.concrete(kind))
+                    for name, kind in (("image", "IMAGE"), ("mask", "MASK"), ("count", "INT"))
+                ),
+            )
+
+        @classmethod
+        def execute(cls, **inputs):
+            observed.update(inputs)
+            return {}
+
+    nodes = (LoadImages, ImageInfo, Values, Observe)
+    schemas = build_schemas(nodes)
+    registry = TypeRegistry()
+    register_core_types(registry)
+    register_types(registry)
+    engine = Engine(
+        schemas=schemas,
+        registry=registry,
+        worker=InProcessWorker(build_node_types(nodes), registry),
+        cache=MemoryLRUCache(),
+    )
+    for cap, selected in ((2, [1, 3]), (0, [1, 3, 5])):
+        graph = migrate_node_replacements(
+            Graph(
+                {
+                    "values": GraphNode("test.folder_values"),
+                    "load": GraphNode(
+                        "VHS_LoadImages",
+                        {
+                            "directory": "frames",
+                            "skip_first_images": Link("values", "start") if wired else 1,
+                            "select_every_nth": Link("values", "nth") if wired else 2,
+                            "image_load_cap": Link("values", "cap") if wired else cap,
+                        },
+                    ),
+                    "observe": GraphNode(
+                        "test.folder_observe",
+                        {
+                            name: Link("load", port)
+                            for name, port in (
+                                ("image", "IMAGE"),
+                                ("mask", "MASK"),
+                                ("count", "frame_count"),
+                            )
+                        },
+                    ),
+                }
+            ),
+            schemas,
+        )
+        asyncio.run(engine.run(graph, ["observe"], cache_enabled=False))
+        assert observed["count"] == len(selected)
+        colors = np.array([(index * 31, 73, 127) for index in selected], dtype=np.float32) / 255
+        np.testing.assert_array_equal(
+            observed["image"], np.broadcast_to(colors[:, None, None, :], (len(selected), 2, 3, 3))
+        )
+        masks = 1 - np.array(selected, dtype=np.float32) * 40 / 255
+        np.testing.assert_array_equal(
+            observed["mask"], np.broadcast_to(masks[:, None, None], (len(selected), 2, 3))
+        )
 
 
 def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
