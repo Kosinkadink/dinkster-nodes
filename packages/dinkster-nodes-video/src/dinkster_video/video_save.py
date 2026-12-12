@@ -500,9 +500,15 @@ def _vhs_combine_rule() -> ReplacementRule:
                         slot_variants=variants,
                         inputs=mapped,
                         warning=warning,
+                        discard_inputs=("vae",) if not decode else (),
                     )
                     losses = (
                         *losses,
+                        *(
+                            (("the unused VAE wire", ReplacementPredicate.input_connected("vae")),)
+                            if not decode
+                            else ()
+                        ),
                         (
                             "the file-name output",
                             ReplacementPredicate.output_connected("Filenames"),
@@ -511,12 +517,16 @@ def _vhs_combine_rule() -> ReplacementRule:
                     for active in product((True, False), repeat=len(losses)):
                         conditions = [*when]
                         names: list[str] = []
+                        vae_warning = ""
                         for (name, predicate), applies in zip(losses, active, strict=True):
                             conditions.append(
                                 predicate if applies else ReplacementPredicate.not_(predicate)
                             )
                             if applies:
-                                names.append(name)
+                                if name == "the unused VAE wire":
+                                    vae_warning = "The unused VAE wire is not kept."
+                                else:
+                                    names.append(name)
                         sentence = ""
                         if names:
                             subject = (
@@ -538,7 +548,9 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 case,
                                 when=ReplacementPredicate.all_of(*conditions),
                                 warning=" ".join(
-                                    part.strip() for part in (warning, sentence) if part
+                                    part.strip()
+                                    for part in (warning, sentence, vae_warning)
+                                    if part
                                 ),
                             )
                         )
