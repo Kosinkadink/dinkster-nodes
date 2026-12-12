@@ -414,11 +414,9 @@ class SplitBatch(Node):
             category="image/batch",
             body=(
                 Input("batch", _MEDIA, accepts_edits=True),
-                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
                 Output("first", _MEDIA),
-                Output("first_count", TypeExpr.concrete(CORE_INT)),
-                Output("second", _MEDIA),
-                Output("second_count", TypeExpr.concrete(CORE_INT)),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
+                Output("second", _MEDIA, own_row=True),
             ),
             replacements=tuple(
                 ReplacementRule(
@@ -426,17 +424,36 @@ class SplitBatch(Node):
                     tuple(
                         ReplacementCase.build(
                             target,
-                            when=when,
+                            when=ReplacementPredicate.all_of(
+                                *((when,) if when is not None else ()),
+                                *(
+                                    ReplacementPredicate.output_connected(count)
+                                    for _, count in counts
+                                ),
+                            )
+                            if when is not None or counts
+                            else None,
+                            nodes={
+                                side: ReplacementNode("dinkster.image.info") for side, _ in counts
+                            },
                             inputs={
                                 "batch": MappingSource.copy(name),
                                 "split_at": position,
                             },
+                            links=tuple(
+                                ReplacementLink(side, f"{side}:image") for side, _ in counts
+                            ),
                             outputs={
                                 "first": f"{output}_A",
-                                "first_count": "A_count",
                                 "second": f"{output}_B",
-                                "second_count": "B_count",
+                                **{f"{side}:count": count for side, count in counts},
                             },
+                        )
+                        for counts in (
+                            (("first", "A_count"), ("second", "B_count")),
+                            (("first", "A_count"),),
+                            (("second", "B_count"),),
+                            (),
                         )
                         for when, position in (
                             (
@@ -475,7 +492,7 @@ class SplitBatch(Node):
         else:
             first = record_media_edits(batch, (select_range_edit(0, cut, 1),), is_mask=mask)
             second = record_media_edits(batch, (select_range_edit(cut, size, 1),), is_mask=mask)
-        return cls.outputs(first=first, first_count=cut, second=second, second_count=size - cut)
+        return cls.outputs(first=first, second=second)
 
 
 class PickFromBatch(Node):
@@ -523,149 +540,6 @@ class PickFromBatch(Node):
             ),
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
             replacements=(
-                ReplacementRule(
-                    "_BatchOps",
-                    migration=ReplacementMigration(("batch", "operation", "amount", "batch_b")),
-                    source_body=(
-                        Input("batch", _MEDIA),
-                        Input(
-                            "operation",
-                            TypeExpr.concrete(CORE_COMBO),
-                            default="max_count",
-                            widget=ComboWidget(
-                                options=(
-                                    "max_count",
-                                    "trim_start",
-                                    "trim_end",
-                                    "keep_end",
-                                    "concat",
-                                )
-                            ),
-                        ),
-                        _integer("amount", 0),
-                        Input("batch_b", _MEDIA, required=False),
-                        Output("output", _MEDIA),
-                    ),
-                    cases=(
-                        *(
-                            ReplacementCase.build(
-                                "dinkster.image.batch",
-                                slot_variants={"if_sizes_differ": "stop"},
-                                when=ReplacementPredicate.all_of(
-                                    ReplacementPredicate.value_equals("operation", "concat"),
-                                    *(
-                                        (ReplacementPredicate.input_connected("batch_b"),)
-                                        if second
-                                        else ()
-                                    ),
-                                ),
-                                input_families={
-                                    "items": InputFamilyMapping.from_members(
-                                        *(
-                                            InputFamilyMember.build(
-                                                f"item{index}",
-                                                inputs={"item": MappingSource.copy(name)},
-                                            )
-                                            for index, name in enumerate(
-                                                ("batch", "batch_b") if second else ("batch",)
-                                            )
-                                        )
-                                    ),
-                                },
-                                outputs={"batch": "output"},
-                            )
-                            for second in (True, False)
-                        ),
-                        *(
-                            ReplacementCase.build(
-                                target,
-                                when=ReplacementPredicate.value_equals("operation", operation)
-                                if operation != "max_count"
-                                else None,
-                                nodes={
-                                    "amount": ReplacementNode("dinkster.utilities.primitive_int"),
-                                    "math": ReplacementNode("dinkster.utilities.math_expression"),
-                                    **(
-                                        {"info": ReplacementNode("dinkster.image.info")}
-                                        if operation != "keep_end"
-                                        else {}
-                                    ),
-                                }
-                                if operation != "trim_start"
-                                else {},
-                                slot_variants={"pick": "range"},
-                                inputs={
-                                    "skip_missing": MappingSource.constant(True),
-                                    **(
-                                        {"batch": MappingSource.copy("batch")}
-                                        if operation in ("trim_start", "keep_end")
-                                        else {}
-                                    ),
-                                    **(
-                                        {"amount:value": MappingSource.copy("amount")}
-                                        if operation != "trim_start"
-                                        else {}
-                                    ),
-                                    **(
-                                        {
-                                            "info:image": MappingSource.copy("batch"),
-                                            "math:expression": MappingSource.constant(
-                                                "b if a <= 0 else min(a, b)"
-                                                if operation == "max_count"
-                                                else "b if a <= 0 or a >= b else b - a"
-                                            ),
-                                        }
-                                        if operation in ("max_count", "trim_end")
-                                        else {
-                                            **(
-                                                {"pick.start": MappingSource.copy("amount")}
-                                                if operation == "trim_start"
-                                                else {
-                                                    "math:expression": MappingSource.constant("-a")
-                                                }
-                                            ),
-                                            "pick.count": MappingSource.constant(16384),
-                                        }
-                                    ),
-                                },
-                                input_families={
-                                    "math:values": InputFamilyMapping.from_members(
-                                        InputFamilyMember.build("a", inputs={}),
-                                        *(
-                                            (InputFamilyMember.build("b", inputs={}),)
-                                            if operation != "keep_end"
-                                            else ()
-                                        ),
-                                    )
-                                }
-                                if operation != "trim_start"
-                                else {},
-                                links=(
-                                    ReplacementLink("amount:INT", "math:values.a"),
-                                    *(
-                                        (
-                                            ReplacementLink("info:count", "math:values.b"),
-                                            ReplacementLink("info:image", "batch"),
-                                        )
-                                        if operation != "keep_end"
-                                        else ()
-                                    ),
-                                    ReplacementLink(
-                                        "math:INT",
-                                        "pick.start" if operation == "keep_end" else "pick.count",
-                                    ),
-                                )
-                                if operation != "trim_start"
-                                else (),
-                                outputs={"batch": "output"},
-                                warning="Trimming every frame from the start leaves the last frame."
-                                if operation == "trim_start"
-                                else "",
-                            )
-                            for operation in ("trim_start", "keep_end", "trim_end", "max_count")
-                        ),
-                    ),
-                ),
                 ReplacementRule(
                     "RandomImageFromBatch",
                     migration=ReplacementMigration(

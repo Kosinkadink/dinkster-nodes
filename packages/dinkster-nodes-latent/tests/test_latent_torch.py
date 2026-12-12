@@ -74,7 +74,6 @@ def test_split_preserves_matching_tensors_and_leaves_other_metadata_unchanged() 
     }
     for position, cut in ((0, 0), (-1, 4), (2, 2), (9, 5), (-9, 0)):
         result = SplitLatentBatch.execute(batch=latent, split_at=position)
-        assert (result["first_count"], result["second_count"]) == (cut, 5 - cut)
         for side, selection in (("first", slice(0, cut)), ("second", slice(cut, None))):
             half = result[side]
             torch.testing.assert_close(half["samples"], latent["samples"][selection])
