@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from dinkster_api.v1 import (
     IMAGE_TYPE,
+    MASK_TYPE,
     Curve,
     Item,
     Members,
@@ -303,6 +304,9 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
             actual[:, 0, 0], np.array(expected_values)[:, None].repeat(3, axis=-1)
         )
 
+    pictures = (np.arange(3 * 5 * 7 * 3).reshape(3, 5, 7, 3) % 23).astype("f") / 23
+    masks = (np.arange(3 * 9 * 4).reshape(3, 9, 4) % 11).astype("f") / 11
+
     class Source(Node):
         @classmethod
         def define_schema(cls):
@@ -311,6 +315,8 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
                 body=(
                     Output("destination", TypeExpr.concrete(IMAGE_TYPE)),
                     Output("source", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("pictures", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("masks", TypeExpr.concrete(MASK_TYPE)),
                 ),
             )
 
@@ -319,6 +325,8 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
             return cls.outputs(
                 destination=np.full_like(background, [0.2, 0.8, 0.3]),
                 source=np.full_like(background, [0.7, 0.1, 0.9]),
+                pictures=pictures,
+                masks=masks,
             )
 
     async def imported_difference():
@@ -357,5 +365,27 @@ def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
                 np.full_like(background, expected),
                 atol=1e-7,
             )
+
+        graph = migrate_node_replacements(
+            Graph(
+                {
+                    "source": GraphNode("test.source"),
+                    "draw": GraphNode(
+                        "DrawMaskOnImage",
+                        {
+                            "image": Link("source", "pictures"),
+                            "mask": Link("source", "masks"),
+                            "color": "0, 0, 0",
+                        },
+                    ),
+                }
+            ),
+            schemas,
+        )
+        result = await engine.run(graph, ["draw"], cache_enabled=False)
+        fitted = masks[:, [0, 2, 4, 6, 8]][:, :, [0, 0, 1, 2, 2, 3, 3]]
+        np.testing.assert_array_equal(
+            result.outputs["draw"]["image"].resolve(), pictures * (1 - fitted[..., None])
+        )
 
     asyncio.run(imported_difference())
