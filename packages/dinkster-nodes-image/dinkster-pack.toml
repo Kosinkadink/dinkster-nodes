@@ -1,7 +1,7 @@
 [pack]
 name = "dinkster-image"
 version = "0.0.23"
-engine = ">=0.0.20,<0.1"
+engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 requires = [
     "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
