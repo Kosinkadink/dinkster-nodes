@@ -235,6 +235,8 @@ class LatentOperationSharpen(Node):
     def execute(cls, *, sharpen_radius: int, sigma: float, alpha: float) -> Mapping[str, object]:
         def sharpen(latent: Any, **kwargs: Any) -> Any:
             torch = importlib.import_module("torch")
+            if not isinstance(latent, torch.Tensor) or latent.is_nested or latent.ndim != 4:
+                raise ValueError("Latent Operation Sharpen takes picture latents only.")
             luminance = (torch.linalg.vector_norm(latent, dim=1) + 1e-6)[:, None]
             normalized = latent / luminance
             channels = latent.shape[1]
