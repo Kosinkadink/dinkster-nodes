@@ -1,10 +1,31 @@
 """Image and mask batch outputs through the public node entry points."""
 
+import asyncio
+
 import pytest
 import torch
-from dinkster_api.v1 import Item, Members, Record, is_edited_media, materialize_image
+from dinkster_api.v1 import (
+    CORE_COMBO,
+    IMAGE_TYPE,
+    Item,
+    Members,
+    Node,
+    NodeSchema,
+    Output,
+    Record,
+    TypeExpr,
+    is_edited_media,
+    materialize_image,
+)
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, Link
+from dinkster_image import register_types
 from dinkster_image.media_batch import Batch, EditBatch, PickFromBatch, SplitBatch
 from dinkster_inference.cli_args import args
+from dinkster_schema import build_node_types, build_schemas
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
 
 args.cpu = True
 
@@ -191,6 +212,67 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
             },
         )["batch"]
         torch.testing.assert_close(result, expected)
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.edit_source",
+                body=(
+                    Output("batch", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("piece", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("method", TypeExpr.concrete(CORE_COMBO)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(batch=rgb, piece=rgba, method="area")
+
+    async def run_wired_modes():
+        nodes = (Source, EditBatch)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for operation, field, expected in (
+            ("insert at indexes", "insert", torch.cat((solid[:1], rgba[:, :3, :5], solid[1:]))),
+            ("replace", "replacement", torch.cat((solid[:1], rgba[:, :3, :5]))),
+        ):
+            inactive = "replacement" if field == "insert" else "insert"
+            graph = Graph(
+                {
+                    "source": GraphNode("test.edit_source"),
+                    "edit": GraphNode(
+                        "dinkster.image.edit_batch",
+                        {
+                            "batch": Link("source", "batch"),
+                            f"do.{field}": Link("source", "piece"),
+                            "do.indexes": "1",
+                            f"{field}_sizes.method": "nearest-exact",
+                            f"{field}_sizes.antialias": False,
+                            f"{field}_sizes.fit": "stretch",
+                            f"{inactive}_sizes.method": Link("source", "method"),
+                        },
+                        slot_variants={
+                            "do": operation,
+                            f"{field}_sizes": "resize to the first",
+                            f"{inactive}_sizes": "resize to the last",
+                        },
+                    ),
+                }
+            )
+            result = await engine.run(graph, ["edit"], cache_enabled=False)
+            torch.testing.assert_close(
+                torch.as_tensor(result.outputs["edit"]["batch"].resolve()), expected
+            )
+
+    asyncio.run(run_wired_modes())
 
 
 @pytest.mark.parametrize("empty_positions", ([0, 2, 5], [], list(range(6))))
