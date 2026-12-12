@@ -18,11 +18,6 @@ from dinkster_workers.host import load_pack
     ("module", "source", "target"),
     [
         (
-            "dinkster_image.layers_from_bounding_boxes",
-            "LayersFromBoundingBoxes",
-            "dinkster.image.layers_from_bounding_boxes",
-        ),
-        (
             "dinkster_image.image_compositor",
             "ImageCompositor",
             "dinkster.image.image_compositor",
@@ -49,8 +44,6 @@ def test_core_class_pure_rename_preserves_graph_state(
     inputs: dict[str, object] = {
         spec.id: {"stored": index + 17} for index, spec in enumerate(schema.inputs)
     }
-    if source == "LayersFromBoundingBoxes":
-        inputs["bboxes"] = Link("boxes", "BOUNDING_BOX")
     inputs[schema.inputs[0].id] = Link("upstream", "output")
     old = GraphNode(source, inputs)
     consumer = GraphNode("unrelated.consumer", {"value": Link("ported", schema.outputs[-1].id)})

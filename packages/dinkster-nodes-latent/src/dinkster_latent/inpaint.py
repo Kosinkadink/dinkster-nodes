@@ -22,6 +22,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -101,6 +102,7 @@ class VAEEncodeForInpaint(Node):
         torch = importlib.import_module("torch")
         image_value: Any = materialize_image(pixels)
         mask_value: Any = materialize_image(mask)
+        mask_value = match_batch_counts([mask_value], count=len(image_value))[0]
         mask_value = _mask_for_pixels(mask_value, image_value)
         image_value, mask_value = _crop(image_value, mask_value, vae.spacial_compression_encode())
         if grow_mask_by == 0:

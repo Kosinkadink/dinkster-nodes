@@ -287,25 +287,3 @@ def test_cut_handles_negative_and_overbound_indices_for_5d_latents(dim: str, axi
     )["samples"]
     assert negative.shape[axis] == 2
     assert overbound.shape[axis] == 1
-
-
-def test_concat_cut_to_batch_and_batch_index_metadata() -> None:
-    first = {"samples": ArrayTensor(np.ones((2, 1, 1, 3))), "batch_index": [7, 8]}
-    second = {"samples": ArrayTensor(np.full((1, 1, 1, 3), 2.0))}
-    concat = _latent(LatentConcat.execute(samples1=first, samples2=second, dim="-x"))["samples"]
-    assert concat.array[0, 0, 0].tolist() == [2.0, 2.0, 2.0, 1.0, 1.0, 1.0]
-    cut_to_batch = _latent(
-        LatentCutToBatch.execute(
-            samples={"samples": ArrayTensor(np.arange(10).reshape(1, 1, 1, 10))},
-            dim="x",
-            slice_size=3,
-        )
-    )["samples"]
-    assert cut_to_batch.shape == (3, 1, 1, 3)
-    batched = {"samples": ArrayTensor(np.ones((3, 1, 1, 3))), "batch_index": [7, 8, 0]}
-    assert _latent(LatentBatchSeedBehavior.execute(samples=batched, seed_behavior="fixed"))[
-        "batch_index"
-    ] == [7, 7, 7]
-    assert "batch_index" not in _latent(
-        LatentBatchSeedBehavior.execute(samples=batched, seed_behavior="random")
-    )

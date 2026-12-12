@@ -100,9 +100,10 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
         mask = torch.tensor([0, 1, 0], dtype=torch.float32).reshape(3, 1, 1)
         for key, fields, expected in (
             ("insert at indexes", {"insert": insert, "indexes": "1, -1"}, [2, 8, 4, 6, 9]),
+            ("insert at indexes", {"insert": insert, "indexes": "1, 3, 5"}, [2, 8, 4, 9, 6, 9]),
             ("replace", {"replacement": insert[:1], "indexes": "-1, 0"}, [8, 4, 8]),
             ("replace", {"replacement": insert[:1], "indexes": [-1, 0]}, [8, 4, 8]),
-            ("replace", {"replacement": insert, "indexes": "2, 0, 1"}, [9, 8, 8]),
+            ("replace", {"replacement": insert, "indexes": "2, 0, 1"}, [9, 9, 8]),
             ("reverse", {}, [6, 4, 2]),
             ("repeat", {"times": 2, "order": "each frame"}, [2, 2, 4, 4, 6, 6]),
             ("repeat", {"times": 2, "order": "whole batch"}, [2, 4, 6, 2, 4, 6]),
@@ -129,6 +130,23 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
         with pytest.raises(ValueError, match="do.indexes.*outside the batch"):
             EditBatch.execute(
                 batch=source, do=Record("replace", {"replacement": insert, "indexes": "3"})
+            )
+    rgb = torch.full((2, 3, 5, 3), 0.2)
+    rgba = torch.tensor([0.8, 0.4, 0.1, 0.25]).reshape(1, 1, 1, 4).expand(1, 7, 11, 4)
+    solid = torch.cat((rgb, torch.ones(2, 3, 5, 1)), dim=-1)
+    for operation, field, expected in (
+        ("insert at indexes", "insert", torch.cat((solid[:1], rgba[:, :3, :5], solid[1:]))),
+        ("replace", "replacement", torch.cat((solid[:1], rgba[:, :3, :5]))),
+    ):
+        result = EditBatch.execute(batch=rgb, do=Record(operation, {field: rgba, "indexes": "1"}))[
+            "batch"
+        ]
+        torch.testing.assert_close(result, expected)
+        with pytest.raises(ValueError, match="differ in size"):
+            EditBatch.execute(
+                batch=rgb,
+                do=Record(operation, {field: rgba, "indexes": "1"}),
+                if_sizes_differ=Record("stop", {}),
             )
 
 

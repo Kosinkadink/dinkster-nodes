@@ -252,3 +252,25 @@ def test_angle_child_expands_single_channel_images_to_grayscale(tmp_path: Path) 
     expected = np.ones((1, 1, 2, 4), dtype=np.float32)
     expected[..., :3] = grayscale
     np.testing.assert_allclose(image0, expected, rtol=0, atol=1e-6)
+    reference = np.broadcast_to(
+        np.array([0.2, 0.7], dtype=np.float32)[:, None, None, None], (2, 3, 5, 3)
+    ).copy()
+    for policy, levels in (
+        ("repeat the last", [0.2, 0.7, 0.7]),
+        ("cycle", [0.2, 0.7, 0.2]),
+        ("stop at the shorter", [0.2, 0.7]),
+    ):
+        result = NativeGlslShader.execute(
+            size_mode=Record("from_input", {}),
+            images=Members(
+                (
+                    Item("image0", np.zeros((3, 1, 2, 3), dtype=np.float32)),
+                    Item("image1", reference),
+                )
+            ),
+            fragment_shader=DEFAULT_FRAGMENT_SHADER.replace("u_image0", "u_image1"),
+            if_counts_differ=policy,
+        )["IMAGE0"]
+        expected = np.ones((len(levels), 1, 2, 4), dtype=np.float32)
+        expected[..., :3] = np.array(levels)[:, None, None, None]
+        np.testing.assert_allclose(np.asarray(result), expected, rtol=0, atol=1e-6)

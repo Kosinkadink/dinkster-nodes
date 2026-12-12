@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -18,6 +19,7 @@ from dinkster_api.v1 import (
     Choice,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     IndexedInputChain,
     Input,
@@ -50,10 +52,11 @@ from dinkster_api.v1 import (
     select_range_edit,
 )
 from dinkster_pack_helpers.batch_resize import (
-    batch_resize_options,
     batch_resize_section,
     batch_size_rule,
-    batch_target_size,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
@@ -389,27 +392,9 @@ class Batch(Node):
             raise ValueError("a batch cannot mix images and masks")
         if first.ndim not in (3, 4):
             raise ValueError("a batch needs images or masks")
-        channels = max(array.shape[-1] for array in arrays) if first.ndim == 4 else 0
-        height, width = batch_target_size(
-            [(array.shape[1], array.shape[2]) for array in arrays],
-            if_sizes_differ,
-            "pictures" if channels else "masks",
-        )
-        normalized: list[Any] = []
-        for array in arrays:
-            if channels and array.shape[-1] < channels:
-                array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            if array.shape[1:3] != (height, width):
-                utils = importlib.import_module("dinkster_inference.utils")
-                planes = array.movedim(-1, 1) if channels else array.unsqueeze(1)
-                planes = utils.common_upscale(
-                    planes, width, height, *batch_resize_options(if_sizes_differ)
-                )
-                if planes.ndim == 3:
-                    planes = planes.unsqueeze(1)
-                array = planes.movedim(1, -1) if channels else planes.squeeze(1)
-            normalized.append(array)
-        return cls.outputs(batch=torch.cat(normalized, dim=0))
+        if first.ndim == 4:
+            arrays = match_image_channels(arrays, kind="join", node="Batch")
+        return cls.outputs(batch=torch.cat(match_media_sizes(arrays, if_sizes_differ), dim=0))
 
 
 class PickFromBatch(Node):
@@ -1155,6 +1140,11 @@ class EditBatch(Node):
                     shared=(_indexes(),),
                     default="reverse",
                 ),
+                replace(
+                    batch_resize_section(),
+                    label="Details",
+                    visible=Formula("do in ['insert at indexes', 'replace']"),
+                ),
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Repeat Image Batch", "RepeatImageBatch", "edit frames"),
@@ -1164,7 +1154,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "shuffle"},
+                            slot_variants={"do": "shuffle", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.seed": MappingSource.copy("seed"),
@@ -1206,7 +1196,7 @@ class EditBatch(Node):
                             )
                             if fill or trailing or mask
                             else None,
-                            slot_variants={"do": "spread"},
+                            slot_variants={"do": "spread", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.gap": MappingSource.copy("empty_frames_per_image"),
@@ -1255,7 +1245,7 @@ class EditBatch(Node):
                             when=ReplacementPredicate.value_equals("mode", "insert")
                             if mode == "insert"
                             else None,
-                            slot_variants={"do": operation},
+                            slot_variants={"do": operation, "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("original_images"),
                                 f"do.{pin}": MappingSource.copy("images_to_insert"),
@@ -1329,7 +1319,15 @@ class EditBatch(Node):
                             },
                             slot_variants={
                                 "do": "drop empty masks",
-                                **({"images:do": "drop empty masks"} if images else {}),
+                                "if_sizes_differ": "stop",
+                                **(
+                                    {
+                                        "images:do": "drop empty masks",
+                                        "images:if_sizes_differ": "stop",
+                                    }
+                                    if images
+                                    else {}
+                                ),
                             },
                             inputs={
                                 "info:image": MappingSource.copy("masks"),
@@ -1378,7 +1376,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "insert at indexes"},
+                            slot_variants={"do": "insert at indexes", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.insert": MappingSource.copy("images_to_insert"),
@@ -1402,7 +1400,12 @@ class EditBatch(Node):
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
                             when=ReplacementPredicate.input_connected("mask"),
-                            slot_variants={"do": "repeat", "mask:do": "repeat"},
+                            slot_variants={
+                                "do": "repeat",
+                                "if_sizes_differ": "stop",
+                                "mask:do": "repeat",
+                                "mask:if_sizes_differ": "stop",
+                            },
                             nodes={
                                 "times": ReplacementNode.build("dinkster.utilities.primitive_int"),
                                 "mask": ReplacementNode.build("dinkster.image.edit_batch"),
@@ -1422,7 +1425,7 @@ class EditBatch(Node):
                         ),
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "repeat"},
+                            slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.times": MappingSource.copy("repeats"),
@@ -1440,7 +1443,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "reverse"},
+                            slot_variants={"do": "reverse", "if_sizes_differ": "stop"},
                             inputs={"batch": MappingSource.copy("images")},
                             outputs={"batch": "IMAGE"},
                         ),
@@ -1456,7 +1459,7 @@ class EditBatch(Node):
                     (
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "repeat"},
+                            slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("image"),
                                 "do.times": MappingSource.copy("amount"),
@@ -1473,7 +1476,7 @@ class EditBatch(Node):
                         (
                             ReplacementCase.build(
                                 "dinkster.image.edit_batch",
-                                slot_variants={"do": "repeat"},
+                                slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
                                 inputs={
                                     "batch": MappingSource.copy(name),
                                     "do.times": MappingSource.copy("multiply_by"),
@@ -1501,7 +1504,9 @@ class EditBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, do: Record) -> Mapping[str, object]:
+    def execute(
+        cls, *, batch: Any, do: Record, if_sizes_differ: Record | None = None
+    ) -> Mapping[str, object]:
         if not is_non_cpu_tensor(batch):
             if do.key == "reverse":
                 _, _, _, mask = media_dimensions(batch)
@@ -1525,8 +1530,13 @@ class EditBatch(Node):
         size = len(value)
         if do.key == "insert at indexes":
             insert = materialize_image(do["insert"])
-            if insert.shape[1:] != value.shape[1:]:
-                raise ValueError("inserted frames must have the same kind and dimensions")
+            if insert.ndim != value.ndim:
+                raise ValueError("inserted frames must have the same kind")
+            value, insert = match_media_sizes([value, insert], if_sizes_differ)
+            if value.ndim == 4:
+                value, insert = match_image_channels(
+                    [value, insert], kind="join", node="Edit Batch"
+                )
             indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
             count = size + len(indexes)
             indexes = [index + count if index < 0 else index for index in indexes]
@@ -1541,14 +1551,15 @@ class EditBatch(Node):
             keep[indexes] = False
             result[keep] = value
             if indexes:
-                result[indexes] = insert[
-                    torch.arange(len(indexes), device=insert.device) % len(insert)
-                ]
+                result[indexes] = match_batch_counts([insert], count=len(indexes))[0]
         elif do.key == "replace":
             replacement = materialize_image(do["replacement"])
-            if replacement.shape[1:] != value.shape[1:]:
-                raise ValueError(
-                    "input 'do.replacement': frames must have the same kind and dimensions"
+            if replacement.ndim != value.ndim:
+                raise ValueError("input 'do.replacement': frames must have the same kind")
+            value, replacement = match_media_sizes([value, replacement], if_sizes_differ)
+            if value.ndim == 4:
+                value, replacement = match_image_channels(
+                    [value, replacement], kind="join", node="Edit Batch"
                 )
             try:
                 indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
@@ -1563,9 +1574,7 @@ class EditBatch(Node):
                 raise ValueError("input 'do.replacement': replacement needs at least one frame")
             result = value.clone()
             if indexes:
-                result[indexes] = replacement[
-                    torch.arange(len(indexes), device=replacement.device) % len(replacement)
-                ]
+                result[indexes] = match_batch_counts([replacement], count=len(indexes))[0]
         elif do.key == "reverse":
             result = value.flip(0)
         elif do.key == "shuffle":

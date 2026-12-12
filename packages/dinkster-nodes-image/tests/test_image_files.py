@@ -58,6 +58,16 @@ def test_load_images_masks_follow_files_and_batch_fitting(
     assert listed["masks"][0].shape == (1, 64, 64)
     torch.testing.assert_close(listed["masks"][0], torch.zeros((1, 64, 64)))
     torch.testing.assert_close(listed["masks"][1][0, :, 2:6], torch.full((2, 4), 0.8))
+    opaque = LoadImages.execute(place="mounts/images", limit=1, load_as=Record("batch", {}))[
+        "load_as"
+    ]
+    torch.testing.assert_close(opaque["masks"], torch.zeros((1, 64, 64)))
+    torch.testing.assert_close(opaque["images"], listed["images"][0])
+    transparent = LoadImages.execute(place="mounts/images", start=1, load_as=Record("batch", {}))[
+        "load_as"
+    ]
+    torch.testing.assert_close(transparent["masks"], listed["masks"][1])
+    torch.testing.assert_close(transparent["images"], listed["images"][1])
     batched = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
     torch.testing.assert_close(
         batched["masks"], torch.stack((torch.zeros((2, 4)), torch.full((2, 4), 0.8)))
@@ -100,6 +110,7 @@ def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
     images = result["load_as"]["images"]
     expected = torch.tensor([(17, 83, 209), (31, 151, 67), (19, 41, 101), (167, 59, 13)])
     torch.testing.assert_close(images * 255, expected[:, None, None, :].expand(4, 2, 4, 3).float())
+    torch.testing.assert_close(result["load_as"]["masks"], torch.zeros((4, 64, 64)))
     assert result["file_names"] == ["a.png", "b.png", "c.webp"]
     assert LoadImages.execute(place="mounts/images", start=3)["load_as"]["images"] == []
     with pytest.raises(ValueError, match="No pictures in this folder"):

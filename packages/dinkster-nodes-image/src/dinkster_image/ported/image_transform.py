@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     BooleanWidget,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     Input,
     InputFamilyMapping,
@@ -29,17 +30,25 @@ from dinkster_api.v1 import (
     Numbered,
     NumberWidget,
     Output,
+    Record,
     ReplacementCase,
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementPredicate,
     ReplacementRule,
     Section,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.batch_resize import (
+    RESIZE_METHODS,
+    batch_count_input,
+    match_batch_counts,
+    match_image_channels,
+    resize_spatial,
+)
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -195,6 +204,13 @@ class ImageStitch(Node):
                     collapsed=True,
                     rows=(
                         _combo("method", RESIZE_METHODS, default="lanczos"),
+                        Input(
+                            "antialias",
+                            _BOOLEAN,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            disabled=Formula("method != 'bilinear' and method != 'bicubic'"),
+                        ),
                         _integer(
                             "spacing_width",
                             0,
@@ -207,6 +223,7 @@ class ImageStitch(Node):
                             ("white", "black", "red", "green", "blue"),
                             default="white",
                         ),
+                        batch_count_input(),
                     ),
                 ),
                 Output("IMAGE", media),
@@ -249,7 +266,10 @@ class ImageStitch(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
-                            inputs={name: MappingSource.copy(name) for name in settings},
+                            inputs={
+                                **{name: MappingSource.copy(name) for name in settings},
+                                "antialias": MappingSource.constant(False),
+                            },
                             input_families={"items": pair},
                             outputs={"IMAGE": "IMAGE"},
                         ),
@@ -281,6 +301,7 @@ class ImageStitch(Node):
                             "direction": MappingSource.copy("direction"),
                             "match_image_size": MappingSource.copy("match_image_size"),
                             "method": MappingSource.constant("bicubic"),
+                            "antialias": MappingSource.constant(True),
                             "spacing_color": MappingSource.constant("black"),
                         },
                         input_families={"items": pair},
@@ -289,6 +310,82 @@ class ImageStitch(Node):
                 ),
             ),
         ]
+        multi_inputs = tuple(f"image_{index}" for index in range(1, 1001))
+        multi_cases: list[ReplacementCase] = []
+        for count in (*range(2, 51), None):
+            retained = count or 50
+            count_guard = ReplacementPredicate.value_equals("inputcount", count) if count else None
+            if count == 2:
+                count_guard = ReplacementPredicate.any_of(
+                    ReplacementPredicate.value_equals("inputcount", 2),
+                    ReplacementPredicate.not_(ReplacementPredicate.value_present("inputcount")),
+                )
+            holes = ReplacementPredicate.any_of(
+                *(
+                    ReplacementPredicate.not_(ReplacementPredicate.input_connected(name))
+                    for name in multi_inputs[1:retained]
+                )
+            )
+            for has_holes in (True, False):
+                guards = tuple(
+                    guard for guard in (count_guard, holes if has_holes else None) if guard
+                )
+                warning = "Only the first 50 inputs are kept." if count is None else ""
+                if has_holes:
+                    warning += (" " if warning else "") + (
+                        "Unwired inputs are skipped instead of filled with black."
+                    )
+                multi_cases.append(
+                    ReplacementCase.build(
+                        schema.node_type,
+                        when=ReplacementPredicate.all_of(*guards) if guards else None,
+                        inputs={
+                            "direction": MappingSource.copy("direction"),
+                            "match_image_size": MappingSource.copy("match_image_size"),
+                            "method": MappingSource.constant("bicubic"),
+                            "antialias": MappingSource.constant(True),
+                            "spacing_color": MappingSource.constant("black"),
+                        },
+                        input_families={
+                            "items": InputFamilyMapping.from_members(
+                                *(
+                                    InputFamilyMember.build(
+                                        f"item{index}", inputs={"item": MappingSource.copy(name)}
+                                    )
+                                    for index, name in enumerate(multi_inputs[:retained])
+                                )
+                            )
+                        },
+                        outputs={"IMAGE": "output"},
+                        discard_inputs=("inputcount", *multi_inputs[retained:]),
+                        warning=warning,
+                    )
+                )
+        rules.append(
+            ReplacementRule(
+                "ImageConcatMulti",
+                cases=tuple(multi_cases),
+                migration=ReplacementMigration(
+                    ("inputcount", *multi_inputs, "direction", "match_image_size")
+                ),
+                source_body=(
+                    _integer("inputcount", 2, 2, 1000),
+                    Input(multi_inputs[0], media),
+                    _combo("direction", ("right", "down", "left", "up"), default="right"),
+                    Input(
+                        "match_image_size",
+                        _BOOLEAN,
+                        default=False,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
+                    *(
+                        Input(name, TypeExpr.union(IMAGE_TYPE, MASK_TYPE), required=False)
+                        for name in multi_inputs[1:]
+                    ),
+                    Output("output", media),
+                ),
+            )
+        )
         for size in (2, 3):
             nodes: dict[str, ReplacementNode] = {}
             inputs: dict[str, MappingSource] = {
@@ -349,6 +446,8 @@ class ImageStitch(Node):
         spacing_width: int,
         spacing_color: str,
         method: str = "lanczos",
+        antialias: bool = True,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         values = [member.value for member in items if member.value is not None]
         if not values:
@@ -356,12 +455,20 @@ class ImageStitch(Node):
         if len(values) == 1:
             return cls.outputs(IMAGE=values[0])
         torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        arrays = [materialize_image(value) for value in values]
+        arrays = match_batch_counts(
+            [materialize_image(value) for value in values], if_counts_differ
+        )
         first = arrays[0]
         output_is_mask = first.ndim == 3
         horizontal = direction in ("left", "right")
-        batch_size = max(array.shape[0] for array in arrays)
+        batch_size = first.shape[0]
+        if not output_is_mask:
+            pictures = iter(
+                match_image_channels(
+                    [array for array in arrays if array.ndim == 4], kind="join", node="Stitch"
+                )
+            )
+            arrays = [next(pictures) if array.ndim == 4 else array for array in arrays]
         channels = (
             1
             if output_is_mask
@@ -375,10 +482,6 @@ class ImageStitch(Node):
                 array = array.unsqueeze(-1)
             elif array.ndim == 3:
                 array = array.unsqueeze(-1).expand(-1, -1, -1, channels)
-            if array.shape[-1] < channels:
-                array = torch.nn.functional.pad(array, (0, channels - array.shape[-1]), value=1.0)
-            if array.shape[0] < batch_size:
-                array = torch.cat([array, array[-1:].repeat(batch_size - array.shape[0], 1, 1, 1)])
             if match_image_size and index:
                 height, width = array.shape[1:3]
                 target_height = (
@@ -387,10 +490,20 @@ class ImageStitch(Node):
                 target_width = (
                     int(first.shape[1] * width / height) if horizontal else first.shape[2]
                 )
-                resized = utils.common_upscale(
-                    array.movedim(-1, 1), target_width, target_height, method, "disabled"
+                resized = resize_spatial(
+                    array.movedim(-1, 1),
+                    (target_height, target_width),
+                    Record(
+                        "resize to the first",
+                        {
+                            "method": method,
+                            "fit": "stretch",
+                            "antialias": antialias,
+                        },
+                    ),
+                    mask=output_is_mask,
                 )
-                array = resized.unsqueeze(-1) if resized.ndim == 3 else resized.movedim(1, -1)
+                array = resized.movedim(1, -1)
             normalized.append(array)
         colors: dict[str, float | tuple[float, float, float]] = {
             "white": 1.0,
