@@ -320,9 +320,9 @@ def test_layer_builders_match_masks_without_changing_placement_or_frame_identity
     ).nodes["layer"]
     assert isinstance(migrated, GraphNode)
     flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
-    imported: Any = AddLayer.execute(
-        **nest_inputs(schema.body, migrated.inputs, dict(flat.members), dict(flat.choices))
-    )["LAYERS"]["layers"][0]
+    inputs: Any = nest_inputs(schema.body, migrated.inputs, dict(flat.members), dict(flat.choices))
+    document = AddLayer.execute(**inputs)["LAYERS"]
+    imported = document["layers"][0]
     fitted = F.interpolate(source_mask[:, None], (3, 5), mode="bilinear")[:, 0]
     torch.testing.assert_close(imported["image"], pictures, rtol=0, atol=0)
     torch.testing.assert_close(imported["mask"], fitted[[0, 1, 1]], rtol=0, atol=0)
