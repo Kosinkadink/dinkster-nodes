@@ -47,8 +47,17 @@ def batch_resize_section(
     reference: str = "first",
     fixed_size: bool = False,
     fixed_count: bool = False,
+    input_labels: tuple[str, str] | None = None,
 ) -> Section:
     methods = RESIZE_METHODS[:-1] if latent else (*RESIZE_METHODS, "lanczos (full precision)")
+    labels = (
+        {
+            f"resize to the {reference}": f"resize to the {input_labels[0]}",
+            "resize to the last": f"resize to the {input_labels[1]}",
+        }
+        if input_labels is not None
+        else {}
+    )
     return Section(
         "advanced",
         label="Advanced",
@@ -60,14 +69,22 @@ def batch_resize_section(
                 default=f"resize to the {reference}",
                 options=(
                     *(
-                        Option(key, rows=(Use("method"), Use("antialias"), Use("fit")))
+                        Option(
+                            key,
+                            label=labels.get(key, ""),
+                            rows=(Use("method"), Use("antialias"), Use("fit")),
+                        )
                         for key in (
                             f"resize to the {reference}",
                             *(
                                 ()
                                 if fixed_size
                                 else (
-                                    *(("resize to the last",) if reference == "first" else ()),
+                                    *(
+                                        ("resize to the last",)
+                                        if reference == "first" or input_labels is not None
+                                        else ()
+                                    ),
                                     "resize to the largest",
                                     "resize to the smallest",
                                 )
