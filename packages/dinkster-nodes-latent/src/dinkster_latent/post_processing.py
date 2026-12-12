@@ -207,7 +207,12 @@ class BatchLatentsNode(Node):
         rule = schema.replacements[0]
         case = replace(
             rule.cases[-1],
-            inputs=(("video_latents", MappingSource.copy("video_latents")),),
+            inputs=(
+                ("video_latents", MappingSource.copy("video_latents")),
+                ("if_sizes_differ.method", MappingSource.constant("bilinear")),
+                ("if_sizes_differ.antialias", MappingSource.constant(False)),
+                ("if_sizes_differ.fit", MappingSource.constant("fill and crop")),
+            ),
             slot_variants=(("if_sizes_differ", "resize to the first"),),
         )
         return replace(
@@ -230,6 +235,11 @@ class BatchLatentsNode(Node):
                                     ),
                                 ),
                             },
+                            inputs={
+                                "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
+                                "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                            },
                             outputs={"LATENT": "LATENT"},
                         ),
                     ),
@@ -248,6 +258,7 @@ class BatchLatentsNode(Node):
                                 else "resize to the first"
                             },
                             inputs={
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
                                 "if_sizes_differ.method": MappingSource.from_value(
                                     "scale_method",
                                     ValueTransform.enum_rename(

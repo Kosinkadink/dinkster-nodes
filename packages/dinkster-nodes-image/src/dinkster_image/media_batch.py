@@ -177,6 +177,11 @@ class Batch(Node):
                                 member_ids="targetPositions",
                             )
                         },
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                            "if_sizes_differ.antialias": MappingSource.constant(False),
+                            "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                        },
                         outputs={"batch": output},
                     ),
                 ),
@@ -203,6 +208,11 @@ class Batch(Node):
                                 ),
                             )
                         },
+                        inputs={
+                            "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                            "if_sizes_differ.antialias": MappingSource.constant(False),
+                            "if_sizes_differ.fit": MappingSource.constant("fill and crop"),
+                        },
                         outputs={"batch": "IMAGE"},
                     ),
                 ),
@@ -223,6 +233,7 @@ class Batch(Node):
                             else "resize to the first"
                         },
                         inputs={
+                            "if_sizes_differ.antialias": MappingSource.constant(False),
                             "if_sizes_differ.method": MappingSource.from_value(
                                 "scale_method",
                                 ValueTransform.enum_rename(
@@ -311,6 +322,7 @@ class Batch(Node):
                             slot_variants={"if_sizes_differ": "resize to the first"},
                             inputs={
                                 "if_sizes_differ.method": MappingSource.constant(method),
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
                                 "if_sizes_differ.fit": MappingSource.constant(fit),
                             },
                             outputs={"batch": output},
