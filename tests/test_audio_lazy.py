@@ -103,18 +103,19 @@ def test_unknown_duration_probe_counts_frames_without_retaining_decode() -> None
 
 
 @pytest.mark.parametrize(
-    ("format_name", "codec_name", "video_streams"),
+    ("format_name", "codec_name", "video_streams", "expected_frames"),
     [
-        ("ogg", "opus", []),
-        ("webm", "flac", []),
-        ("webm", "opus", [object()]),
+        ("ogg", "opus", [], None),
+        ("webm", "flac", [], None),
+        ("webm", "opus", [object()], 1920),
     ],
 )
-def test_unknown_duration_probe_does_not_decode_outside_audio_webm_fallback(
+def test_unknown_duration_probe_counts_embedded_audio_without_audio_only_decode(
     monkeypatch: pytest.MonkeyPatch,
     format_name: str,
     codec_name: str,
     video_streams: list[object],
+    expected_frames: int | None,
 ) -> None:
     import dinkster_values.audio_lazy as runtime
 
@@ -125,6 +126,7 @@ def test_unknown_duration_probe_does_not_decode_outside_audio_webm_fallback(
             sample_rate=48_000,
             channels=2,
             name=codec_name,
+            extradata=None,
             layout=SimpleNamespace(name="stereo"),
         ),
     )
@@ -135,7 +137,12 @@ def test_unknown_duration_probe_does_not_decode_outside_audio_webm_fallback(
         streams = SimpleNamespace(audio=[stream], video=video_streams)
 
         def decode(self, *_args: object) -> object:
-            raise AssertionError("ineligible unknown-duration input was decoded")
+            if not video_streams:
+                raise AssertionError("ineligible unknown-duration input was decoded")
+            frame = SimpleNamespace(
+                sample_rate=48_000, samples=960, layout=SimpleNamespace(channels=(0, 1))
+            )
+            return iter((frame, frame))
 
         def demux(self, *_args: object) -> object:
             raise AssertionError("ineligible unknown-duration input was demuxed")
@@ -145,8 +152,8 @@ def test_unknown_duration_probe_does_not_decode_outside_audio_webm_fallback(
 
     monkeypatch.setattr("av.open", lambda *_args, **_kwargs: Container())
     metadata = runtime.probe_audio(b"not-pcm")
-    assert metadata["duration"] is None
-    assert metadata["frames"] is None
+    assert metadata["frames"] == expected_frames
+    assert metadata["duration"] == (0.04 if expected_frames is not None else None)
 
 
 def test_source_trim_gain_and_metadata_do_not_decode(
