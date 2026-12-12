@@ -59,6 +59,13 @@ from dinkster_api.v1 import (
     coerce_points,
     materialize_image,
 )
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    batch_resize_section,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
+)
 from PIL import Image, ImageDraw, ImageFont
 
 IMAGE = TypeExpr.concrete(IMAGE_TYPE)
@@ -917,13 +924,17 @@ class CreateMask(Node):
             )
         if frames_from_wires or "values" in counts:
             frames = next(iter(counts.values()), 1)
+        if shape.key == "polygon":
+            polygons = match_batch_counts([polygons], count=frames)[0]
+        elif path:
+            path = match_batch_counts([path], count=frames)[0]
         result: list[Any] = []
         for index in range(frames):
             if shape.key == "polygon":
                 at: tuple[float, float] | None = None
-                frame = polygons[min(index, len(polygons) - 1)]
+                frame = polygons[index]
             else:
-                at = path[index % len(path)] if path else None
+                at = path[index] if path else None
                 frame = []
             mask = _shape_mask(shape.key, fields, w, h, polygon=frame, at=at)
             value = grow_mask(mask, grow_per_frame * index)[0]
@@ -1057,6 +1068,11 @@ class MaskFromImage(Node):
                         Option("difference", rows=(Input("second", IMAGE),)),
                     ),
                 ),
+                replace(
+                    batch_resize_section(counts=True),
+                    label="Details",
+                    visible=Formula("source == 'difference'"),
+                ),
                 Output("mask", MASK),
             ),
         )
@@ -1066,6 +1082,7 @@ class MaskFromImage(Node):
             {"image": MappingSource.copy("image"), "source.channel": MappingSource.copy("channel")},
             migration=ReplacementMigration(("image", "channel")),
             source="channel",
+            if_sizes_differ="resize to the first",
         )
         return replacement(
             schema,
@@ -1073,17 +1090,27 @@ class MaskFromImage(Node):
             {"image": MappingSource.copy("image"), "source.color": MappingSource.copy("color")},
             migration=ReplacementMigration(("image", "color")),
             source="color",
+            if_sizes_differ="resize to the first",
         )
 
     @classmethod
-    def execute(cls, *, image: Any, source: Record) -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        image: Any,
+        source: Record,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
+    ) -> Mapping[str, object]:
         selected = source
         fields = dict[str, Any](source)
-        pixels = array(image)
+        pixels: np.ndarray = match_image_channels(
+            [array(image)], kind="alpha", node="Mask from Image"
+        )[0]
         rgb = pixels[..., :3]
         if selected.key == "channel":
             channel = ("red", "green", "blue", "alpha").index(str(selected["channel"]))
-            mask = pixels[..., channel] if channel < pixels.shape[-1] else np.ones(pixels.shape[:3])
+            mask = pixels[..., channel]
         elif selected.key == "brightness":
             mask = rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
         elif selected.key == "color":
@@ -1099,13 +1126,17 @@ class MaskFromImage(Node):
                 (hue >= start) & (hue <= end) if start <= end else (hue >= start) | (hue <= end)
             ).astype(np.float32)
         elif selected.key == "difference":
-            second = array(selected["second"])
-            second = np.stack(
-                [cv2.resize(frame[..., :3], (rgb.shape[2], rgb.shape[1])) for frame in second]
+            torch = importlib.import_module("torch")
+            paired = match_media_sizes(
+                match_image_channels(
+                    [torch.as_tensor(rgb), torch.as_tensor(array(selected["second"]))],
+                    kind="color",
+                    node="Mask from Image",
+                ),
+                if_sizes_differ,
             )
-            if len(second) not in (1, len(rgb)):
-                raise ValueError("second image must have one frame or match the image count")
-            mask = np.mean(np.abs(rgb - second), axis=-1)
+            first, second = match_batch_counts(paired, if_counts_differ, count=len(rgb))
+            mask = (first - second).abs().mean(dim=-1).numpy()
         else:
             raise ValueError("unknown mask source")
         return cls.outputs(mask=np.clip(mask, 0, 1).astype(np.float32))
@@ -1132,7 +1163,7 @@ class CombineMasks(Node):
                     "placement",
                     label="Placement",
                     collapsed=True,
-                    rows=(number("x", 0, -16384), number("y", 0, -16384)),
+                    rows=(number("x", 0, -16384), number("y", 0, -16384), batch_count_input()),
                 ),
             ),
         )
@@ -1286,15 +1317,17 @@ class CombineMasks(Node):
 
     @classmethod
     def execute(
-        cls, *, masks: Members[Item], operation: str = "add", x: int = 0, y: int = 0
+        cls,
+        *,
+        masks: Members[Item],
+        operation: str = "add",
+        x: int = 0,
+        y: int = 0,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        values = [array(item.value) for item in masks]
+        values = match_batch_counts([array(item.value) for item in masks], if_counts_differ)
         result = values[0].copy()
         for value in values[1:]:
-            batch = max(len(result), len(value))
-            if len(result) not in (1, batch) or len(value) not in (1, batch):
-                raise ValueError("mask counts must match or be one")
-            result = np.broadcast_to(result, (batch, *result.shape[1:])).copy()
             left, top = max(0, x), max(0, y)
             right, bottom = (
                 min(result.shape[2], x + value.shape[2]),

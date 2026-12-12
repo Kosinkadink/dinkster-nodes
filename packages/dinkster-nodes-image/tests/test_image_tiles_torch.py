@@ -24,6 +24,16 @@ def test_split_and_merge_asymmetric_tiles_preserve_dtype_device_and_pixels() -> 
     ]
     assert torch.allclose(merged, image)
 
+    grey = torch.full((1, 3, 4, 1), 0.2)
+    rgba = torch.tensor([0.4, 0.6, 0.8, 0.3]).expand(1, 3, 4, 4)
+    merged = ImageMergeTileList.execute(
+        image_list=[grey, rgba], final_width=8, final_height=3, overlap=0
+    )["IMAGE"]
+    torch.testing.assert_close(
+        merged[:, :, :4], torch.tensor([0.2, 0.2, 0.2, 1.0]).expand(1, 3, 4, 4)
+    )
+    torch.testing.assert_close(merged[:, :, 4:], rgba)
+
 
 def test_merge_stops_at_missing_tiles_and_crops_partial_tiles() -> None:
     tile = torch.ones((1, 2, 2, 1), dtype=torch.float32)

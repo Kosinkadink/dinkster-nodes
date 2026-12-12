@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -145,13 +146,12 @@ class LatentOperationBlend(Node):
             if strength == 0:
                 return latent
             torch = importlib.import_module("torch")
-            utils = importlib.import_module("dinkster_inference.utils")
             target = samples.to(latent)
             if target.shape[2:] != latent.shape[2:]:
                 target = torch.nn.functional.interpolate(
                     target, size=latent.shape[2:], mode="nearest"
                 )
-            target = utils.repeat_to_batch_size(target, latent.shape[0])
+            target = match_batch_counts([target], count=latent.shape[0])[0]
             return torch.lerp(latent, target, strength)
 
         return cls.outputs(LATENT_OPERATION=match_reference)
@@ -302,6 +302,8 @@ class ReplaceVideoLatentFrames(Node):
             return cls.outputs(LATENT=destination)
         result = materialized_source.copy()
         samples = destination["samples"].clone()
-        samples[:, :, index : index + source_frames] = materialized_source["samples"]
+        samples[:, :, index : index + source_frames] = match_batch_counts(
+            [materialized_source["samples"]], count=len(samples)
+        )[0]
         result["samples"] = samples
         return cls.outputs(LATENT=result)

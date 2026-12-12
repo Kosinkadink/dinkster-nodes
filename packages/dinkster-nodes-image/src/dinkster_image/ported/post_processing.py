@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     Choice,
     ComboOption,
     ComboWidget,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -29,10 +30,16 @@ from dinkster_api.v1 import (
     ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
+    Section,
     TypeExpr,
     materialize_image,
     report_progress,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    match_batch_counts,
+    match_image_channels,
 )
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
@@ -110,6 +117,13 @@ class ColorTransfer(Node):
                     ),
                 ),
                 _number("strength", _FLOAT, 1.0, 0.0, 10.0, 0.01),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    visible=Formula("source_stats == 'per_frame' or method == 'wavelet'"),
+                    rows=(batch_count_input(),),
+                ),
                 Output("image", _IMAGE),
             ),
         )
@@ -327,9 +341,7 @@ class ColorTransfer(Node):
             if reference_frames == 1:
                 ref_mean, ref_scale = reference_mean, reference_scale
             else:
-                ref_lab = cls._to_lab(reference, min(index, reference_frames - 1), device).view(
-                    channels, -1
-                )
+                ref_lab = cls._to_lab(reference, index, device).view(channels, -1)
                 ref_mean, ref_scale = cls._frame_stats(ref_lab, reference_pixels, reinhard, epsilon)
             centered = source - source_mean
             if reinhard:
@@ -350,13 +362,23 @@ class ColorTransfer(Node):
         method: str,
         source_stats: Record,
         strength: float = 1.0,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         target = materialize_image(image_target)
         if strength == 0 or image_ref is None:
             return cls.outputs(image=target)
         torch = importlib.import_module("torch")
         color = importlib.import_module("kornia.color")
-        reference = materialize_image(image_ref)
+        target = match_image_channels(
+            [target], kind="preserve", node="Transfer Color", needs_color=True
+        )[0]
+        reference = match_image_channels(
+            [materialize_image(image_ref)], kind="color", node="Transfer Color"
+        )[0]
+        if source_stats.key == "per_frame" or method == "wavelet":
+            target, reference = match_batch_counts(
+                [target, reference], if_counts_differ, count=len(target)
+            )
         management = importlib.import_module("dinkster_inference.model_management")
         device, output_device, output_dtype = (
             management.get_torch_device(),
@@ -374,8 +396,7 @@ class ColorTransfer(Node):
             ).wavelet_reconstruction
             for index in range(frames):
                 source = target[index : index + 1].to(device, dtype=torch.float32).movedim(-1, 1)
-                ref_index = min(index, reference.shape[0] - 1)
-                ref = reference[ref_index : ref_index + 1].to(device, dtype=torch.float32)
+                ref = reference[index : index + 1].to(device, dtype=torch.float32)
                 matched = reconstruct(source, ref.movedim(-1, 1))
                 result = matched if strength == 1.0 else torch.lerp(source, matched, strength)
                 output[index, ..., :3] = (
@@ -390,7 +411,7 @@ class ColorTransfer(Node):
                 lut = uniform
                 if lut is None:
                     ref = (
-                        reference[min(index, reference.shape[0] - 1)]
+                        reference[index]
                         .to(device, dtype=torch.float32)
                         .permute(2, 0, 1)
                         .reshape(channels, -1)

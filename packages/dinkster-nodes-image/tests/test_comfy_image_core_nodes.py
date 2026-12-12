@@ -211,6 +211,22 @@ def test_stitch_growing_items_match_first_and_space_each_pair() -> None:
         spacing_color="white",
     )["IMAGE"]
     torch.testing.assert_close(single, first)
+    left = torch.tensor([0.1, 0.4]).reshape(2, 1, 1)
+    right = torch.tensor([0.2, 0.6, 0.9]).reshape(3, 1, 1)
+    for policy, expected in (
+        ("repeat the last", [[0.1, 0.2], [0.4, 0.6], [0.4, 0.9]]),
+        ("cycle", [[0.1, 0.2], [0.4, 0.6], [0.1, 0.9]]),
+        ("stop at the shorter", [[0.1, 0.2], [0.4, 0.6]]),
+    ):
+        joined = ImageStitch.execute(
+            items=Members((Item("a", left), Item("b", right))),
+            direction="right",
+            match_image_size=False,
+            spacing_width=0,
+            spacing_color="black",
+            if_counts_differ=policy,
+        )["IMAGE"]
+        torch.testing.assert_close(joined[:, 0], torch.tensor(expected))
 
 
 def test_imported_multi_preserves_filtered_pixels_and_approved_input_losses() -> None:

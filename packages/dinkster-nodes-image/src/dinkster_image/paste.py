@@ -32,6 +32,13 @@ from dinkster_api.v1 import (
     ValueTransform,
     blend,
 )
+from dinkster_pack_helpers.batch_resize import (
+    batch_count_input,
+    composite_output_channels,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
+)
 
 from .mask_tools import BOOL, IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
@@ -91,6 +98,7 @@ class PasteBack(Node):
                 Input("crop", IMAGE),
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 number("feather", 0),
+                Section("details", label="Details", collapsed=True, rows=(batch_count_input(),)),
                 Output("image", IMAGE),
             ),
         )
@@ -316,22 +324,28 @@ class PasteBack(Node):
 
     @classmethod
     def execute(
-        cls, *, original: Any, crop: Any, region: Regions, feather: int = 0
+        cls,
+        *,
+        original: Any,
+        crop: Any,
+        region: Regions,
+        feather: int = 0,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        images, crops = array(original), array(crop)
-        if len(crops) not in (1, len(images)) or len(region.frames) not in (1, len(images)):
-            raise ValueError("crop and region must have one frame or match the original count")
+        original, crop = array(original), array(crop)
+        images, crops = match_image_channels([original, crop], kind="alpha", node="Paste Back")
+        images, crops, regions = match_batch_counts(
+            [images, crops, region.frames], if_counts_differ, count=len(images)
+        )
         result: list[Any] = []
         for index, image in enumerate(images):
             placed = image.copy()
-            for item in region.frames[index % len(region.frames)]:
+            for item in regions[index]:
                 box = item.box
                 x, y, w, h = int(box.x), int(box.y), int(box.width), int(box.height)
                 if w <= 0 or h <= 0:
                     continue
-                source = cv2.resize(
-                    crops[index % len(crops)], (w, h), interpolation=cv2.INTER_LINEAR
-                )
+                source = cv2.resize(crops[index], (w, h), interpolation=cv2.INTER_LINEAR)
                 mask = np.ones((h, w), dtype="f")
                 if item.mask is not None:
                     mask = cv2.warpAffine(
@@ -342,7 +356,7 @@ class PasteBack(Node):
                 mask = feather_mask(mask[None], *([feather] * 4))[0]
                 placed = place(placed, source, x, y, mask)
             result.append(placed)
-        return cls.outputs(image=np.stack(result))
+        return cls.outputs(image=composite_output_channels(np.stack(result), original, crop))
 
 
 class CompositeImages(Node):
@@ -381,7 +395,7 @@ class CompositeImages(Node):
                     "source_size",
                     label="Source size",
                     collapsed=True,
-                    rows=(combo("fit", ("original size", "stretch", "fill")),),
+                    rows=(combo("fit", ("original size", "stretch", "fill")), batch_count_input()),
                 ),
                 Output("image", IMAGE),
             ),
@@ -567,36 +581,38 @@ class CompositeImages(Node):
         opacity: float = 1,
         blend_mode: str = "normal",
         fit: str = "original size",
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        images, sources = array(background), array(foreground)
+        background, foreground = array(background), array(foreground)
+        images, sources = match_image_channels(
+            [background, foreground], kind="alpha", node="Composite Images"
+        )
         masks = array(mask) if mask is not None else None
-        if len(sources) not in (1, len(images)) or (
-            masks is not None and len(masks) not in (1, len(images))
-        ):
-            raise ValueError(
-                "foreground and mask must have one frame or match the background count"
-            )
+        paired = match_batch_counts(
+            [images, sources, *([masks] if masks is not None else [])],
+            if_counts_differ,
+            count=len(images),
+        )
+        images, sources = paired[:2]
+        masks = paired[2] if masks is not None else None
         result: list[Any] = []
         for index, image in enumerate(images):
-            source = sources[index % len(sources)]
-            if fit == "fill":
-                target_ratio = image.shape[1] / image.shape[0]
-                height, width = source.shape[:2]
-                if width / height > target_ratio:
-                    trim = round((width - height * target_ratio) / 2)
-                    source = source[:, trim : width - trim]
-                else:
-                    trim = round((height - width / target_ratio) / 2)
-                    source = source[trim : height - trim]
+            source = sources[index]
             if fit in ("stretch", "fill"):
-                source = cv2.resize(
-                    source,
-                    (image.shape[1], image.shape[0]),
-                    interpolation=cv2.INTER_CUBIC if fit == "fill" else cv2.INTER_LINEAR,
-                )
+                source = match_media_sizes(
+                    [image[None], source[None]],
+                    Record(
+                        "resize to the first",
+                        {
+                            "method": "bicubic" if fit == "fill" else "bilinear",
+                            "fit": "fill and crop" if fit == "fill" else "stretch",
+                            "antialias": False,
+                        },
+                    ),
+                )[1][0]
             h, w = max(1, round(source.shape[0] * scale)), max(1, round(source.shape[1] * scale))
             source = cv2.resize(source, (w, h), interpolation=cv2.INTER_LINEAR)
-            selected_mask = None if masks is None else cv2.resize(masks[index % len(masks)], (w, h))
+            selected_mask = None if masks is None else cv2.resize(masks[index], (w, h))
             if at.key == "position":
                 x, y = cast(int, at["x"]), cast(int, at["y"])
             else:
@@ -604,4 +620,6 @@ class CompositeImages(Node):
                 x = image.shape[1] - w - margin if corner.endswith("right") else margin
                 y = image.shape[0] - h - margin if corner.startswith("bottom") else margin
             result.append(place(image, source, x, y, selected_mask, opacity, blend_mode))
-        return cls.outputs(image=np.stack(result))
+        return cls.outputs(
+            image=composite_output_channels(np.stack(result), background, foreground)
+        )

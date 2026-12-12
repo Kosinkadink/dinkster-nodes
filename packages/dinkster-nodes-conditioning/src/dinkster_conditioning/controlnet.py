@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -289,6 +290,7 @@ class ControlNetInpaintingAliMamaApply(Node):
         if control_net.concat_mask:
             utils = importlib.import_module("dinkster_inference.utils")
             mask_value: Any = materialize_image(mask)
+            image_value, mask_value = match_batch_counts([image_value, mask_value])
             inverse_mask = 1.0 - mask_value.reshape(
                 (-1, 1, mask_value.shape[-2], mask_value.shape[-1])
             )

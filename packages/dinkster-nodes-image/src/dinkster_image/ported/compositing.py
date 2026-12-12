@@ -17,9 +17,16 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    Record,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
+)
+from dinkster_pack_helpers.batch_resize import (
+    batch_resize_section,
+    match_batch_counts,
+    match_image_channels,
+    match_media_sizes,
 )
 
 _COMBO = TypeExpr.concrete(CORE_COMBO)
@@ -183,6 +190,7 @@ class PorterDuffImageComposite(Node):
                     default=PorterDuffMode.DST.name,
                     widget=ComboWidget(tuple(ComboOption(mode.name) for mode in PorterDuffMode)),
                 ),
+                batch_resize_section(counts=True, reference="destination"),
                 Output("IMAGE", _IMAGE),
                 Output("MASK", _MASK),
             ),
@@ -198,72 +206,31 @@ class PorterDuffImageComposite(Node):
         destination: Any,
         destination_alpha: Any,
         mode: str,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        source, destination = materialize_image(source), materialize_image(destination)
+        source, destination = match_image_channels(
+            [materialize_image(source), materialize_image(destination)],
+            kind="join",
+            node="Porter-Duff Image Composite",
+        )
         source_alpha = materialize_image(source_alpha)
         destination_alpha = materialize_image(destination_alpha)
-        batch_size = min(len(source), len(source_alpha), len(destination), len(destination_alpha))
-        output_images: list[Any] = []
-        output_alphas: list[Any] = []
-
-        for index in range(batch_size):
-            source_image = source[index]
-            destination_image = destination[index]
-            if source_image.shape[2] != destination_image.shape[2]:
-                raise AssertionError("source and destination must have the same number of channels")
-
-            source_mask = source_alpha[index].unsqueeze(2)
-            destination_mask = destination_alpha[index].unsqueeze(2)
-            if destination_mask.shape[:2] != destination_image.shape[:2]:
-                destination_mask = (
-                    utils.common_upscale(
-                        destination_mask.unsqueeze(0).permute(0, 3, 1, 2),
-                        destination_image.shape[1],
-                        destination_image.shape[0],
-                        "bicubic",
-                        "center",
-                    )
-                    .permute(0, 2, 3, 1)
-                    .squeeze(0)
-                )
-            if source_image.shape != destination_image.shape:
-                source_image = (
-                    utils.common_upscale(
-                        source_image.unsqueeze(0).permute(0, 3, 1, 2),
-                        destination_image.shape[1],
-                        destination_image.shape[0],
-                        "bicubic",
-                        "center",
-                    )
-                    .permute(0, 2, 3, 1)
-                    .squeeze(0)
-                )
-            if source_mask.shape != destination_mask.shape:
-                source_mask = (
-                    utils.common_upscale(
-                        source_mask.unsqueeze(0).permute(0, 3, 1, 2),
-                        destination_mask.shape[1],
-                        destination_mask.shape[0],
-                        "bicubic",
-                        "center",
-                    )
-                    .permute(0, 2, 3, 1)
-                    .squeeze(0)
-                )
-
-            output_image, output_alpha = _porter_duff_composite(
-                source_image,
-                source_mask,
-                destination_image,
-                destination_mask,
-                PorterDuffMode[mode],
-            )
-            output_images.append(output_image)
-            output_alphas.append(output_alpha.squeeze(2))
-
-        return cls.outputs(IMAGE=torch.stack(output_images), MASK=torch.stack(output_alphas))
+        destination, source, destination_alpha, source_alpha = match_media_sizes(
+            match_batch_counts(
+                [destination, source, destination_alpha, source_alpha], if_counts_differ
+            ),
+            if_sizes_differ,
+            reference="destination",
+        )
+        image, alpha = _porter_duff_composite(
+            source,
+            source_alpha.unsqueeze(-1),
+            destination,
+            destination_alpha.unsqueeze(-1),
+            PorterDuffMode[mode],
+        )
+        return cls.outputs(IMAGE=image, MASK=alpha.squeeze(-1))
 
 
 class SplitImageWithAlpha(Node):

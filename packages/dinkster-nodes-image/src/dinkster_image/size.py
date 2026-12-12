@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
     Option,
     Output,
@@ -215,14 +216,30 @@ class Resize(Node):
                                 *(
                                     replace(
                                         number(side, 512),
-                                        widget=NumberWidget(min=0, max=65536, special={0: "auto"}),
+                                        widget=NumberWidget(
+                                            min=0,
+                                            max=65536,
+                                            special={0: "auto"},
+                                            chain=NumberChain(
+                                                ("width", "height"), "follow_picture"
+                                            ),
+                                            auto_value=Formula(
+                                                f"{side}(input) if {other} == 0 else "
+                                                f"max(1, round({side}(input) * {other} / "
+                                                f"{other}(input)))"
+                                            ),
+                                        ),
                                         tooltip="0 is auto: this side is worked out from the other "
                                         "one, so the picture keeps its shape.",
                                     )
-                                    for side in ("width", "height")
+                                    for side, other in (("width", "height"), ("height", "width"))
                                 ),
                                 Choice(
                                     "fit",
+                                    disabled=Formula(
+                                        "(known(width) and width == 0) or "
+                                        "(known(height) and height == 0)"
+                                    ),
                                     options=(
                                         Option("stretch"),
                                         Option("fit inside"),

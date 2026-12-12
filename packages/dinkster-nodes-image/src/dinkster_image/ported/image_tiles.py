@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_image_channels
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _IMAGE_LIST = TypeExpr.list_of(_IMAGE)
@@ -117,7 +118,11 @@ class ImageMergeTileList(Node):
         cls, *, image_list: list[Any], final_width: int, final_height: int, overlap: int
     ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
-        tiles = [materialize_image(tile) for tile in image_list]
+        tiles = match_image_channels(
+            [materialize_image(tile) for tile in image_list],
+            kind="join",
+            node="Merge List of Tiles to Image",
+        )
         first_tile = tiles[0]
         batch, tile_height, tile_width, channels = first_tile.shape
         coords = _grid_coords(final_width, final_height, tile_width, tile_height, overlap)

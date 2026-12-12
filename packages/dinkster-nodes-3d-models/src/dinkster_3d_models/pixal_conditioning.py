@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _VIEW_AZIMUTHS = {"front": 0.0, "left": 90.0, "back": 180.0, "right": 270.0}
 
@@ -305,6 +306,9 @@ class Pixal3DMultiViewConditioning(Node):
         if not names:
             raise ValueError("Pixal3DMultiViewConditioning needs at least one view")
         batch_size, num_views = views[names[0]].shape[0], len(names)
+        views = dict(
+            zip(names, match_batch_counts(list(views.values()), count=batch_size), strict=True)
+        )
         if names[0] != "front":
             logging.warning(
                 "Pixal3DMultiViewConditioning: no front view, the mesh will be posed with "
@@ -314,7 +318,7 @@ class Pixal3DMultiViewConditioning(Node):
         items: list[Any] = []
         for batch in range(batch_size):
             for name in names:
-                view = views[name][batch % views[name].shape[0]][None]
+                view = views[name][batch : batch + 1]
                 if view.shape[-1] == 4:
                     view = view[..., :3] * view[..., 3:4]
                 if view.shape[1:3] != (1024, 1024):

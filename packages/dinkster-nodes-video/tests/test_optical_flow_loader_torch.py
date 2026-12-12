@@ -49,21 +49,26 @@ def test_checkpoint_flow_matches_torchvision_in_source_pixel_units(tmp_path: Pat
     frames = torch.tensor([0.2, 0.8, 0.4, 0.9])[:, None, None, None].expand(4, 35, 47, 3)
     guide = torch.zeros(3, 41, 55, 3)
     with torch.inference_mode():
-        for direction, values in (
-            ("forward", [0.2, 0.32, 0.336, 0.9]),
-            ("bidirectional", [0.312, 0.4, 0.368, 0.9]),
+        for direction, channels, values in (
+            ("forward", 3, [0.2, 0.32, 0.336, 0.9]),
+            ("bidirectional", 3, [0.312, 0.4, 0.368, 0.9]),
+            ("forward", 1, [0.2, 0.32, 0.336, 0.9]),
+            ("forward", 2, [0.2, 0.32, 0.336, 0.9]),
+            ("forward", 4, [0.2, 0.32, 0.336, 0.9]),
         ):
+            selected_frames = frames[..., :1].expand(-1, -1, -1, channels)
+            selected_guide = guide[..., :1].expand(-1, -1, -1, channels)
             result = VideoDeflicker.execute(
                 optical_flow=loaded,
-                images=frames,
-                guide=guide,
+                images=selected_frames,
+                guide=selected_guide,
                 strength=1.0,
                 threshold=0.0,
                 direction=direction,
             )["IMAGE"]
-            expected_means = torch.tensor(values)[:, None].expand(4, 3)
+            expected_means = torch.tensor(values)[:, None].expand(4, channels)
             torch.testing.assert_close(result.mean((1, 2)), expected_means, rtol=2e-5, atol=2e-5)
-            torch.testing.assert_close(result[3:], frames[3:], rtol=0, atol=0)
+            torch.testing.assert_close(result[3:], selected_frames[3:], rtol=0, atol=0)
         bypass = VideoDeflicker.execute(
             optical_flow=None,
             images=frames,

@@ -4,6 +4,7 @@ import io
 
 import av
 import numpy as np
+import pytest
 import torch
 from dinkster_api.v1 import (
     Record,
@@ -23,6 +24,54 @@ from dinkster_api.v1 import (
 from dinkster_image import register_types
 from dinkster_image.crop import Crop
 from dinkster_schema import elaborate
+
+
+def test_crop_matches_only_the_guide_to_the_input_canvas_and_count() -> None:
+    pixels = torch.arange(3 * 8 * 10 * 3).reshape(3, 8, 10, 3).remainder(251).float() / 255
+    masks = torch.zeros(2, 4, 5)
+    masks[0, 0, 0] = 1
+    masks[1, 2, 3] = 1
+    settings = Record("mask", {"mask": masks, "box": Record("follow", {"smoothing": 0.0})})
+    size = Record("resize to the first", {"method": "nearest-exact", "fit": "stretch"})
+    for kind in ("image", "mask", "video"):
+        value = pixels if kind == "image" else pixels[..., 0]
+        if kind == "video":
+            value = assemble_video((pixels.numpy() * 255).round().astype(np.uint8), fps=4)
+        for policy, positions in (
+            ("repeat the last", [(0, 0), (6, 4), (6, 4)]),
+            ("cycle", [(0, 0), (6, 4), (0, 0)]),
+        ):
+            result = Crop.execute(
+                input=SlotValue(kind, value),
+                set_by=Record(
+                    "mask", {**dict(settings), "if_sizes_differ": size, "if_counts_differ": policy}
+                ),
+            )
+            expected = torch.stack(
+                [pixels[i, y : y + 2, x : x + 2] for i, (x, y) in enumerate(positions)]
+            )
+            if kind == "video":
+                decoded = disassemble_video(result["result_kind"]["result"])
+                np.testing.assert_array_equal(
+                    decoded["images"], (expected.numpy() * 255).round().astype(np.uint8)
+                )
+                assert decoded["fps"] == 4
+            else:
+                torch.testing.assert_close(
+                    materialize_image(result["result_kind"]["result"]),
+                    expected if kind == "image" else expected[..., 0],
+                )
+            assert result["regions"] == Regions(
+                tuple((RegionItem(Region(x, y, 2, 2)),) for x, y in positions), (8, 10)
+            )
+            torch.testing.assert_close(
+                materialize_image(result["set_by"]["mask"]), torch.ones(3, 2, 2)
+            )
+        with pytest.raises(ValueError, match="differ in size"):
+            Crop.execute(
+                input=SlotValue(kind, value),
+                set_by=Record("mask", {**dict(settings), "if_sizes_differ": Record("stop", {})}),
+            )
 
 
 def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
