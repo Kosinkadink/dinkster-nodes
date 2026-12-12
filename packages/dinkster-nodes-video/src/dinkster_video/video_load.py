@@ -99,6 +99,11 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
             conditions = [
                 ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae")),
                 ReplacementPredicate.not_(ReplacementPredicate.input_connected("format")),
+                ReplacementPredicate.not_(
+                    ReplacementPredicate.input_controlled(
+                        "start_time" if ffmpeg else "select_every_nth"
+                    )
+                ),
                 ReplacementPredicate.any_of(
                     ReplacementPredicate.value_equals("format", model),
                     *(

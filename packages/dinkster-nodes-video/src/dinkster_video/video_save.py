@@ -110,7 +110,12 @@ def _animated_import(
             for count, loop in loop_cases:
                 when = [
                     *(
-                        [ReplacementPredicate.not_(ReplacementPredicate.input_connected("loop"))]
+                        [
+                            ReplacementPredicate.not_(ReplacementPredicate.input_connected("loop")),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.input_controlled("loop")
+                            ),
+                        ]
                         if loops
                         else []
                     ),
@@ -241,9 +246,14 @@ def _vhs_combine_rule() -> ReplacementRule:
                             )
                         )
                     if animated:
-                        when.append(
-                            ReplacementPredicate.not_(
-                                ReplacementPredicate.input_connected("loop_count")
+                        when.extend(
+                            (
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("loop_count")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_controlled("loop_count")
+                                ),
                             )
                         )
                     if loop == "forever":
@@ -266,6 +276,11 @@ def _vhs_combine_rule() -> ReplacementRule:
                             when.append(
                                 ReplacementPredicate.not_(
                                     ReplacementPredicate.input_connected(field)
+                                )
+                            )
+                            when.append(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_controlled(field)
                                 )
                             )
                             accepted = ReplacementPredicate.value_equals(field, default)

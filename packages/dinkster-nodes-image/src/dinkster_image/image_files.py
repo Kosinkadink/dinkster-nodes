@@ -1215,6 +1215,11 @@ class SaveImage(Node):
                                             "format.save_mode.loop_count"
                                         )
                                     ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_controlled(
+                                            "format.save_mode.loop_count"
+                                        )
+                                    ),
                                     *(
                                         (ReplacementPredicate.input_connected("images"),)
                                         if wired
