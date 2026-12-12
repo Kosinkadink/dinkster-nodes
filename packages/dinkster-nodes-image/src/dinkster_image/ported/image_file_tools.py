@@ -69,10 +69,17 @@ def _check_dimensions(width: int, height: int) -> None:
         raise ValueError("decoded image exceeds the image working-set limit")
 
 
-def image_batch(images: Any, *, channels: tuple[int, ...] = (1, 3, 4)) -> Any:
+def image_batch(
+    images: Any, *, channels: tuple[int, ...] = (1, 3, 4), allow_empty: bool = False
+) -> Any:
     batch = materialize_image(images)
-    if batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[3] not in channels:
-        raise ValueError(f"images must be a nonempty [B,H,W,{'|'.join(map(str, channels))}] batch")
+    if (
+        batch.ndim != 4
+        or (not allow_empty and batch.shape[0] < 1)
+        or batch.shape[3] not in channels
+    ):
+        nonempty = "" if allow_empty else "nonempty "
+        raise ValueError(f"images must be a {nonempty}[B,H,W,{'|'.join(map(str, channels))}] batch")
     if batch.shape[0] > _MAX_IMAGE_FRAMES:
         raise ValueError("image batch exceeds the frame limit")
     _check_dimensions(int(batch.shape[2]), int(batch.shape[1]))

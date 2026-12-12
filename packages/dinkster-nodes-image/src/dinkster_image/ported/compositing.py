@@ -369,7 +369,15 @@ class JoinImageWithAlpha(Node):
             [materialize_image(image)], kind="color", node="Join Image with Alpha"
         )[0]
         alpha = materialize_image(alpha)
+        full_precision = (
+            if_sizes_differ is not None
+            and if_sizes_differ.get("method") == "lanczos (full precision)"
+        )
+        if full_precision:
+            # Invert and scale before filtering to preserve saved alpha at byte boundaries.
+            alpha = 255.0 * (1.0 - alpha.float())
         image, alpha = match_media_sizes(
             match_batch_counts([image, alpha.to(image)], if_counts_differ), if_sizes_differ
         )
-        return cls.outputs(IMAGE=torch.cat((image, (1.0 - alpha).unsqueeze(-1)), dim=-1))
+        alpha = alpha / 255.0 if full_precision else 1.0 - alpha
+        return cls.outputs(IMAGE=torch.cat((image, alpha.unsqueeze(-1)), dim=-1))

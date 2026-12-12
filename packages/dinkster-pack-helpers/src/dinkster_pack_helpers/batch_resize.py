@@ -199,6 +199,8 @@ def resize_spatial(
             planes = planes.reshape(-1, 1, *planes.shape[-2:])
         result = utils.common_upscale(planes, width, height, method, "disabled")
     elif method == "lanczos (full precision)":
+        if 0 in shape:
+            return planes.new_empty((*shape, height, width))
         torch = importlib.import_module("torch")
         np = importlib.import_module("numpy")
         image = importlib.import_module("PIL.Image")
