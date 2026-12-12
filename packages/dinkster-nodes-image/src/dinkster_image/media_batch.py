@@ -1154,7 +1154,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "shuffle"},
+                            slot_variants={"do": "shuffle", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.seed": MappingSource.copy("seed"),
@@ -1196,7 +1196,7 @@ class EditBatch(Node):
                             )
                             if fill or trailing or mask
                             else None,
-                            slot_variants={"do": "spread"},
+                            slot_variants={"do": "spread", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.gap": MappingSource.copy("empty_frames_per_image"),
@@ -1245,7 +1245,7 @@ class EditBatch(Node):
                             when=ReplacementPredicate.value_equals("mode", "insert")
                             if mode == "insert"
                             else None,
-                            slot_variants={"do": operation},
+                            slot_variants={"do": operation, "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("original_images"),
                                 f"do.{pin}": MappingSource.copy("images_to_insert"),
@@ -1319,7 +1319,15 @@ class EditBatch(Node):
                             },
                             slot_variants={
                                 "do": "drop empty masks",
-                                **({"images:do": "drop empty masks"} if images else {}),
+                                "if_sizes_differ": "stop",
+                                **(
+                                    {
+                                        "images:do": "drop empty masks",
+                                        "images:if_sizes_differ": "stop",
+                                    }
+                                    if images
+                                    else {}
+                                ),
                             },
                             inputs={
                                 "info:image": MappingSource.copy("masks"),
@@ -1368,7 +1376,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "insert at indexes"},
+                            slot_variants={"do": "insert at indexes", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.insert": MappingSource.copy("images_to_insert"),
@@ -1392,7 +1400,12 @@ class EditBatch(Node):
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
                             when=ReplacementPredicate.input_connected("mask"),
-                            slot_variants={"do": "repeat", "mask:do": "repeat"},
+                            slot_variants={
+                                "do": "repeat",
+                                "if_sizes_differ": "stop",
+                                "mask:do": "repeat",
+                                "mask:if_sizes_differ": "stop",
+                            },
                             nodes={
                                 "times": ReplacementNode.build("dinkster.utilities.primitive_int"),
                                 "mask": ReplacementNode.build("dinkster.image.edit_batch"),
@@ -1412,7 +1425,7 @@ class EditBatch(Node):
                         ),
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "repeat"},
+                            slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.times": MappingSource.copy("repeats"),
@@ -1430,7 +1443,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "reverse"},
+                            slot_variants={"do": "reverse", "if_sizes_differ": "stop"},
                             inputs={"batch": MappingSource.copy("images")},
                             outputs={"batch": "IMAGE"},
                         ),
@@ -1446,7 +1459,7 @@ class EditBatch(Node):
                     (
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "repeat"},
+                            slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
                             inputs={
                                 "batch": MappingSource.copy("image"),
                                 "do.times": MappingSource.copy("amount"),
@@ -1463,7 +1476,7 @@ class EditBatch(Node):
                         (
                             ReplacementCase.build(
                                 "dinkster.image.edit_batch",
-                                slot_variants={"do": "repeat"},
+                                slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
                                 inputs={
                                     "batch": MappingSource.copy(name),
                                     "do.times": MappingSource.copy("multiply_by"),

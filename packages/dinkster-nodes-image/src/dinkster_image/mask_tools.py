@@ -1078,6 +1078,7 @@ class MaskFromImage(Node):
             {"image": MappingSource.copy("image"), "source.channel": MappingSource.copy("channel")},
             migration=ReplacementMigration(("image", "channel")),
             source="channel",
+            if_sizes_differ="resize to the first",
         )
         return replacement(
             schema,
@@ -1085,6 +1086,7 @@ class MaskFromImage(Node):
             {"image": MappingSource.copy("image"), "source.color": MappingSource.copy("color")},
             migration=ReplacementMigration(("image", "color")),
             source="color",
+            if_sizes_differ="resize to the first",
         )
 
     @classmethod
