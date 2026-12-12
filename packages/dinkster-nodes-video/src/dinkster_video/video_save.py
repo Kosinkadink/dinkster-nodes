@@ -783,7 +783,14 @@ class SaveVideo(Node):
                             "loop",
                             _COMBO,
                             default="forever",
-                            widget=ComboWidget(options=("forever", "once")),
+                            widget=ComboWidget(options=("forever", "once", "set number")),
+                        ),
+                        Input(
+                            "plays",
+                            _INT,
+                            default=2,
+                            widget=NumberWidget(min=2, step=1),
+                            visible=Formula('format.loop == "set number"'),
                         ),
                     ),
                     options=(
@@ -811,16 +818,25 @@ class SaveVideo(Node):
                             "gif",
                             rows=(
                                 Use("loop"),
+                                Use("plays"),
                                 _integer("colors", 256, 2, 256),
                                 _switch("dither", True),
                             ),
                         ),
                         Option(
                             "webp",
-                            rows=(Use("loop"), Use("quality"), _switch("lossless", True)),
+                            rows=(
+                                Use("loop"),
+                                Use("plays"),
+                                Use("quality"),
+                                _switch("lossless", True),
+                            ),
                         ),
-                        Option("png", rows=(Use("loop"), _integer("compression", 4, 0, 9))),
-                        Option("avif", rows=(Use("loop"), Use("quality"))),
+                        Option(
+                            "png",
+                            rows=(Use("loop"), Use("plays"), _integer("compression", 4, 0, 9)),
+                        ),
+                        Option("avif", rows=(Use("loop"), Use("plays"), Use("quality"))),
                     ),
                 ),
                 Section(
@@ -905,7 +921,14 @@ class SaveVideo(Node):
                 parts = disassemble_video(bind_video_value(video.value, resolver_from_env()))
                 images = materialize_image(parts["images"])
                 fps = float(cast(float, parts["fps"]))
-            loop = 0 if format.get("loop", "forever") == "forever" else 1
+            loop_mode = format.get("loop", "forever")
+            loop = (
+                0
+                if loop_mode == "forever"
+                else int(cast(int, format.get("plays", 2)))
+                if loop_mode == "set number"
+                else 1
+            )
             if name == "avif":
                 color_space, bit_depth = chosen_encoding(
                     "avif", {"avif_color_space": avif_color_space, "avif_bit_depth": avif_bit_depth}

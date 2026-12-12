@@ -131,11 +131,11 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
     video = assemble_video(images, fps=5)
     for name in ("gif", "webp", "png", "avif"):
         for kind, value, options in (("images", images, {"fps": 5.0}), ("video", video, {})):
-            for loop in ("forever", "once"):
-                prefix = f"{name}-{kind}-{loop}"
+            for loop, plays in (("forever", 0), ("once", 1), ("set number", 2), ("set number", 3)):
+                prefix = f"{name}-{kind}-{plays}"
                 result = SaveVideo.execute(
                     video=SlotValue(kind, value, options),
-                    format=Record(name, {"loop": loop, "quality": 100}),
+                    format=Record(name, {"loop": loop, "plays": plays, "quality": 100}),
                     filename_prefix=prefix,
                 )
                 assert result["result"] is value
@@ -149,16 +149,19 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
                         if name in ("gif", "png"):
                             assert saved.info["duration"] == 200
                 if name == "avif":
-                    # The edit list repeats the track for forever and plays it once otherwise.
                     data = path.read_bytes()
                     flags = data[data.index(b"elst") + 7]
-                    assert flags == (1 if loop == "forever" else 0)
+                    assert flags == (0 if plays == 1 else 1)
+                    if plays:
+                        # Three 200 ms frames per play at the movie's 1000 Hz clock.
+                        track = data.index(b"tkhd")
+                        assert int.from_bytes(data[track + 24 : track + 28], "big") == 600 * plays
                 elif name == "gif":
                     with Image.open(path) as saved:
-                        assert saved.info.get("loop") == (0 if loop == "forever" else None)
+                        assert saved.info.get("loop") == {0: 0, 1: None, 2: 1, 3: 2}[plays]
                 else:
                     with Image.open(path) as saved:
-                        assert saved.info["loop"] == (0 if loop == "forever" else 1)
+                        assert saved.info["loop"] == plays
     SaveVideo.execute(
         video=SlotValue("images", images, {"fps": 5.0}),
         format=Record("avif", {"loop": "forever"}),
