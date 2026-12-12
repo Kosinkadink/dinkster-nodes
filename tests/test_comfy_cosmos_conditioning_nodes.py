@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
+from typing import Any, cast
 
 from dinkster_api.v1 import CORE_INT, IMAGE_TYPE, LATENT_TYPE, VAE_TYPE, NumberWidget, TypeExpr
 from dinkster_cosmos import NODES
@@ -91,9 +92,12 @@ def test_cosmos_conditioning_reports_its_family_frame_coverage_without_a_vae() -
         (CosmosPredict2ImageToVideoLatent, (1, 5, 5, 9, 9)),
     ):
         for requested, represented in zip((1, 5, 6, 9, 10), expected, strict=True):
-            latent = node.execute(vae=None, width=96, height=64, length=requested, batch_size=1)[
-                "LATENT"
-            ]
+            latent = cast(
+                dict[str, Any],
+                node.execute(vae=None, width=96, height=64, length=requested, batch_size=1)[
+                    "LATENT"
+                ],
+            )
             info = GetLatentSize.execute(latent=latent)
             assert info["picture_frames"] == represented
             assert info["pixel_width"] == 96 and info["pixel_height"] == 64
