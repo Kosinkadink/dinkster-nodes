@@ -947,6 +947,7 @@ class PickFromBatch(Node):
 class EditBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        stop_sizes = {"insert_sizes": "stop", "replacement_sizes": "stop"}
         gaps = ReplacementPredicate.any_of(
             ReplacementPredicate.input_connected("empty_frames_per_image"),
             ReplacementPredicate.not_(
@@ -981,8 +982,9 @@ class EditBatch(Node):
                 "The mask output is not kept.",
             ),
         )
-        return NodeSchema(
+        schema = NodeSchema(
             node_type="dinkster.image.edit_batch",
+            version=2,
             display_name="Edit Batch",
             category="image/batch",
             body=(
@@ -1025,10 +1027,19 @@ class EditBatch(Node):
                     shared=(_indexes(),),
                     default="reverse",
                 ),
-                replace(
-                    batch_resize_section(),
-                    label="Details",
-                    visible=Formula("do in ['insert at indexes', 'replace']"),
+                *(
+                    replace(
+                        batch_resize_section(
+                            input_labels=("batch", name), size_key=f"{name}_sizes"
+                        ),
+                        id=f"{name}_details",
+                        label="Details",
+                        visible=Formula(f"do == '{operation}'"),
+                    )
+                    for operation, name in (
+                        ("insert at indexes", "insert"),
+                        ("replace", "replacement"),
+                    )
                 ),
                 Output("batch", _MEDIA),
             ),
@@ -1039,7 +1050,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "shuffle", "if_sizes_differ": "stop"},
+                            slot_variants={"do": "shuffle", **stop_sizes},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.seed": MappingSource.copy("seed"),
@@ -1081,7 +1092,7 @@ class EditBatch(Node):
                             )
                             if fill or trailing or mask
                             else None,
-                            slot_variants={"do": "spread", "if_sizes_differ": "stop"},
+                            slot_variants={"do": "spread", **stop_sizes},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.gap": MappingSource.copy("empty_frames_per_image"),
@@ -1130,7 +1141,7 @@ class EditBatch(Node):
                             when=ReplacementPredicate.value_equals("mode", "insert")
                             if mode == "insert"
                             else None,
-                            slot_variants={"do": operation, "if_sizes_differ": "stop"},
+                            slot_variants={"do": operation, **stop_sizes},
                             inputs={
                                 "batch": MappingSource.copy("original_images"),
                                 f"do.{pin}": MappingSource.copy("images_to_insert"),
@@ -1204,11 +1215,14 @@ class EditBatch(Node):
                             },
                             slot_variants={
                                 "do": "drop empty masks",
-                                "if_sizes_differ": "stop",
+                                **stop_sizes,
                                 **(
                                     {
                                         "images:do": "drop empty masks",
-                                        "images:if_sizes_differ": "stop",
+                                        **{
+                                            f"images:{key}": value
+                                            for key, value in stop_sizes.items()
+                                        },
                                     }
                                     if images
                                     else {}
@@ -1261,7 +1275,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "insert at indexes", "if_sizes_differ": "stop"},
+                            slot_variants={"do": "insert at indexes", **stop_sizes},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.insert": MappingSource.copy("images_to_insert"),
@@ -1287,9 +1301,9 @@ class EditBatch(Node):
                             when=ReplacementPredicate.input_connected("mask"),
                             slot_variants={
                                 "do": "repeat",
-                                "if_sizes_differ": "stop",
+                                **stop_sizes,
                                 "mask:do": "repeat",
-                                "mask:if_sizes_differ": "stop",
+                                **{f"mask:{key}": value for key, value in stop_sizes.items()},
                             },
                             nodes={
                                 "times": ReplacementNode.build("dinkster.utilities.primitive_int"),
@@ -1310,7 +1324,7 @@ class EditBatch(Node):
                         ),
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
+                            slot_variants={"do": "repeat", **stop_sizes},
                             inputs={
                                 "batch": MappingSource.copy("images"),
                                 "do.times": MappingSource.copy("repeats"),
@@ -1328,7 +1342,7 @@ class EditBatch(Node):
                     cases=(
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "reverse", "if_sizes_differ": "stop"},
+                            slot_variants={"do": "reverse", **stop_sizes},
                             inputs={"batch": MappingSource.copy("images")},
                             outputs={"batch": "IMAGE"},
                         ),
@@ -1344,7 +1358,7 @@ class EditBatch(Node):
                     (
                         ReplacementCase.build(
                             "dinkster.image.edit_batch",
-                            slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
+                            slot_variants={"do": "repeat", **stop_sizes},
                             inputs={
                                 "batch": MappingSource.copy("image"),
                                 "do.times": MappingSource.copy("amount"),
@@ -1361,7 +1375,7 @@ class EditBatch(Node):
                         (
                             ReplacementCase.build(
                                 "dinkster.image.edit_batch",
-                                slot_variants={"do": "repeat", "if_sizes_differ": "stop"},
+                                slot_variants={"do": "repeat", **stop_sizes},
                                 inputs={
                                     "batch": MappingSource.copy(name),
                                     "do.times": MappingSource.copy("multiply_by"),
@@ -1387,10 +1401,93 @@ class EditBatch(Node):
                 ),
             ),
         )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                ReplacementRule(
+                    schema.node_type,
+                    migration=ReplacementMigration(
+                        (
+                            "do",
+                            "if_sizes_differ",
+                            "if_sizes_differ.method",
+                            "if_sizes_differ.antialias",
+                            "if_sizes_differ.fit",
+                        )
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.value_equals("do", operation)
+                                if operation != "reverse"
+                                else ReplacementPredicate.always(),
+                                ReplacementPredicate.value_equals("if_sizes_differ", size)
+                                if size != "resize to the first"
+                                else ReplacementPredicate.always(),
+                            ),
+                            slot_variants={
+                                "do": operation,
+                                "insert_sizes": size,
+                                "replacement_sizes": size,
+                            },
+                            inputs={
+                                "batch": MappingSource.copy("batch"),
+                                **{
+                                    f"do.{name}": MappingSource.copy(f"do.{name}")
+                                    for name in fields
+                                },
+                                **(
+                                    {
+                                        f"{target}.{name}": MappingSource.from_value(
+                                            f"if_sizes_differ.{name}"
+                                        )
+                                        for target in stop_sizes
+                                        for name in ("method", "antialias", "fit")
+                                    }
+                                    if size != "stop"
+                                    else {}
+                                ),
+                            },
+                            outputs={
+                                "batch": "batch",
+                                **(
+                                    {"do.dropped": "do.dropped", "do.indexes": "do.indexes"}
+                                    if operation == "drop empty masks"
+                                    else {}
+                                ),
+                            },
+                        )
+                        for operation, fields in (
+                            ("insert at indexes", ("insert", "indexes")),
+                            ("replace", ("replacement", "indexes")),
+                            ("shuffle", ("seed",)),
+                            ("repeat", ("times", "order")),
+                            ("spread", ("gap",)),
+                            ("drop empty masks", ("mask",)),
+                            ("reverse", ()),
+                        )
+                        for size in (
+                            "stop",
+                            "resize to the last",
+                            "resize to the largest",
+                            "resize to the smallest",
+                            "resize to the first",
+                        )
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
-        cls, *, batch: Any, do: Record, if_sizes_differ: Record | None = None
+        cls,
+        *,
+        batch: Any,
+        do: Record,
+        insert_sizes: Record | None = None,
+        replacement_sizes: Record | None = None,
     ) -> Mapping[str, object]:
         if not is_non_cpu_tensor(batch):
             if do.key == "reverse":
@@ -1417,7 +1514,7 @@ class EditBatch(Node):
             insert = materialize_image(do["insert"])
             if insert.ndim != value.ndim:
                 raise ValueError("inserted frames must have the same kind")
-            value, insert = match_media_sizes([value, insert], if_sizes_differ)
+            value, insert = match_media_sizes([value, insert], insert_sizes)
             if value.ndim == 4:
                 value, insert = match_image_channels(
                     [value, insert], kind="join", node="Edit Batch"
@@ -1441,7 +1538,7 @@ class EditBatch(Node):
             replacement = materialize_image(do["replacement"])
             if replacement.ndim != value.ndim:
                 raise ValueError("input 'do.replacement': frames must have the same kind")
-            value, replacement = match_media_sizes([value, replacement], if_sizes_differ)
+            value, replacement = match_media_sizes([value, replacement], replacement_sizes)
             if value.ndim == 4:
                 value, replacement = match_image_channels(
                     [value, replacement], kind="join", node="Edit Batch"

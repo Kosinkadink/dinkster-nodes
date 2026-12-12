@@ -176,8 +176,21 @@ def test_edit_inserts_reorders_repeats_spreads_and_filters_both_kinds() -> None:
             EditBatch.execute(
                 batch=rgb,
                 do=Record(operation, {field: rgba, "indexes": "1"}),
-                if_sizes_differ=Record("stop", {}),
+                **{f"{field}_sizes": Record("stop", {})},
             )
+        other = "replacement" if field == "insert" else "insert"
+        result = EditBatch.execute(
+            batch=rgb,
+            do=Record(operation, {field: rgba, "indexes": "1"}),
+            **{
+                f"{field}_sizes": Record(
+                    "resize to the first",
+                    {"method": "auto", "antialias": True, "fit": "fill and crop"},
+                ),
+                f"{other}_sizes": Record("stop", {}),
+            },
+        )["batch"]
+        torch.testing.assert_close(result, expected)
 
 
 @pytest.mark.parametrize("empty_positions", ([0, 2, 5], [], list(range(6))))

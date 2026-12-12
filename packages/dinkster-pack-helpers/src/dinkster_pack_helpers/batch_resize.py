@@ -48,6 +48,7 @@ def batch_resize_section(
     fixed_size: bool = False,
     fixed_count: bool = False,
     input_labels: tuple[str, str] | None = None,
+    size_key: str = "if_sizes_differ",
 ) -> Section:
     methods = RESIZE_METHODS[:-1] if latent else (*RESIZE_METHODS, "lanczos (full precision)")
     labels = (
@@ -64,7 +65,7 @@ def batch_resize_section(
         collapsed=True,
         rows=(
             Choice(
-                "if_sizes_differ",
+                size_key,
                 label="if sizes differ",
                 default=f"resize to the {reference}",
                 options=(
@@ -107,7 +108,7 @@ def batch_resize_section(
                         default=True,
                         widget=BooleanWidget(label_on="on", label_off="off"),
                         disabled=Formula(
-                            "if_sizes_differ.method not in ['auto', 'bilinear', 'bicubic']"
+                            f"{size_key}.method not in ['auto', 'bilinear', 'bicubic']"
                         ),
                     ),
                     Input(
