@@ -249,14 +249,21 @@ class BatchLatentsNode(Node):
                     tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=ReplacementPredicate.value_equals("merge_strategy", "match larger")
-                            if largest
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (ReplacementPredicate.value_equals("merge_strategy", strategy),)
+                                    if strategy
+                                    else ()
+                                ),
+                                *(
+                                    (ReplacementPredicate.value_equals("scale_method", "bislerp"),)
+                                    if bislerp
+                                    else ()
+                                ),
+                            )
+                            if strategy or bislerp
                             else None,
-                            slot_variants={
-                                "if_sizes_differ": "resize to the largest"
-                                if largest
-                                else "resize to the first"
-                            },
+                            slot_variants={"if_sizes_differ": size_policy},
                             inputs={
                                 "if_sizes_differ.antialias": MappingSource.constant(False),
                                 "if_sizes_differ.method": MappingSource.from_value(
@@ -295,10 +302,14 @@ class BatchLatentsNode(Node):
                             links=(ReplacementLink("LATENT", "info:latent"),),
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
                             discard_inputs=("merge_strategy", "scale_method", "crop"),
-                            warning='With VHS merge strategy "match B", Dinkster fits to the first '
-                            "input instead, and bislerp scaling becomes bilinear.",
+                            warning="Bislerp scaling becomes bilinear." if bislerp else "",
                         )
-                        for largest in (True, False)
+                        for strategy, size_policy in (
+                            ("match larger", "resize to the largest"),
+                            ("match B", "resize to the last"),
+                            (None, "resize to the first"),
+                        )
+                        for bislerp in (True, False)
                     ),
                     migration=ReplacementMigration(
                         ("latents_A", "latents_B", "merge_strategy", "scale_method", "crop")
