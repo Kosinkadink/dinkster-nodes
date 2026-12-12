@@ -65,6 +65,9 @@ def test_image_loader_preserves_sixteen_bit_samples(tmp_path: Path) -> None:
     assert torch.equal(loaded["MASK"], torch.zeros((1, 64, 64)))
     assert media_semantics(loaded["IMAGE"])["preserve_precision"] is True
     assert media_semantics(loaded["MASK"])["preserve_precision"] is True
+    channel_mask = LoadImageMask.execute(image=asset, channel="red")["MASK"]
+    assert media_semantics(channel_mask)["preserve_precision"] is True
+    np.testing.assert_array_equal(channel_mask, np.asarray(loaded["IMAGE"])[..., 0])
 
 
 @pytest.mark.parametrize("format_name", ("PNG", "WEBP"))

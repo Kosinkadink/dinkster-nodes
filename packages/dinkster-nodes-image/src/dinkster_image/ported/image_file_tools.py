@@ -45,6 +45,7 @@ from dinkster_api.v1 import (
     current_export_snapshot,
     initialize_inference_process,
     materialize_image,
+    media_semantics,
     open_image_components,
     render_image_png,
     report_preview,
@@ -694,7 +695,12 @@ class LoadImageMask(Node):
         channels = {"red": 0, "green": 1, "blue": 2}
         if channel not in channels:
             raise ValueError("channel must be alpha, red, green or blue")
-        return cls.outputs(MASK=images[..., channels[channel]].clone())
+        return cls.outputs(
+            MASK=annotate_mask(
+                images[..., channels[channel]].clone(),
+                preserve_precision=media_semantics(images).get("preserve_precision") is not False,
+            )
+        )
 
 
 class LoadImageOutput(LoadImage):
