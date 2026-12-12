@@ -275,6 +275,25 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
         expected[-1, last_box[0], last_box[1]] = last_value
         np.testing.assert_array_equal(actual, expected)
 
+    wired = np.array([[[0.25]], [[0.75]]], dtype="f")
+    embedded = Regions(((RegionItem(Region(1, 1, 3, 2), mask=np.zeros((4, 7))),),))
+    for policy, weights in (
+        ("repeat the last", [0.25, 0.75, 0.75]),
+        ("cycle", [0.25, 0.75, 0.25]),
+        ("stop at the shorter", [0.25]),
+    ):
+        actual = PasteBack.execute(
+            original=three,
+            crop=crop[:1],
+            region=embedded,
+            mask=wired,
+            if_counts_differ=policy,
+        )["image"]
+        expected = three[: len(weights)].copy()
+        for index, weight in enumerate(weights):
+            expected[index, 1:3, 1:4] = weight
+        np.testing.assert_array_equal(actual, expected)
+
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:
     background = np.full((1, 4, 7, 3), 0.2, dtype="f")

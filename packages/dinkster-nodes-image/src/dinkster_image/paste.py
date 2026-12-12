@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     blend,
 )
 from dinkster_pack_helpers.batch_resize import (
+    RESIZE_METHODS,
     batch_count_input,
     composite_output_channels,
     match_batch_counts,
@@ -96,9 +97,21 @@ class PasteBack(Node):
             body=(
                 Input("original", IMAGE),
                 Input("crop", IMAGE),
+                Input("mask", MASK, required=False),
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 number("feather", 0),
-                Section("details", label="Details", collapsed=True, rows=(batch_count_input(),)),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(
+                        replace(
+                            combo("method", (*RESIZE_METHODS, "lanczos (full precision)")),
+                            default="bilinear",
+                        ),
+                        batch_count_input(),
+                    ),
+                ),
                 Output("image", IMAGE),
             ),
         )
@@ -305,14 +318,20 @@ class PasteBack(Node):
         original: Any,
         crop: Any,
         region: Regions,
+        mask: Any = None,
         feather: int = 0,
+        method: str = "bilinear",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         original, crop = array(original), array(crop)
         images, crops = match_image_channels([original, crop], kind="alpha", node="Paste Back")
-        images, crops, regions = match_batch_counts(
-            [images, crops, region.frames], if_counts_differ, count=len(images)
+        matched = match_batch_counts(
+            [images, crops, region.frames, *([array(mask)] if mask is not None else [])],
+            if_counts_differ,
+            count=len(images),
         )
+        images, crops, regions = matched[:3]
+        masks = matched[3] if mask is not None else None
         result: list[Any] = []
         for index, image in enumerate(images):
             placed = image.copy()
@@ -321,16 +340,32 @@ class PasteBack(Node):
                 x, y, w, h = int(box.x), int(box.y), int(box.width), int(box.height)
                 if w <= 0 or h <= 0:
                     continue
-                source = cv2.resize(crops[index], (w, h), interpolation=cv2.INTER_LINEAR)
-                mask = np.ones((h, w), dtype="f")
-                if item.mask is not None:
-                    mask = cv2.warpAffine(
+                source = match_media_sizes(
+                    [crops[index : index + 1]],
+                    Record(
+                        "resize to the first",
+                        {"method": method, "fit": "stretch", "antialias": False},
+                    ),
+                    target_size=(h, w),
+                )[0][0]
+                weight = np.ones((h, w), dtype="f")
+                if masks is not None:
+                    weight = match_media_sizes(
+                        [masks[index : index + 1]],
+                        Record(
+                            "resize to the first",
+                            {"method": "bilinear", "fit": "stretch", "antialias": False},
+                        ),
+                        target_size=(h, w),
+                    )[0][0]
+                elif item.mask is not None:
+                    weight = cv2.warpAffine(
                         item.to_mask(image.shape[1], image.shape[0]),
                         np.array([[1, 0, -x], [0, 1, -y]], dtype="f"),
                         (w, h),
                     )
-                mask = feather_mask(mask[None], *([feather] * 4))[0]
-                placed = place(placed, source, x, y, mask)
+                weight = feather_mask(weight[None], *([feather] * 4))[0]
+                placed = place(placed, source, x, y, weight)
             result.append(placed)
         return cls.outputs(image=composite_output_channels(np.stack(result), original, crop))
 
