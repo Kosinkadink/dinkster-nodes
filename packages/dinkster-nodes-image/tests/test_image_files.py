@@ -96,6 +96,43 @@ def test_load_images_masks_follow_files_and_batch_fitting(
     assert "masks" not in unwired
 
 
+def test_load_images_batch_resizes_color_with_opacity_before_inverting_alpha(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for index, (width, height) in enumerate(((4, 2), (8, 4), (4, 2))):
+        y, x = np.indices((height, width))
+        rgba = np.stack(
+            (
+                (x * 71 + y * 43 + index * 37) % 256,
+                (x * 19 + y * 97 + index * 61) % 256,
+                (x * 137 + y * 11 + index * 83) % 256,
+                (x * 53 + y * 31 + index * 29) % 256,
+            ),
+            axis=-1,
+        ).astype(np.uint8)
+        Image.fromarray(rgba).save(tmp_path / f"{index:02}.png")
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    # Pinned VHS 775ae691 folder-loader output, including Pillow's RGBA filtering.
+    expected = (
+        np.array(
+            [
+                [[132, 125, 154], [139, 142, 170], [127, 150, 130], [122, 88, 56]],
+                [[165, 114, 188], [72, 91, 112], [111, 146, 63], [104, 159, 92]],
+            ],
+            dtype=np.float32,
+        )
+        / 255
+    )
+    opacity = np.array([[71, 186, 98, 121], [145, 168, 80, 195]], dtype=np.float32) / 255
+    np.testing.assert_array_equal(result["images"][1].numpy(), expected)
+    np.testing.assert_array_equal(result["masks"][1].numpy(), 1 - opacity)
+    with use_needed_outputs(("load_as.images",)):
+        unwired = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    np.testing.assert_array_equal(unwired["images"].numpy(), result["images"].numpy())
+    assert "masks" not in unwired
+
+
 def test_load_images_reads_current_place_and_applies_folder_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
