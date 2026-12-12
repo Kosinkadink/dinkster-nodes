@@ -331,8 +331,18 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
+    from dinkster_latent.vae import VAEDecode
+    from dinkster_utilities.preview import Preview
 
-    schemas = {s.node_type: s for s in (SaveImage.define_schema(), SaveVideo.define_schema())}
+    schemas = {
+        s.node_type: s
+        for s in (
+            SaveImage.define_schema(),
+            SaveVideo.define_schema(),
+            VAEDecode.define_schema(),
+            Preview.define_schema(),
+        )
+    }
 
     def imported(node_type: str, slots: dict[str, str], **values: object) -> GraphNode:
         node = GraphNode(node_type, {"images": Link("up", "IMAGE"), **values}, slot_variants=slots)
@@ -448,6 +458,20 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
         retained = imported(source, slots, **values)
         assert retained.node_type == source
         assert wired in retained.inputs.values()
+
+    # Executable links lack saved types; a connected VAE cannot distinguish
+    # an IMAGE tensor (ignored VAE) from a LATENT dictionary (decoded VAE).
+    for saving in (False, True):
+        retained = imported(
+            "VHS_VideoCombine",
+            {},
+            format="image/gif",
+            save_output=saving,
+            vae=Link("model", "VAE"),
+        )
+        assert retained.node_type == "VHS_VideoCombine"
+        assert retained.inputs["vae"] == Link("model", "VAE")
+        assert retained.inputs["images"] == Link("up", "IMAGE")
 
 
 @pytest.mark.usefixtures("saved_artifact_context")

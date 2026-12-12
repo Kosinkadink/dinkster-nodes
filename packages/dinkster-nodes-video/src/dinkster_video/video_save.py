@@ -224,7 +224,31 @@ def _vhs_combine_rule() -> ReplacementRule:
                 ):
                     when: list[ReplacementPredicate] = []
                     if decode:
-                        when.append(ReplacementPredicate.input_connected("vae"))
+                        when.extend(
+                            (
+                                ReplacementPredicate.input_connected("vae"),
+                                ReplacementPredicate.input_type_not_in("images", "IMAGE"),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_type_not_in("images", "LATENT")
+                                ),
+                            )
+                        )
+                    else:
+                        # VHS ignores VAE for IMAGE tensors. Unknown saved types
+                        # cannot choose the decoder merely from a connected VAE.
+                        when.extend(
+                            (
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_type_not_in("images", "IMAGE")
+                                ),
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected("vae")
+                                    ),
+                                    ReplacementPredicate.input_type_not_in("images", "LATENT"),
+                                ),
+                            )
+                        )
                     if preview:
                         when.append(
                             ReplacementPredicate.any_of(
