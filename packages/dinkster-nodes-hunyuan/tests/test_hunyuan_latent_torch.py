@@ -4,6 +4,26 @@ from __future__ import annotations
 
 import torch
 from dinkster_hunyuan.hunyuan_latent import EmptyHunyuanImageLatent, HunyuanRefinerLatent
+from dinkster_hunyuan.hunyuan_video_image import HunyuanImageToVideo, HunyuanVideo15ImageToVideo
+from dinkster_latent.image_dimensions import GetLatentSize
+
+
+def test_hunyuan_video_latents_report_representable_frames_without_a_vae() -> None:
+    for node, inputs in (
+        (HunyuanImageToVideo, {"positive": [], "guidance_type": "v1 (concat)"}),
+        (HunyuanVideo15ImageToVideo, {"positive": [], "negative": []}),
+    ):
+        for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+            latent = node.execute(
+                vae=None, width=96, height=64, length=requested, batch_size=1, **inputs
+            )["latent"]
+            info = GetLatentSize.execute(latent=latent)
+            assert info["pixel_width"] == 96 and info["pixel_height"] == 64
+            assert info["picture_frames"] == represented
+            assert latent["description"] == {
+                "kind": "video",
+                "temporal": {"axis": 2, "first": 1, "stride": 4},
+            }
 
 
 def test_hunyuan_image_latents_preserve_source_values_and_allocate_on_cpu() -> None:

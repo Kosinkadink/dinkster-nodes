@@ -13,10 +13,33 @@ from dinkster_api.v1 import (
     TypeRegistry,
     materialize_latent,
 )
+from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_wan import register_types
+from dinkster_wan.wan22_latent import Wan22ImageToVideoLatent
+from dinkster_wan.wan_camera_conditioning import WanCameraImageToVideo
+from dinkster_wan.wan_image_conditioning import WanImageToVideo
 
 _CAMERA = TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE)
 _AUDIO_ENCODER_OUTPUT = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
+
+
+def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
+    for node, inputs, output in (
+        (WanImageToVideo, {"positive": [], "negative": []}, "latent"),
+        (WanCameraImageToVideo, {"positive": [], "negative": []}, "latent"),
+        (Wan22ImageToVideoLatent, {}, "LATENT"),
+    ):
+        for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+            latent = node.execute(
+                vae=None, width=96, height=64, length=requested, batch_size=1, **inputs
+            )[output]
+            info = GetLatentSize.execute(latent=latent)
+            assert info["pixel_width"] == 96 and info["pixel_height"] == 64
+            assert info["picture_frames"] == represented
+            assert latent["description"] == {
+                "kind": "video",
+                "temporal": {"axis": 2, "first": 1, "stride": 4},
+            }
 
 
 def _tensor_bytes(value: torch.Tensor) -> bytes:
