@@ -185,6 +185,7 @@ class LayersFromBoundingBoxes(Node):
                     cases=(
                         ReplacementCase.build(
                             schema.node_type,
+                            slot_variants={"if_sizes_differ": "stop"},
                             inputs={spec.id: MappingSource.copy(spec.id) for spec in schema.inputs},
                             outputs={spec.id: spec.id for spec in schema.outputs},
                         ),
@@ -214,7 +215,6 @@ class LayersFromBoundingBoxes(Node):
             image, mask = match_batch_counts(
                 [image, materialize_image(mask)], if_counts_differ, count=len(image)
             )
-            image, mask = match_media_sizes([image, mask], if_sizes_differ)
         image = composite_output_channels(image, original, original)
         if isinstance(bboxes, SlotValue):
             bboxes = bboxes.value
@@ -250,11 +250,11 @@ class LayersFromBoundingBoxes(Node):
             meta = cast("dict[str, Any]", meta) if isinstance(meta, dict) else {}
             frame = image[index : index + 1]
             frame_mask = None if mask is None else mask[index : index + 1]
+            coverage = None
             if box.get("coverage") is not None:
                 coverage = box["coverage"][None]
                 if hasattr(image, "new_tensor"):
                     coverage = image.new_tensor(coverage)
-                frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             x, y = _integer(box.get("x")), _integer(box.get("y"))
             box_width, box_height = _integer(box.get("width")), _integer(box.get("height"))
             cropped = False
@@ -273,8 +273,20 @@ class LayersFromBoundingBoxes(Node):
                     frame = frame[:, top : top + height, left : left + width]
                     if frame_mask is not None:
                         frame_mask = frame_mask[:, top : top + height, left : left + width]
+                    if coverage is not None:
+                        coverage = coverage[:, top : top + height, left : left + width]
                     x, y = x + left, y + top
                     cropped = True
+            if frame_mask is not None:
+                matched = match_media_sizes(
+                    [frame, frame_mask, *([coverage] if coverage is not None else [])],
+                    if_sizes_differ,
+                )
+                frame, frame_mask = matched[:2]
+                if coverage is not None:
+                    coverage = matched[2]
+            if coverage is not None:
+                frame_mask = 1 - coverage * (1 if frame_mask is None else 1 - frame_mask)
             item: dict[str, Any] = {
                 "image": frame,
                 "type": "raster",

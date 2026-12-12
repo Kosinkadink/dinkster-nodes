@@ -74,6 +74,28 @@ def test_layer_normalized_elements_need_canvas_and_resolve_asymmetric_dimensions
     )
 
 
+def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
+    image = np.zeros((1, 5, 7, 3), dtype=np.float32)
+    mask = np.arange(140, dtype=np.float32).reshape(1, 10, 14) / 139
+    result: Any = LayersFromBoundingBoxes.execute(
+        image=image,
+        mask=mask,
+        bboxes={
+            "x": 8,
+            "y": 9,
+            "width": 3,
+            "height": 2,
+            "metadata": {"content_rect": [2, 1, 3, 2]},
+        },
+    )["LAYERS"]
+    layer = result["layers"][0]
+    np.testing.assert_array_equal(
+        layer["mask"], np.array([[[16, 17, 18], [30, 31, 32]]], dtype=np.float32) / 139
+    )
+    np.testing.assert_array_equal(layer["image"], image[:, 1:3, 2:5])
+    assert (layer["x"], layer["y"]) == (10, 10)
+
+
 def test_layer_crop_disabled_preserves_scaling_and_repeats_last_short_mask():
     image = np.arange(3 * 4 * 6 * 3).reshape(3, 4, 6, 3)
     mask = np.arange(2 * 4 * 6).reshape(2, 4, 6)
