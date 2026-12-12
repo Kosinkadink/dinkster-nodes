@@ -149,7 +149,8 @@ def test_vhs_split_preserves_positions_and_connected_counts() -> None:
                 helpers = {
                     key: value
                     for key, value in migrated.nodes.items()
-                    if value.node_type
+                    if isinstance(value, GraphNode)
+                    and value.node_type
                     in (ImageInfo.schema().node_type, GetLatentSize.schema().node_type)
                 }
                 assert len(helpers) == len(counts)
