@@ -391,7 +391,7 @@ class SplitBatch(Node):
             category="image/batch",
             body=(
                 Input("batch", _MEDIA, accepts_edits=True),
-                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
                 Output("first", _MEDIA),
                 Output("first_count", TypeExpr.concrete(CORE_INT)),
                 Output("second", _MEDIA),
@@ -400,12 +400,13 @@ class SplitBatch(Node):
             replacements=tuple(
                 ReplacementRule(
                     source,
-                    (
+                    tuple(
                         ReplacementCase.build(
                             target,
+                            when=when,
                             inputs={
                                 "batch": MappingSource.copy(name),
-                                "split_at": MappingSource.copy("split_index"),
+                                "split_at": position,
                             },
                             outputs={
                                 "first": f"{output}_A",
@@ -413,7 +414,17 @@ class SplitBatch(Node):
                                 "second": f"{output}_B",
                                 "second_count": "B_count",
                             },
-                        ),
+                        )
+                        for when, position in (
+                            (
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("split_index"),
+                                    ReplacementPredicate.value_present("split_index"),
+                                ),
+                                MappingSource.copy("split_index"),
+                            ),
+                            (None, MappingSource.constant(0)),
+                        )
                     ),
                     migration=ReplacementMigration((name, "split_index")),
                     source_body=(
@@ -433,7 +444,7 @@ class SplitBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+    def execute(cls, *, batch: Any, split_at: int = 1) -> Mapping[str, object]:
         size, _, _, mask = media_dimensions(batch)
         cut = slice(None, split_at).indices(size)[1]
         if is_non_cpu_tensor(batch):

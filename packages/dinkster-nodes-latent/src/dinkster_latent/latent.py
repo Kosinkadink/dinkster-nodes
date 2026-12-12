@@ -654,7 +654,7 @@ class SplitLatentBatch(Node):
             category="model/latent/batch",
             body=(
                 Input("batch", _LATENT),
-                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
                 Output("first", _LATENT),
                 Output("first_count", TypeExpr.concrete(CORE_INT)),
                 Output("second", _LATENT),
@@ -663,12 +663,13 @@ class SplitLatentBatch(Node):
             replacements=(
                 ReplacementRule(
                     "VHS_SplitLatents",
-                    (
+                    tuple(
                         ReplacementCase.build(
                             target,
+                            when=when,
                             inputs={
                                 "batch": MappingSource.copy("latents"),
-                                "split_at": MappingSource.copy("split_index"),
+                                "split_at": position,
                             },
                             outputs={
                                 "first": "LATENT_A",
@@ -676,7 +677,17 @@ class SplitLatentBatch(Node):
                                 "second": "LATENT_B",
                                 "second_count": "B_count",
                             },
-                        ),
+                        )
+                        for when, position in (
+                            (
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("split_index"),
+                                    ReplacementPredicate.value_present("split_index"),
+                                ),
+                                MappingSource.copy("split_index"),
+                            ),
+                            (None, MappingSource.constant(0)),
+                        )
                     ),
                     migration=ReplacementMigration(("latents", "split_index")),
                     source_body=(
@@ -692,7 +703,7 @@ class SplitLatentBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+    def execute(cls, *, batch: Any, split_at: int = 1) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         latent = materialize_latent(batch)
         size = len(latent["samples"])
