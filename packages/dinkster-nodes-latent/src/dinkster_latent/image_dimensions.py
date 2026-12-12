@@ -143,6 +143,17 @@ class GetLatentSize(Node):
         spatial, picture_frames = latent_scale(latent, vae)
         height, width = samples.shape[-2:]
         frames = samples.shape[-3] if samples.ndim == 5 else 1
+        description = latent.get("description", {})
+        kind = description.get("kind")
+        is_video = kind == "video" if kind is not None else samples.ndim == 5
+        batch_size = samples.shape[0]
+        if kind == "video" and "temporal" in description:
+            axis = description["temporal"]["axis"]
+            frames = samples.shape[axis]
+            if axis == 0:
+                batch_size = 1
+        elif kind is not None and not is_video:
+            frames = 1
         text = f"latent: {width} x {height}, {frames} frames, {samples.shape[1]} channels"
         if spatial is not None:
             text += f"; pixels: {width * spatial} x {height * spatial}"
@@ -155,8 +166,8 @@ class GetLatentSize(Node):
             width=width,
             height=height,
             frames=frames,
-            is_video=samples.ndim == 5,
-            batch_size=samples.shape[0],
+            is_video=is_video,
+            batch_size=batch_size,
             channels=samples.shape[1],
             pixel_width=width * spatial if spatial is not None else ABSENT,
             pixel_height=height * spatial if spatial is not None else ABSENT,
