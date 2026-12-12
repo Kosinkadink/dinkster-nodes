@@ -39,6 +39,8 @@ from dinkster_api.v1 import (
     SourceFilenameSpec,
     StringWidget,
     TypeExpr,
+    annotate_image,
+    annotate_mask,
     attach_saved_artifact,
     current_export_snapshot,
     initialize_inference_process,
@@ -115,6 +117,7 @@ def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
     images: list[Any] = []
     masks: list[Any] = []
     decoded_bytes = 0
+    preserve_precision = False
     # Retained outputs use at most half the budget, leaving the other half
     # for the next shared decoder frame and its conversion scratch.
     with open_image_components(
@@ -124,6 +127,7 @@ def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
         max_working_set_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 2,
     ) as frames:
         for components in frames:
+            preserve_precision |= components.preserve_precision
             if len(images) >= _MAX_IMAGE_FRAMES:
                 raise ValueError("image asset exceeds the frame limit")
             height, width = components.pixels.shape[:2]
@@ -143,7 +147,10 @@ def _load_image(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
                 if components.alpha is not None
                 else torch.zeros((64, 64), dtype=torch.float32)
             )
-    return torch.stack(images), torch.stack(masks)
+    return (
+        annotate_image(torch.stack(images), preserve_precision=preserve_precision),
+        annotate_mask(torch.stack(masks), preserve_precision=preserve_precision),
+    )
 
 
 def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
@@ -186,7 +193,10 @@ def _load_webp(asset: AssetRef | LocalAssetRef) -> tuple[Any, Any]:
                     masks.append(torch.zeros((64, 64), dtype=torch.float32))
     if not images:
         raise ValueError("image contains no readable frames")
-    return torch.stack(images), torch.stack(masks)
+    return (
+        annotate_image(torch.stack(images), preserve_precision=False),
+        annotate_mask(torch.stack(masks), preserve_precision=False),
+    )
 
 
 def _asset_input(category: Literal["input", "output"]) -> InputSpec:

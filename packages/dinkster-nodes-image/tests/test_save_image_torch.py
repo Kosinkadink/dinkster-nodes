@@ -43,6 +43,7 @@ from dinkster_image.ported.image_file_tools import (
 )
 from dinkster_image.ported.save_image_advanced import SaveImageAdvanced
 from dinkster_schema.reporting import capture_saved_artifacts
+from dinkster_values import media_semantics
 from PIL import Image
 
 from dinkster.compose import PackSpec, ServingComposer
@@ -62,6 +63,8 @@ def test_image_loader_preserves_sixteen_bit_samples(tmp_path: Path) -> None:
     expected = np.repeat(samples[None, ..., None], 3, axis=-1).astype(np.float32) / 65535
     np.testing.assert_allclose(loaded["IMAGE"].numpy(), expected, rtol=0, atol=2 / 65535)
     assert torch.equal(loaded["MASK"], torch.zeros((1, 64, 64)))
+    assert media_semantics(loaded["IMAGE"])["preserve_precision"] is True
+    assert media_semantics(loaded["MASK"])["preserve_precision"] is True
 
 
 @pytest.mark.parametrize("format_name", ("PNG", "WEBP"))
@@ -82,6 +85,8 @@ def test_image_loader_retains_animation_frames_and_alpha(tmp_path: Path, format_
     expected = np.stack(arrays).astype(np.float32) / 255
     np.testing.assert_array_equal(loaded["IMAGE"].numpy(), expected[..., :3])
     np.testing.assert_array_equal(loaded["MASK"].numpy(), 1 - expected[..., 3])
+    assert media_semantics(loaded["IMAGE"])["preserve_precision"] is False
+    assert media_semantics(loaded["MASK"])["preserve_precision"] is False
 
 
 @pytest.mark.parametrize("format_name", ("PNG", "GIF"))
