@@ -76,7 +76,7 @@ def test_layer_normalized_elements_need_canvas_and_resolve_asymmetric_dimensions
 
 
 def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
-    image = np.zeros((1, 5, 7, 3), dtype=np.float32)
+    image = np.arange(105, dtype=np.float32).reshape(1, 5, 7, 3) / 104
     mask = np.arange(140, dtype=np.float32).reshape(1, 10, 14) / 139
     result: Any = LayersFromBoundingBoxes.execute(
         image=image,
@@ -125,23 +125,34 @@ def test_content_rectangle_crops_source_coordinates_before_matching_mask_size():
     np.testing.assert_array_equal(partial["image"], image[:, 2:4, 3:6])
     assert (partial["x"], partial["y"]) == (11, 11)
 
-    patterned = LayersFromBoundingBoxes.execute(
-        image=image,
-        mask=np.array([[[0, 0.2], [0.6, 0.8]]], dtype=np.float32),
-        bboxes={
-            "x": 8,
-            "y": 9,
-            "width": 4,
-            "height": 3,
-            "metadata": {"content_rect": [2, 1, 4, 3]},
-        },
-        if_sizes_differ=Record(
-            "resize to the first", {"method": "nearest-exact", "fit": "stretch"}
-        ),
-    )["LAYERS"]["layers"][0]
-    np.testing.assert_allclose(
-        patterned["mask"], [[[0, 0.2, 0.2, 0.2], [0.6, 0.8, 0.8, 0.8], [0.6, 0.8, 0.8, 0.8]]]
-    )
+    pattern = np.array([[[0, 0.2], [0.6, 0.8]]], dtype=np.float32)
+    box = {
+        "x": 8,
+        "y": 9,
+        "width": 4,
+        "height": 3,
+        "metadata": {"content_rect": [2, 1, 4, 3]},
+    }
+    for target in ("first", "largest", "smallest"):
+        patterned = LayersFromBoundingBoxes.execute(
+            image=image,
+            mask=pattern,
+            bboxes=box,
+            if_sizes_differ=Record(
+                f"resize to the {target}", {"method": "nearest-exact", "fit": "stretch"}
+            ),
+        )["LAYERS"]["layers"][0]
+        np.testing.assert_allclose(
+            patterned["mask"],
+            [[[0, 0.2, 0.2, 0.2], [0.6, 0.8, 0.8, 0.8], [0.6, 0.8, 0.8, 0.8]]],
+        )
+        np.testing.assert_array_equal(patterned["image"], image[:, 1:4, 2:6])
+    with pytest.raises(ValueError, match="masks differ in size: 7 x 5 and 2 x 2"):
+        LayersFromBoundingBoxes.execute(
+            image=image, mask=pattern, bboxes=box, if_sizes_differ=Record("stop", {})
+        )
+    np.testing.assert_array_equal(image, np.arange(105, dtype=np.float32).reshape(1, 5, 7, 3) / 104)
+    np.testing.assert_array_equal(pattern, np.array([[[0, 0.2], [0.6, 0.8]]], dtype=np.float32))
     for offset in (16, 56, 80):
         empty = LayersFromBoundingBoxes.execute(
             image=np.full((1, 128, 128, 3), 0.25, dtype=np.float32),

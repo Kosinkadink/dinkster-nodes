@@ -273,8 +273,11 @@ class LayersFromBoundingBoxes(Node):
                     if frame_mask is not None:
                         mask_height, mask_width = frame_mask.shape[1:3]
                         if top >= mask_height or left >= mask_width:
+                            policy = if_sizes_differ
+                            if policy is not None and policy.key != "stop":
+                                policy = Record("resize to the first", dict(policy))
                             frame_mask = match_media_sizes(
-                                [frame_mask], if_sizes_differ, target_size=frame.shape[1:3]
+                                [frame_mask], policy, target_size=frame.shape[1:3]
                             )[0]
                     frame = frame[:, top : top + height, left : left + width]
                     if frame_mask is not None:
