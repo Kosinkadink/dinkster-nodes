@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 
 import av
@@ -7,11 +8,17 @@ import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import (
+    IMAGE_TYPE,
+    MASK_TYPE,
+    Node,
+    NodeSchema,
+    Output,
     Record,
     Region,
     RegionItem,
     Regions,
     SlotValue,
+    TypeExpr,
     TypeRegistry,
     assemble_video,
     disassemble_video,
@@ -21,9 +28,73 @@ from dinkster_api.v1 import (
     save_video_stream,
     video_from_source,
 )
-from dinkster_image import register_types
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_image import NODES, register_types
 from dinkster_image.crop import Crop
-from dinkster_schema import elaborate
+from dinkster_schema import build_node_types, build_schemas, elaborate
+from dinkster_values import register_core_types
+from dinkster_workers import InProcessWorker
+
+
+def test_imported_crop_to_mask_fits_only_the_mask_canvas() -> None:
+    pixels = torch.arange(12 * 16 * 3).reshape(1, 12, 16, 3).float() / 576
+    mask = torch.zeros(1, 18, 21)
+    mask[:, 6:12, 7:14] = 1
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.crop_source",
+                body=(
+                    Output("image", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("mask", TypeExpr.concrete(MASK_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(image=pixels, mask=mask)
+
+    async def run():
+        nodes = (*NODES, Source)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = migrate_node_replacements(
+            Graph(
+                {
+                    "source": GraphNode("test.crop_source"),
+                    "crop": GraphNode(
+                        "ImageCropToMask",
+                        {
+                            "images": Link("source", "image"),
+                            "masks": Link("source", "mask"),
+                            "width": 64,
+                            "height": 64,
+                            "pad_factor": 1.0,
+                            "grow_mask": 0,
+                            "background": "#000000",
+                        },
+                    ),
+                }
+            ),
+            schemas,
+        )
+        result = await engine.run(graph, ["crop"], cache_enabled=False)
+        return materialize_image(result.outputs["crop"]["result_kind.result"].resolve())
+
+    # Bilinear mask fitting selects this six-pixel square on the original canvas.
+    torch.testing.assert_close(asyncio.run(run()), pixels[:, 3:9, 5:11], rtol=0, atol=0)
 
 
 def test_crop_matches_only_the_guide_to_the_input_canvas_and_count() -> None:
