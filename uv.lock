@@ -1073,7 +1073,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-cosmos"
-version = "0.0.11"
+version = "0.0.12"
 source = { editable = "packages/dinkster-nodes-cosmos" }
 dependencies = [
     { name = "dinkster-api" },
