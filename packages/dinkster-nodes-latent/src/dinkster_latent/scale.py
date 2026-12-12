@@ -35,4 +35,27 @@ def encoded_latent(samples: Any, vae: Any) -> dict[str, Any]:
     if samples.ndim == 5:
         result["picture_frames"] = picture_frames
         result["frame_count_latent"] = samples.shape[-3]
+    if getattr(vae, "latent_dim", None) == 3:
+        if vae.not_video:
+            result["description"] = {"kind": "picture"}
+        else:
+            shape = list(samples.shape)
+            count = shape[2]
+            output_shape = getattr(vae.first_stage_model, "decode_output_shape", None)
+            ends = [0]
+            for cells in range(1, max(2, count) + 1):
+                shape[2] = cells
+                ends.append(
+                    int(output_shape(shape)[2])
+                    if output_shape is not None
+                    else int(vae.upscale_ratio[0](cells))
+                )
+            sizes = [end - start for start, end in zip(ends, ends[1:], strict=False)]
+            temporal: dict[str, Any] = {"axis": 2}
+            if len(set(sizes[1:])) == 1:
+                temporal.update(first=sizes[0], stride=sizes[1])
+            else:
+                temporal["sizes"] = sizes[:count]
+            result["description"] = {"kind": "video", "temporal": temporal}
+            result["picture_frames"] = ends[count]
     return result

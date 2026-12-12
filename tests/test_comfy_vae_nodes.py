@@ -121,6 +121,17 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
         torch.testing.assert_close(result["samples"], torch.zeros(1, 4, 3, 5, 7))
         assert result["downscale_ratio_spacial"] == 1
         assert result["picture_frames"] == 3 and result["frame_count_latent"] == 3
+        description = result["description"]
+        assert description["kind"] == "video"
+        packing = description["temporal"]
+        decoded = VAEDecode.execute(vae=tiny_vae, samples=result)["IMAGE"]
+        assert packing["first"] + 2 * packing["stride"] == decoded.shape[0]
+
+    tiny_vae.not_video = True
+    pictures = cast(dict[str, Any], VAEEncode.execute(vae=tiny_vae, pixels=pixels)["LATENT"])
+    assert pictures["samples"].ndim == result["samples"].ndim
+    assert pictures["description"]["kind"] == "picture"
+    assert "temporal" not in pictures["description"]
 
 
 @pytest.mark.parametrize("fail", (False, True))
