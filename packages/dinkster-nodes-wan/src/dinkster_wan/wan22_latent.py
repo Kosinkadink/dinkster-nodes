@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -61,12 +62,10 @@ class Wan22ImageToVideoLatent(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (1, 48, ((length - 1) // 4) + 1, height // 16, width // 16),
-            device=management.intermediate_device(),
-        )
+        result = empty_video_latent(1, 48, length, 4, height, width, 16)
+        latent = cast(Any, result["samples"])
         if start_image is None:
-            return cls.outputs(LATENT={"samples": latent})
+            return cls.outputs(LATENT=result)
 
         utils = importlib.import_module("dinkster_inference.utils")
         image = materialize_image(start_image)[:length]
@@ -84,6 +83,7 @@ class Wan22ImageToVideoLatent(Node):
         latent = latent_formats.Wan22().process_out(latent) * mask + latent * (1.0 - mask)
         return cls.outputs(
             LATENT={
+                **result,
                 "samples": latent.repeat((batch_size,) + (1,) * (latent.ndim - 1)),
                 "noise_mask": mask.repeat((batch_size,) + (1,) * (mask.ndim - 1)),
             }

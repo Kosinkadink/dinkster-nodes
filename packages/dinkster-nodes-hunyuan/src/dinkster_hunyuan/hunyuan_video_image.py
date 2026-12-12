@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
 
@@ -121,12 +122,8 @@ class HunyuanImageToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
-        result: dict[str, object] = {"samples": latent}
+        result = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, result["samples"])
         if start_image is not None:
             image = _resized_old_start_image(start_image, length, width, height)
             encoded = vae.encode(image)
@@ -190,10 +187,8 @@ class HunyuanVideo15ImageToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [batch_size, 32, ((length - 1) // 4) + 1, height // 16, width // 16],
-            device=management.intermediate_device(),
-        )
+        result = empty_video_latent(batch_size, 32, length, 4, height, width, 16)
+        latent = cast(Any, result["samples"])
         if start_image is not None:
             image = _resized_start_image(start_image, length, width, height)
             encoded = vae.encode(image[:, :, :, :3])
@@ -215,7 +210,7 @@ class HunyuanVideo15ImageToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)
 
 
 class HunyuanVideo15SuperResolution(Node):

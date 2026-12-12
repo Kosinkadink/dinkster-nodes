@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     blend,
 )
 from dinkster_pack_helpers.batch_resize import (
+    RESIZE_METHODS,
     batch_count_input,
     composite_output_channels,
     match_batch_counts,
@@ -54,6 +55,7 @@ def place(
     mask: Any = None,
     opacity: float = 1,
     mode: str = "normal",
+    preserve_transparency: bool = False,
 ) -> Any:
     """Clip source coordinates before blending, including negative placements."""
     result = destination.copy()
@@ -65,6 +67,14 @@ def place(
     sx, sy = left - x, top - y
     src = source[sy : sy + bottom - top, sx : sx + right - left]
     dst = result[top:bottom, left:right]
+    if preserve_transparency:
+        weight = (
+            opacity
+            if mask is None
+            else opacity * mask[sy : sy + bottom - top, sx : sx + right - left, None]
+        )
+        dst[...] = dst * (1 - weight) + src * weight
+        return np.clip(result, 0, 1)
     alpha = src[..., 3:4] if src.shape[-1] == 4 else np.ones((*src.shape[:2], 1), dtype="f")
     alpha = alpha * opacity
     if mask is not None:
@@ -96,9 +106,25 @@ class PasteBack(Node):
             body=(
                 Input("original", IMAGE),
                 Input("crop", IMAGE),
+                Input("mask", MASK, required=False),
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
                 number("feather", 0),
-                Section("details", label="Details", collapsed=True, rows=(batch_count_input(),)),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(
+                        replace(
+                            combo("method", (*RESIZE_METHODS, "lanczos (full precision)")),
+                            default="bilinear",
+                        ),
+                        replace(
+                            combo("see_through_parts", ("show the original", "stay see-through")),
+                            label="see-through parts",
+                        ),
+                        batch_count_input(),
+                    ),
+                ),
                 Output("image", IMAGE),
             ),
         )
@@ -134,6 +160,31 @@ class PasteBack(Node):
         return replace(
             schema,
             replacements=(
+                ReplacementRule(
+                    "ImageUncropByMask",
+                    migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
+                    source_body=(
+                        Input("destination", IMAGE),
+                        Input("source", IMAGE),
+                        Input("mask", MASK),
+                        Input("bbox", TypeExpr.concrete(REGION_TYPE)),
+                        Output("image", IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "original": MappingSource.copy("destination"),
+                                "crop": MappingSource.copy("source"),
+                                "mask": MappingSource.copy("mask"),
+                                "region": MappingSource.copy("bbox"),
+                                "method": MappingSource.constant("lanczos"),
+                                "see_through_parts": MappingSource.constant("stay see-through"),
+                            },
+                            outputs={"image": "image"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "BatchUncrop",
                     migration=ReplacementMigration(
@@ -305,14 +356,21 @@ class PasteBack(Node):
         original: Any,
         crop: Any,
         region: Regions,
+        mask: Any = None,
         feather: int = 0,
+        method: str = "bilinear",
+        see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         original, crop = array(original), array(crop)
         images, crops = match_image_channels([original, crop], kind="alpha", node="Paste Back")
-        images, crops, regions = match_batch_counts(
-            [images, crops, region.frames], if_counts_differ, count=len(images)
+        matched = match_batch_counts(
+            [images, crops, region.frames, *([array(mask)] if mask is not None else [])],
+            if_counts_differ,
+            count=len(images),
         )
+        images, crops, regions = matched[:3]
+        masks = matched[3] if mask is not None else None
         result: list[Any] = []
         for index, image in enumerate(images):
             placed = image.copy()
@@ -321,18 +379,48 @@ class PasteBack(Node):
                 x, y, w, h = int(box.x), int(box.y), int(box.width), int(box.height)
                 if w <= 0 or h <= 0:
                     continue
-                source = cv2.resize(crops[index], (w, h), interpolation=cv2.INTER_LINEAR)
-                mask = np.ones((h, w), dtype="f")
-                if item.mask is not None:
-                    mask = cv2.warpAffine(
+                source = match_media_sizes(
+                    [crops[index : index + 1]],
+                    Record(
+                        "resize to the first",
+                        {"method": method, "fit": "stretch", "antialias": False},
+                    ),
+                    target_size=(h, w),
+                )[0][0]
+                weight = np.ones((h, w), dtype="f")
+                if masks is not None:
+                    weight = match_media_sizes(
+                        [masks[index : index + 1]],
+                        Record(
+                            "resize to the first",
+                            {"method": "bilinear", "fit": "stretch", "antialias": False},
+                        ),
+                        target_size=(h, w),
+                    )[0][0]
+                elif item.mask is not None:
+                    weight = cv2.warpAffine(
                         item.to_mask(image.shape[1], image.shape[0]),
                         np.array([[1, 0, -x], [0, 1, -y]], dtype="f"),
                         (w, h),
                     )
-                mask = feather_mask(mask[None], *([feather] * 4))[0]
-                placed = place(placed, source, x, y, mask)
+                weight = feather_mask(weight[None], *([feather] * 4))[0]
+                placed = place(
+                    placed,
+                    source,
+                    x,
+                    y,
+                    weight,
+                    preserve_transparency=see_through_parts == "stay see-through",
+                )
             result.append(placed)
-        return cls.outputs(image=composite_output_channels(np.stack(result), original, crop))
+        return cls.outputs(
+            image=composite_output_channels(
+                np.stack(result),
+                original,
+                crop,
+                preserve_foreground_alpha=see_through_parts == "stay see-through",
+            )
+        )
 
 
 class CompositeImages(Node):

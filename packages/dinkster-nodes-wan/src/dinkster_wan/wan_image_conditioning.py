@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
 
@@ -52,21 +53,6 @@ def _common_upscale(image: Any, width: int, height: int) -> Any:
     utils = importlib.import_module("dinkster_inference.utils")
     return utils.common_upscale(image.movedim(-1, 1), width, height, "bilinear", "center").movedim(
         1, -1
-    )
-
-
-def _latent(
-    torch: Any,
-    management: Any,
-    batch_size: int,
-    channels: int,
-    length: int,
-    height: int,
-    width: int,
-) -> Any:
-    return torch.zeros(
-        (batch_size, channels, ((length - 1) // 4) + 1, height, width),
-        device=management.intermediate_device(),
     )
 
 
@@ -121,8 +107,8 @@ class WanImageToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = _latent(torch, management, batch_size, 16, length, height // 8, width // 8)
+        result = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, result["samples"])
         if start_image is not None:
             start = _common_upscale(materialize_image(start_image)[:length], width, height)
             image = (
@@ -149,7 +135,7 @@ class WanImageToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)
 
 
 class WanFirstLastFrameToVideo(Node):
@@ -195,17 +181,11 @@ class WanFirstLastFrameToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         spatial_scale = vae.spacial_compression_encode()
-        latent = _latent(
-            torch,
-            management,
-            batch_size,
-            vae.latent_channels,
-            length,
-            height // spatial_scale,
-            width // spatial_scale,
+        result = empty_video_latent(
+            batch_size, vae.latent_channels, length, 4, height, width, spatial_scale
         )
+        latent = cast(Any, result["samples"])
         start: Any = None
         if start_image is not None:
             start = _common_upscale(materialize_image(start_image)[:length], width, height)
@@ -250,7 +230,7 @@ class WanFirstLastFrameToVideo(Node):
             values = {"clip_vision_output": clip_vision_output}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)
 
 
 class WanFunInpaintToVideo(Node):
