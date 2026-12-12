@@ -6,10 +6,48 @@ from pathlib import Path
 import av
 import numpy as np
 import pytest
-from dinkster_api.v1 import Record, SlotValue, assemble_video
+from dinkster_api.v1 import (
+    Record,
+    SlotValue,
+    assemble_video,
+    edited_image_from_array,
+    select_range_edit,
+)
 from dinkster_protocol import ExportSnapshot, use_export_snapshot
 from dinkster_video.video_save import SaveVideo
 from PIL import Image
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_empty_images_write_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.zeros((0, 7, 11, 3), dtype=np.float32)
+    selected = edited_image_from_array(
+        np.ones((3, 7, 11, 3), dtype=np.float32), edits=(select_range_edit(0, 0),)
+    )
+    for value in (images, selected):
+        for codec in ("gif", "ffv1"):
+            result = SaveVideo.execute(
+                video=SlotValue("images", value, {"fps": 7.0}),
+                format=Record(codec, {}),
+                filename_prefix="empty",
+            )
+            assert result["result"] is value
+            assert list(output.iterdir()) == []
 
 
 @pytest.mark.usefixtures("saved_artifact_context")

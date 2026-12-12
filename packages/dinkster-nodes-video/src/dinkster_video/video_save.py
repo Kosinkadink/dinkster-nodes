@@ -73,6 +73,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_image.image_files import avif_crf, chosen_encoding, encoding_rows
 from dinkster_image.ported import advanced_image_encoding as encoders
+from dinkster_image.support import media_dimensions
 
 _VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -1006,6 +1007,8 @@ class SaveVideo(Node):
         snapshot = os.environ.get("DINKSTER_MOUNTS_SNAPSHOT", "")
         if not snapshot:
             raise AssetError("saving requires DINKSTER_MOUNTS_SNAPSHOT")
+        if video.variant == "images" and media_dimensions(video.value, is_mask=False)[0] == 0:
+            return cls.outputs(result=video.value)
         writer = AssetWriter(MountSnapshotWriter(snapshot))
         if name in _ANIMATED:
             if video.variant == "images":
