@@ -43,8 +43,36 @@ def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, obj
     device = management.intermediate_device()
     video = torch.zeros((1, 24, video_frames, height // 16, width // 16), device=device)
     audio = torch.zeros((1, 32, 2, audio_frames), device=device)
+    model = importlib.import_module("dinkster_inference.ldm.minimax.model")
     return {
-        "samples": MultiStreamLatent((LatentStream("video", video), LatentStream("audio", audio)))
+        "samples": MultiStreamLatent((LatentStream("video", video), LatentStream("audio", audio))),
+        "stream_metadata": {
+            "video": {
+                "description": {
+                    "kind": "video",
+                    "temporal": {
+                        "axis": 2,
+                        "sizes": [
+                            model.FRAME_PER_TOKEN[index % 5] for index in range(video_frames)
+                        ],
+                    },
+                    "frame_rate": 24.0,
+                },
+                "downscale_ratio_spacial": 16,
+                "picture_frames": frame_count,
+                "frame_count_latent": video_frames,
+            },
+            "audio": {
+                "description": {
+                    "kind": "audio",
+                    "temporal": {"axis": 3, "first": 800, "stride": 800},
+                    "sample_rate": 32000,
+                },
+                "type": "audio",
+                "downscale_ratio_temporal": 800,
+                "sample_rate": 32000,
+            },
+        },
     }, frame_count
 
 

@@ -68,7 +68,8 @@ class EmptyHunyuanImageLatent(Node):
                 "samples": torch.zeros(
                     [batch_size, 64, height // 32, width // 32],
                     device=management.intermediate_device(),
-                )
+                ),
+                "description": {"kind": "picture"},
             }
         )
 

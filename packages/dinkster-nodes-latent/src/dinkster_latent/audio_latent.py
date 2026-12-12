@@ -70,7 +70,16 @@ class EmptyLatentAudio(Node):
         length = round((seconds * 44100 / 2048) / 2) * 2
         latent = torch.zeros([batch_size, 64, length], device=management.intermediate_device())
         return cls.outputs(
-            LATENT={"samples": latent, "type": "audio", "downscale_ratio_temporal": 2048}
+            LATENT={
+                "samples": latent,
+                "type": "audio",
+                "downscale_ratio_temporal": 2048,
+                "description": {
+                    "kind": "audio",
+                    "temporal": {"axis": 2, "first": 2048, "stride": 2048},
+                    "sample_rate": 44100,
+                },
+            }
         )
 
 
