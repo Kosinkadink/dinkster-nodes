@@ -312,6 +312,21 @@ def test_layer_builders_match_masks_without_changing_placement_or_frame_identity
                 else [(7, 2)]
             )
 
+    source_mask = (torch.arange(2 * 7 * 11).reshape(2, 7, 11) % 17).float() / 17
+    schema = AddLayer.schema()
+    migrated = migrate_node_replacements(
+        Graph({"layer": GraphNode("AddLayer", {"image": pictures, "mask": source_mask})}),
+        {schema.node_type: schema},
+    ).nodes["layer"]
+    assert isinstance(migrated, GraphNode)
+    flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
+    imported: Any = AddLayer.execute(
+        **nest_inputs(schema.body, migrated.inputs, dict(flat.members), dict(flat.choices))
+    )["LAYERS"]["layers"][0]
+    fitted = F.interpolate(source_mask[:, None], (3, 5), mode="bilinear")[:, 0]
+    torch.testing.assert_close(imported["image"], pictures, rtol=0, atol=0)
+    torch.testing.assert_close(imported["mask"], fitted[[0, 1, 1]], rtol=0, atol=0)
+
 
 def test_texture_bake_weights_matched_masks_without_repeating_cameras() -> None:
     mesh = TriangleMeshBatch(
