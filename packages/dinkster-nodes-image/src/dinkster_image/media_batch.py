@@ -1440,9 +1440,15 @@ class EditBatch(Node):
                                 },
                                 **(
                                     {
-                                        f"{target}.{name}": MappingSource.from_value(
-                                            f"if_sizes_differ.{name}"
-                                        )
+                                        f"{target}.{name}": (
+                                            MappingSource.copy
+                                            if (target, operation)
+                                            in (
+                                                ("insert_sizes", "insert at indexes"),
+                                                ("replacement_sizes", "replace"),
+                                            )
+                                            else MappingSource.from_value
+                                        )(f"if_sizes_differ.{name}")
                                         for target in stop_sizes
                                         for name in ("method", "antialias", "fit")
                                     }
