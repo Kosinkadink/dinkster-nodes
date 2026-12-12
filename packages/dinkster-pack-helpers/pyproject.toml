@@ -20,4 +20,4 @@ packages = ["src/dinkster_pack_helpers"]
 
 [tool.dinkster]
 official-library = true
-engine = ">=0.0.2,<0.1"
+engine = ">=0.0.21,<0.1"
