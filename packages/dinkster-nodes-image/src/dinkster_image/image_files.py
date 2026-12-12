@@ -669,8 +669,17 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                             }
                         ),
                         **(
-                            {"pick:pick.nth": MappingSource.copy("select_every_nth")}
+                            {
+                                "pick:pick.nth": MappingSource.copy("select_every_nth"),
+                            }
                             if picked
+                            else {}
+                        ),
+                        **(
+                            {
+                                "cap:skip_missing": MappingSource.constant(True),
+                            }
+                            if capped
                             else {}
                         ),
                         **(

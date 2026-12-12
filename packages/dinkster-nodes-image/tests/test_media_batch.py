@@ -3,10 +3,24 @@
 import pytest
 import torch
 from dinkster_api.v1 import Item, Members, Record, is_edited_media, materialize_image
-from dinkster_image.media_batch import Batch, EditBatch, PickFromBatch
+from dinkster_image.media_batch import Batch, EditBatch, PickFromBatch, SplitBatch
 from dinkster_inference.cli_args import args
 
 args.cpu = True
+
+
+def test_split_preserves_empty_halves_and_all_frames_for_both_kinds() -> None:
+    for channels in ((), (3,)):
+        source = torch.arange(17000 * 6, dtype=torch.float32).reshape(17000, 2, 3)
+        if channels:
+            source = source.unsqueeze(-1).expand(-1, -1, -1, 3)
+        for batch in (source, source[:0]):
+            for position, cut in ((0, 0), (-1, 16999), (2, 2), (18000, 17000), (-18000, 0)):
+                cut = min(cut, len(batch))
+                result = SplitBatch.execute(batch=batch, split_at=position)
+                assert (result["first_count"], result["second_count"]) == (cut, len(batch) - cut)
+                torch.testing.assert_close(materialize_image(result["first"]), batch[:cut])
+                torch.testing.assert_close(materialize_image(result["second"]), batch[cut:])
 
 
 def test_batch_preserves_order_kind_and_normalizes_to_first_dimensions() -> None:
@@ -37,7 +51,9 @@ def test_pick_selects_frames_in_requested_order_for_both_kinds() -> None:
             ("indexes", {"indexes": [-1, 1, 1, 0]}, [9, 3, 3, 1]),
             ("indexes", {"indexes": "0, 2, 1:5:2"}, [1, 5, 3, 7]),
             ("indexes", {"indexes": "::-2"}, [9, 5, 1]),
-            ("indexes", {"indexes": "4:0:-2"}, [9, 5]),
+            ("indexes", {"indexes": "4:0:-2"}, []),
+            ("indexes", {"indexes": "0:5:-1"}, [9, 7, 5, 3, 1]),
+            ("indexes", {"indexes": "1:7:2"}, [3, 7]),
             ("indexes", {"indexes": ":99:2"}, [1, 5, 9]),
         ):
             result = PickFromBatch.execute(batch=source, pick=Record(key, fields))["batch"]
@@ -48,18 +64,33 @@ def test_pick_selects_frames_in_requested_order_for_both_kinds() -> None:
             )
         with pytest.raises(ValueError, match="outside the batch"):
             PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "5"}))
-        with pytest.raises(ValueError, match="pick.indexes.*outside the batch"):
-            PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "1:7:2"}))
         skipped = PickFromBatch.execute(
             batch=source,
             pick=Record("indexes", {"indexes": "-10:10:3, 10:0:-3, 99"}),
             skip_missing=True,
         )["batch"]
-        torch.testing.assert_close(
-            skipped.flatten(), torch.tensor([3, 9, 9, 3], dtype=source.dtype)
-        )
+        torch.testing.assert_close(skipped.flatten(), torch.tensor([1, 7], dtype=source.dtype))
         with pytest.raises(ValueError, match="nonzero step"):
             PickFromBatch.execute(batch=source, pick=Record("indexes", {"indexes": "::0"}))
+        for text in ("0:0", "99", "", ","):
+            pick = Record("indexes", {"indexes": text})
+            empty = PickFromBatch.execute(batch=source, pick=pick, skip_missing=True)["batch"]
+            torch.testing.assert_close(empty, source[:0])
+        with pytest.raises(ValueError, match="outside the batch"):
+            PickFromBatch.execute(
+                batch=source,
+                pick=Record("indexes", {"indexes": "99"}),
+            )
+        empty_range = PickFromBatch.execute(
+            batch=source, pick=Record("range", {"start": 2, "count": 0})
+        )["batch"]
+        torch.testing.assert_close(materialize_image(empty_range), source[:0])
+        for start in (5, -6):
+            with pytest.raises(ValueError, match="outside the batch"):
+                PickFromBatch.execute(
+                    batch=source,
+                    pick=Record("range", {"start": start, "count": 0}),
+                )
 
 
 def test_random_pick_replays_without_duplicates_in_source_order() -> None:
