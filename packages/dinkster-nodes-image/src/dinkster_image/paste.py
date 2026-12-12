@@ -118,7 +118,10 @@ class PasteBack(Node):
                             combo("method", (*RESIZE_METHODS, "lanczos (full precision)")),
                             default="bilinear",
                         ),
-                        combo("see_through_parts", ("show the original", "stay see-through")),
+                        replace(
+                            combo("see_through_parts", ("show the original", "stay see-through")),
+                            label="see-through parts",
+                        ),
                         batch_count_input(),
                     ),
                 ),
