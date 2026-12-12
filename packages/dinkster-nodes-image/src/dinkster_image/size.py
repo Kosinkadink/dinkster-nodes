@@ -21,12 +21,14 @@ from dinkster_api.v1 import (
     Choice,
     ColorWidget,
     ComboWidget,
+    Formula,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
     Option,
     Output,
@@ -203,10 +205,31 @@ class Resize(Node):
                         Option(
                             "size",
                             rows=(
-                                number("width", 512),
-                                number("height", 512),
+                                *(
+                                    replace(
+                                        number(side, 512),
+                                        widget=NumberWidget(
+                                            min=0,
+                                            max=65536,
+                                            special={0: "auto"},
+                                            chain=NumberChain(
+                                                ("width", "height"), "follow_picture"
+                                            ),
+                                            auto_value=Formula(
+                                                f"{side}(input) if {other} == 0 else "
+                                                f"max(1, round({side}(input) * {other} / "
+                                                f"{other}(input)))"
+                                            ),
+                                        ),
+                                    )
+                                    for side, other in (("width", "height"), ("height", "width"))
+                                ),
                                 Choice(
                                     "fit",
+                                    disabled=Formula(
+                                        "(known(width) and width == 0) or "
+                                        "(known(height) and height == 0)"
+                                    ),
                                     options=(
                                         Option("stretch"),
                                         Option("fit inside"),
