@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from enum import Enum
 from typing import Any
 
@@ -14,10 +15,13 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
     Record,
+    ReplacementCase,
+    ReplacementRule,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
@@ -53,15 +57,6 @@ class PorterDuffMode(Enum):
     SRC_OUT = 15
     SRC_OVER = 16
     XOR = 17
-
-
-def _resize_mask(mask: Any, shape: tuple[int, int]) -> Any:
-    torch = importlib.import_module("torch")
-    return torch.nn.functional.interpolate(
-        mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])),
-        size=(shape[0], shape[1]),
-        mode="bilinear",
-    ).squeeze(1)
 
 
 def _porter_duff_composite(
@@ -304,19 +299,48 @@ class JoinImageWithAlpha(Node):
             body=(
                 Input("image", _IMAGE),
                 Input("alpha", _MASK),
+                batch_resize_section(counts=True),
                 Output("IMAGE", _IMAGE),
             ),
         )
-        return with_identity_replacement(schema, "JoinImageWithAlpha")
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="JoinImageWithAlpha",
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "alpha": MappingSource.copy("alpha"),
+                                "if_sizes_differ.method": MappingSource.constant("bilinear"),
+                                "if_sizes_differ.antialias": MappingSource.constant(False),
+                                "if_sizes_differ.fit": MappingSource.constant("stretch"),
+                            },
+                            slot_variants={"if_sizes_differ": "resize to the first"},
+                            outputs={"IMAGE": "IMAGE"},
+                        ),
+                    ),
+                ),
+            ),
+        )
 
     @classmethod
-    def execute(cls, *, image: Any, alpha: Any) -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        image: Any,
+        alpha: Any,
+        if_sizes_differ: Record | None = None,
+        if_counts_differ: str = "repeat the last",
+    ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
-        utils = importlib.import_module("dinkster_inference.utils")
-        image = materialize_image(image)
+        image = match_image_channels(
+            [materialize_image(image)], kind="color", node="Join Image with Alpha"
+        )[0]
         alpha = materialize_image(alpha)
-        batch_size = max(len(image), len(alpha))
-        alpha = 1.0 - _resize_mask(alpha.to(image), image.shape[1:3])
-        alpha = utils.repeat_to_batch_size(alpha, batch_size)
-        image = utils.repeat_to_batch_size(image, batch_size)
-        return cls.outputs(IMAGE=torch.cat((image[..., :3], alpha.unsqueeze(-1)), dim=-1))
+        image, alpha = match_media_sizes(
+            match_batch_counts([image, alpha.to(image)], if_counts_differ), if_sizes_differ
+        )
+        return cls.outputs(IMAGE=torch.cat((image, (1.0 - alpha).unsqueeze(-1)), dim=-1))
