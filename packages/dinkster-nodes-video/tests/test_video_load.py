@@ -183,6 +183,9 @@ def test_video_import_preserves_model_fit(source: str, start: float) -> None:
         assert frames.slot_variants[prefix + "fit_to"] == expected
         assert frames.inputs[prefix + "width"] == 34
         assert frames.inputs[prefix + "frame_count"] == 19
+        assert frames.inputs[prefix + "method"] == (
+            "bicubic (ffmpeg)" if "FFmpeg" in source else "lanczos"
+        )
         if "FFmpeg" not in source:
             assert frames.slot_variants[prefix + "pick"] == "every-nth"
             assert frames.inputs[prefix + "pick.nth"] == 3
