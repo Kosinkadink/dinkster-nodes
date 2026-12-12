@@ -276,7 +276,7 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
 
 
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
-    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
 
     schemas = {s.node_type: s for s in (SaveImage.define_schema(), SaveVideo.define_schema())}
@@ -304,7 +304,10 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     assert animated.node_type == "dinkster.video.save_video"
     assert dict(animated.slot_variants) == {"video": "images", "format": "avif"}
     assert animated.inputs["video"] == Link("up", "IMAGE")
-    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (12.0, "once")
+    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (
+        TypedLiteral("FLOAT", 12.0),
+        "once",
+    )
     assert animated.inputs["format.quality"] == 70
     webp = imported("SaveAnimatedWEBP", {}, fps=8.0, quality=55, lossless=False, method="slowest")
     assert webp.node_type == "dinkster.video.save_video"
