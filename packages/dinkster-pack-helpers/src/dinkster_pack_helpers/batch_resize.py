@@ -48,7 +48,7 @@ def batch_resize_section(
     fixed_size: bool = False,
     fixed_count: bool = False,
 ) -> Section:
-    methods = RESIZE_METHODS[:-1] if latent else RESIZE_METHODS
+    methods = RESIZE_METHODS[:-1] if latent else (*RESIZE_METHODS, "lanczos (full precision)")
     return Section(
         "advanced",
         label="Advanced",
@@ -198,6 +198,19 @@ def resize_spatial(
         if mask:
             planes = planes.reshape(-1, 1, *planes.shape[-2:])
         result = utils.common_upscale(planes, width, height, method, "disabled")
+    elif method == "lanczos (full precision)":
+        torch = importlib.import_module("torch")
+        np = importlib.import_module("numpy")
+        image = importlib.import_module("PIL.Image")
+        # Pillow's float planes retain overshoot between passes and do not quantize to bytes.
+        source = planes.reshape(-1, *planes.shape[-2:]).detach().float().cpu().numpy()
+        resized = np.stack(
+            [
+                np.asarray(image.fromarray(plane).resize((width, height), image.Resampling.LANCZOS))
+                for plane in source
+            ]
+        )
+        result = torch.from_numpy(resized).to(planes)
     else:
         planes = planes.reshape(-1, 1, *planes.shape[-2:])
         torch = importlib.import_module("torch")
