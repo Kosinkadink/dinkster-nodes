@@ -77,6 +77,31 @@ def test_imported_batches_preserve_source_filtering_and_every_frame() -> None:
         )
         actual = result["LATENT"]["samples"] if kind == "latent" else result["batch"]
         torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=source)
+        if source.startswith("VHS_"):
+            for a, b, supplied in (
+                (first, second, values),
+                (second, first, values[::-1]),
+            ):
+                inputs.update(zip(names, supplied, strict=True))
+                inputs["merge_strategy"] = "match B"
+                migrated = migrate_node_replacements(
+                    Graph({"batch": GraphNode(source, inputs)}),
+                    {s.node_type: s for s in (schema, ImageInfo.schema(), GetLatentSize.schema())},
+                ).nodes["batch"]
+                assert isinstance(migrated, GraphNode)
+                flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
+                result = node.execute(
+                    **nest_inputs(
+                        schema.body, migrated.inputs, dict(flat.members), dict(flat.choices)
+                    )
+                )
+                actual = result["LATENT"]["samples"] if kind == "latent" else result["batch"]
+                expected_last = torch.cat((F.interpolate(a, b.shape[-2:], mode=method), b))
+                if kind == "mask":
+                    expected_last = expected_last[:, 0]
+                elif kind == "image":
+                    expected_last = expected_last.movedim(1, -1)
+                torch.testing.assert_close(actual, expected_last, rtol=0, atol=0, msg=source)
 
 
 def test_count_matching_repeats_last_without_cycling_or_losing_longer_frames() -> None:
@@ -140,6 +165,14 @@ def test_sizes_crop_before_filtering_and_keep_mask_and_picture_filters_distinct(
         # A center crop must retain pixels even when rounding would remove both halves.
         actual = resize_spatial(torch.full((1, 4, 4), 0.75), size)
         torch.testing.assert_close(actual, torch.full((1, *size), 0.75))
+    last = torch.full((2, 4, 7, 3), 0.3)
+    matched = match_media_sizes(
+        [first, picture, last],
+        Record("resize to the last", {"method": "bilinear", "fit": "stretch", "antialias": False}),
+    )
+    for actual, original in zip(matched, [first, picture, last], strict=True):
+        expected = F.interpolate(original.movedim(-1, 1), (4, 7), mode="bilinear").movedim(1, -1)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 
 
 def test_full_precision_lanczos_keeps_float_planes_and_ordinary_lanczos_pixels() -> None:

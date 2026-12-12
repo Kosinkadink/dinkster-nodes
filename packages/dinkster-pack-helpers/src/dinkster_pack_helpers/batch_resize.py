@@ -66,7 +66,11 @@ def batch_resize_section(
                             *(
                                 ()
                                 if fixed_size
-                                else ("resize to the largest", "resize to the smallest")
+                                else (
+                                    *(("resize to the last",) if reference == "first" else ()),
+                                    "resize to the largest",
+                                    "resize to the smallest",
+                                )
                             ),
                         )
                     ),
@@ -138,6 +142,8 @@ def batch_target_size(
         return first
     if key == f"resize to the {reference}":
         return sizes[0]
+    if key == "resize to the last":
+        return sizes[-1]
     if key == "resize to the largest":
         return max(sizes, key=lambda size: size[0] * size[1])
     if key == "resize to the smallest":
