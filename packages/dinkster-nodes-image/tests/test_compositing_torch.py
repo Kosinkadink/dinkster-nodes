@@ -8,8 +8,10 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     IMAGE_TYPE,
     MASK_TYPE,
+    Record,
     TypeExpr,
 )
+from dinkster_graph import Graph, GraphNode, migrate_node_replacements
 from dinkster_image.ported.compositing import (
     JoinImageWithAlpha,
     PorterDuffImageComposite,
@@ -36,6 +38,44 @@ def test_compositing_materializes_decoded_masks() -> None:
     )
     torch.testing.assert_close(result["IMAGE"], torch.full((1, 2, 3, 3), 5.0 / 13.0))
     torch.testing.assert_close(result["MASK"], torch.full((1, 2, 3), 3.0 / 16.0))
+
+    schema = PorterDuffImageComposite.schema()
+    imported = migrate_node_replacements(
+        Graph({"composite": GraphNode("PorterDuffImageComposite", {"mode": "SRC_OVER"})}),
+        {schema.node_type: schema},
+    ).nodes["composite"]
+    assert isinstance(imported, GraphNode)
+    assert imported.slot_variants == {"if_sizes_differ": "resize to the destination"}
+    assert imported.inputs == {
+        "mode": "SRC_OVER",
+        "if_sizes_differ.method": "bicubic",
+        "if_sizes_differ.antialias": False,
+        "if_sizes_differ.fit": "fill and crop",
+        "if_counts_differ": "stop at the shorter",
+    }
+    batches = {
+        "source": source.repeat(2, 1, 1, 1),
+        "source_alpha": source_alpha,
+        "destination": destination.repeat(3, 1, 1, 1),
+        "destination_alpha": np.repeat(destination_alpha, 2, axis=0),
+    }
+    matched = PorterDuffImageComposite.execute(
+        **batches,
+        mode=imported.inputs["mode"],
+        if_counts_differ=imported.inputs["if_counts_differ"],
+        if_sizes_differ=Record(
+            imported.slot_variants["if_sizes_differ"],
+            {
+                key.removeprefix("if_sizes_differ."): value
+                for key, value in imported.inputs.items()
+                if key.startswith("if_sizes_differ.")
+            },
+        ),
+    )
+    torch.testing.assert_close(matched["IMAGE"], result["IMAGE"])
+    torch.testing.assert_close(matched["MASK"], result["MASK"])
+    native = PorterDuffImageComposite.execute(**batches, mode="SRC_OVER")
+    assert len(native["IMAGE"]) == 3
 
     split = SplitImageWithAlpha.execute(
         image=torch.cat((source, torch.full((1, 2, 3, 1), 0.25)), -1)
