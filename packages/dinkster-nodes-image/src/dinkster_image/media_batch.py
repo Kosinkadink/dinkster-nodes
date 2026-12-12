@@ -391,7 +391,7 @@ class SplitBatch(Node):
             category="image/batch",
             body=(
                 Input("batch", _MEDIA, accepts_edits=True),
-                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
                 Output("first", _MEDIA),
                 Output("first_count", TypeExpr.concrete(CORE_INT)),
                 Output("second", _MEDIA),
@@ -433,7 +433,7 @@ class SplitBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+    def execute(cls, *, batch: Any, split_at: int = 1) -> Mapping[str, object]:
         size, _, _, mask = media_dimensions(batch)
         cut = slice(None, split_at).indices(size)[1]
         if is_non_cpu_tensor(batch):

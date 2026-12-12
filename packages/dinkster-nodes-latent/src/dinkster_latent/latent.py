@@ -654,7 +654,7 @@ class SplitLatentBatch(Node):
             category="model/latent/batch",
             body=(
                 Input("batch", _LATENT),
-                _integer("split_at", 0, -(2**53 - 1), 2**53 - 1),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
                 Output("first", _LATENT),
                 Output("first_count", TypeExpr.concrete(CORE_INT)),
                 Output("second", _LATENT),
@@ -692,7 +692,7 @@ class SplitLatentBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, split_at: int = 0) -> Mapping[str, object]:
+    def execute(cls, *, batch: Any, split_at: int = 1) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         latent = materialize_latent(batch)
         size = len(latent["samples"])
