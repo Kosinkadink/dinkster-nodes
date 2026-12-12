@@ -62,6 +62,7 @@ def _schema(node_type: str, display_name: str, *, encode: bool, tiled: bool) -> 
             OutputSpec(
                 "LATENT" if encode else "IMAGE",
                 TypeExpr.concrete(LATENT_TYPE if encode else IMAGE_TYPE),
+                preserve_precision=encode,
             ),
         ),
     )

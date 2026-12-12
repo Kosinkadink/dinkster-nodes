@@ -52,7 +52,7 @@ def _mask_schema(node_type: str, display_name: str, inputs: tuple[InputSpec, ...
         display_name=display_name,
         category=_MASK_CATEGORY,
         inputs=inputs,
-        outputs=(OutputSpec("MASK", _MASK),),
+        outputs=(OutputSpec("MASK", _MASK, preserve_precision=False),),
     )
 
 
@@ -171,8 +171,8 @@ class MaskToImage(Node):
             node_type="dinkster.image.mask_to_image",
             display_name="Convert Mask to Image",
             category=_MASK_CATEGORY,
-            inputs=(InputSpec("mask", _MASK),),
-            outputs=(OutputSpec("IMAGE", _IMAGE),),
+            inputs=(InputSpec("mask", _MASK, preserve_precision=False),),
+            outputs=(OutputSpec("IMAGE", _IMAGE, preserve_precision=False),),
         )
         return with_identity_replacement(schema, "MaskToImage")
 
@@ -191,7 +191,7 @@ class ImageToMask(Node):
                 "dinkster.image.image_to_mask",
                 "Convert Image to Mask",
                 (
-                    InputSpec("image", _IMAGE),
+                    InputSpec("image", _IMAGE, preserve_precision=False),
                     InputSpec(
                         "channel",
                         _COMBO,
@@ -282,7 +282,11 @@ class InvertMask(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _mask_schema("dinkster.image.invert_mask", "Invert Mask", (InputSpec("mask", _MASK),)),
+            _mask_schema(
+                "dinkster.image.invert_mask",
+                "Invert Mask",
+                (InputSpec("mask", _MASK, preserve_precision=False),),
+            ),
             "InvertMask",
         )
 
@@ -299,7 +303,7 @@ class CropMask(Node):
                 "dinkster.image.crop_mask",
                 "Crop Mask",
                 (
-                    InputSpec("mask", _MASK),
+                    InputSpec("mask", _MASK, preserve_precision=False),
                     _integer("x", 0, 0, _MAX_RESOLUTION, 1),
                     _integer("y", 0, 0, _MAX_RESOLUTION, 1),
                     _integer("width", 512, 1, _MAX_RESOLUTION, 1),
@@ -385,7 +389,7 @@ class FeatherMask(Node):
                 "dinkster.image.feather_mask",
                 "Feather Mask",
                 (
-                    InputSpec("mask", _MASK),
+                    InputSpec("mask", _MASK, preserve_precision=False),
                     _integer("left", 0, 0, _MAX_RESOLUTION, 1),
                     _integer("top", 0, 0, _MAX_RESOLUTION, 1),
                     _integer("right", 0, 0, _MAX_RESOLUTION, 1),

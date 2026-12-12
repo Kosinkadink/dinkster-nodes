@@ -42,6 +42,7 @@ from dinkster_api.v1 import (
     annotate_image,
     annotate_mask,
     attach_saved_artifact,
+    current_execution_context,
     current_export_snapshot,
     initialize_inference_process,
     materialize_image,
@@ -209,6 +210,15 @@ def _asset_input(category: Literal["input", "output"]) -> InputSpec:
     )
 
 
+def _quantize_8bit(batch: Any) -> Any:
+    torch = importlib.import_module("torch")
+    scaled = torch.clamp(batch, 0, 1) * 255.0
+    context = current_execution_context()
+    if context is not None and context.image_storage_float16:
+        scaled = scaled + 0.5
+    return torch.floor(scaled)
+
+
 def _save_animation(
     images: Any,
     filename_prefix: str,
@@ -219,7 +229,7 @@ def _save_animation(
     torch = importlib.import_module("torch")
     image_module = importlib.import_module("PIL.Image")
     batch = image_batch(images)
-    pixels = torch.floor(torch.clamp(batch, 0, 1) * 255).to(torch.uint8).cpu().numpy()
+    pixels = _quantize_8bit(batch).to(torch.uint8).cpu().numpy()
     frames = [image_module.fromarray(frame) for frame in pixels]
     initialize_inference_process()
     submitted = (
@@ -282,7 +292,7 @@ class SaveImage(Node):
             category="image",
             description="Saves the input images to your ComfyUI output directory.",
             inputs=(
-                InputSpec("images", _IMAGE, doc="The images to save."),
+                InputSpec("images", _IMAGE, preserve_precision=False, doc="The images to save."),
                 InputSpec(
                     "filename_prefix",
                     _STRING,
@@ -302,7 +312,7 @@ class SaveImage(Node):
                     adjacent_to="filename_prefix",
                 ),
             ),
-            outputs=(OutputSpec("images", _IMAGE),),
+            outputs=(OutputSpec("images", _IMAGE, preserve_precision=False),),
             idempotent=False,
             output_node=True,
             search_terms=(
@@ -328,7 +338,6 @@ class SaveImage(Node):
             else current_export_snapshot()
         )
         writer = image_writer()
-        torch = importlib.import_module("torch")
         target = writer.output_target(
             filename_prefix,
             mount=mount,
@@ -338,7 +347,7 @@ class SaveImage(Node):
 
         def sources() -> Iterator[BytesIO]:
             for index in range(batch.shape[0]):
-                image = torch.floor(torch.clamp(batch[index : index + 1], 0, 1) * 255.0) / 255.0
+                image = _quantize_8bit(batch[index : index + 1]) / 255.0
                 encoded = render_image_png(image)
                 if submitted is not None:
                     encoded = inject_png_metadata(
@@ -373,8 +382,8 @@ class PreviewImage(Node):
             display_name="Preview Image",
             category="image",
             description="Preview the images without saving them to the ComfyUI output directory.",
-            inputs=(InputSpec("images", _IMAGE),),
-            outputs=(OutputSpec("images", _IMAGE, preview=True),),
+            inputs=(InputSpec("images", _IMAGE, preserve_precision=False),),
+            outputs=(OutputSpec("images", _IMAGE, preview=True, preserve_precision=False),),
             output_node=True,
             search_terms=(
                 "preview",
@@ -401,7 +410,7 @@ class SaveAnimatedWEBP(Node):
             display_name="Save Animated WEBP",
             category="image",
             inputs=(
-                InputSpec("images", _IMAGE),
+                InputSpec("images", _IMAGE, preserve_precision=False),
                 InputSpec(
                     "filename_prefix",
                     _STRING,
@@ -430,7 +439,7 @@ class SaveAnimatedWEBP(Node):
                     adjacent_to="filename_prefix",
                 ),
             ),
-            outputs=(OutputSpec("images", _IMAGE),),
+            outputs=(OutputSpec("images", _IMAGE, preserve_precision=False),),
             idempotent=False,
             output_node=True,
         )
@@ -474,7 +483,7 @@ class SaveAnimatedPNG(Node):
             display_name="Save Animated PNG",
             category="image",
             inputs=(
-                InputSpec("images", _IMAGE),
+                InputSpec("images", _IMAGE, preserve_precision=False),
                 InputSpec(
                     "filename_prefix",
                     _STRING,
@@ -503,7 +512,7 @@ class SaveAnimatedPNG(Node):
                     adjacent_to="filename_prefix",
                 ),
             ),
-            outputs=(OutputSpec("images", _IMAGE),),
+            outputs=(OutputSpec("images", _IMAGE, preserve_precision=False),),
             idempotent=False,
             output_node=True,
         )
@@ -648,7 +657,10 @@ class LoadImage(Node):
             display_name="Load Image",
             category="image",
             inputs=(_asset_input("input"),),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
+            outputs=(
+                OutputSpec("IMAGE", _IMAGE, preserve_precision=False),
+                OutputSpec("MASK", _MASK, preserve_precision=False),
+            ),
             search_terms=(
                 "load image",
                 "open image",
@@ -682,7 +694,7 @@ class LoadImageMask(Node):
                     widget=ComboWidget(options=("alpha", "red", "green", "blue")),
                 ),
             ),
-            outputs=(OutputSpec("MASK", _MASK),),
+            outputs=(OutputSpec("MASK", _MASK, preserve_precision=False),),
             search_terms=("import mask", "alpha mask", "channel mask"),
         )
         return with_identity_replacement(schema, "LoadImageMask")
@@ -716,7 +728,10 @@ class LoadImageOutput(LoadImage):
                 "allowing for easy iteration."
             ),
             inputs=(_asset_input("output"),),
-            outputs=(OutputSpec("IMAGE", _IMAGE), OutputSpec("MASK", _MASK)),
+            outputs=(
+                OutputSpec("IMAGE", _IMAGE, preserve_precision=False),
+                OutputSpec("MASK", _MASK, preserve_precision=False),
+            ),
             search_terms=("output image", "previous generation"),
         )
         return with_identity_replacement(schema, "LoadImageOutput")

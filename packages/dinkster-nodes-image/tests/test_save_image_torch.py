@@ -260,6 +260,71 @@ def test_save_image_writes_each_cpu_batch_item_and_preserves_source(
     assert torch.equal(images[0, 0, 0], torch.tensor([0.0, 0.5, 1.0]))
 
 
+def test_float16_storage_load_save_keeps_every_eight_bit_level(tmp_path: Path, monkeypatch) -> None:
+    from dinkster_image import register_types
+    from dinkster_memory import GovernorReservationService, MemoryGovernor
+    from dinkster_protocol import Invocation
+    from dinkster_schema import build_node_types
+    from dinkster_values import ASSET_TYPE, TypeRegistry, register_core_types
+    from dinkster_workers import InProcessWorker
+
+    default, _ = _mount(tmp_path, monkeypatch)
+    levels = np.arange(256, dtype=np.uint8)
+    original = np.stack((levels, levels[::-1], np.roll(levels, 37)), axis=-1)[None]
+    path = tmp_path / "levels.png"
+    Image.fromarray(original).save(path)
+    asset = AssetRef(
+        digest_file(path),
+        path.name,
+        path.stat().st_size,
+        resolver=SimpleNamespace(resolve=lambda _digest: path),
+    )
+
+    async def scenario():
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        worker = InProcessWorker(
+            build_node_types((LoadImage, SaveImage)),
+            registry,
+            reservations=GovernorReservationService(MemoryGovernor({"ram": 1024 * 1024})),
+        )
+        for compact in (False, True):
+            loaded = await worker.invoke(
+                Invocation(
+                    f"load-{compact}",
+                    "load",
+                    "dinkster.image.load_image",
+                    {"image": registry.wrap(ASSET_TYPE, asset)},
+                    LoadImage.define_schema(),
+                    image_storage_float16=compact,
+                )
+            )
+            assert loaded.error is None, loaded.error
+            assert loaded.outputs is not None
+            assert loaded.outputs["IMAGE"].meta.get("storage_dtype") == (
+                "fp16" if compact else "fp32"
+            )
+            saved = await worker.invoke(
+                Invocation(
+                    f"save-{compact}",
+                    "save",
+                    "dinkster.image.save_image",
+                    {
+                        "images": loaded.outputs["IMAGE"],
+                        "filename_prefix": registry.wrap(CORE_STRING, f"roundtrip-{compact}"),
+                    },
+                    SaveImage.define_schema(),
+                    image_storage_float16=compact,
+                )
+            )
+            assert saved.error is None, saved.error
+            with Image.open(default / f"roundtrip-{compact}_00001_.png") as result:
+                np.testing.assert_array_equal(np.asarray(result), original)
+
+    asyncio.run(scenario())
+
+
 def test_painter_no_paint_uses_background_or_only_first_base_frame() -> None:
     result = Painter.execute(width=3, height=2, bg_color="#1950c8")
     expected = torch.tensor([25, 80, 200], dtype=torch.float32).expand(1, 2, 3, 3) / 255

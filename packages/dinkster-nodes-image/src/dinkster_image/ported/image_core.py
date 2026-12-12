@@ -63,7 +63,7 @@ def _schema(
         display_name=display_name,
         category=category,
         inputs=inputs,
-        outputs=(OutputSpec("IMAGE", _IMAGE),),
+        outputs=(OutputSpec("IMAGE", _IMAGE, preserve_precision=False),),
     )
 
 
@@ -76,7 +76,7 @@ class ImageScale(Node):
                 "Upscale Image",
                 "image/upscaling",
                 (
-                    InputSpec("image", _IMAGE),
+                    InputSpec("image", _IMAGE, preserve_precision=False),
                     _combo("upscale_method", _UPSCALE_METHODS),
                     _integer("width", 512, 0, 16384, 1),
                     _integer("height", 512, 0, 16384, 1),
@@ -111,7 +111,7 @@ class ImageScaleBy(Node):
                 "Upscale Image By",
                 "image/upscaling",
                 (
-                    InputSpec("image", _IMAGE),
+                    InputSpec("image", _IMAGE, preserve_precision=False),
                     _combo("upscale_method", _UPSCALE_METHODS),
                     InputSpec(
                         "scale_by",
@@ -143,7 +143,7 @@ class ImageInvert(Node):
                 "dinkster.image.image_invert",
                 "Invert Image Colors",
                 "image/color",
-                (InputSpec("image", _IMAGE),),
+                (InputSpec("image", _IMAGE, preserve_precision=False),),
             ),
             "ImageInvert",
         )
@@ -164,7 +164,10 @@ class ImageBatch(Node):
                 "dinkster.image.image_batch",
                 "Batch Images (DEPRECATED)",
                 "image/batch",
-                (InputSpec("image1", _IMAGE), InputSpec("image2", _IMAGE)),
+                (
+                    InputSpec("image1", _IMAGE, preserve_precision=False),
+                    InputSpec("image2", _IMAGE, preserve_precision=False),
+                ),
             ),
             "ImageBatch",
         )
@@ -237,13 +240,13 @@ class ImagePadForOutpaint(Node):
             display_name="Pad Image for Outpainting",
             category="image/transform",
             inputs=(
-                InputSpec("image", _IMAGE),
+                InputSpec("image", _IMAGE, preserve_precision=False),
                 *(_integer(side, 0, 0, 16384, 8) for side in ("left", "top", "right", "bottom")),
                 _integer("feathering", 40, 0, 16384, 1, advanced=True),
             ),
             outputs=(
-                OutputSpec("IMAGE", _IMAGE),
-                OutputSpec("MASK", TypeExpr.concrete(MASK_TYPE)),
+                OutputSpec("IMAGE", _IMAGE, preserve_precision=False),
+                OutputSpec("MASK", TypeExpr.concrete(MASK_TYPE), preserve_precision=False),
             ),
         )
         return with_identity_replacement(schema, "ImagePadForOutpaint")

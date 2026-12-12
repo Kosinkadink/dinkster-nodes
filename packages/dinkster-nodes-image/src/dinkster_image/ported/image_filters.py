@@ -71,7 +71,7 @@ def _schema(
         display_name=display_name,
         category=category,
         inputs=inputs,
-        outputs=(OutputSpec("IMAGE", _IMAGE),),
+        outputs=(OutputSpec("IMAGE", _IMAGE, preserve_precision=False),),
     )
 
 
@@ -106,8 +106,8 @@ class ImageBlend(Node):
                 "Blend Images",
                 "image/filters",
                 (
-                    InputSpec("image1", _IMAGE),
-                    InputSpec("image2", _IMAGE),
+                    InputSpec("image1", _IMAGE, preserve_precision=False),
+                    InputSpec("image2", _IMAGE, preserve_precision=False),
                     _number("blend_factor", _FLOAT, 0.5, 0.0, 1.0, 0.01),
                     _combo("blend_mode", _BLEND_MODES),
                 ),
