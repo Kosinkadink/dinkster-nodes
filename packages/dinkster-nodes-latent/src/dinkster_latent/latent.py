@@ -663,12 +663,13 @@ class SplitLatentBatch(Node):
             replacements=(
                 ReplacementRule(
                     "VHS_SplitLatents",
-                    (
+                    tuple(
                         ReplacementCase.build(
                             target,
+                            when=when,
                             inputs={
                                 "batch": MappingSource.copy("latents"),
-                                "split_at": MappingSource.copy("split_index"),
+                                "split_at": position,
                             },
                             outputs={
                                 "first": "LATENT_A",
@@ -676,7 +677,17 @@ class SplitLatentBatch(Node):
                                 "second": "LATENT_B",
                                 "second_count": "B_count",
                             },
-                        ),
+                        )
+                        for when, position in (
+                            (
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("split_index"),
+                                    ReplacementPredicate.value_present("split_index"),
+                                ),
+                                MappingSource.copy("split_index"),
+                            ),
+                            (None, MappingSource.constant(0)),
+                        )
                     ),
                     migration=ReplacementMigration(("latents", "split_index")),
                     source_body=(

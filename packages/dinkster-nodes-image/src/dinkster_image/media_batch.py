@@ -400,12 +400,13 @@ class SplitBatch(Node):
             replacements=tuple(
                 ReplacementRule(
                     source,
-                    (
+                    tuple(
                         ReplacementCase.build(
                             target,
+                            when=when,
                             inputs={
                                 "batch": MappingSource.copy(name),
-                                "split_at": MappingSource.copy("split_index"),
+                                "split_at": position,
                             },
                             outputs={
                                 "first": f"{output}_A",
@@ -413,7 +414,17 @@ class SplitBatch(Node):
                                 "second": f"{output}_B",
                                 "second_count": "B_count",
                             },
-                        ),
+                        )
+                        for when, position in (
+                            (
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.input_connected("split_index"),
+                                    ReplacementPredicate.value_present("split_index"),
+                                ),
+                                MappingSource.copy("split_index"),
+                            ),
+                            (None, MappingSource.constant(0)),
+                        )
                     ),
                     migration=ReplacementMigration((name, "split_index")),
                     source_body=(
