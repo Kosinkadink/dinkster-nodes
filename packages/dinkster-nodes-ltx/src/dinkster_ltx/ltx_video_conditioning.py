@@ -75,6 +75,28 @@ def get_noise_mask(latent: Mapping[str, Any], torch: Any) -> Any:
     )
 
 
+def latent_with_guide_samples(
+    source: Mapping[str, Any], samples: Any, noise_mask: Any
+) -> dict[str, Any]:
+    result = {**source, "samples": samples, "noise_mask": noise_mask}
+    description = source.get("description", {})
+    temporal = description.get("temporal", {})
+    old_count, count = source["samples"].shape[2], samples.shape[2]
+    if count == old_count or description.get("kind") != "video" or temporal.get("axis") != 2:
+        return result
+    sizes = temporal.get("sizes")
+    if sizes is None:
+        if "first" not in temporal or "stride" not in temporal:
+            return result
+        sizes = [temporal["first"]] + [temporal["stride"]] * (old_count - 1)
+    # Appended guide cells condition the clip but add no output frames.
+    sizes = list(sizes[:count]) + [0] * max(0, count - old_count)
+    result["description"] = {**description, "temporal": {"axis": 2, "sizes": sizes}}
+    result["frame_count_latent"] = count
+    result["picture_frames"] = sum(sizes)
+    return result
+
+
 class LTXVImgToVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -273,5 +295,5 @@ class LTXVCropGuides(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": samples, "noise_mask": noise_mask},
+            latent=latent_with_guide_samples(source, samples, noise_mask),
         )
