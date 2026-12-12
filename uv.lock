@@ -1294,7 +1294,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-ltx"
-version = "0.0.14"
+version = "0.0.15"
 source = { editable = "packages/dinkster-nodes-ltx" }
 dependencies = [
     { name = "av" },
