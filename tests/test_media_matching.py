@@ -83,25 +83,35 @@ def test_imported_batches_preserve_source_filtering_and_every_frame() -> None:
                 (second, first, values[::-1]),
             ):
                 inputs.update(zip(names, supplied, strict=True))
-                inputs["merge_strategy"] = "match B"
-                migrated = migrate_node_replacements(
-                    Graph({"batch": GraphNode(source, inputs)}),
-                    {s.node_type: s for s in (schema, ImageInfo.schema(), GetLatentSize.schema())},
-                ).nodes["batch"]
-                assert isinstance(migrated, GraphNode)
-                flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
-                result = node.execute(
-                    **nest_inputs(
-                        schema.body, migrated.inputs, dict(flat.members), dict(flat.choices)
+                for strategy, target_size in (
+                    ("match B", b.shape[-2:]),
+                    ("match smaller", (3, 5)),
+                    ("match larger", (9, 7)),
+                ):
+                    inputs["merge_strategy"] = strategy
+                    migrated = migrate_node_replacements(
+                        Graph({"batch": GraphNode(source, inputs)}),
+                        {
+                            s.node_type: s
+                            for s in (schema, ImageInfo.schema(), GetLatentSize.schema())
+                        },
+                    ).nodes["batch"]
+                    assert isinstance(migrated, GraphNode)
+                    flat = flatten_body(schema.body, migrated.inputs, {}, migrated.slot_variants)
+                    result = node.execute(
+                        **nest_inputs(
+                            schema.body, migrated.inputs, dict(flat.members), dict(flat.choices)
+                        )
                     )
-                )
-                actual = result["LATENT"]["samples"] if kind == "latent" else result["batch"]
-                expected_last = torch.cat((F.interpolate(a, b.shape[-2:], mode=method), b))
-                if kind == "mask":
-                    expected_last = expected_last[:, 0]
-                elif kind == "image":
-                    expected_last = expected_last.movedim(1, -1)
-                torch.testing.assert_close(actual, expected_last, rtol=0, atol=0, msg=source)
+                    actual = result["LATENT"]["samples"] if kind == "latent" else result["batch"]
+                    expected_size = torch.cat(
+                        tuple(F.interpolate(value, target_size, mode=method) for value in (a, b))
+                    )
+                    if kind == "mask":
+                        expected_size = expected_size[:, 0]
+                    elif kind == "image":
+                        expected_size = expected_size.movedim(1, -1)
+                    torch.testing.assert_close(actual, expected_size, rtol=0, atol=0, msg=source)
 
 
 def test_count_matching_repeats_last_without_cycling_or_losing_longer_frames() -> None:

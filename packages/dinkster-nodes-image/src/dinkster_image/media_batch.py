@@ -278,6 +278,7 @@ class Batch(Node):
                     )
                     for strategy, size_policy in (
                         ("match larger", "resize to the largest"),
+                        ("match smaller", "resize to the smallest"),
                         ("match B", "resize to the last"),
                         (None, "resize to the first"),
                     )
