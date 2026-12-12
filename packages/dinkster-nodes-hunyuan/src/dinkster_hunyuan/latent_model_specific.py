@@ -70,4 +70,6 @@ class EmptyLatentHunyuan3Dv2(Node):
     def execute(cls, *, resolution: int, batch_size: int) -> Mapping[str, object]:
         torch, management = _runtime()
         samples = torch.zeros([batch_size, 64, resolution], device=management.intermediate_device())
-        return cls.outputs(LATENT={"samples": samples, "type": "hunyuan3dv2"})
+        return cls.outputs(
+            LATENT={"samples": samples, "type": "hunyuan3dv2", "description": {"kind": "volume"}}
+        )

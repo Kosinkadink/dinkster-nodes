@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class WanCameraImageToVideo(Node):
@@ -97,7 +98,8 @@ class WanCameraImageToVideo(Node):
         management = importlib.import_module("dinkster_inference.model_management")
         formats = importlib.import_module("dinkster_inference.latent_formats")
         shape = (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8)
-        latent = torch.zeros(shape, device=management.intermediate_device())
+        result = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, result["samples"])
         concat_latent = formats.Wan21().process_out(
             torch.zeros(shape, device=management.intermediate_device())
         )
@@ -127,4 +129,4 @@ class WanCameraImageToVideo(Node):
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
 
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)

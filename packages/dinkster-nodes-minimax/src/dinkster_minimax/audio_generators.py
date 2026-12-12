@@ -58,5 +58,14 @@ class EmptyMiniMaxMusic3LatentAudio(Node):
             dtype=management.intermediate_dtype(),
         )
         return cls.outputs(
-            LATENT={"samples": latent, "type": "audio", "downscale_ratio_temporal": 512}
+            LATENT={
+                "samples": latent,
+                "type": "audio",
+                "downscale_ratio_temporal": 512,
+                "description": {
+                    "kind": "audio",
+                    "temporal": {"axis": 2, "first": 512, "stride": 512},
+                    "sample_rate": 44100,
+                },
+            }
         )

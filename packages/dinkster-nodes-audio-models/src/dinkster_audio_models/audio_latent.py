@@ -67,7 +67,17 @@ class EmptyAceStepLatentAudio(Node):
             device=management.intermediate_device(),
             dtype=management.intermediate_dtype(),
         )
-        return cls.outputs(LATENT={"samples": latent, "type": "audio"})
+        return cls.outputs(
+            LATENT={
+                "samples": latent,
+                "type": "audio",
+                "description": {
+                    "kind": "audio",
+                    "temporal": {"axis": 3, "first": 4096, "stride": 4096},
+                    "sample_rate": 44100,
+                },
+            }
+        )
 
 
 class EmptyAceStep15LatentAudio(Node):
@@ -98,7 +108,16 @@ class EmptyAceStep15LatentAudio(Node):
             dtype=management.intermediate_dtype(),
         )
         return cls.outputs(
-            LATENT={"samples": latent, "type": "audio", "downscale_ratio_temporal": 1764}
+            LATENT={
+                "samples": latent,
+                "type": "audio",
+                "downscale_ratio_temporal": 1764,
+                "description": {
+                    "kind": "audio",
+                    "temporal": {"axis": 2, "first": 1920, "stride": 1920},
+                    "sample_rate": 48000,
+                },
+            }
         )
 
 
@@ -128,5 +147,14 @@ class EmptyYuE2LatentAudio(Node):
             dtype=management.intermediate_dtype(),
         )
         return cls.outputs(
-            LATENT={"samples": latent, "type": "audio", "downscale_ratio_temporal": 1920}
+            LATENT={
+                "samples": latent,
+                "type": "audio",
+                "downscale_ratio_temporal": 1920,
+                "description": {
+                    "kind": "audio",
+                    "temporal": {"axis": 2, "first": 1920, "stride": 1920},
+                    "sample_rate": 48000,
+                },
+            }
         )

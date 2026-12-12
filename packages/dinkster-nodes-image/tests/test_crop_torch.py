@@ -74,6 +74,39 @@ def test_crop_matches_only_the_guide_to_the_input_canvas_and_count() -> None:
             )
 
 
+def test_crop_matches_region_frames_to_the_picture_count() -> None:
+    pixels = torch.arange(3 * 8 * 10 * 3).reshape(3, 8, 10, 3).float() / 720
+    for positions, expected_positions in (
+        ([(0, 0), (6, 4)], [(0, 0), (6, 4), (6, 4)]),
+        ([(0, 0), (6, 4), (2, 1), (8, 6)], [(0, 0), (6, 4), (2, 1)]),
+    ):
+        result = Crop.execute(
+            input=SlotValue("image", pixels),
+            set_by=Record(
+                "region",
+                {
+                    "regions": Regions(
+                        tuple((RegionItem(Region(x, y, 2, 2)),) for x, y in positions), (8, 10)
+                    ),
+                    "areas": Record("around_all", {"size": Record("as_cropped", {})}),
+                    "box": Record("follow", {"smoothing": 0.0}),
+                },
+            ),
+        )
+        torch.testing.assert_close(
+            materialize_image(result["result_kind"]["result"]),
+            torch.stack(
+                [
+                    pixels[index, y : y + 2, x : x + 2]
+                    for index, (x, y) in enumerate(expected_positions)
+                ]
+            ),
+        )
+        assert result["regions"] == Regions(
+            tuple((RegionItem(Region(x, y, 2, 2)),) for x, y in expected_positions), (8, 10)
+        )
+
+
 def test_crop_gives_the_pixels_and_regions_worked_out_by_hand() -> None:
     image = torch.arange(2 * 8 * 10 * 3, dtype=torch.float32).reshape(2, 8, 10, 3)
 

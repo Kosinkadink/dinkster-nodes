@@ -48,6 +48,7 @@ def batch_resize_section(
     fixed_size: bool = False,
     fixed_count: bool = False,
     input_labels: tuple[str, str] | None = None,
+    size_key: str = "if_sizes_differ",
 ) -> Section:
     methods = RESIZE_METHODS[:-1] if latent else (*RESIZE_METHODS, "lanczos (full precision)")
     labels = (
@@ -64,7 +65,7 @@ def batch_resize_section(
         collapsed=True,
         rows=(
             Choice(
-                "if_sizes_differ",
+                size_key,
                 label="if sizes differ",
                 default=f"resize to the {reference}",
                 options=(
@@ -107,7 +108,7 @@ def batch_resize_section(
                         default=True,
                         widget=BooleanWidget(label_on="on", label_off="off"),
                         disabled=Formula(
-                            "if_sizes_differ.method not in ['auto', 'bilinear', 'bicubic']"
+                            f"{size_key}.method not in ['auto', 'bilinear', 'bicubic']"
                         ),
                     ),
                     Input(
@@ -279,10 +280,14 @@ def match_image_channels(
     return result
 
 
-def composite_output_channels(result: Any, background: Any, foreground: Any) -> Any:
-    """Keep background alpha and expand grey only when either picture is color."""
+def composite_output_channels(
+    result: Any, background: Any, foreground: Any, *, preserve_foreground_alpha: bool = False
+) -> Any:
+    """Keep required alpha and expand grey only when either picture is color."""
     indexes = [0, 1, 2] if max(background.shape[-1], foreground.shape[-1]) >= 3 else [0]
-    if background.shape[-1] in (2, 4):
+    if background.shape[-1] in (2, 4) or (
+        preserve_foreground_alpha and foreground.shape[-1] in (2, 4)
+    ):
         indexes.append(3)
     return result[..., indexes]
 

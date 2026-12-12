@@ -7,11 +7,12 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 
 class TemporalPacking(TypedDict):
-    """Cell sizes in picture frames for video or waveform samples for audio."""
+    """Cell sizes in picture frames or waveform samples: first/stride or explicit sizes."""
 
     axis: int
-    first: int
-    stride: int
+    first: NotRequired[int]
+    stride: NotRequired[int]
+    sizes: NotRequired[list[int]]
 
 
 class LatentDescription(TypedDict):

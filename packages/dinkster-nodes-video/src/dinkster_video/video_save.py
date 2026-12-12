@@ -552,7 +552,7 @@ def _vhs_combine_rule() -> ReplacementRule:
         ),
         source_body=(
             Input("images", TypeExpr.union(IMAGE_TYPE, LATENT_TYPE)),
-            Input("frame_rate", _FLOAT, default=8.0),
+            Input("frame_rate", TypeExpr.union(CORE_FLOAT, CORE_INT), default=8.0),
             _integer("loop_count", 0, 0, 100),
             Input("filename_prefix", _STRING, default="AnimateDiff"),
             Input("format", _STRING, default="image/gif"),
@@ -821,7 +821,7 @@ class SaveVideo(Node):
                                 ),
                                 Input(
                                     "fps",
-                                    _FLOAT,
+                                    TypeExpr.union(CORE_FLOAT, CORE_INT),
                                     default=24.0,
                                     widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
                                 ),

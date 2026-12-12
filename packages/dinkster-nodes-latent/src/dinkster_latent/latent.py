@@ -262,7 +262,13 @@ class EmptyLatentImage(Node):
             device=management.intermediate_device(),
             dtype=management.intermediate_dtype(),
         )
-        return cls.outputs(LATENT={"samples": samples, "downscale_ratio_spacial": 8})
+        return cls.outputs(
+            LATENT={
+                "samples": samples,
+                "downscale_ratio_spacial": 8,
+                "description": {"kind": "picture"},
+            }
+        )
 
 
 class ResizeLatent(Node):

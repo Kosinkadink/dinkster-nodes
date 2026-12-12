@@ -7,13 +7,16 @@ import av
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
+    CORE_INT,
     Record,
     SlotValue,
     assemble_video,
     edited_image_from_array,
     select_range_edit,
 )
+from dinkster_image.size import ImageInfo
 from dinkster_protocol import ExportSnapshot, use_export_snapshot
+from dinkster_schema import elaborate
 from dinkster_video.video_save import SaveVideo
 from PIL import Image
 
@@ -48,6 +51,48 @@ def test_save_video_empty_images_write_no_file(
             )
             assert result["result"] is value
             assert list(output.iterdir()) == []
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+@pytest.mark.parametrize(("count", "duration_ms"), ((5, 200), (20, 50)))
+def test_save_video_accepts_image_count_as_runtime_frame_rate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int, duration_ms: int
+) -> None:
+    schema = elaborate(
+        SaveVideo.define_schema(),
+        {"video": None},
+        slot_variants={"video": "images", "format": "gif"},
+    )
+    fps = schema.input("video.fps")
+    assert fps is not None and fps.type.accepts_concrete(CORE_INT)
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.broadcast_to(
+        np.arange(count, dtype=np.float32)[:, None, None, None] / count, (count, 16, 24, 3)
+    ).copy()
+    runtime_count = ImageInfo.execute(image=images)["count"]
+    SaveVideo.execute(
+        video=SlotValue("images", images, {"fps": runtime_count}),
+        format=Record("gif", {"loop": "once"}),
+        filename_prefix="count-fps",
+    )
+    with Image.open(tmp_path / "count-fps_00001.gif") as saved:
+        assert saved.n_frames == count
+        durations = []
+        for index in range(saved.n_frames):
+            saved.seek(index)
+            durations.append(saved.info["duration"])
+        assert durations == [duration_ms] * count
+        assert sum(durations) == 1000
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
@@ -284,7 +329,7 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
 
 
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
-    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
 
     schemas = {s.node_type: s for s in (SaveImage.define_schema(), SaveVideo.define_schema())}
@@ -312,7 +357,10 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     assert animated.node_type == "dinkster.video.save_video"
     assert dict(animated.slot_variants) == {"video": "images", "format": "avif"}
     assert animated.inputs["video"] == Link("up", "IMAGE")
-    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (12.0, "once")
+    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (
+        TypedLiteral("FLOAT", 12.0),
+        "once",
+    )
     assert animated.inputs["format.quality"] == 70
     webp = imported("SaveAnimatedWEBP", {}, fps=8.0, quality=55, lossless=False, method="slowest")
     assert webp.node_type == "dinkster.video.save_video"

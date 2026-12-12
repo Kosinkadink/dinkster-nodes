@@ -43,6 +43,7 @@ from dinkster_pack_helpers.batch_resize import (
     batch_resize_section,
     batch_size_rule,
     batch_target_size,
+    match_batch_counts,
     resize_spatial,
 )
 
@@ -109,32 +110,70 @@ def _join_samples(values: list[Any], if_sizes_differ: Record | None, join_time: 
     return torch.cat(tensors, dim=dim)
 
 
-def _fitting_mask(mask: Any, samples: Any) -> Any:
-    if mask is None:
-        return None
-    if isinstance(samples, MultiStreamLatent):
-        if not samples.same_topology(mask):
-            return None
-        pairs = [
-            (role, _fitting_mask(mask.by_role(role), samples.by_role(role)))
-            for role in samples.roles
-        ]
-        if any(value is None for _, value in pairs):
-            return None
-        return MultiStreamLatent[Any].from_pairs(pairs)
+def _join_masks(masks: list[Any], samples: list[Any], join_time: bool) -> Any:
+    first = samples[0]
+    if isinstance(first, MultiStreamLatent):
+        if any(mask is not None and not first.same_topology(mask) for mask in masks):
+            raise ValueError("The noise mask must have the same parts as its latent.")
+        return MultiStreamLatent[Any].from_pairs(
+            (
+                role,
+                _join_masks(
+                    [mask.by_role(role) if mask is not None else None for mask in masks],
+                    [value.by_role(role) for value in samples],
+                    join_time,
+                ),
+            )
+            for role in first.roles
+        )
     torch = importlib.import_module("torch")
-    samples = torch.as_tensor(samples)
-    mask = torch.as_tensor(mask).to(samples)
-    if mask.ndim == 3 and samples.ndim >= 4:
-        mask = mask.unsqueeze(1)
-    if mask.ndim == samples.ndim - 1:
-        mask = mask.unsqueeze(1)
-    shape = (samples.shape[0], 1, *samples.shape[2:])
-    if mask.ndim != len(shape) or any(
-        actual not in (1, expected) for actual, expected in zip(mask.shape, shape, strict=True)
-    ):
-        return None
-    return mask.expand(shape)
+    samples = [torch.as_tensor(value) for value in samples]
+    first = samples[0]
+    spatial_start = 3 if first.ndim == 5 or join_time else 2
+    prepared: list[Any] = []
+    for mask, value in zip(masks, samples, strict=True):
+        if mask is None:
+            prepared.append(None)
+            continue
+        mask = torch.as_tensor(mask).to(device=first.device)
+        if mask.ndim == 3 and value.ndim >= 4:
+            mask = mask.unsqueeze(1)
+        if mask.ndim == 4 and value.ndim == 5:
+            mask = mask.unsqueeze(2)
+        if mask.ndim != value.ndim or mask.shape[1] != 1:
+            raise ValueError("The noise mask dimensions must match its latent.")
+        if spatial_start == 3 and mask.shape[2] != value.shape[2]:
+            raise ValueError("The noise mask frame count must match its latent.")
+        prepared.append(match_batch_counts([mask], count=value.shape[0])[0])
+    present = [mask for mask in prepared if mask is not None]
+    # Per-axis maxima enlarge masks without discarding detail from another axis.
+    target = tuple(
+        max(value.shape[axis] for value in (present or samples))
+        for axis in range(spatial_start, first.ndim)
+    )
+    fitted: list[Any] = []
+    for mask, value in zip(prepared, samples, strict=True):
+        if mask is None:
+            template = present[0] if present else first
+            mask = template.new_ones((value.shape[0], 1, *value.shape[2:spatial_start], *target))
+        elif mask.shape[spatial_start:] != target:
+            if len(target) == 2:
+                mask = resize_spatial(
+                    mask,
+                    target,
+                    Record(
+                        "resize to the first",
+                        {"method": "bilinear", "fit": "stretch", "antialias": False},
+                    ),
+                    mask=True,
+                )
+            else:
+                shape = mask.shape[:-1]
+                mask = torch.nn.functional.interpolate(
+                    mask.reshape(-1, 1, mask.shape[-1]), size=target, mode="linear"
+                ).reshape(*shape, *target)
+        fitted.append(mask)
+    return torch.cat(fitted, dim=2 if join_time else 0)
 
 
 def _batch_latents(
@@ -159,12 +198,9 @@ def _batch_latents(
         if join_time:
             break
     result["batch_index"] = indices
-    masks = [
-        _fitting_mask(latent.get("noise_mask"), value)
-        for latent, value in zip(latents, values, strict=True)
-    ]
-    if all(mask is not None for mask in masks):
-        result["noise_mask"] = _join_samples(masks, if_sizes_differ, join_time)
+    result["noise_mask"] = _join_masks(
+        [latent.get("noise_mask") for latent in latents], values, join_time
+    )
     return result
 
 
