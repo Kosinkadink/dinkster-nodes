@@ -99,7 +99,8 @@ def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Inp
 def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Input:
     size = _side(name)
     pixel = (
-        f"((ceil(1000 / {size}) / 10 if known({size}) and {size} > 0 else 0.1) "
+        f"((ceil(1000 / {size}) / 10 "
+        f"if known({size}) and {size} != None and {size} > 0 else 0.1) "
         "if set_by.unit == 'percent' else 1)"
     )
     extent = f"(100 if set_by.unit == 'percent' else {size})"
@@ -112,7 +113,8 @@ def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Inp
         removed = f"max(0, floor(set_by.{opposite} * {size} / 100 + 0.5))"
         maximum = Formula(
             f"(floor(({size} - {removed} - 1) * 1000 / {size}) / 10 "
-            f"if known({size}) and {size} > 0 else 100 - max(0, set_by.{opposite}) - 0.1) "
+            f"if known({size}) and {size} != None and {size} > 0 "
+            f"else 100 - max(0, set_by.{opposite}) - 0.1) "
             "if set_by.unit == 'percent' else "
             f"{size} - max(0, floor(set_by.{opposite} + 0.5)) - 1"
         )
