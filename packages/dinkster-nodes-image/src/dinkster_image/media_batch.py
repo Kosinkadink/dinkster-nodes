@@ -421,7 +421,7 @@ class PickFromBatch(Node):
                             "random", rows=(Use("count"), _integer("seed", 0, 0, (1 << 53) - 1))
                         ),
                     ),
-                    shared=(_integer("count", 1, 1),),
+                    shared=(_integer("count", 1),),
                     default="range",
                 ),
                 Section(
@@ -522,6 +522,7 @@ class PickFromBatch(Node):
                                 slot_variants={"pick": "range"},
                                 inputs={
                                     "stop_if_empty": MappingSource.constant(False),
+                                    "stop_if_missing": MappingSource.constant(False),
                                     **(
                                         {"batch": MappingSource.copy("batch")}
                                         if operation in ("trim_start", "keep_end")
@@ -711,7 +712,7 @@ class PickFromBatch(Node):
                                 "count:value": MappingSource.copy("num_frames"),
                                 "info:image": MappingSource.copy(wired[0] if wired else "masks"),
                                 "start:expression": MappingSource.constant(
-                                    "max(0, c - b) if a == -1 else a"
+                                    "max(0, c - b) if a == -1 else (c if a < -1 else a)"
                                 ),
                                 **(
                                     {}
@@ -765,12 +766,6 @@ class PickFromBatch(Node):
                                 for name in ("images", "masks")
                                 if name not in (wired or ("masks",))
                             ),
-                            warning=(
-                                "An out-of-range start returns the last frames "
-                                "instead of stopping the run."
-                            )
-                            if not saved_tail
-                            else "",
                         )
                         for wired, wired_start in (
                             (("images", "masks"), True),
@@ -833,6 +828,7 @@ class PickFromBatch(Node):
                                 "pick.start": MappingSource.copy("batch_index"),
                                 "pick.count": MappingSource.copy("length"),
                                 "stop_if_empty": MappingSource.constant(False),
+                                "stop_if_missing": MappingSource.constant(False),
                             },
                             outputs={"batch": "IMAGE"},
                         ),
@@ -943,7 +939,9 @@ class PickFromBatch(Node):
                                     "index:value": MappingSource.copy("split_index"),
                                     "pick.start": MappingSource.constant(0),
                                     "stop_if_empty": MappingSource.constant(False),
+                                    "stop_if_missing": MappingSource.constant(False),
                                     "second:stop_if_empty": MappingSource.constant(False),
+                                    "second:stop_if_missing": MappingSource.constant(False),
                                     "second:pick.count": MappingSource.constant(16384),
                                     "first_count:expression": MappingSource.constant(
                                         "max(1, min(b, a if a >= 0 else max(0, b + a)))"
@@ -1019,9 +1017,12 @@ class PickFromBatch(Node):
         size, _, _, mask = media_dimensions(batch)
         if pick.key == "range" and not is_non_cpu_tensor(batch):
             start, count = cast(int, pick["start"]), cast(int, pick["count"])
-            if count < 1:
-                raise ValueError("count must be positive")
-            start = min(max(start + size if start < 0 else start, 0), max(0, size - 1))
+            if count < 0:
+                raise ValueError("count must be non-negative")
+            start = start + size if start < 0 else start
+            if stop_if_missing and not 0 <= start < size:
+                raise ValueError(f'The start "{pick["start"]}" is outside the batch.')
+            start = min(max(start, 0), max(0, size - 1))
             stop = min(size, start + count)
             if stop_if_empty and start >= stop:
                 raise ValueError("Nothing was selected by the requested range.")
@@ -1045,9 +1046,12 @@ class PickFromBatch(Node):
         size = len(value)
         if pick.key == "range":
             start, count = cast(int, pick["start"]), cast(int, pick["count"])
-            if count < 1:
-                raise ValueError("count must be positive")
-            start = min(max(start + size if start < 0 else start, 0), max(0, size - 1))
+            if count < 0:
+                raise ValueError("count must be non-negative")
+            start = start + size if start < 0 else start
+            if stop_if_missing and not 0 <= start < size:
+                raise ValueError(f'The start "{pick["start"]}" is outside the batch.')
+            start = min(max(start, 0), max(0, size - 1))
             result = value[start : start + count]
         elif pick.key == "every nth":
             nth, offset = cast(int, pick["nth"]), cast(int, pick["offset"])

@@ -676,7 +676,14 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                             if picked
                             else {}
                         ),
-                        **({"cap:stop_if_empty": MappingSource.constant(False)} if capped else {}),
+                        **(
+                            {
+                                "cap:stop_if_empty": MappingSource.constant(False),
+                                "cap:stop_if_missing": MappingSource.constant(False),
+                            }
+                            if capped
+                            else {}
+                        ),
                         **(
                             {"cap:pick.count": MappingSource.copy("image_load_cap")}
                             if mode == "capped"

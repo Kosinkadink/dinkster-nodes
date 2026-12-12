@@ -74,6 +74,17 @@ def test_pick_selects_frames_in_requested_order_for_both_kinds() -> None:
                 pick=Record("indexes", {"indexes": "99"}),
                 stop_if_empty=False,
             )
+        empty_range = PickFromBatch.execute(
+            batch=source, pick=Record("range", {"start": 2, "count": 0}), stop_if_empty=False
+        )["batch"]
+        torch.testing.assert_close(materialize_image(empty_range), source[:0])
+        for start in (5, -6):
+            with pytest.raises(ValueError, match="outside the batch"):
+                PickFromBatch.execute(
+                    batch=source,
+                    pick=Record("range", {"start": start, "count": 0}),
+                    stop_if_empty=False,
+                )
 
 
 def test_random_pick_replays_without_duplicates_in_source_order() -> None:
