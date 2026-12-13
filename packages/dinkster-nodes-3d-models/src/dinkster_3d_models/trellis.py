@@ -134,6 +134,7 @@ class Trellis2TextureStage(Node):
             )
         latent = {
             "samples": torch.zeros(batch_size, 32, max_tokens, 1),
+            "description": {"kind": "volume"},
             "type": "trellis2",
             "coords": coords,
             "coord_counts": counts,

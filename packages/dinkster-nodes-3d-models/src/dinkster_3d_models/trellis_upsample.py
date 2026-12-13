@@ -184,6 +184,7 @@ class Trellis2UpsampleStage(Node):
             outputs[name] = entries
         outputs["LATENT"] = {
             "samples": torch.zeros(batch_size, 32, int(inferred_counts.max().item()), 1),
+            "description": {"kind": "volume"},
             "coords": coords,
             "coord_counts": counts,
             "coord_resolution": resolution,

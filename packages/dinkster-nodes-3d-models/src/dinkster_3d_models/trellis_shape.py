@@ -109,6 +109,7 @@ class Trellis2ShapeStage(Node):
             outputs[name] = entries
         outputs["LATENT"] = {
             "samples": torch.zeros(batch_size, 32, max_tokens, 1),
+            "description": {"kind": "volume"},
             "coords": coords,
             "coord_counts": counts,
             "coord_resolution": resolution,
