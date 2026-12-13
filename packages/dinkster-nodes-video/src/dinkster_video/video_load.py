@@ -220,6 +220,7 @@ class LoadVideo(Node):
                 Input(
                     "file",
                     TypeExpr.union(ASSET_TYPE, VIDEO_TYPE),
+                    label="video",
                     widget=AssetWidget(kind="media/video", accept=("video/*",), allow_upload=True),
                     source_filename=SourceFilenameSpec("media/video", "input"),
                     file_reader=FileReader("dinkster.video.load_video", "file", "video"),
