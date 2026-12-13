@@ -34,7 +34,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
-from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, empty_av_latent
+from .minimax_h3_latent import LENGTH_NOTE, EmptyMiniMaxH3LatentAV, empty_av_latent
 
 
 def _resize(image: Any, width: int, height: int) -> Any:
@@ -93,8 +93,9 @@ class MiniMaxH3ReferenceToVideo(Node):
                     "length",
                     TypeExpr.concrete(CORE_INT),
                     default=124,
-                    widget=NumberWidget(min=5, max=3600, step=17),
+                    widget=NumberWidget(min=5, max=3600, step=1),
                 ),
+                LENGTH_NOTE,
                 Input(
                     "ref_image_size",
                     TypeExpr.concrete(CORE_COMBO),
