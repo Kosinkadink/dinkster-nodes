@@ -661,7 +661,8 @@ class CompositeImages(Node):
                                 "fit": MappingSource.constant("fill"),
                             },
                             outputs={"image": "IMAGE"},
-                            warning="See-through parts of the top picture now show what is behind them.",
+                            warning="See-through parts of the top picture "
+                            "now show what is behind them.",
                         ),
                     ),
                 ),
