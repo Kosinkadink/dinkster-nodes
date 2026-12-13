@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     BooleanWidget,
     Formula,
+    IndependentImageOperation,
     Input,
     MappingSource,
     Node,
@@ -252,6 +253,8 @@ class VAEDecode(Node):
 
 
 class VAEEncode(Node):
+    image_operation = IndependentImageOperation(part_size=1)
+
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return _schema(encode=True)
@@ -268,24 +271,25 @@ class VAEEncode(Node):
         temporal_size: int = 64,
         temporal_overlap: int = 8,
     ) -> Mapping[str, object]:
-        image = materialize_image(pixels)
-        tensor: Any = None
-        if tiles:
-            fallback = False
-            try:
-                tensor = vae.encode_tiled(
-                    image,
-                    tile_x=tile_size,
-                    tile_y=tile_size,
-                    overlap=overlap,
-                    tile_t=temporal_size,
-                    overlap_t=temporal_overlap,
-                )
-            except Exception as error:
-                importlib.import_module("dinkster_inference.model_management").raise_non_oom(error)
-                fallback = True
-            if fallback:
-                tensor = vae.encode(image)
+        def encode(image: Any) -> Any:
+            if tiles:
+                try:
+                    return vae.encode_tiled(
+                        image,
+                        tile_x=tile_size,
+                        tile_y=tile_size,
+                        overlap=overlap,
+                        tile_t=temporal_size,
+                        overlap_t=temporal_overlap,
+                    )
+                except Exception as error:
+                    importlib.import_module("dinkster_inference.model_management").raise_non_oom(
+                        error
+                    )
+            return vae.encode(image)
+
+        if getattr(vae, "encode_independent_images", False):
+            tensor = cls.image_operation.run(pixels, encode)
         else:
-            tensor = vae.encode(image)
+            tensor = encode(materialize_image(pixels))
         return cls.outputs(LATENT=encoded_latent(tensor, vae))

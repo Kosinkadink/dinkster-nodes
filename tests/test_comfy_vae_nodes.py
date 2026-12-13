@@ -155,6 +155,51 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
     assert info["picture_frames"] == 1
 
 
+def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> None:
+    torch = pytest.importorskip("torch")
+    from dinkster_values import edited_image_from_array
+
+    initialize_inference_process()
+    runtime = importlib.import_module("dinkster_inference.sd")
+    vae = runtime.VAE(
+        sd={},
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        config={
+            "params": {
+                "embed_dim": 4,
+                "ddconfig": {
+                    "double_z": True,
+                    "z_channels": 4,
+                    "resolution": 16,
+                    "in_channels": 3,
+                    "out_ch": 3,
+                    "ch": 32,
+                    "ch_mult": [1, 2],
+                    "num_res_blocks": 1,
+                    "attn_resolutions": [],
+                    "dropout": 0.0,
+                },
+            }
+        },
+    )
+    generator = torch.Generator().manual_seed(2492)
+    with torch.no_grad():
+        for name, parameter in vae.first_stage_model.named_parameters():
+            if parameter.ndim == 1 and name.endswith("weight"):
+                parameter.fill_(1)
+            else:
+                parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.02)
+    pixels = torch.rand(5, 16, 24, 3, generator=generator)
+    with torch.inference_mode():
+        expected = torch.cat([vae.encode(frame[None]) for frame in pixels])
+    for count in (1, 3, 5):
+        for source in (pixels[:count], edited_image_from_array(pixels[:count].numpy())):
+            result = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=source)["LATENT"])
+            torch.testing.assert_close(result["samples"], expected[:count], rtol=0, atol=0)
+            assert not result["samples"].requires_grad
+
+
 @pytest.mark.parametrize("fail", (False, True))
 def test_ported_execution_restores_mode_and_preserves_ordinary_gradients(fail: bool) -> None:
     torch = pytest.importorskip("torch")
