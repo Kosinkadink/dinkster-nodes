@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -93,6 +94,7 @@ class WanDancerVideo(Node):
                     TypeExpr.concrete(LATENT_TYPE),
                     label="latent",
                     tooltip="Empty latent.",
+                    declared_facts={"latent_kind": Formula('"video"')},
                 ),
             ),
         )

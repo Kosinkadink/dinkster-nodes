@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     WAN_CAMERA_EMBEDDING_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -73,7 +74,11 @@ class WanCameraImageToVideo(Node):
                 ),
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
-                Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "latent",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "WanCameraImageToVideo")

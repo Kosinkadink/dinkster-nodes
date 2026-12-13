@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -282,6 +283,7 @@ class WanSCAILToVideo(Node):
                     _LATENT,
                     label="latent",
                     tooltip="Empty latent of the generation size.",
+                    declared_facts={"latent_kind": Formula('"video"')},
                 ),
                 Output(
                     "video_frame_offset",

@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -89,7 +90,12 @@ class WanFunControlToVideo(Node):
                 Input("control_video", _IMAGE, required=False),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "WanFunControlToVideo")
@@ -153,7 +159,12 @@ class Wan22FunControlToVideo(Node):
                 Input("control_video", _IMAGE, required=False),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "Wan22FunControlToVideo")
@@ -242,7 +253,12 @@ class WanVaceToVideo(Node):
                 Input("reference_image", _IMAGE, required=False),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
                 Output("trim_latent", _INT),
             ),
         )
@@ -351,7 +367,12 @@ class WanPhantomSubjectToVideo(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative_text", _CONDITIONING),
                 Output("negative_img_text", _CONDITIONING),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "WanPhantomSubjectToVideo")

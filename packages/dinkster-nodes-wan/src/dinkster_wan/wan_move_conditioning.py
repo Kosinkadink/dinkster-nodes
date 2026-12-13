@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     POINTS_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -117,7 +118,7 @@ class WanMoveTrackToVideo(Node):
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
             ),
         )
         return with_identity_replacement(schema, "WanMoveTrackToVideo")

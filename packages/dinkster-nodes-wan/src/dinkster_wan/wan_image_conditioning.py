@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -85,7 +86,12 @@ class WanImageToVideo(Node):
                 ),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "WanImageToVideo")
@@ -158,7 +164,12 @@ class WanFirstLastFrameToVideo(Node):
                 Input("end_image", _IMAGE, required=False),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "WanFirstLastFrameToVideo")
@@ -252,7 +263,12 @@ class WanFunInpaintToVideo(Node):
                 Input("end_image", _IMAGE, required=False),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "WanFunInpaintToVideo")

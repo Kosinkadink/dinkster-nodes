@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -39,7 +40,7 @@ _AUDIO = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
 _OUTPUTS = (
     Output("positive", _CONDITIONING),
     Output("negative", _CONDITIONING),
-    Output("latent", _LATENT),
+    Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
 )
 
 

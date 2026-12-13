@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     MODEL_TYPE,
     VAE_TYPE,
     Choice,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -118,7 +119,11 @@ class WanInfiniteTalkToVideo(Node):
                 Output("model", TypeExpr.concrete(MODEL_TYPE)),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "latent",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
                 Output("trim_image", _INT),
             ),
         )
