@@ -467,6 +467,8 @@ def unknown_audio(request, monkeypatch):
         output.setframerate(8000)
         output.writeframes(pcm.tobytes())
     probe = lazy.probe_audio
+    if request.param == 0:
+        assert probe(buffer.getvalue())["frames"] == 0
     decode = lazy._decode_frames
     counts = {"sessions": 0, "samples": 0}
 

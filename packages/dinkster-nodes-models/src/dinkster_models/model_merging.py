@@ -196,6 +196,13 @@ class ModelMergeBlocks(Node):
         # ComfyUI stores each ratio under its block prefix; import each into its member.
         rule = ReplacementRule(
             from_type=cls.SOURCE,
+            # ComfyUI 9e7bef50 defines each family's inputs in BLOCKS order.
+            source_body=(
+                Input("model1", TypeExpr.concrete(MODEL_TYPE)),
+                Input("model2", TypeExpr.concrete(MODEL_TYPE)),
+                *(_coefficient(name) for name in cls.BLOCKS),
+                Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
+            ),
             cases=(
                 ReplacementCase.build(
                     cls.NODE_TYPE,

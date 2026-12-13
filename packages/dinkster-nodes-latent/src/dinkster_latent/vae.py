@@ -33,8 +33,7 @@ from dinkster_api.v1 import (
     report_log,
     with_identity_replacement,
 )
-
-from .scale import encoded_latent, latent_scale
+from dinkster_pack_helpers.latent_scale import encoded_latent, latent_scale
 
 
 def _schema(*, encode: bool) -> NodeSchema:
