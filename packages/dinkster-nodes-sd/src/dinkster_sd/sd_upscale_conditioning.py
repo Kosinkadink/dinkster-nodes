@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     IMAGE_TYPE,
     LATENT_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -76,7 +77,12 @@ class SD_4XUpscale_Conditioning(Node):
                 ),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"picture"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "SD_4XUpscale_Conditioning")

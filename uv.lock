@@ -1108,7 +1108,7 @@ requires-dist = [{ name = "dinkster-api", specifier = "==0.0.20" }]
 
 [[package]]
 name = "dinkster-flux"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-flux" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1129,7 +1129,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-hidream"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-hidream" }
 dependencies = [
     { name = "dinkster-api" },

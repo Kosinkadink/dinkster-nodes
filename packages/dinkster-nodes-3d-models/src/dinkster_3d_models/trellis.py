@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     SHAPE_SUBDIVIDES_TYPE,
     VAE_TYPE,
     VOXEL_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -93,7 +94,7 @@ class Trellis2TextureStage(Node):
                 Input("shape_latent", latent),
                 Output("positive", conditioning),
                 Output("negative", conditioning),
-                Output("LATENT", latent),
+                Output("LATENT", latent, declared_facts={"latent_kind": Formula('"volume"')}),
             ),
         )
         return with_identity_replacement(schema, "Trellis2TextureStage")

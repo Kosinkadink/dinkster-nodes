@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -53,7 +54,11 @@ class Trellis2UpsampleStage(Node):
                 ),
                 Output("positive", conditioning),
                 Output("negative", conditioning),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"volume"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "Trellis2UpsampleStage")

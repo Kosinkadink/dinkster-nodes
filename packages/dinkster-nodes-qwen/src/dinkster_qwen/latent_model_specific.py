@@ -9,6 +9,7 @@ from typing import Any
 from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -45,7 +46,11 @@ def _schema(
         description=description,
         body=(
             *inputs,
-            Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+            Output(
+                "LATENT",
+                TypeExpr.concrete(LATENT_TYPE),
+                declared_facts={"latent_kind": Formula('"layers"')},
+            ),
         ),
     )
 

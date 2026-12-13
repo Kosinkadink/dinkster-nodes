@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Group,
     Input,
     Item,
@@ -123,7 +124,11 @@ class MiniMaxH3ImageConditioning(Node):
                         max_members=100,
                     ),
                     Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
-                    Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                    Output(
+                        "LATENT",
+                        TypeExpr.concrete(LATENT_TYPE),
+                        declared_facts={"latent_kind": Formula('"picture"')},
+                    ),
                 ),
             ),
             "MiniMaxH3ImageConditioning",
@@ -180,6 +185,14 @@ class PH3ImageConditioning(Node):
         body = tuple(
             replace(row, max_members=9)
             if isinstance(row, Group)
+            else replace(
+                row,
+                declared_facts={
+                    "latent_container": Formula('"av"'),
+                    "video_latent_kind": Formula('"picture"'),
+                },
+            )
+            if isinstance(row, Output) and row.id == "LATENT"
             else replace(
                 row, tooltip="0 follows the first reference image, or uses 2912 without images."
             )

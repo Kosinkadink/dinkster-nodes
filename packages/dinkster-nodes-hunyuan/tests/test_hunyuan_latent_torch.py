@@ -78,7 +78,9 @@ def test_hunyuan_image_latents_preserve_source_values_and_allocate_on_cpu() -> N
     assert refined_samples.dtype == torch.float32
     assert refined_samples.device.type == "cpu"
     assert not refined_samples.count_nonzero()
-    assert set(refined) == {"samples"}
+    assert set(refined) == {"samples", "description", "downscale_ratio_spacial"}
+    assert refined["description"] == {"kind": "picture"}
+    assert refined["downscale_ratio_spacial"] == 16
     assert source["samples"] is samples
     assert source["batch_index"] == [3, 1]
     assert source["unrelated"] == "retained"

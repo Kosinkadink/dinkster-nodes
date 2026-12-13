@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     LATENT_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -53,7 +54,7 @@ class EmptyHunyuanImageLatent(Node):
                     default=1,
                     widget=NumberWidget(min=1, max=4096),
                 ),
-                Output("LATENT", _LATENT),
+                Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"picture"')}),
             ),
         )
         return with_identity_replacement(schema, "EmptyHunyuanImageLatent")
@@ -100,7 +101,7 @@ class HunyuanRefinerLatent(Node):
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"picture"')}),
             ),
         )
         return with_identity_replacement(schema, "HunyuanRefinerLatent")
