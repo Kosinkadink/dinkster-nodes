@@ -503,9 +503,10 @@ class Resize(Node):
                             ),
                         },
                         discard_inputs=("keep_proportions", "crop"),
+                        warning_inputs=warning_inputs,
                         warning=warning,
                     )
-                    for condition, warning in (
+                    for condition, warning, warning_inputs in (
                         tuple(
                             (
                                 ReplacementPredicate.all_of(
@@ -546,6 +547,7 @@ class Resize(Node):
                                     )
                                     if applies
                                 ),
+                                ("crop",) if center else (),
                             )
                             for center, lanczos in product(
                                 (True, False), (True, False) if "zero" in states else (False,)
@@ -558,12 +560,14 @@ class Resize(Node):
                                 "A side was 0 with keep proportions off. The original node errored "
                                 "or returned an empty mask; Resize works that side out "
                                 "from the other one.",
+                                (),
                             ),
                             (
                                 loss_condition,
                                 "With proportions off, a size of 0 resizes instead of failing.",
+                                (),
                             ),
-                            (None, ""),
+                            (None, "", ()),
                         )
                     )
                 )
@@ -1064,6 +1068,7 @@ class Pad(Node):
                             if masked or feathered
                             else None,
                             discard_inputs=("mask",),
+                            warning_inputs=("mask",) if masked else (),
                             warning=" ".join(
                                 sentence
                                 for enabled, sentence in (
@@ -1177,9 +1182,10 @@ class Pad(Node):
                             ),
                             outputs={"output": "IMAGE", "mask": "MASK"},
                             discard_inputs=("mask",),
+                            warning_inputs=warning_inputs,
                             warning=warning,
                         )
-                        for when, warning in (
+                        for when, warning, warning_inputs in (
                             (
                                 ReplacementPredicate.all_of(
                                     ReplacementPredicate.input_connected("mask"),
@@ -1193,10 +1199,12 @@ class Pad(Node):
                                 "The input mask is not joined to the new padding mask. "
                                 "Nonzero feathering also softens the picture's edge "
                                 "and changes how the mask fades.",
+                                ("mask",),
                             ),
                             (
                                 ReplacementPredicate.input_connected("mask"),
                                 "The input mask is not joined to the new padding mask.",
+                                ("mask",),
                             ),
                             (
                                 ReplacementPredicate.all_of(
@@ -1206,11 +1214,13 @@ class Pad(Node):
                                     ReplacementPredicate.value_equals("feathering", 0),
                                 ),
                                 "",
+                                (),
                             ),
                             (
                                 None,
                                 "Nonzero feathering also softens the picture's edge "
                                 "and changes how the mask fades.",
+                                (),
                             ),
                         )
                     ),

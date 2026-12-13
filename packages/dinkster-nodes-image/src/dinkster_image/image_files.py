@@ -636,6 +636,7 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                     },
                     warning="The folder must be chosen again." if path else "",
                     discard_inputs=("meta_batch", "directory") if path else ("meta_batch",),
+                    warning_inputs=("directory",) if path else (),
                 )
             )
         rules.append(

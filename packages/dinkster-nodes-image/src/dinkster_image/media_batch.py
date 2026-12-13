@@ -275,6 +275,7 @@ class Batch(Node):
                         outputs={"batch": output, "info:count": "count"},
                         discard_inputs=("merge_strategy", "scale_method", "crop"),
                         warning="Bislerp scaling becomes bilinear." if bislerp else "",
+                        warning_inputs=("scale_method",) if bislerp else (),
                     )
                     for strategy, size_policy in (
                         ("match larger", "resize to the largest"),
@@ -590,6 +591,13 @@ class PickFromBatch(Node):
                             },
                             outputs={"batch": "output"},
                             discard_inputs=(
+                                "start_index",
+                                "end_index",
+                                "randomness",
+                                "min_distance",
+                                "max_distance",
+                            ),
+                            warning_inputs=(
                                 "start_index",
                                 "end_index",
                                 "randomness",
@@ -1099,6 +1107,10 @@ class EditBatch(Node):
                             },
                             outputs={"batch": "images"},
                             discard_inputs=("pad_frame_value", "add_after_last"),
+                            warning_inputs=(
+                                *(("pad_frame_value",) if fill else ()),
+                                *(("add_after_last",) if trailing else ()),
+                            ),
                             warning=" ".join(
                                 sentence
                                 for (_, sentence), enabled in zip(
