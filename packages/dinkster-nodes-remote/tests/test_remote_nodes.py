@@ -40,6 +40,8 @@ from dinkster_nodes_remote.runtime import (
 )
 from dinkster_schema import use_reporter
 from dinkster_workers import ExecutionContext, use_execution_context
+from joserfc import jws
+from joserfc.jwk import OKPKey
 
 IMAGE = TypeExpr.asset_of(TypeExpr.concrete("IMAGE"))
 STRING = TypeExpr.concrete("STRING")
@@ -1091,6 +1093,124 @@ def test_logged_out_invocation_fails_before_gateway_submission(
 @dataclass(frozen=True)
 class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_one_run_credentials_sign_uploads_submissions_polls_and_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    async def scenario() -> None:
+        directory = tmp_path / "runs"
+        directory.mkdir()
+        run_id = uuid.uuid4()
+        job_ref = run_id.hex
+        path = directory / hashlib.sha256(job_ref.encode()).hexdigest()
+        key = OKPKey.generate_key("Ed25519")
+        public = OKPKey.import_key(key.as_dict(private=False))
+        document = {
+            "format": "dinkster.partner-run/1",
+            "run_id": str(run_id),
+            "access_token": "session-token",
+            "engine_key": key.as_dict(private=True),
+        }
+        path.write_text(json.dumps(document), encoding="utf-8")
+        cancelled = asyncio.Event()
+
+        class SignedGateway(FakeGateway):
+            async def verify(self, request: web.Request) -> None:
+                proof = jws.deserialize_compact(
+                    request.headers["X-Dinkster-Run-Proof"], public, algorithms=["Ed25519"]
+                )
+                payload = json.loads(proof.payload)
+                assert payload == {
+                    "iat": payload["iat"],
+                    "method": request.method,
+                    "url": self.base_url + str(request.rel_url),
+                    "body_sha256": hashlib.sha256(await request.read()).hexdigest(),
+                    "token_sha256": hashlib.sha256(self.accepted_token.encode()).hexdigest(),
+                    "headers": {
+                        name: request.headers[name]
+                        for name in (
+                            "content-type",
+                            "idempotency-key",
+                            "x-dinkster-partner-mode",
+                            "x-dinkster-fake-outcome",
+                            "x-dinkster-job-capabilities",
+                            "x-dinkster-digest",
+                            "x-dinkster-name",
+                        )
+                        if name in request.headers
+                    },
+                }
+
+            async def _upload(self, request: web.Request) -> web.Response:
+                await self.verify(request)
+                return await super()._upload(request)
+
+            async def _submit(self, request: web.Request) -> web.Response:
+                await self.verify(request)
+                response = await super()._submit(request)
+                document["access_token"] = "renewed-run-token"
+                path.write_text(json.dumps(document), encoding="utf-8")
+                self.accepted_token = "renewed-run-token"
+                return response
+
+            async def _poll(self, request: web.Request) -> web.Response:
+                await self.verify(request)
+                response = await super()._poll(request)
+                if cancel:
+                    cancelled.set()
+                return response
+
+            async def _cancel(self, request: web.Request) -> web.Response:
+                await self.verify(request)
+                return await super()._cancel(request)
+
+        async with SignedGateway() as gateway:
+            gateway.run_forever = cancel
+            runtime = await asyncio.to_thread(
+                RemoteRuntime,
+                replace(
+                    config(gateway.base_url, tmp_path / "catalog.json"),
+                    run_token_directory=directory,
+                    partner_mode="fake",
+                    fake_outcome="slow",
+                ),
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            source = input_asset(tmp_path / "inputs")
+            context = ProjectRunContext(
+                None,
+                None,
+                node_id="repeat[7]/image",
+                job_ref=job_ref,
+                cancelled=cancelled.is_set,
+            )
+            with use_execution_context(context):
+                if cancel:
+                    with pytest.raises(RuntimeError, match="cancelled"):
+                        await runtime.invoke(
+                            runtime.snapshot.schemas[0], {"prompt": "boat", "source": source}
+                        )
+                else:
+                    result = await runtime.invoke(
+                        runtime.snapshot.schemas[0], {"prompt": "boat", "source": source}
+                    )
+                    assert cast(AssetRef, result["image"]).read_bytes() == gateway.output_bytes
+            assert gateway.cancelled.is_set() == cancel
+            submission = gateway.submissions[0]
+            assert submission["runId"] == str(run_id)
+            assert submission["runStepId"] == hashlib.sha256(b"repeat/image").hexdigest()
+            assert submission["runInvocationId"] == gateway.idempotency_keys[0]
+            assert gateway.download_authorizations and not any(gateway.download_authorizations)
+            document["run_id"] = str(uuid.uuid4())
+            path.write_text(json.dumps(document), encoding="utf-8")
+            with use_execution_context(replace(context, cancelled=lambda: False)):
+                with pytest.raises(GatewayError, match="another run"):
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "foreign"})
+            assert len(gateway.submissions) == 1
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("seed", [0, 37])

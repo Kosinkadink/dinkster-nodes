@@ -5,13 +5,15 @@ import contextlib
 import email.utils
 import hashlib
 import ipaddress
+import json
 import math
 import os
+import re
 import socket
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeGuard, cast
@@ -37,6 +39,9 @@ from dinkster_api.v1 import (
     report_progress,
     resolver_from_env,
 )
+from joserfc import jws
+from joserfc.errors import JoseError
+from joserfc.jwk import OKPKey
 
 from .catalog import CatalogClient, RemoteSchema, cache_path_from_env
 from .http import async_http_client
@@ -135,6 +140,67 @@ def _is_loopback_host(host: str | None) -> bool:
 
 
 @dataclass(frozen=True)
+class _RunAuthority:
+    token: str = field(repr=False)
+    key: OKPKey = field(repr=False)
+    run_id: str
+
+    @classmethod
+    def read(cls, raw: str) -> _RunAuthority:
+        try:
+            document = json.loads(raw)
+            if document["format"] != "dinkster.partner-run/1":
+                raise ValueError
+            token = document["access_token"]
+            if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) is None:
+                raise ValueError
+            run_id = str(uuid.UUID(document["run_id"]))
+            context = current_execution_context()
+            if context is None or run_id != str(uuid.UUID(context.job_ref or "")):
+                raise ValueError
+            key = OKPKey.import_key(document["engine_key"])
+            if key.curve_name != "Ed25519" or not key.is_private:
+                raise ValueError
+            return cls(token, key, run_id)
+        except (JoseError, ValueError, TypeError, KeyError, AttributeError):
+            raise GatewayError(
+                "unauthenticated",
+                "client",
+                False,
+                "The run credential is invalid or belongs to another run.",
+            ) from None
+
+    def sign(self, request: httpx.Request, body_digest: str) -> None:
+        payload = {
+            "iat": int(time.time()),
+            "method": request.method,
+            "url": str(request.url),
+            "body_sha256": body_digest,
+            "token_sha256": hashlib.sha256(self.token.encode("ascii")).hexdigest(),
+            "headers": {
+                name: request.headers[name]
+                for name in (
+                    "content-type",
+                    "idempotency-key",
+                    "x-dinkster-partner-mode",
+                    "x-dinkster-fake-outcome",
+                    "x-dinkster-job-capabilities",
+                    "x-dinkster-digest",
+                    "x-dinkster-name",
+                )
+                if name in request.headers
+            },
+        }
+        request.headers["Authorization"] = f"Bearer {self.token}"
+        request.headers["X-Dinkster-Run-Proof"] = jws.serialize_compact(
+            {"alg": "Ed25519"},
+            json.dumps(payload).encode("ascii"),
+            self.key,
+            algorithms=["Ed25519"],
+        )
+
+
+@dataclass(frozen=True)
 class RemoteConfig:
     catalog_base: str
     gateway_base: str
@@ -213,7 +279,7 @@ class RemoteConfig:
             ),
         )
 
-    def auth_token(self, *, required: bool = True) -> str:
+    def credential(self, *, required: bool = True) -> str | _RunAuthority:
         token_file = self.token_file
         if self.run_token_directory is not None:
             if not required:
@@ -236,6 +302,8 @@ class RemoteConfig:
                     False,
                     f"The remote session token could not be read: {exc}",
                 ) from exc
+            if token.startswith("{") and self.run_token_directory is not None:
+                return _RunAuthority.read(token)
             if token or not required:
                 return token
             raise GatewayError(
@@ -244,6 +312,10 @@ class RemoteConfig:
         if self.token or not required:
             return self.token
         raise GatewayError("unauthenticated", "client", False, "No remote session token is set.")
+
+    def auth_token(self, *, required: bool = True) -> str:
+        credential = self.credential(required=required)
+        return credential.token if isinstance(credential, _RunAuthority) else credential
 
 
 class GatewayError(RuntimeError):
@@ -469,13 +541,16 @@ class RemoteRuntime:
             bearer = token()
             headers = {"Authorization": f"Bearer {bearer}", **dict(extra_headers or {})}
             try:
-                response = await client.request(
+                request = await self._gateway_request(
+                    client,
                     method,
                     url,
                     headers=headers,
-                    json=json_body,
-                    content=content() if content is not None else None,
+                    json_body=json_body,
+                    content=content,
                 )
+                bearer = request.headers["Authorization"].removeprefix("Bearer ")
+                response = await client.send(request, follow_redirects=False)
             except httpx.HTTPError as exc:
                 if attempt >= self.config.max_retries:
                     raise GatewayError(
@@ -516,6 +591,35 @@ class RemoteRuntime:
                 raise error
             await _sleep_running(delay)
         raise AssertionError("request retry loop exhausted")
+
+    async def _gateway_request(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        json_body: Mapping[str, object] | None = None,
+        content: Callable[[], AsyncIterator[bytes]] | None = None,
+    ) -> httpx.Request:
+        request = client.build_request(
+            method,
+            url,
+            headers=headers,
+            json=json_body,
+            content=content() if content is not None else None,
+        )
+        credential = self.config.credential()
+        if isinstance(credential, _RunAuthority):
+            digest = hashlib.sha256()
+            if content is None:
+                digest.update(request.content)
+            else:
+                # Hash a separate stream so large uploads remain bounded in memory.
+                async for chunk in content():
+                    digest.update(chunk)
+            credential.sign(request, digest.hexdigest())
+        return request
 
     @staticmethod
     async def _asset_content(asset: AssetRef) -> AsyncIterator[bytes]:
@@ -837,10 +941,13 @@ class RemoteRuntime:
         self, client: httpx.AsyncClient, token: Callable[[], str], job_id: str
     ) -> None:
         with contextlib.suppress(Exception):
-            await client.delete(
+            request = await self._gateway_request(
+                client,
+                "DELETE",
                 f"{self.config.gateway_base}/v1/jobs/{job_id}",
                 headers={"Authorization": f"Bearer {token()}"},
             )
+            await client.send(request, follow_redirects=False)
 
     async def invoke(
         self,
@@ -901,6 +1008,22 @@ class RemoteRuntime:
                     "resultDelivery": "client",
                     "waitSeconds": 0 if is_video else 30,
                 }
+                credential = self.config.credential()
+                if isinstance(credential, _RunAuthority):
+                    context = current_execution_context()
+                    if context is None or not context.node_id:
+                        raise GatewayError(
+                            "unauthenticated",
+                            "client",
+                            False,
+                            "Remote nodes require a bound run step.",
+                        )
+                    path = re.sub(r"\[[0-9]+\]", "", context.node_id)
+                    submission.update(
+                        runId=credential.run_id,
+                        runStepId=hashlib.sha256(path.encode("utf-8")).hexdigest(),
+                        runInvocationId=invocation_key,
+                    )
                 headers = {
                     "Idempotency-Key": invocation_key,
                     "X-Dinkster-Job-Capabilities": "same-job-continuation-v1",

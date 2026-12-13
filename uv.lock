@@ -1398,6 +1398,7 @@ dependencies = [
     { name = "dinkster-api" },
     { name = "httpcore" },
     { name = "httpx" },
+    { name = "joserfc" },
 ]
 
 [package.metadata]
@@ -1405,6 +1406,7 @@ requires-dist = [
     { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "joserfc", specifier = ">=1.7.5,<2" },
 ]
 
 [[package]]
