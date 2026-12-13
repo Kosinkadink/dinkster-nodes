@@ -6,12 +6,51 @@ from pathlib import Path
 import av
 import numpy as np
 import pytest
-from dinkster_api.v1 import CORE_INT, Record, SlotValue, assemble_video
+from dinkster_api.v1 import (
+    CORE_INT,
+    Record,
+    SlotValue,
+    assemble_video,
+    edited_image_from_array,
+    select_range_edit,
+)
 from dinkster_image.size import ImageInfo
 from dinkster_protocol import ExportSnapshot, use_export_snapshot
 from dinkster_schema import elaborate
 from dinkster_video.video_save import SaveVideo
 from PIL import Image
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_save_video_empty_images_write_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.zeros((0, 7, 11, 3), dtype=np.float32)
+    selected = edited_image_from_array(
+        np.ones((3, 7, 11, 3), dtype=np.float32), edits=(select_range_edit(0, 0),)
+    )
+    for value in (images, selected):
+        for codec in ("gif", "ffv1"):
+            result = SaveVideo.execute(
+                video=SlotValue("images", value, {"fps": 7.0}),
+                format=Record(codec, {}),
+                filename_prefix="empty",
+            )
+            assert result["result"] is value
+            assert list(output.iterdir()) == []
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
@@ -75,37 +114,48 @@ def test_save_video_preserves_frames_and_timing_from_images_or_video(
     )
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
     images = np.zeros((3, 64, 96, 3), dtype=np.float32)
-    images[0, :, :, 0] = 0.75
+    images[0, :, :, 0] = 0.7501
     images[1, :, :, 1] = 0.5
     images[2, :, :, 2] = 0.25
     video = assemble_video(images, fps=6)
-    for name, extension, expected_codec in (
-        ("auto", "mp4", "h264"),
-        ("h264", "mp4", "h264"),
-        ("h265", "mp4", "hevc"),
-        ("av1", "webm", "av1"),
-        ("vp9", "webm", "vp9"),
-        ("prores", "mov", "prores"),
-        ("ffv1", "mkv", "ffv1"),
+    for name, extension, expected_codec, depth in (
+        ("auto", "mp4", "h264", ""),
+        ("h264", "mp4", "h264", ""),
+        ("h265", "mp4", "hevc", ""),
+        ("av1", "webm", "av1", ""),
+        ("vp9", "webm", "vp9", ""),
+        ("prores", "mov", "prores", ""),
+        ("ffv1", "mkv", "ffv1", "8-bit"),
+        ("ffv1", "mkv", "ffv1", "16-bit"),
     ):
         for kind, value, options in (("images", images, {"fps": 6.0}), ("video", video, {})):
+            prefix = f"{name}-{kind}-{depth}"
             result = SaveVideo.execute(
                 video=SlotValue(kind, value, options),
-                format=Record(name, {}),
-                filename_prefix=f"{name}-{kind}",
+                format=Record(name, {"bit_depth": depth} if depth else {}),
+                filename_prefix=prefix,
             )
             assert result["result"] is value
-            path = next(output.glob(f"{name}-{kind}_*.{extension}"))
+            path = next(output.glob(f"{prefix}_*.{extension}"))
             with av.open(path) as container:
                 stream = container.streams.video[0]
                 assert stream.codec_context.codec.canonical_name == expected_codec
                 assert (stream.width, stream.height, float(stream.average_rate)) == (96, 64, 6.0)
+                high_depth = depth == "16-bit"
+                if name == "ffv1":
+                    assert stream.pix_fmt == ("gbrp16le" if high_depth else "bgr0")
                 frames = np.stack(
-                    [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
+                    [
+                        frame.to_ndarray(format="rgb48le" if high_depth else "rgb24")
+                        for frame in container.decode(stream)
+                    ]
                 )
             if name == "ffv1":
                 np.testing.assert_array_equal(
-                    frames[:, 0, 0], [[191, 0, 0], [0, 128, 0], [0, 0, 64]]
+                    frames[:, 0, 0],
+                    [[49158, 0, 0], [0, 32768, 0], [0, 0, 16384]]
+                    if high_depth
+                    else [[191, 0, 0], [0, 128, 0], [0, 0, 64]],
                 )
             else:
                 np.testing.assert_allclose(frames / 255, images, atol=0.035, rtol=0)
@@ -175,11 +225,11 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
     video = assemble_video(images, fps=5)
     for name in ("gif", "webp", "png", "avif"):
         for kind, value, options in (("images", images, {"fps": 5.0}), ("video", video, {})):
-            for loop in ("forever", "once"):
-                prefix = f"{name}-{kind}-{loop}"
+            for loop, plays in (("forever", 0), ("once", 1), ("set number", 2), ("set number", 3)):
+                prefix = f"{name}-{kind}-{plays}"
                 result = SaveVideo.execute(
                     video=SlotValue(kind, value, options),
-                    format=Record(name, {"loop": loop, "quality": 100}),
+                    format=Record(name, {"loop": loop, "plays": plays, "quality": 100}),
                     filename_prefix=prefix,
                 )
                 assert result["result"] is value
@@ -193,16 +243,19 @@ def test_save_video_writes_animated_images_with_frames_timing_and_loop(
                         if name in ("gif", "png"):
                             assert saved.info["duration"] == 200
                 if name == "avif":
-                    # The edit list repeats the track for forever and plays it once otherwise.
                     data = path.read_bytes()
                     flags = data[data.index(b"elst") + 7]
-                    assert flags == (1 if loop == "forever" else 0)
+                    assert flags == (0 if plays == 1 else 1)
+                    if plays:
+                        # Three 200 ms frames per play at the movie's 1000 Hz clock.
+                        track = data.index(b"tkhd")
+                        assert int.from_bytes(data[track + 24 : track + 28], "big") == 600 * plays
                 elif name == "gif":
                     with Image.open(path) as saved:
-                        assert saved.info.get("loop") == (0 if loop == "forever" else None)
+                        assert saved.info.get("loop") == {0: 0, 1: None, 2: 1, 3: 2}[plays]
                 else:
                     with Image.open(path) as saved:
-                        assert saved.info["loop"] == (0 if loop == "forever" else 1)
+                        assert saved.info["loop"] == plays
     SaveVideo.execute(
         video=SlotValue("images", images, {"fps": 5.0}),
         format=Record("avif", {"loop": "forever"}),
@@ -275,11 +328,139 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
     np.testing.assert_allclose(pixels, np.repeat(np.array(expected)[:, None], 3, axis=1), atol=10)
 
 
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_imported_vhs_png_frames_preserve_whole_batch_repeats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from collections.abc import Mapping, Sequence
+
+    from dinkster_api.v1 import Node, NodeSchema, Output, TypeExpr
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine, ExecutionRuntime
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_image import register_types
+    from dinkster_image.image_files import SaveImage
+    from dinkster_image.media_batch import EditBatch
+    from dinkster_protocol import SavedArtifact
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_utilities.math import ComfyMathExpression
+    from dinkster_utilities.primitive import PrimitiveInt
+    from dinkster_values import TypeRegistry, register_core_types
+    from dinkster_workers import InProcessWorker
+    from dinkster_workers.saved_artifacts import SavedArtifactAuthority
+
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    expected = np.zeros((3, 2, 5, 3), dtype=np.uint8)
+    for frame in range(3):
+        expected[frame, :, frame : frame + 2, frame] = 255
+    images = expected.astype(np.float32) / 255
+    repeats = 0
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                "test.png_frames",
+                body=(
+                    Output("images", TypeExpr.concrete("IMAGE")),
+                    Output("repeats", TypeExpr.concrete("INT")),
+                ),
+            )
+
+        @classmethod
+        def execute(cls) -> dict[str, object]:
+            return cls.outputs(images=images, repeats=repeats)
+
+    classes = (Source, SaveVideo, SaveImage, EditBatch, PrimitiveInt, ComfyMathExpression)
+    schemas = build_schemas(classes)
+    registry = TypeRegistry()
+    register_core_types(registry)
+    register_types(registry)
+    worker = InProcessWorker(build_node_types(classes), registry)
+
+    async def validate_saved(
+        node_id: str, claims: Sequence[Mapping[str, object]], started_at_ns: int
+    ) -> tuple[SavedArtifact, ...]:
+        return SavedArtifactAuthority(snapshot).capture_mounted(claims, node_id, started_at_ns)
+
+    runtime = ExecutionRuntime(worker=worker, validate_saved_artifacts=validate_saved)
+    engine = Engine(
+        schemas=schemas,
+        registry=registry,
+        worker=worker,
+        pin_execution=lambda: runtime,
+        cache=MemoryLRUCache(),
+    )
+    for depth in (8, 16):
+        for wired in (False, True):
+            for repeats in (2, 0):
+                prefix = f"frames-{depth}-{wired}-{repeats}"
+                source = GraphNode(
+                    "VHS_VideoCombine",
+                    {
+                        "images": Link("source", "images"),
+                        "format": f"video/{depth}bit-png",
+                        "save_output": True,
+                        "pingpong": False,
+                        "loop_count": Link("source", "repeats") if wired else repeats,
+                        "filename_prefix": prefix,
+                    },
+                )
+                graph = migrate_node_replacements(
+                    Graph({"source": GraphNode("test.png_frames"), "save": source}), schemas
+                )
+                asyncio.run(engine.run(graph, ["save"], cache_enabled=False))
+                files = sorted(tmp_path.glob(f"{prefix}_*.png"))
+                assert len(files) == 3 * (repeats + 1)
+                for index, path in enumerate(files):
+                    with av.open(path) as container:
+                        frame = next(container.decode(video=0))
+                        saved = frame.to_ndarray(format="rgb24" if depth == 8 else "rgb48le")
+                    pixels = expected[index % 3].astype(np.uint16)
+                    np.testing.assert_array_equal(saved, pixels * (1 if depth == 8 else 257))
+                refused = migrate_node_replacements(
+                    Graph(
+                        {
+                            "source": GraphNode("test.png_frames"),
+                            "save": GraphNode(
+                                source.node_type, {**source.inputs, "pingpong": True}
+                            ),
+                        }
+                    ),
+                    schemas,
+                )
+                assert refused.nodes["save"].node_type == "VHS_VideoCombine"
+                assert refused.nodes["save"].inputs == source.inputs | {"pingpong": True}
+
+
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
+    from dinkster_latent.vae import VAEDecode
+    from dinkster_utilities.preview import Preview
+    from dinkster_video.video_components import CreateVideo
 
-    schemas = {s.node_type: s for s in (SaveImage.define_schema(), SaveVideo.define_schema())}
+    schemas = {
+        s.node_type: s
+        for s in (
+            CreateVideo.define_schema(),
+            SaveImage.define_schema(),
+            SaveVideo.define_schema(),
+            VAEDecode.define_schema(),
+            Preview.define_schema(),
+        )
+    }
 
     def imported(node_type: str, slots: dict[str, str], **values: object) -> GraphNode:
         node = GraphNode(node_type, {"images": Link("up", "IMAGE"), **values}, slot_variants=slots)
@@ -323,6 +504,121 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     )
     assert gif.slot_variants["format"] == "gif"
     assert (gif.inputs["format.colors"], gif.inputs["format.loop"]) == (16, "forever")
+
+    for values, expected in (
+        ({}, "16-bit"),
+        ({"pix_fmt": "rgba64le"}, "16-bit"),
+        ({"pix_fmt": "bgra", "input_color_depth": "16bit"}, "8-bit"),
+    ):
+        combined = imported("VHS_VideoCombine", {}, format="video/ffv1-mkv", **values)
+        assert combined.node_type == "dinkster.video.save_video"
+        assert combined.inputs["format.bit_depth"] == expected
+    for field, default, unsupported in (
+        ("level", "3", "1"),
+        ("coder", "1", "2"),
+        ("context", "1", "0"),
+        ("gop_size", 1, 2),
+        ("slices", "16", "4"),
+        ("slicecrc", "1", "0"),
+        ("pix_fmt", "rgba64le", "yuv420p"),
+        ("input_color_depth", "16bit", "8bit"),
+    ):
+        supported = imported("VHS_VideoCombine", {}, format="video/ffv1-mkv", **{field: default})
+        assert supported.node_type == "dinkster.video.save_video"
+        for value in (unsupported, Link("control", "value")):
+            retained = imported("VHS_VideoCombine", {}, format="video/ffv1-mkv", **{field: value})
+            assert retained.node_type == "VHS_VideoCombine"
+            assert retained.inputs[field] == value
+
+    for count, expected in ((0, "forever"), (1, "once"), (3, "set number")):
+        for codec in ("gif", "webp", "png"):
+            legacy = imported("dinkster.image.save_animated_image", {"format": codec}, loop=count)
+            assert legacy.node_type == "dinkster.video.save_video"
+            assert legacy.inputs["format.loop"] == expected
+            if count == 3:
+                assert legacy.inputs["format.plays"] == (4 if codec == "gif" else 3)
+        avif = imported(
+            "SaveImageAdvanced",
+            {"format": "avif", "format.save_mode": "animated"},
+            **{"format.save_mode.loop_count": count},
+        )
+        assert avif.inputs["format.loop"] == expected
+        if count == 3:
+            assert avif.inputs["format.plays"] == 3
+        for codec in ("gif", "webp"):
+            combined = imported(
+                "VHS_VideoCombine", {}, format=f"image/{codec}", loop_count=count, save_output=True
+            )
+            assert combined.node_type == "dinkster.video.save_video"
+            assert combined.slot_variants["format"] == codec
+            assert combined.inputs["format.loop"] == (
+                "set number" if codec == "gif" and count == 1 else expected
+            )
+            if count and (codec == "gif" or count > 1):
+                assert combined.inputs["format.plays"] == (count + 1 if codec == "gif" else count)
+
+    # A live count can alternate forever/finite; a static choice cannot preserve it.
+    wired = Link("count", "INT")
+    for source, slots, values in (
+        ("VHS_VideoCombine", {}, {"format": "image/gif", "loop_count": wired, "save_output": True}),
+        (
+            "VHS_VideoCombine",
+            {},
+            {"format": "image/webp", "loop_count": wired, "save_output": True},
+        ),
+        ("dinkster.image.save_animated_image", {"format": "gif"}, {"loop": wired}),
+        (
+            "SaveImageAdvanced",
+            {"format": "avif", "format.save_mode": "animated"},
+            {"format.save_mode.loop_count": wired},
+        ),
+    ):
+        retained = imported(source, slots, **values)
+        assert retained.node_type == source
+        assert wired in retained.inputs.values()
+
+    # Executable links lack saved types; a connected VAE cannot distinguish
+    # an IMAGE tensor (ignored VAE) from a LATENT dictionary (decoded VAE).
+    for saving in (False, True):
+        retained = imported(
+            "VHS_VideoCombine",
+            {},
+            format="image/gif",
+            save_output=saving,
+            vae=Link("model", "VAE"),
+        )
+        assert retained.node_type == "VHS_VideoCombine"
+        assert retained.inputs["vae"] == Link("model", "VAE")
+        assert retained.inputs["images"] == Link("up", "IMAGE")
+
+    for connected in (
+        {"frame_rate": Link("rate", "FLOAT")},
+        {"audio": Link("sound", "AUDIO")},
+        {"frame_rate": Link("rate", "FLOAT"), "audio": Link("sound", "AUDIO")},
+    ):
+        source = GraphNode(
+            "VHS_VideoCombine",
+            {
+                "images": Link("up", "IMAGE"),
+                "frame_rate": 7.5,
+                "save_output": False,
+                "pingpong": True,
+                "loop_count": 3,
+                **connected,
+            },
+        )
+        graph = migrate_node_replacements(Graph({"n": source}), schemas)
+        preview = graph.nodes["n"]
+        assert preview.node_type == "dinkster.utilities.preview"
+        video_link = preview.inputs["input"]
+        assert isinstance(video_link, Link)
+        assert video_link.output_id == "video"
+        video = graph.nodes[video_link.node_id]
+        assert video.node_type == "dinkster.video.create_video"
+        assert video.inputs["images"] == source.inputs["images"]
+        assert video.inputs["fps"] == source.inputs["frame_rate"]
+        if "audio" in connected:
+            assert video.inputs["audio"] == connected["audio"]
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
@@ -427,7 +723,7 @@ def test_save_video_and_create_video_stream_edited_images(
     # SaveVideo streams EditedImage (file-backed and array-backed) directly into lossless FFV1.
     out_file = SaveVideo.execute(
         video=SlotValue("images", edited, {"fps": 30.0}),
-        format=Record("ffv1", {}),
+        format=Record("ffv1", {"bit_depth": "8-bit"}),
         metadata=False,
         filename_prefix="streamed-file",
     )
@@ -444,7 +740,7 @@ def test_save_video_and_create_video_stream_edited_images(
     )
     SaveVideo.execute(
         video=SlotValue("images", arr_edited, {"fps": 30.0}),
-        format=Record("ffv1", {}),
+        format=Record("ffv1", {"bit_depth": "8-bit"}),
         metadata=False,
         filename_prefix="streamed-array",
     )
