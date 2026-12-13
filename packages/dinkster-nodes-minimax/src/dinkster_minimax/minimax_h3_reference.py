@@ -93,7 +93,7 @@ class MiniMaxH3ReferenceToVideo(Node):
                     "length",
                     TypeExpr.concrete(CORE_INT),
                     default=124,
-                    widget=NumberWidget(min=5, max=3600, step=1),
+                    widget=NumberWidget(min=5, max=3600, step=17),
                 ),
                 LENGTH_NOTE,
                 Input(

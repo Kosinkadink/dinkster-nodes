@@ -80,7 +80,7 @@ class BerniniConditioning(Node):
                 Input("vae", _VAE),
                 _integer("width", 832, 16, 8192, 16),
                 _integer("height", 480, 16, 8192, 16),
-                _integer("length", 81, 1, 8192, 1),
+                _integer("length", 81, 1, 8192, 4),
                 video_length_note(4),
                 _integer("batch_size", 1, 1, 4096, None),
                 Input("source_video", _IMAGE, required=False),

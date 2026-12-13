@@ -43,7 +43,7 @@ class EmptyMochiLatentVideo(Node):
                     "length",
                     TypeExpr.concrete(CORE_INT),
                     default=25,
-                    widget=NumberWidget(min=7, max=16384, step=1),
+                    widget=NumberWidget(min=7, max=16384, step=6),
                 ),
                 video_length_note(6),
                 Input(

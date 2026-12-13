@@ -23,6 +23,7 @@ class EmptyLTXVLatentVideo(Node):
             length=97,
             spatial_minimum=64,
             spatial_step=32,
+            temporal_step=8,
             temporal_ratio=8,
         )
         return with_identity_replacement(schema, "EmptyLTXVLatentVideo")
