@@ -154,9 +154,9 @@ class SaveWEBM(Node):
                 if codec == "av1":
                     stream.options.update({"preset": "6", "svtav1-params": "lp=1"})
                 for frame in pixels:
-                    packed = np.clip(frame[..., : 4 if save_alpha else 3] * 255, 0, 255).astype(
-                        np.uint8
-                    )
+                    packed = np.rint(
+                        np.clip(frame[..., : 4 if save_alpha else 3] * 255, 0, 255)
+                    ).astype(np.uint8)
                     item = av.VideoFrame.from_ndarray(
                         packed, format="rgba" if save_alpha else "rgb24"
                     )

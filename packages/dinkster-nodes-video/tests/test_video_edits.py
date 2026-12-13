@@ -115,7 +115,9 @@ def _assert_component_trim_matches_source(video: object, full_encoding: bytes) -
     decoded = disassemble_video(video)["images"]
     assert list(decoded.shape) == oracle["shape"]
     assert decoded.dtype == np.uint8
-    np.testing.assert_array_equal(decoded, expected)
+    full_frames = disassemble_video(video_from_source(full_encoding))["images"]
+    first = int(start * Fraction(oracle["fps"]))
+    np.testing.assert_array_equal(decoded, full_frames[first : first + oracle["shape"][0]])
     facts = effective_video_facts(video)
     assert facts["duration"] == duration
     assert facts["fps"] == Fraction(oracle["fps"])
