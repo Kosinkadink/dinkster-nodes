@@ -49,7 +49,42 @@ class TrimVideoLatent(Node):
     def execute(cls, *, samples: dict[str, Any], trim_amount: int) -> Mapping[str, object]:
         samples = materialize_latent(samples)
         result = samples.copy()
-        result["samples"] = samples["samples"][:, :, trim_amount:]
+        source = samples["samples"]
+        description = samples.get("description", {})
+        temporal = description.get("temporal")
+        if description.get("kind") == "video" and temporal is not None:
+            axis = temporal["axis"]
+            selection = (slice(None),) * axis + (slice(trim_amount, None),)
+            result["samples"] = source[selection]
+            count = source.shape[axis]
+            sizes: list[int] = (
+                temporal["sizes"]
+                if "sizes" in temporal
+                else [temporal["first"]] + [temporal["stride"]] * (count - 1)
+                if count
+                else []
+            )
+            selected = sizes[trim_amount:]
+            result["description"] = {
+                **description,
+                "temporal": {"axis": axis, "sizes": selected},
+            }
+            if "picture_frames" in result:
+                result["picture_frames"] = sum(selected)
+            if "frame_count_latent" in result:
+                result["frame_count_latent"] = len(selected)
+            mask = samples.get("noise_mask")
+            if (
+                mask is not None
+                and (axis == 0 or mask.ndim == source.ndim)
+                and mask.shape[axis] != 1
+                and mask.shape[axis] == count
+            ):
+                result["noise_mask"] = mask[selection]
+            if axis == 0 and "batch_index" in samples:
+                result["batch_index"] = samples["batch_index"][trim_amount:]
+        else:
+            result["samples"] = source[:, :, trim_amount:]
         return cls.outputs(LATENT=result)
 
 

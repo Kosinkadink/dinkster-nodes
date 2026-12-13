@@ -23,6 +23,7 @@ from dinkster_latent.latent import (
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
 from dinkster_latent.latent_operations import LatentApplyOperation, LatentOperationSharpen
 from dinkster_latent.post_processing import BatchLatentsNode
+from dinkster_latent.video_latent_ops import TrimVideoLatent
 from dinkster_schema.nest import nest_inputs
 from safetensors.torch import load_file
 
@@ -456,3 +457,50 @@ def test_container_info_and_spatial_cut_preserve_audio_and_refuse_time() -> None
             match="^This latent holds sound and video. Separate them before cutting in time.$",
         ):
             LatentCut.execute(samples=latent, dim="t", index=0, amount=2)
+
+
+def test_trim_keeps_described_video_spans_masks_and_indexes_aligned() -> None:
+    for axis, packing, spans in (
+        (2, {"first": 1, "stride": 4}, [1, 4, 4]),
+        (2, {"sizes": [3, 2, 7]}, [3, 2, 7]),
+        (0, {"first": 1, "stride": 1}, [1, 1, 1]),
+    ):
+        shape = (2, 2, 3, 2, 4) if axis == 2 else (3, 2, 2, 4)
+        values = torch.arange(torch.tensor(shape).prod()).reshape(shape).float()
+        mask_shape = (2, 1, 3, 2, 4) if axis == 2 else (3, 1, 2, 4)
+        mask = torch.arange(torch.tensor(mask_shape).prod()).reshape(mask_shape).float()
+        source = {
+            "samples": values,
+            "noise_mask": mask,
+            "batch_index": [8, 3] if axis == 2 else [8, 3, 11],
+            "description": {"kind": "video", "temporal": {"axis": axis, **packing}},
+            "picture_frames": sum(spans),
+            "frame_count_latent": 3,
+            "downscale_ratio_spacial": 8,
+        }
+        for amount in (0, 1, 4):
+            selection = (slice(None),) * axis + (slice(amount, None),)
+            result = TrimVideoLatent.execute(samples=source, trim_amount=amount)["LATENT"]
+            torch.testing.assert_close(result["samples"], values[selection], atol=0, rtol=0)
+            torch.testing.assert_close(result["noise_mask"], mask[selection], atol=0, rtol=0)
+            assert result["picture_frames"] == sum(spans[amount:])
+            assert result["frame_count_latent"] == len(spans[amount:])
+            assert GetLatentSize.execute(latent=result)["picture_frames"] == sum(spans[amount:])
+            assert result["batch_index"] == (
+                source["batch_index"][amount:] if axis == 0 else source["batch_index"]
+            )
+        broadcast = {**source, "noise_mask": mask.narrow(axis, 0, 1)}
+        result = TrimVideoLatent.execute(samples=broadcast, trim_amount=1)["LATENT"]
+        torch.testing.assert_close(result["noise_mask"], broadcast["noise_mask"], atol=0, rtol=0)
+        assert source["description"]["temporal"] == {"axis": axis, **packing}
+        assert source["picture_frames"] == sum(spans)
+        assert source["frame_count_latent"] == 3
+
+    values = torch.arange(48).reshape(2, 2, 3, 2, 2).float()
+    mask = torch.arange(24).reshape(2, 1, 3, 2, 2).float()
+    for description in ({}, {"description": {"kind": "picture"}}):
+        source = {"samples": values, "noise_mask": mask, **description}
+        result = TrimVideoLatent.execute(samples=source, trim_amount=1)["LATENT"]
+        torch.testing.assert_close(result["samples"], values[:, :, 1:], atol=0, rtol=0)
+        torch.testing.assert_close(result["noise_mask"], mask, atol=0, rtol=0)
+        assert result.get("description") == source.get("description")
