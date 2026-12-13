@@ -1,6 +1,6 @@
 # Development only: landed engine and its declared inference release.
-dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e
-dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e#subdirectory=packages/dinkster-api
-dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e#subdirectory=packages/dinkster-engine
-dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e#subdirectory=packages/dinkster-supervisor
+dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@f717e9a7879a70e1b905c46eea67c92d0f19ff1a
+dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@f717e9a7879a70e1b905c46eea67c92d0f19ff1a#subdirectory=packages/dinkster-api
+dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@f717e9a7879a70e1b905c46eea67c92d0f19ff1a#subdirectory=packages/dinkster-engine
+dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@f717e9a7879a70e1b905c46eea67c92d0f19ff1a#subdirectory=packages/dinkster-supervisor
 dinkster-inference==0.1.19.dev6371
