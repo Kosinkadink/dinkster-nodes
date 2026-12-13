@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
 
@@ -111,11 +112,8 @@ class WanFunControlToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        output = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, output["samples"])
         concat_latent = (
             latent_formats.Wan21().process_out(torch.zeros_like(latent)).repeat(1, 2, 1, 1, 1)
         )
@@ -134,7 +132,7 @@ class WanFunControlToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=output)
 
 
 class Wan22FunControlToVideo(Node):
@@ -178,18 +176,11 @@ class Wan22FunControlToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
         spatial_scale = vae.spacial_compression_encode()
-        latent = torch.zeros(
-            (
-                batch_size,
-                vae.latent_channels,
-                ((length - 1) // 4) + 1,
-                height // spatial_scale,
-                width // spatial_scale,
-            ),
-            device=management.intermediate_device(),
+        output = empty_video_latent(
+            batch_size, vae.latent_channels, length, 4, height, width, spatial_scale
         )
+        latent = cast(Any, output["samples"])
         latent_format = latent_formats.Wan22 if vae.latent_channels == 48 else latent_formats.Wan21
         concat_latent = latent_format().process_out(torch.zeros_like(latent)).repeat(1, 2, 1, 1, 1)
         mask = torch.ones((1, 1, latent.shape[2] * 4, latent.shape[-2], latent.shape[-1]))
@@ -222,7 +213,7 @@ class Wan22FunControlToVideo(Node):
         if reference is not None:
             positive = _append_values(positive, {"reference_latents": [reference]})
             negative = _append_values(negative, {"reference_latents": [reference]})
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=output)
 
 
 class WanVaceToVideo(Node):
