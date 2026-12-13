@@ -27,6 +27,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -120,12 +121,7 @@ class BerniniConditioning(Node):
         ref_max_size: int = 848,
     ) -> Mapping[str, object]:
         initialize_inference_process()
-        torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         context: list[Any] = []
         utils = importlib.import_module("dinkster_inference.utils")
         if source_video is not None:
@@ -150,10 +146,10 @@ class BerniniConditioning(Node):
                     vae.encode(_resize_long_edge(pixels[index : index + 1], ref_max_size))
                 )
         if not context:
-            return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+            return cls.outputs(positive=positive, negative=negative, latent=latent)
         values = {"context_latents": context}
         return cls.outputs(
             positive=conditioning_set_values(positive, values),
             negative=conditioning_set_values(negative, values),
-            latent={"samples": latent},
+            latent=latent,
         )

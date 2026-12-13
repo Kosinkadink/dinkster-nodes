@@ -104,10 +104,12 @@ def test_stable_video_conditioning_reports_one_video_instead_of_a_picture_batch(
         assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
 
 
-def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
+def test_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
     from dinkster_api.v1 import initialize_inference_process
     from dinkster_latent.image_dimensions import GetLatentSize
     from dinkster_misc_models.ar_video import ARVideoI2V
+    from dinkster_misc_models.bernini_conditioning import BerniniConditioning
+    from dinkster_misc_models.kandinsky_video import Kandinsky5ImageToVideo
 
     initialize_inference_process()
     from dinkster_inference.model_patcher import CoreModelPatcher
@@ -164,6 +166,27 @@ def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection(
         ]
         torch.testing.assert_close(initial, expected_initial, rtol=0, atol=0)
         assert not result["LATENT"]["samples"].count_nonzero()
+        for producer, source in (
+            (Kandinsky5ImageToVideo, {"start_image": images}),
+            (BerniniConditioning, {"source_video": images}),
+        ):
+            conditioned = producer.execute(
+                positive=[[torch.ones(1, 2, 4), {}]],
+                negative=[[torch.zeros(1, 2, 4), {}]],
+                vae=vae,
+                width=48,
+                height=32,
+                length=requested,
+                batch_size=2,
+                **source,
+            )
+            video_info = GetLatentSize.execute(latent=conditioned["latent"])
+            assert video_info["picture_frames"] == represented
+            assert video_info["batch_size"] == 2
+            if producer is Kandinsky5ImageToVideo:
+                clean_info = GetLatentSize.execute(latent=conditioned["cond_latent"])
+                assert clean_info["is_video"] is True
+                assert clean_info["picture_frames"] == 1
     assert "transformer_options" not in model.model_options or (
         "ar_config" not in model.model_options["transformer_options"]
     )

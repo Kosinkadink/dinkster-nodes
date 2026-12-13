@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -76,11 +77,8 @@ class Kandinsky5ImageToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        output_latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent: Any = output_latent["samples"]
         clean: dict[str, object] = {}
         if start_image is not None:
             image = materialize_image(start_image)[:length]
@@ -90,6 +88,11 @@ class Kandinsky5ImageToVideo(Node):
             ).movedim(1, -1)
             encoded = vae.encode(image[:, :, :, :3])
             clean["samples"] = encoded
+            clean["downscale_ratio_spacial"] = 8
+            clean["description"] = {
+                "kind": "video",
+                "temporal": {"axis": 2, "first": 1, "stride": 4},
+            }
             mask = torch.ones(
                 (1, 1, latent.shape[2], latent.shape[-2], latent.shape[-1]),
                 device=image.device,
@@ -100,5 +103,5 @@ class Kandinsky5ImageToVideo(Node):
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
         return cls.outputs(
-            positive=positive, negative=negative, latent={"samples": latent}, cond_latent=clean
+            positive=positive, negative=negative, latent=output_latent, cond_latent=clean
         )
