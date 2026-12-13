@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any, cast
 
@@ -54,6 +54,32 @@ _LATENT = TypeExpr.concrete(LATENT_TYPE)
 _SAMPLES = Input("samples", _LATENT, label="latent")
 _VAE = Input("vae", TypeExpr.concrete(VAE_TYPE), required=False)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp")
+
+
+def _select_batch_description(
+    latent: Mapping[str, Any], result: dict[str, Any], indices: Iterable[int]
+) -> None:
+    description = latent.get("description", {})
+    temporal = description.get("temporal")
+    if description.get("kind") != "video" or temporal is None or temporal["axis"] != 0:
+        return
+    count = latent["samples"].shape[0]
+    sizes: list[int] = (
+        temporal["sizes"]
+        if "sizes" in temporal
+        else [temporal["first"]] + [temporal["stride"]] * (count - 1)
+        if count
+        else []
+    )
+    selected = [sizes[index] for index in indices]
+    result["description"] = {
+        **description,
+        "temporal": {"axis": 0, "sizes": selected},
+    }
+    if "picture_frames" in result:
+        result["picture_frames"] = sum(selected)
+    if "frame_count_latent" in result:
+        result["frame_count_latent"] = len(selected)
 
 
 def _integer(name: str, default: int, minimum: int, maximum: int, step: int = 1) -> Input:
@@ -647,6 +673,7 @@ class PickFromLatentBatch(Node):
             result["noise_mask"] = mask[indices].clone()
         batch = latent.get("batch_index", list(range(size)))
         result["batch_index"] = [batch[index] for index in indices]
+        _select_batch_description(latent, result, indices)
         return cls.outputs(LATENT=result)
 
 
@@ -852,6 +879,9 @@ class RepeatLatentBatch(Node):
             result["batch_index"] = indices + [
                 value + repetition * offset for repetition in range(1, amount) for value in indices
             ]
+        _select_batch_description(
+            samples, result, (index for _ in range(amount) for index in range(source.shape[0]))
+        )
         return cls.outputs(LATENT=result)
 
 

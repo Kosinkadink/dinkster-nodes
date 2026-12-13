@@ -353,3 +353,52 @@ def test_repeat_offsets_nonconsecutive_indices_and_repeats_original_masks() -> N
     assert result["noise_mask"].array.flatten().tolist() == [2, 7] * 3
     assert result["batch_index"] == [4, 9, 6, 10, 15, 12, 16, 21, 18]
     assert latent["batch_index"] == [4, 9, 6]
+
+
+@pytest.mark.parametrize(
+    ("packing", "frames"),
+    [({"axis": 0, "sizes": [0, 4, 2]}, 2), ({"axis": 0, "first": 1, "stride": 4}, 6)],
+)
+def test_pick_and_repeat_keep_axis_zero_video_counts_and_attachments(
+    packing: dict[str, Any], frames: int
+) -> None:
+    from copy import deepcopy
+
+    import torch
+    from dinkster_api.v1 import Record
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_latent.latent import PickFromLatentBatch
+
+    samples = torch.arange(72).reshape(3, 4, 2, 3).float()
+    masks = torch.arange(18).reshape(3, 1, 2, 3).float() / 18
+    latent = {
+        "samples": samples,
+        "noise_mask": masks,
+        "batch_index": [7, 11, 9],
+        "description": {"kind": "video", "temporal": packing},
+        "picture_frames": 6 if "sizes" in packing else 9,
+        "frame_count_latent": 3,
+    }
+    description_before = deepcopy(latent["description"])
+    picked = cast(
+        dict[str, Any],
+        PickFromLatentBatch.execute(samples=latent, pick=Record("indexes", {"indexes": "2,0,0"}))[
+            "LATENT"
+        ],
+    )
+    assert GetLatentSize.execute(latent=picked)["picture_frames"] == frames
+    torch.testing.assert_close(picked["samples"], samples[[2, 0, 0]])
+    torch.testing.assert_close(picked["noise_mask"], masks[[2, 0, 0]])
+    assert picked["batch_index"] == [9, 7, 7]
+    repeated = cast(dict[str, Any], RepeatLatentBatch.execute(samples=picked, amount=3)["LATENT"])
+    info = GetLatentSize.execute(latent=repeated)
+    assert (info["picture_frames"], info["frames"], info["batch_size"]) == (frames * 3, 9, 1)
+    torch.testing.assert_close(repeated["samples"], samples[[2, 0, 0] * 3])
+    torch.testing.assert_close(repeated["noise_mask"], masks[[2, 0, 0] * 3])
+    assert repeated["batch_index"] == [9, 7, 7, 12, 10, 10, 15, 13, 13]
+    assert (repeated["picture_frames"], repeated["frame_count_latent"]) == (frames * 3, 9)
+    assert latent["description"] == description_before
+    assert (latent["picture_frames"], latent["frame_count_latent"]) == (
+        6 if "sizes" in packing else 9,
+        3,
+    )
