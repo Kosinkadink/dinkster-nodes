@@ -20,7 +20,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -41,7 +41,13 @@ class Wan22ImageToVideoLatent(Node):
                 Input("vae", _VAE),
                 Input("width", _INT, default=1280, widget=NumberWidget(min=32, max=16384, step=32)),
                 Input("height", _INT, default=704, widget=NumberWidget(min=32, max=16384, step=32)),
-                Input("length", _INT, default=49, widget=NumberWidget(min=1, max=16384, step=4)),
+                Input(
+                    "length",
+                    _INT,
+                    default=49,
+                    widget=NumberWidget(min=1, max=16384, step=4),
+                    value_note=video_length_note(4),
+                ),
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Input("start_image", _IMAGE, required=False),
                 Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),

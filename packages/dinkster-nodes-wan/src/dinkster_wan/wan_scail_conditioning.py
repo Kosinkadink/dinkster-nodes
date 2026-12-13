@@ -26,7 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
@@ -58,7 +58,11 @@ def _number(
     step: float | int | None = None,
 ) -> Input:
     return Input(
-        name, type_, default=default, widget=NumberWidget(min=minimum, max=maximum, step=step)
+        name,
+        type_,
+        default=default,
+        widget=NumberWidget(min=minimum, max=maximum, step=step),
+        value_note=video_length_note(4) if name == "length" else "",
     )
 
 

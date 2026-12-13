@@ -27,7 +27,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -53,6 +53,7 @@ class WanDancerVideo(Node):
                     _INT,
                     default=149,
                     widget=NumberWidget(min=1, max=16384, step=4),
+                    value_note=video_length_note(4),
                     tooltip="The number of frames in the generated video. "
                     "Should stay 149 for WanDancer.",
                 ),

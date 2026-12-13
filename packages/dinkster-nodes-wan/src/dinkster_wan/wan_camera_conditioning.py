@@ -26,7 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 
 class WanCameraImageToVideo(Node):
@@ -56,6 +56,7 @@ class WanCameraImageToVideo(Node):
                     TypeExpr.concrete(CORE_INT),
                     default=81,
                     widget=NumberWidget(min=1, max=16384, step=4),
+                    value_note=video_length_note(4),
                 ),
                 Input(
                     "batch_size",

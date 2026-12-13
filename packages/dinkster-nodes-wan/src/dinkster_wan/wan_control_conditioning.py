@@ -26,7 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
 
@@ -51,6 +51,7 @@ def _integer(name: str, default: int, minimum: int, maximum: int, step: int | No
         _INT,
         default=default,
         widget=NumberWidget(min=minimum, max=maximum, step=step),
+        value_note=video_length_note(4) if name == "length" else "",
     )
 
 
