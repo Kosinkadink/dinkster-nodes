@@ -34,7 +34,11 @@ from .ltx_guides import (
     conditioning_get_any_value,
     get_keyframe_idxs,
 )
-from .ltx_video_conditioning import get_noise_mask, video_vae_downscale_factors
+from .ltx_video_conditioning import (
+    get_noise_mask,
+    latent_with_guide_samples,
+    video_vae_downscale_factors,
+)
 
 
 def parse_frame_index_list(
@@ -404,11 +408,11 @@ class LTXVAddGeneratedKeyframes(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={
-                **source,
-                "samples": torch.cat((samples, frames), dim=2),
-                "noise_mask": torch.cat((noise_mask, added_mask), dim=2),
-            },
+            latent=latent_with_guide_samples(
+                source,
+                torch.cat((samples, frames), dim=2),
+                torch.cat((noise_mask, added_mask), dim=2),
+            ),
         )
 
 
@@ -562,7 +566,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                     strength,
                     scales,
                 )
-                source = {**source, "samples": extended, "noise_mask": mask}
+                source = latent_with_guide_samples(source, extended, mask)
         return cls.outputs(positive=positive, negative=negative, latent=source)
 
 
@@ -687,7 +691,7 @@ class LTXVSeparateGeneratedKeyframes(Node):
         return cls.outputs(
             positive=conditions[0],
             negative=conditions[1],
-            latent={**source, "samples": video_samples, "noise_mask": video_mask},
+            latent=latent_with_guide_samples(source, video_samples, video_mask),
             keyframes={
                 "samples": keyframe_samples,
                 "generated_keyframe_indices": list(record["frame_indices"]),

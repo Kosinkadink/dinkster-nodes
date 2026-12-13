@@ -194,3 +194,56 @@ def test_ltx_image_conditioning_keeps_frame_coverage_and_source_metadata() -> No
             )["latent"]
             is source
         )
+
+    from dinkster_ltx.ltx_keyframe_guides import (
+        LTXVAddGeneratedKeyframes,
+        LTXVGeneratedKeyframesToGuides,
+        LTXVSeparateGeneratedKeyframes,
+    )
+
+    video = {**source, "samples": before[:1], "noise_mask": mask_before[:1]}
+    conditioning = [[torch.zeros(1, 2, 4), {}]]
+    generated = cast(
+        dict[str, Any],
+        LTXVAddGeneratedKeyframes.execute(
+            positive=conditioning,
+            negative=conditioning,
+            vae=vae,
+            latent=video,
+            keyframes={"samples": torch.cat((encoded, replacement_encoded), dim=2)},
+            frame_indices="1,9",
+        ),
+    )
+    augmented = cast(dict[str, Any], generated["latent"])
+    assert GetLatentSize.execute(latent=augmented)["picture_frames"] == 17
+    assert augmented["description"]["temporal"] == {"axis": 2, "sizes": [1, 8, 8, 0, 0]}
+    separated = cast(
+        dict[str, Any],
+        LTXVSeparateGeneratedKeyframes.execute(
+            positive=generated["positive"],
+            negative=generated["negative"],
+            latent=augmented,
+        ),
+    )
+    restored = cast(dict[str, Any], separated["latent"])
+    assert GetLatentSize.execute(latent=restored)["picture_frames"] == 17
+    assert restored["description"]["temporal"] == {"axis": 2, "sizes": [1, 8, 8]}
+    torch.testing.assert_close(restored["samples"], before[:1], atol=0, rtol=0)
+    torch.testing.assert_close(restored["noise_mask"], mask_before[:1], atol=0, rtol=0)
+    converted = LTXVGeneratedKeyframesToGuides.execute(
+        positive=separated["positive"],
+        negative=separated["negative"],
+        vae=vae,
+        latent=restored,
+        keyframes=separated["keyframes"],
+        strength=0.75,
+    )
+    guided = cast(dict[str, Any], converted["latent"])
+    assert GetLatentSize.execute(latent=guided)["picture_frames"] == 17
+    assert guided["description"]["temporal"] == {"axis": 2, "sizes": [1, 8, 8, 0, 0]}
+    torch.testing.assert_close(guided["samples"][:, :, :3], before[:1], atol=0, rtol=0)
+    torch.testing.assert_close(video["samples"], before[:1], atol=0, rtol=0)
+    assert video["description"] == {
+        "kind": "video",
+        "temporal": {"axis": 2, "first": 1, "stride": 8},
+    }
