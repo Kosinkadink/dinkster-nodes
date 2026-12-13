@@ -987,9 +987,28 @@ class LatentCrop(Node):
         x, y = min(x // spatial, source.shape[-1] - 1), min(y // spatial, source.shape[-2] - 1)
         result = latent.copy()
         result["downscale_ratio_spacial"] = spatial
-        result["samples"] = source[
-            ..., y : y + max(1, height // spatial), x : x + max(1, width // spatial)
-        ]
+        rows = slice(y, y + max(1, height // spatial))
+        columns = slice(x, x + max(1, width // spatial))
+        result["samples"] = source[..., rows, columns]
+        mask = latent.get("noise_mask")
+        if latent.get("description", {}).get("kind") == "video" and mask is not None:
+            mask = resize_spatial(
+                mask,
+                (
+                    source.shape[-2] if mask.shape[-2] != 1 else 1,
+                    source.shape[-1] if mask.shape[-1] != 1 else 1,
+                ),
+                Record(
+                    "resize to the first",
+                    {"method": "bilinear", "fit": "stretch", "antialias": False},
+                ),
+                mask=True,
+            )
+            result["noise_mask"] = mask[
+                ...,
+                rows if mask.shape[-2] != 1 else slice(None),
+                columns if mask.shape[-1] != 1 else slice(None),
+            ]
         return cls.outputs(LATENT=result)
 
 

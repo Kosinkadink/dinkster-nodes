@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import prod
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +195,60 @@ def test_crop_resolves_non_eight_pixel_scale() -> None:
         y=16,
     )
     torch.testing.assert_close(result["samples"], torch.tensor([[[[5.0, 6.0]]]]))
+
+    for axis in (0, 2):
+        shape = (3, 2, 4, 6) if axis == 0 else (2, 2, 3, 4, 6)
+        values = torch.arange(prod(shape)).reshape(shape).float()
+        mask = values[:, :1] / 512
+        for packing in ({"first": 1, "stride": 4}, {"sizes": [1, 4, 4]}):
+            description = {"kind": "video", "temporal": {"axis": axis, **packing}}
+            lower_rank = mask[:, 0] if axis == 0 else mask[:, :, 0]
+            for attached, normalized in (
+                (mask, mask),
+                (lower_rank, lower_rank),
+                (mask[..., :1, :], mask[..., :1, :]),
+                (mask[..., :1, :1], mask[..., :1, :1]),
+                (mask.repeat_interleave(2, -2).repeat_interleave(2, -1), mask),
+            ):
+                original_mask = attached.clone()
+                latent = {
+                    "samples": values,
+                    "noise_mask": attached,
+                    "description": description,
+                    "downscale_ratio_spacial": 8,
+                    "batch_index": [2, 7, 9],
+                }
+                for x, y, height, width in ((1, 1, 2, 3), (99, 99, 1, 1)):
+                    cropped = LatentCrop.execute(
+                        samples=latent, width=width * 8, height=height * 8, x=x * 8, y=y * 8
+                    )["LATENT"]
+                    rows = slice(1, 3) if y == 1 else slice(-1, None)
+                    columns = slice(1, 4) if x == 1 else slice(-1, None)
+                    torch.testing.assert_close(cropped["samples"], values[..., rows, columns])
+                    torch.testing.assert_close(
+                        cropped["noise_mask"],
+                        normalized[
+                            ...,
+                            rows if normalized.shape[-2] != 1 else slice(None),
+                            columns if normalized.shape[-1] != 1 else slice(None),
+                        ],
+                        rtol=0,
+                        atol=0,
+                    )
+                    assert cropped["description"] == description
+                    assert cropped["batch_index"] == [2, 7, 9]
+                    assert latent["noise_mask"] is attached
+                    torch.testing.assert_close(attached, original_mask, rtol=0, atol=0)
+                torch.testing.assert_close(values, torch.arange(prod(shape)).reshape(shape).float())
+        for metadata in ({}, {"description": {"kind": "picture"}}):
+            latent = {
+                "samples": values,
+                "noise_mask": mask,
+                "downscale_ratio_spacial": 8,
+                **metadata,
+            }
+            cropped = LatentCrop.execute(samples=latent, width=16, height=16, x=8, y=8)["LATENT"]
+            assert cropped["noise_mask"] is mask
 
 
 def test_composite_uses_optional_mask_at_pixel_offset() -> None:
