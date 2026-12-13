@@ -9,6 +9,7 @@ import torch
 from dinkster_api.v1 import (
     AUDIO_ENCODER_OUTPUT_TYPE,
     WAN_CAMERA_EMBEDDING_TYPE,
+    Record,
     TypeExpr,
     TypeRegistry,
     initialize_inference_process,
@@ -25,6 +26,7 @@ from dinkster_wan.wan_control_conditioning import (
     WanVaceToVideo,
 )
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
+from dinkster_wan.wan_infinite_talk import WanInfiniteTalkToVideo
 from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
 from dinkster_wan.wandancer_video import WanDancerVideo
 
@@ -71,6 +73,9 @@ def test_wan_motion_producers_report_output_pictures_without_start_images() -> N
 
 def test_wan_reference_cells_do_not_increase_output_picture_counts() -> None:
     initialize_inference_process()
+    from dinkster_inference import ops
+    from dinkster_inference.ldm.wan.model_multitalk import MultiTalkAudioProjModel
+    from dinkster_inference.model_patcher import CoreModelPatcher
     from dinkster_inference.sd import VAE
 
     vae = VAE(
@@ -129,6 +134,49 @@ def test_wan_reference_cells_do_not_increase_output_picture_counts() -> None:
         temporal = latent["description"]["temporal"]
         if reference_cells:
             assert temporal["sizes"] == [0] * reference_cells + [1, 4, 4]
+
+    model = CoreModelPatcher(torch.nn.Identity(), torch.device("cpu"), torch.device("cpu"))
+    projection = torch.nn.Module()
+    projection.add_module(
+        "audio_proj",
+        MultiTalkAudioProjModel(
+            seq_len_vf=8,
+            blocks=2,
+            channels=4,
+            intermediate_dim=8,
+            out_dim=4,
+            context_tokens=2,
+            operations=ops.manual_cast,
+        ),
+    )
+    with torch.no_grad():
+        for parameter in projection.parameters():
+            parameter.fill_(0.01)
+    model_patch = CoreModelPatcher(projection, torch.device("cpu"), torch.device("cpu"))
+    audio = {"encoded_audio_all_layers": [torch.ones(1, 18, 4) * i for i in range(3)]}
+    for requested in (5, 9):
+        result = WanInfiniteTalkToVideo.execute(
+            mode=Record("single_speaker", {}),
+            model=model,
+            model_patch=model_patch,
+            positive=[],
+            negative=[],
+            vae=vae,
+            width=48,
+            height=32,
+            length=requested,
+            audio_encoder_output_1=audio,
+            motion_frame_count=5,
+            start_image=reference[:1],
+        )
+        info = GetLatentSize.execute(latent=result["latent"])
+        assert (info["picture_frames"], info["frames"], info["batch_size"]) == (
+            requested,
+            2 if requested == 5 else 3,
+            1,
+        )
+        assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+        assert result["trim_image"] == 0
 
 
 def _tensor_bytes(value: torch.Tensor) -> bytes:

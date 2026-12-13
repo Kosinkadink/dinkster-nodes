@@ -1975,7 +1975,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.17"
+version = "0.0.21"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },
