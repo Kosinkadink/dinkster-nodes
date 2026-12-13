@@ -91,7 +91,7 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
                 "frames": GraphNode(
                     "dinkster.video.get_video_frames",
                     {"video": Link("source", "video"), "start_frame": 3, "frame_count": 5},
-                    slot_variants={"pick": "every-nth", "fit_to": "nothing"},
+                    slot_variants={"pick": "every-frame", "fit_to": "nothing", "load_as": "images"},
                 ),
             }
         )
