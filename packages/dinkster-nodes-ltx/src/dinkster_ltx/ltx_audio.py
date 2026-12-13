@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -93,7 +94,12 @@ class LTXVAudioVAEEncode(Node):
                     _VAE,
                     tooltip="The Audio VAE model to use for encoding.",
                 ),
-                Output("LATENT", _LATENT, label="audio latent"),
+                Output(
+                    "LATENT",
+                    _LATENT,
+                    label="audio latent",
+                    declared_facts={"latent_kind": Formula('"audio"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVAudioVAEEncode")
@@ -174,7 +180,7 @@ class LTXVEmptyLatentAudio(Node):
                     _VAE,
                     tooltip="The Audio VAE model to get configuration from.",
                 ),
-                Output("LATENT", _LATENT),
+                Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"audio"')}),
             ),
         )
         return with_identity_replacement(schema, "LTXVEmptyLatentAudio")

@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     LATENT_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -51,7 +52,11 @@ class EmptyAceStepLatentAudio(Node):
                 *_duration_inputs(
                     120.0, 0.1, batch_doc="The number of latent images in the batch."
                 ),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"audio"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "EmptyAceStepLatentAudio")
@@ -91,7 +96,11 @@ class EmptyAceStep15LatentAudio(Node):
                 *_duration_inputs(
                     120.0, 0.01, batch_doc="The number of latent images in the batch."
                 ),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"audio"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "EmptyAceStep1.5LatentAudio")
@@ -130,7 +139,11 @@ class EmptyYuE2LatentAudio(Node):
             category="model/latent/yue2",
             body=(
                 *_duration_inputs(120.0, 0.04, minimum=0.04),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"audio"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "EmptyYuE2LatentAudio")

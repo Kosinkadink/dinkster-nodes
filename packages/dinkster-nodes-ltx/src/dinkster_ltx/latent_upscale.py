@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -36,7 +37,7 @@ class LTXVLatentUpsampler(Node):
                 Input("samples", _LATENT),
                 Input("upscale_model", _LATENT_UPSCALE_MODEL),
                 Input("vae", _VAE),
-                Output("LATENT", _LATENT),
+                Output("LATENT", _LATENT, declared_facts=latent_kind_facts("samples")),
             ),
         )
         return with_identity_replacement(schema, "LTXVLatentUpsampler")

@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     LATENT_TYPE,
+    Formula,
     Input,
     MultiStreamLatent,
     Node,
@@ -56,7 +57,11 @@ class EmptyLatentAudio(Node):
                     *_duration_inputs(
                         47.6, 0.1, batch_doc="The number of latent images in the batch."
                     ),
-                    Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                    Output(
+                        "LATENT",
+                        TypeExpr.concrete(LATENT_TYPE),
+                        declared_facts={"latent_kind": Formula('"audio"')},
+                    ),
                 ),
             ),
             "EmptyLatentAudio",

@@ -7,6 +7,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     LATENT_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -39,7 +40,11 @@ class EmptyMiniMaxMusic3LatentAudio(Node):
                     default=1,
                     widget=NumberWidget(min=1, max=4096),
                 ),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"audio"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "EmptyMiniMaxMusic3LatentAudio")

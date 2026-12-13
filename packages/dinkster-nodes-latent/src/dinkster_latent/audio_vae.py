@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -72,7 +73,7 @@ class VAEEncodeAudio(Node):
                 body=(
                     Input("audio", _AUDIO),
                     Input("vae", _VAE),
-                    Output("LATENT", _LATENT),
+                    Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"audio"')}),
                 ),
             ),
             "VAEEncodeAudio",
