@@ -39,6 +39,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -64,36 +65,6 @@ from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 _MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
 _MASK = TypeExpr.concrete(MASK_TYPE)
 _SEARCH = ("image", "mask", "video")
-
-
-def _unwired_image_batch_input(first: int, last: int) -> ReplacementPredicate:
-    if first == last:
-        return ReplacementPredicate.all_of(
-            ReplacementPredicate.value_equals("inputcount", first),
-            ReplacementPredicate.not_(ReplacementPredicate.input_connected(f"image_{first}")),
-        )
-    middle = (first + last) // 2
-    # Share prefix checks across count ranges instead of listing every prefix for every count.
-    return ReplacementPredicate.any_of(
-        _unwired_image_batch_input(first, middle),
-        ReplacementPredicate.all_of(
-            ReplacementPredicate.any_of(
-                *(
-                    ReplacementPredicate.value_equals("inputcount", count)
-                    for count in range(middle + 1, last + 1)
-                )
-            ),
-            ReplacementPredicate.any_of(
-                *(
-                    ReplacementPredicate.not_(
-                        ReplacementPredicate.input_connected(f"image_{index}")
-                    )
-                    for index in range(first, middle + 1)
-                ),
-                _unwired_image_batch_input(middle + 1, last),
-            ),
-        ),
-    )
 
 
 def _integer(name: str, default: int, minimum: int = 0, maximum: int = 16384) -> Input:
@@ -318,10 +289,9 @@ class Batch(Node):
             rules.append(
                 ReplacementRule(
                     source,
-                    cases=tuple(
+                    cases=(
                         ReplacementCase.build(
                             target,
-                            when=when,
                             indexed_inputs=IndexedInputChain(
                                 count_input="inputcount",
                                 min_count=2,
@@ -339,20 +309,23 @@ class Batch(Node):
                                 "if_sizes_differ.fit": MappingSource.constant(fit),
                             },
                             outputs={"batch": output},
-                            warning=warning,
-                        )
-                        for when, warning in (
-                            (
-                                (
-                                    _unwired_image_batch_input(2, 1000),
-                                    "Unwired inputs add no black frames, "
-                                    "so the batch may be shorter.",
+                            notices=(
+                                ReplacementNotice(
+                                    when=ReplacementPredicate.indexed_input_unconnected(
+                                        prefix="image_",
+                                        first=2,
+                                        count_input="inputcount",
+                                        max=1000,
+                                    ),
+                                    text=(
+                                        "Unwired inputs add no black frames, "
+                                        "so the batch may be shorter."
+                                    ),
                                 ),
-                                (None, ""),
                             )
                             if name == "image"
-                            else ((None, ""),)
-                        )
+                            else (),
+                        ),
                     ),
                     migration=ReplacementMigration(
                         ("inputcount", *(f"{name}_{index}" for index in range(1, 1001)))

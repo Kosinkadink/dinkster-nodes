@@ -5,10 +5,8 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Mapping
-from dataclasses import replace
 from fractions import Fraction
 from io import BytesIO
-from itertools import product
 from typing import BinaryIO, cast
 
 import numpy as np
@@ -47,6 +45,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -578,76 +577,50 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 )
                         if source_format is None:
                             warning += " The custom format is replaced by automatic encoding."
-                    case = ReplacementCase.build(
-                        target,
-                        when=ReplacementPredicate.all_of(*when) if when else None,
-                        nodes=nodes,
-                        links=tuple(links),
-                        input_families={
-                            f"{name}:values": InputFamilyMapping.from_members(
-                                InputFamilyMember.build("a", inputs={})
-                            )
-                            for name in ("cap", "plays")
-                            if name in nodes
-                        },
-                        slot_variants=variants,
-                        inputs=mapped,
-                        warning=warning,
-                        discard_inputs=("vae",) if not decode else (),
-                    )
-                    losses = (
-                        *losses,
-                        *(
-                            (("the unused VAE wire", ReplacementPredicate.input_connected("vae")),)
-                            if not decode
-                            else ()
-                        ),
-                        (
-                            "the file-name output",
-                            ReplacementPredicate.output_connected("Filenames"),
-                        ),
-                    )
-                    for active in product((True, False), repeat=len(losses)):
-                        conditions = [*when]
-                        names: list[str] = []
-                        vae_warning = ""
-                        for (name, predicate), applies in zip(losses, active, strict=True):
-                            conditions.append(
-                                predicate if applies else ReplacementPredicate.not_(predicate)
-                            )
-                            if applies:
-                                if name == "the unused VAE wire":
-                                    vae_warning = "The unused VAE wire is not kept."
-                                else:
-                                    names.append(name)
-                        sentence = ""
-                        if names:
-                            subject = (
-                                names[0]
-                                if len(names) == 1
-                                else ", ".join(names[:-1]) + " and " + names[-1]
-                            )
-                            sentence = (
-                                subject[0].upper()
-                                + subject[1:]
-                                + (
-                                    " is not kept."
-                                    if len(names) == 1 and names[0] != "repeats"
-                                    else " are not kept."
-                                )
-                            )
-                        cases.append(
-                            replace(
-                                case,
-                                when=ReplacementPredicate.all_of(*conditions),
-                                warning=" ".join(
-                                    part.strip()
-                                    for part in (warning, sentence, vae_warning)
-                                    if part
-                                ),
-                                warning_inputs=("vae",) if vae_warning else (),
+                    notices = [
+                        ReplacementNotice(
+                            when=loss_predicate,
+                            text=(
+                                f"{name[0].upper()}{name[1:]}"
+                                f"{' are not kept.' if name == 'repeats' else ' is not kept.'}"
+                            ),
+                        )
+                        for name, loss_predicate in (
+                            *losses,
+                            (
+                                "the file-name output",
+                                ReplacementPredicate.output_connected("Filenames"),
+                            ),
+                        )
+                    ]
+                    if not decode:
+                        notices.append(
+                            ReplacementNotice(
+                                when=ReplacementPredicate.input_connected("vae"),
+                                text="The unused VAE wire is not kept.",
+                                inputs=("vae",),
                             )
                         )
+                    cases.append(
+                        ReplacementCase.build(
+                            target,
+                            when=ReplacementPredicate.all_of(*when) if when else None,
+                            nodes=nodes,
+                            links=tuple(links),
+                            input_families={
+                                f"{name}:values": InputFamilyMapping.from_members(
+                                    InputFamilyMember.build("a", inputs={})
+                                )
+                                for name in ("cap", "plays")
+                                if name in nodes
+                            },
+                            slot_variants=variants,
+                            inputs=mapped,
+                            warning=warning.strip(),
+                            discard_inputs=("vae",) if not decode else (),
+                            notices=tuple(notices),
+                        )
+                    )
     return ReplacementRule(
         "VHS_VideoCombine",
         migration=ReplacementMigration(

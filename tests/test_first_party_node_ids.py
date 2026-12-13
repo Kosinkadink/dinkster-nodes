@@ -10,7 +10,7 @@ import pytest
 from dinkster_api.v1 import with_identity_replacement
 from dinkster_graph import Graph, GraphNode, migrate_node_replacements
 from dinkster_schema import Node, NodeSchema
-from dinkster_schema.replace import validate_replacement_references
+from dinkster_schema.replace import rule_to_wire, validate_replacement_references
 from dinkster_text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
 from dinkster_workers.catalog import read_catalog
@@ -193,3 +193,21 @@ def test_nested_rename_rules_map_only_the_selected_branch_inputs() -> None:
     )
     assert "format.units" not in mappings
     assert len(rule.cases) == 12  # 2 bone modes * 4 shaders, 3 other GLB styles, BVH.
+
+
+def test_first_party_replacement_rules_fit_wire_size_limit() -> None:
+    oversized: list[str] = []
+    for path in sorted(Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml")):
+        manifest = load_manifest(path)
+        nodes = resolve_entry(manifest.nodes_entry)
+        assert isinstance(nodes, (list, tuple))
+        for node in nodes:
+            assert isinstance(node, type) and issubclass(node, Node)
+            schema = node.schema()
+            for rule in schema.replacements:
+                encoded_bytes = len(json.dumps(rule_to_wire(rule)))
+                if encoded_bytes > 200_000:
+                    oversized.append(
+                        f"{rule.from_type} -> {schema.node_type} ({encoded_bytes} bytes)"
+                    )
+    assert not oversized, "Replacement rules over 200,000 bytes:\n" + "\n".join(oversized)
