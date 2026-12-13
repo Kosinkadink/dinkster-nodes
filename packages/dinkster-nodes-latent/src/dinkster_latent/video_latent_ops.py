@@ -18,7 +18,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.latent_description import latent_kind_facts
+from dinkster_pack_helpers.latent_description import latent_kind_facts, select_temporal_description
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -57,22 +57,7 @@ class TrimVideoLatent(Node):
             selection = (slice(None),) * axis + (slice(trim_amount, None),)
             result["samples"] = source[selection]
             count = source.shape[axis]
-            sizes: list[int] = (
-                temporal["sizes"]
-                if "sizes" in temporal
-                else [temporal["first"]] + [temporal["stride"]] * (count - 1)
-                if count
-                else []
-            )
-            selected = sizes[trim_amount:]
-            result["description"] = {
-                **description,
-                "temporal": {"axis": axis, "sizes": selected},
-            }
-            if "picture_frames" in result:
-                result["picture_frames"] = sum(selected)
-            if "frame_count_latent" in result:
-                result["frame_count_latent"] = len(selected)
+            select_temporal_description(samples, result, axis, slice(trim_amount, None))
             mask = samples.get("noise_mask")
             if (
                 mask is not None

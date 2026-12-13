@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
 from dinkster_api.v1 import Formula, Rule
@@ -75,6 +75,35 @@ _METADATA_FIELDS = (
 
 def latent_metadata(latent: Mapping[str, Any]) -> dict[str, Any]:
     return {key: latent[key] for key in _METADATA_FIELDS if key in latent}
+
+
+def select_temporal_description(
+    latent: Mapping[str, Any],
+    result: dict[str, Any],
+    axis: int,
+    indices: Iterable[int] | slice,
+) -> None:
+    description = latent.get("description", {})
+    temporal = description.get("temporal")
+    if description.get("kind") != "video" or temporal is None or temporal["axis"] != axis:
+        return
+    count = latent["samples"].shape[axis]
+    sizes: list[int] = (
+        temporal["sizes"]
+        if "sizes" in temporal
+        else [temporal["first"]] + [temporal["stride"]] * (count - 1)
+        if count
+        else []
+    )
+    selected = sizes[indices] if isinstance(indices, slice) else [sizes[index] for index in indices]
+    result["description"] = {
+        **description,
+        "temporal": {"axis": axis, "sizes": selected},
+    }
+    if "picture_frames" in result:
+        result["picture_frames"] = sum(selected)
+    if "frame_count_latent" in result:
+        result["frame_count_latent"] = len(selected)
 
 
 def validate_latent_operation(latent: Mapping[str, Any], operation: Any) -> None:
