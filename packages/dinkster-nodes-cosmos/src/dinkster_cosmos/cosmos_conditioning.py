@@ -20,7 +20,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -80,7 +80,13 @@ class _CosmosImageToVideoLatent(Node):
                 Input("vae", _VAE),
                 _integer("width", cls.width_default, 16),
                 _integer("height", cls.height_default, 16),
-                _integer("length", cls.length_default, cls.length_step),
+                Input(
+                    "length",
+                    _INT,
+                    default=cls.length_default,
+                    widget=NumberWidget(min=1, max=16384, step=cls.length_step),
+                    value_note=video_length_note(cls.temporal_ratio),
+                ),
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Input("start_image", _IMAGE, required=False),
                 Input("end_image", _IMAGE, required=False),

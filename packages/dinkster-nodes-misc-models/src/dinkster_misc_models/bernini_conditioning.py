@@ -28,7 +28,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -80,7 +80,13 @@ class BerniniConditioning(Node):
                 Input("vae", _VAE),
                 _integer("width", 832, 16, 8192, 16),
                 _integer("height", 480, 16, 8192, 16),
-                _integer("length", 81, 1, 8192, 4),
+                Input(
+                    "length",
+                    _INT,
+                    default=81,
+                    widget=NumberWidget(min=1, max=8192, step=4),
+                    value_note=video_length_note(4),
+                ),
                 _integer("batch_size", 1, 1, 4096, None),
                 Input("source_video", _IMAGE, required=False),
                 Input("reference_video", _IMAGE, required=False),

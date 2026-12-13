@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
@@ -94,6 +95,10 @@ class MiniMaxH3ReferenceToVideo(Node):
                     TypeExpr.concrete(CORE_INT),
                     default=124,
                     widget=NumberWidget(min=5, max=3600, step=17),
+                    value_note=Formula(
+                        "'Makes ' + str(max(5, length) + (5 - max(5, length)) % 17) "
+                        "+ ' frames from ' + str(length) + '.'"
+                    ),
                 ),
                 Input(
                     "ref_image_size",

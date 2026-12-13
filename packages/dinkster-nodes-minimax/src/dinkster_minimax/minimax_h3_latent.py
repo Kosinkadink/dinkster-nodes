@@ -107,6 +107,10 @@ class EmptyMiniMaxH3LatentAV(Node):
                     integer,
                     default=124,
                     widget=NumberWidget(min=5, max=3600, step=17),
+                    value_note=Formula(
+                        "'Makes ' + str(max(5, length) + (5 - max(5, length)) % 17) "
+                        "+ ' frames from ' + str(length) + '.'"
+                    ),
                     tooltip=(
                         "Frame count at 24 fps, snapped up to the model's 17k+5 grid "
                         "(124 = ~5s; trained range is ~124-362, longer is untested)"

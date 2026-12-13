@@ -17,7 +17,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 
 class EmptyMochiLatentVideo(Node):
@@ -44,6 +44,7 @@ class EmptyMochiLatentVideo(Node):
                     TypeExpr.concrete(CORE_INT),
                     default=25,
                     widget=NumberWidget(min=7, max=16384, step=6),
+                    value_note=video_length_note(6),
                 ),
                 Input(
                     "batch_size",

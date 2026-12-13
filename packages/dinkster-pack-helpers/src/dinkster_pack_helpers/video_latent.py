@@ -17,9 +17,14 @@ from dinkster_api.v1 import (
 
 from .latent_description import LatentDescription
 
-__all__ = ["video_latent_schema", "empty_video_latent"]
+__all__ = ["video_latent_schema", "empty_video_latent", "video_length_note"]
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
+
+
+def video_length_note(temporal_ratio: int) -> Formula:
+    frames = f"((length - 1) // {temporal_ratio}) * {temporal_ratio} + 1"
+    return Formula(f"'Makes ' + str({frames}) + ' frames from ' + str(length) + '.'")
 
 
 def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
@@ -53,7 +58,13 @@ def _schema(
         body=(
             _integer("width", width, spatial_minimum, maximum, spatial_step),
             _integer("height", height, spatial_minimum, maximum, spatial_step),
-            _integer("length", length, 1, temporal_maximum or maximum, temporal_step),
+            Input(
+                "length",
+                TypeExpr.concrete(CORE_INT),
+                default=length,
+                widget=NumberWidget(min=1, max=temporal_maximum or maximum, step=temporal_step),
+                value_note=video_length_note(temporal_step),
+            ),
             _integer("batch_size", 1, 1, batch_maximum),
             Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
         ),

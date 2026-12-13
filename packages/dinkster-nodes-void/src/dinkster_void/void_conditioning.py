@@ -124,6 +124,10 @@ class VOIDInpaintConditioning(Node):
                     TypeExpr.concrete(CORE_INT),
                     default=45,
                     widget=NumberWidget(min=5, max=16384, step=8),
+                    value_note=Formula(
+                        "'Makes ' + str(((length - 5) // 8) * 8 + 5) "
+                        "+ ' frames from ' + str(length) + '.'"
+                    ),
                     tooltip=(
                         "Number of pixel frames to process. For CogVideoX-Fun-V1.5 "
                         "(patch_size_t=2), latent_t must be even - lengths that produce "

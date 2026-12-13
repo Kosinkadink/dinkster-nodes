@@ -58,6 +58,10 @@ class VOIDWarpedNoise(Node):
                     integer,
                     default=45,
                     widget=NumberWidget(min=5, max=16384, step=8),
+                    value_note=Formula(
+                        "'Makes ' + str(((length - 5) // 8) * 8 + 5) "
+                        "+ ' frames from ' + str(length) + '.'"
+                    ),
                     tooltip=(
                         "Number of pixel frames. Rounded down to make latent_t even "
                         "(patch_size_t=2 requirement), e.g. 49 -> 45."

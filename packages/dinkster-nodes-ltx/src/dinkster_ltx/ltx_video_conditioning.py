@@ -27,7 +27,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 from dinkster_pack_helpers.latent_description import latent_kind_facts
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
@@ -112,7 +112,13 @@ class LTXVImgToVideo(Node):
                 Input("image", _IMAGE),
                 _integer("width", 768, 64, 16384, 32),
                 _integer("height", 512, 64, 16384, 32),
-                _integer("length", 97, 9, 16384, 8),
+                Input(
+                    "length",
+                    _INT,
+                    default=97,
+                    widget=NumberWidget(min=9, max=16384, step=8),
+                    value_note=video_length_note(8),
+                ),
                 _integer("batch_size", 1, 1, 4096),
                 Input("strength", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0)),
                 Output("positive", _CONDITIONING, label="positive"),

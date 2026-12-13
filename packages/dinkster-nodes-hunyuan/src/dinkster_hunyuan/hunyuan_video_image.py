@@ -30,7 +30,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 from dinkster_pack_helpers.latent_description import latent_kind_facts
-from dinkster_pack_helpers.video_latent import empty_video_latent
+from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
 
@@ -87,7 +87,13 @@ class HunyuanImageToVideo(Node):
                 Input("vae", _VAE),
                 _integer("width", 848, 16, step=16),
                 _integer("height", 480, 16, step=16),
-                _integer("length", 53, 1, step=4),
+                Input(
+                    "length",
+                    _INT,
+                    default=53,
+                    widget=NumberWidget(min=1, max=16384, step=4),
+                    value_note=video_length_note(4),
+                ),
                 _integer("batch_size", 1, 1),
                 Input("start_image", _IMAGE, required=False),
                 Section(
@@ -161,7 +167,13 @@ class HunyuanVideo15ImageToVideo(Node):
                 Input("vae", _VAE),
                 _integer("width", 848, 16, step=16),
                 _integer("height", 480, 16, step=16),
-                _integer("length", 33, 1, step=4),
+                Input(
+                    "length",
+                    _INT,
+                    default=33,
+                    widget=NumberWidget(min=1, max=16384, step=4),
+                    value_note=video_length_note(4),
+                ),
                 _integer("batch_size", 1, 1),
                 Input("start_image", _IMAGE, required=False),
                 Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
