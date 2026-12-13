@@ -104,5 +104,9 @@ class SD_4XUpscale_Conditioning(Node):
         return cls.outputs(
             positive=conditioning_set_values(positive, values),
             negative=conditioning_set_values(negative, values),
-            latent={"samples": torch.zeros((image.shape[0], 4, height // 4, width // 4))},
+            latent={
+                "samples": torch.zeros((image.shape[0], 4, height // 4, width // 4)),
+                "downscale_ratio_spacial": 4,
+                "description": {"kind": "picture"},
+            },
         )

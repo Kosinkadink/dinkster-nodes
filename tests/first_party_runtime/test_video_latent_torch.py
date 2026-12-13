@@ -31,9 +31,13 @@ from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
 
-def test_svd_conditioning_reports_one_video_instead_of_a_picture_batch() -> None:
+@pytest.mark.parametrize("producer", ["svd", "sv3d"])
+def test_stable_video_conditioning_reports_one_video_instead_of_a_picture_batch(
+    producer: str,
+) -> None:
     from dinkster_api.v1 import initialize_inference_process
     from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_sd.stable3d import SV3D_Conditioning
     from dinkster_sd.video_conditioning import SVD_img2vid_Conditioning
 
     initialize_inference_process()
@@ -80,17 +84,20 @@ def test_svd_conditioning_reports_one_video_instead_of_a_picture_batch() -> None
                 parameter.fill_(0.01)
     images = torch.linspace(0, 1, 2 * 40 * 56 * 3).reshape(2, 40, 56, 3)
     for frames in (1, 5, 7):
-        result = SVD_img2vid_Conditioning.execute(
+        inputs = dict(
             clip_vision=vision,
             init_image=images,
             vae=vae,
             width=48,
             height=32,
             video_frames=frames,
-            motion_bucket_id=127,
-            fps=6,
-            augmentation_level=0,
         )
+        if producer == "svd":
+            result = SVD_img2vid_Conditioning.execute(
+                **inputs, motion_bucket_id=127, fps=6, augmentation_level=0
+            )
+        else:
+            result = SV3D_Conditioning.execute(**inputs, elevation=17.0)
         info = GetLatentSize.execute(latent=result["latent"])
         assert info["is_video"] is True
         assert (info["frames"], info["picture_frames"], info["batch_size"]) == (frames, frames, 1)

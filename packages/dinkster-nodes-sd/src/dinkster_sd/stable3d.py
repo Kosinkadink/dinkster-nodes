@@ -144,7 +144,11 @@ class StableZero123_Conditioning(Node):
             negative=[
                 [torch.zeros_like(pooled), {"concat_latent_image": torch.zeros_like(encoded)}]
             ],
-            latent={"samples": torch.zeros([batch_size, 4, height // 8, width // 8])},
+            latent={
+                "samples": torch.zeros([batch_size, 4, height // 8, width // 8]),
+                "downscale_ratio_spacial": 8,
+                "description": {"kind": "picture"},
+            },
         )
 
 
@@ -219,6 +223,8 @@ class StableZero123_Conditioning_Batched(Node):
             latent={
                 "samples": torch.zeros([batch_size, 4, height // 8, width // 8]),
                 "batch_index": [0] * batch_size,
+                "downscale_ratio_spacial": 8,
+                "description": {"kind": "picture"},
             },
         )
 
@@ -277,5 +283,12 @@ class SV3D_Conditioning(Node):
                     {**metadata, "concat_latent_image": torch.zeros_like(encoded)},
                 ]
             ],
-            latent={"samples": torch.zeros([video_frames, 4, height // 8, width // 8])},
+            latent={
+                "samples": torch.zeros([video_frames, 4, height // 8, width // 8]),
+                "downscale_ratio_spacial": 8,
+                "description": {
+                    "kind": "video",
+                    "temporal": {"axis": 0, "first": 1, "stride": 1},
+                },
+            },
         )

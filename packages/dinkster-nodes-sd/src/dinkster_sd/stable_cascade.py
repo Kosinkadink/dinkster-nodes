@@ -83,9 +83,13 @@ class StableCascade_EmptyLatentImage(Node):
             stage_c={
                 "samples": torch.zeros(
                     [batch_size, 16, height // compression, width // compression]
-                )
+                ),
+                "description": {"kind": "picture"},
             },
-            stage_b={"samples": torch.zeros([batch_size, 4, height // 4, width // 4])},
+            stage_b={
+                "samples": torch.zeros([batch_size, 4, height // 4, width // 4]),
+                "description": {"kind": "picture"},
+            },
         )
 
 
@@ -120,9 +124,10 @@ class StableCascade_StageC_VAEEncode(Node):
         ).movedim(1, -1)
         encoded = vae.encode(resized[:, :, :, :3])
         return cls.outputs(
-            stage_c={"samples": encoded},
+            stage_c={"samples": encoded, "description": {"kind": "picture"}},
             stage_b={
-                "samples": torch.zeros([encoded.shape[0], 4, (height // 8) * 2, (width // 8) * 2])
+                "samples": torch.zeros([encoded.shape[0], 4, (height // 8) * 2, (width // 8) * 2]),
+                "description": {"kind": "picture"},
             },
         )
 
@@ -177,6 +182,12 @@ class StableCascade_SuperResolutionControlnet(Node):
         width, height, batch_size = image.shape[-2], image.shape[-3], image.shape[0]
         return cls.outputs(
             controlnet_input=vae.encode(image[:, :, :, :3]).movedim(1, -1),
-            stage_c={"samples": torch.zeros([batch_size, 16, height // 16, width // 16])},
-            stage_b={"samples": torch.zeros([batch_size, 4, height // 2, width // 2])},
+            stage_c={
+                "samples": torch.zeros([batch_size, 16, height // 16, width // 16]),
+                "description": {"kind": "picture"},
+            },
+            stage_b={
+                "samples": torch.zeros([batch_size, 4, height // 2, width // 2]),
+                "description": {"kind": "picture"},
+            },
         )
