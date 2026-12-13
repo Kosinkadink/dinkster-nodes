@@ -45,6 +45,7 @@ from dinkster_api.v1 import (
     disassemble_video,
     edit_video,
     effective_video_facts,
+    image_input,
     materialize_image,
     needed_outputs,
     report_log,
@@ -458,7 +459,7 @@ def window_outputs(
         if want_latent:
             assert load_as is not None
             vae: Any = load_as["vae"]
-            pictures = materialize_image(components.pop("images"))
+            pictures = materialize_image(image_input(components.pop("images")))
             samples = vae.encode(pictures)
             result["load_as"] = {"latent": encoded_latent(samples, vae)}
             del pictures

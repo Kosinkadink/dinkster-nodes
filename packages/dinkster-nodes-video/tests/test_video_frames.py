@@ -182,12 +182,20 @@ def test_load_video_resizes_once_after_sizing_and_model_rounding(
     )
 
 
-def test_latent_mode_encodes_the_selected_clip_without_returning_pictures() -> None:
+@pytest.mark.parametrize("dtype,maximum", [(np.float32, 1), (np.uint8, 255), (np.uint16, 65535)])
+def test_latent_mode_encodes_the_selected_clip_without_returning_pictures(
+    dtype: type, maximum: int
+) -> None:
     initialize_inference_process()
     from dinkster_inference.sd import VAE
 
     vae = VAE(sd={"pixel_space_vae": torch.tensor(1.0)}, device=torch.device("cpu"))
-    pixels = np.arange(11 * 6 * 8 * 3, dtype=np.float32).reshape(11, 6, 8, 3) / 1700
+    values = np.arange(11 * 6 * 8 * 3).reshape(11, 6, 8, 3)
+    pixels = (
+        (values / 1700).astype(dtype)
+        if maximum == 1
+        else ((values * 37) % (maximum + 1)).astype(dtype)
+    )
     video = assemble_video(pixels, fps=12)
     window = {
         "start_frame": 1,
@@ -195,7 +203,9 @@ def test_latent_mode_encodes_the_selected_clip_without_returning_pictures() -> N
         "pick": Record("every-nth", {"nth": 2}),
         "load_as": Record("latent", {"vae": vae}),
     }
-    expected = torch.from_numpy(pixels[[1, 3, 5, 7]]).movedim(-1, 1) * 2 - 1
+    expected = (
+        torch.from_numpy(pixels[[1, 3, 5, 7]].astype(np.float32) / maximum).movedim(-1, 1) * 2 - 1
+    )
     for loader in (LoadVideo, GetVideoFrames):
         prefix = "frames." if loader is LoadVideo else ""
         for needed in (None, (prefix + "load_as.latent",)):
