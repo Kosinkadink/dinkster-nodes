@@ -48,7 +48,9 @@ def encoded_latent(samples: Any, vae: Any) -> dict[str, Any]:
     if samples.ndim == 5:
         result["picture_frames"] = picture_frames
         result["frame_count_latent"] = samples.shape[-3]
-    if getattr(vae, "latent_dim", None) == 3:
+    if getattr(vae, "encode_independent_images", False):
+        result["description"] = {"kind": "picture"}
+    elif getattr(vae, "latent_dim", None) == 3:
         if vae.not_video:
             result["description"] = {"kind": "picture"}
         else:

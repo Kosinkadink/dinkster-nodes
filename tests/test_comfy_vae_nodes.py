@@ -232,6 +232,7 @@ def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> Non
         ):
             result = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=source)["LATENT"])
             torch.testing.assert_close(result["samples"], expected[:count], rtol=0, atol=0)
+            assert result["description"] == {"kind": "picture"}
             assert not result["samples"].requires_grad
         video = assemble_video(stored[:count].numpy(), fps=12)
         options = {"load_as": Record("latent", {"vae": vae})}
@@ -239,8 +240,9 @@ def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> Non
             GetVideoFrames.execute(video=video, load_as=options["load_as"]),
             LoadVideo.execute(file=video, frames=Record("on", options))["frames"],
         ):
-            samples = cast(Any, result)["load_as"]["latent"]["samples"]
-            torch.testing.assert_close(samples, expected[:count], rtol=0, atol=0)
+            latent = cast(Any, result)["load_as"]["latent"]
+            torch.testing.assert_close(latent["samples"], expected[:count], rtol=0, atol=0)
+            assert latent["description"] == {"kind": "picture"}
 
 
 @pytest.mark.parametrize("loader", ("encode", "load", "frames"))
