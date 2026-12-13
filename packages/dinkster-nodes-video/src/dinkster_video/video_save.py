@@ -552,6 +552,7 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     for part in (warning, sentence, vae_warning)
                                     if part
                                 ),
+                                warning_inputs=("vae",) if vae_warning else (),
                             )
                         )
     return ReplacementRule(
