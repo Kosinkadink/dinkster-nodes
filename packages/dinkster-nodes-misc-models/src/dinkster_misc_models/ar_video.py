@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class SamplerARVideo(Node):
@@ -95,9 +96,7 @@ class ARVideoI2V(Node):
         batch_size: int,
     ) -> Mapping[str, object]:
         initialize_inference_process()
-        torch = importlib.import_module("torch")
         utils = importlib.import_module("dinkster_inference.utils")
-        management = importlib.import_module("dinkster_inference.model_management")
         image = utils.common_upscale(
             materialize_image(start_image)[:1].movedim(-1, 1),
             width,
@@ -109,8 +108,7 @@ class ARVideoI2V(Node):
         patched = model.clone()
         options = patched.model_options.setdefault("transformer_options", {})
         options.setdefault("ar_config", {})["initial_latent"] = initial_latent
-        samples = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
+        return cls.outputs(
+            MODEL=patched,
+            LATENT=empty_video_latent(batch_size, 16, length, 4, height, width, 8),
         )
-        return cls.outputs(MODEL=patched, LATENT={"samples": samples})
