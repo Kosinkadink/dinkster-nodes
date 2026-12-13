@@ -515,6 +515,22 @@ class SaveVideo(Node):
             _vhs_combine_rule(),
             ReplacementRule(
                 from_type="SaveWEBM",
+                # ComfyUI 9e7bef50 nodes_video.py defines this saved widget order.
+                source_body=(
+                    Input("images", _IMAGE),
+                    Input("filename_prefix", _STRING, default="ComfyUI", widget=StringWidget()),
+                    Input(
+                        "codec", _COMBO, default="vp9", widget=ComboWidget(options=("vp9", "av1"))
+                    ),
+                    Input(
+                        "fps",
+                        _FLOAT,
+                        default=24.0,
+                        widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
+                    ),
+                    Input("crf", _FLOAT, default=32.0, widget=NumberWidget(min=0, max=63, step=1)),
+                    Output("images", _IMAGE),
+                ),
                 cases=tuple(
                     ReplacementCase.build(
                         "dinkster.video.save_video",
