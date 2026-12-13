@@ -1,4 +1,4 @@
-"""Pixel and picture-frame dimensions carried by image and video latents."""
+"""Pixel and picture-frame metadata shared by latent and video nodes."""
 
 from __future__ import annotations
 

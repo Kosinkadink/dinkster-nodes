@@ -30,8 +30,7 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
-
-from .scale import latent_scale
+from dinkster_pack_helpers.latent_scale import latent_scale
 
 
 class GetLatentSize(Node):
