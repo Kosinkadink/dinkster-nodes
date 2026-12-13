@@ -68,6 +68,7 @@ from dinkster_api.v1 import (
     effective_video_facts,
     is_edited_media,
     materialize_image,
+    report_log,
     resolver_from_env,
     save_video_stream,
 )
@@ -725,6 +726,12 @@ class SaveVideo(Node):
                 ),
             )
 
+        depth = Input(
+            "bit_depth",
+            _COMBO,
+            default="same as the video",
+            widget=ComboWidget(options=("same as the video", "8-bit", "10-bit")),
+        )
         replacements = [
             _vhs_combine_rule(),
             ReplacementRule(
@@ -1001,6 +1008,7 @@ class SaveVideo(Node):
                 Choice(
                     "format",
                     shared=(
+                        depth,
                         Input(
                             "crf",
                             _FLOAT,
@@ -1026,16 +1034,17 @@ class SaveVideo(Node):
                     options=(
                         Option("auto"),
                         Option("h264", label="H.264", rows=quality(18.0, 51.0)),
-                        Option("h265", label="H.265", rows=quality(18.0, 51.0)),
-                        Option("av1", label="AV1", rows=quality(24.0, 63.0)),
+                        Option(
+                            "h265", label="H.265", rows=(*quality(18.0, 51.0), Use("bit_depth"))
+                        ),
+                        Option("av1", label="AV1", rows=(*quality(24.0, 63.0), Use("bit_depth"))),
                         Option("vp9", label="VP9 (WebM)", rows=quality(32.0, 63.0)),
                         Option(
                             "ffv1",
                             label="FFV1",
                             rows=(
-                                Input(
+                                Use(
                                     "bit_depth",
-                                    TypeExpr.concrete(CORE_COMBO),
                                     default="16-bit",
                                     widget=ComboWidget(options=("8-bit", "16-bit")),
                                 ),
@@ -1248,6 +1257,7 @@ class SaveVideo(Node):
             else None
         )
         container = {"vp9": "webm", "av1": "webm", "prores": "mov", "ffv1": "mkv"}.get(name, "mp4")
+        diagnostics: list[Mapping[str, object]] = []
         with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
             suffix, mime = save_video_stream(
                 value,
@@ -1260,7 +1270,8 @@ class SaveVideo(Node):
                 if name == "ffv1" and format.get("bit_depth", "16-bit") == "16-bit"
                 else "8"
                 if name == "ffv1"
-                else "auto",
+                else {"8-bit": "8", "10-bit": "10"}.get(str(format.get("bit_depth")), "auto"),
+                on_diagnostic=diagnostics.append,
                 metadata=embedded,
                 ping_pong=ping_pong,
                 loop_count=loop_count,
@@ -1275,4 +1286,7 @@ class SaveVideo(Node):
                 limit=ENCODED_MEDIA_LIMIT_BYTES,
             )
             attach_saved_artifact(ref.to_wire())
+        for diagnostic in diagnostics:
+            if diagnostic["code"] == "transparency_over_black":
+                report_log("info", str(diagnostic["message"]), data={"code": diagnostic["code"]})
         return cls.outputs(result=video.value)
