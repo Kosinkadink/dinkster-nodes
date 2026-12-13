@@ -68,5 +68,5 @@ class InstructPixToPixConditioning(Node):
             negative=[
                 [text, {**metadata, "concat_latent_image": encoded}] for text, metadata in negative
             ],
-            latent={"samples": torch.zeros_like(encoded)},
+            latent={"samples": torch.zeros_like(encoded), "description": {"kind": "picture"}},
         )
