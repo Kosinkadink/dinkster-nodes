@@ -222,7 +222,7 @@ def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
     records: list[dict[str, Any]] = []
 
     def capture(name: str, data: Any, blob: Any) -> None:
-        if name == "log" and data.get("level") == "warning":
+        if name == "log":
             records.append(dict(data))
 
     forward = vae.first_stage_model.encode
@@ -236,6 +236,7 @@ def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
         result = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"])
     torch.testing.assert_close(result["samples"], expected, rtol=0, atol=0)
     assert len(records) == 1
+    assert records[0]["level"] == "info"
     assert records[0]["message"] == (
         "Memory ran out, so this was encoded in tiles. The result can differ slightly."
     )

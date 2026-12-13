@@ -280,7 +280,7 @@ class VAEEncode(Node):
 
             def tiled_fallback(settings: Mapping[str, object]) -> None:
                 report_log(
-                    "warning",
+                    "info",
                     "Memory ran out, so this was encoded in tiles. The result can differ slightly.",
                     data={"part": part, "tile_settings": dict(settings)},
                 )
