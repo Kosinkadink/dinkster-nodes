@@ -27,8 +27,9 @@ def test_first_party_catalogs_prepare_for_runtime(manifest_path: Path) -> None:
     assert read_catalog(load_manifest(manifest_path)) is not None
 
 
-def test_first_party_nodes_show_names_instead_of_ids() -> None:
+def test_first_party_english_names_match_declarations() -> None:
     missing = []
+    mismatched = []
     for path in Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"):
         manifest = load_manifest(path)
         english = next(
@@ -50,7 +51,12 @@ def test_first_party_nodes_show_names_instead_of_ids() -> None:
             )
             if not name.strip() or name == schema.node_type:
                 missing.append(schema.node_type)
+            if name != schema.display_name:
+                mismatched.append(f"{schema.node_type}: {name!r} != {schema.display_name!r}")
     assert not missing, f"First-party nodes displayed by id: {sorted(missing)}"
+    assert not mismatched, "English names differ from declarations:\n" + "\n".join(
+        sorted(mismatched)
+    )
 
 
 def _source_schemas() -> dict[str, NodeSchema]:

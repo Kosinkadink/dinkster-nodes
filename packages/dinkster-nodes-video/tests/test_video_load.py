@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     AssetRef,
     Record,
     disassemble_video,
+    image_input,
 )
 from dinkster_assets import LocalAssetRef, MountDef, MountTable, digest_file
 from dinkster_schema.execution import use_needed_outputs
@@ -112,13 +113,127 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     assert path.read_bytes() == original
 
     extracted = LoadVideo.execute(file=selected, frames=Record("on", {"start_frame": 1}))
-    np.testing.assert_array_equal(extracted["frames"]["images"], expected[1:])
+    np.testing.assert_array_equal(
+        image_input(extracted["frames"]["images"]), expected[1:].astype(np.float32) / 255
+    )
     np.testing.assert_array_equal(disassemble_video(extracted["video"])["images"], expected[1:])
     with use_needed_outputs(("video", "frames.fps", "frames.frame_count")):
         metadata = LoadVideo.execute(file=selected, frames=Record("on", {"frame_count": 1}))
     assert set(metadata["frames"]) == {"fps", "frame_count"}
     assert metadata["frames"]["frame_count"] == 1
 
+    with av.open(path) as container:
+        ffmpeg_expected = (
+            np.stack(
+                [
+                    frame.to_ndarray(format="rgba64le")[..., :3]
+                    for frame in container.decode(video=0)
+                ]
+            ).astype(np.float32)
+            / 65535
+        )
+    assert not np.array_equal(ffmpeg_expected, expected.astype(np.float32) / 255)
+    ffmpeg_frames = LoadVideo.execute(
+        file=selected, frames=Record("on", {"method": "bicubic (ffmpeg)"})
+    )
+    np.testing.assert_array_equal(image_input(ffmpeg_frames["frames"]["images"]), ffmpeg_expected)
+    np.testing.assert_array_equal(
+        image_input(disassemble_video(ffmpeg_frames["video"])["images"]), ffmpeg_expected
+    )
+
     path.write_bytes(original + b"changed")
     with pytest.raises(AssetIntegrityError):
         LoadVideo.execute(file=selected)
+
+
+@pytest.mark.parametrize(
+    "source,start",
+    [
+        ("VHS_LoadVideo", 0),
+        ("VHS_LoadVideoPath", 0),
+        ("VHS_LoadVideoFFmpeg", 0),
+        ("VHS_LoadVideoFFmpeg", 0.5),
+        ("VHS_LoadVideoFFmpegPath", 0),
+        ("VHS_LoadVideoFFmpegPath", 0.5),
+    ],
+)
+@pytest.mark.parametrize("width", [None, 0, 34, "wired"])
+def test_video_import_preserves_model_fit(
+    source: str, start: float, width: int | str | None
+) -> None:
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_schema import build_schemas
+    from dinkster_video import NODES
+
+    schemas = build_schemas(NODES)
+    for saved, expected in (
+        (None, "AnimateDiff"),
+        ("None", "nothing"),
+        ("AnimateDiff", "AnimateDiff"),
+        ("Mochi", "Mochi"),
+        ("LTXV", "LTXV"),
+        ("Hunyuan", "Hunyuan"),
+        ("Cosmos", "Cosmos"),
+        ("Wan", "Wan"),
+        ("H3", "MiniMax H3"),
+        ("external model", None),
+        (Link("format", "value"), None),
+    ):
+        original = GraphNode(
+            source,
+            {
+                "video": "clip.mp4",
+                "start_time": start,
+                **(
+                    {"custom_width": Link("width", "INT") if width == "wired" else width}
+                    if width is not None
+                    else {}
+                ),
+                "frame_load_cap": 19,
+                "select_every_nth": 3,
+                **({"format": saved} if saved is not None else {}),
+            },
+        )
+        migrated = migrate_node_replacements(Graph({"load": original}), schemas)
+        if expected is None or ("FFmpeg" in source and width == "wired" and saved != "None"):
+            assert migrated.nodes["load"] == original
+            continue
+        assert migrated.nodes["load"].node_type == "dinkster.video.load_video"
+        if "FFmpeg" in source and start:
+            frames = next(
+                node
+                for node in migrated.nodes.values()
+                if node.node_type == "dinkster.video.get_video_frames"
+            )
+            prefix = ""
+        else:
+            frames = migrated.nodes["load"]
+            prefix = "frames."
+        if "FFmpeg" in source and (not width or width == "wired"):
+            assert frames.slot_variants[prefix + "fit_to"] == "custom"
+            assert frames.inputs[prefix + "fit_to.size_multiple"] == 1
+            step, extra = {
+                "nothing": (1, 0),
+                "AnimateDiff": (1, 0),
+                "Mochi": (6, 1),
+                "LTXV": (8, 1),
+                "Hunyuan": (4, 1),
+                "Cosmos": (8, 1),
+                "Wan": (4, 1),
+                "MiniMax H3": (17, 5),
+            }[expected]
+            assert frames.inputs[prefix + "fit_to.frame_step"] == step
+            assert frames.inputs[prefix + "fit_to.frame_extra"] == extra
+        else:
+            assert frames.slot_variants[prefix + "fit_to"] == expected
+        if width is not None:
+            assert frames.inputs[prefix + "width"] == (
+                Link("width", "INT") if width == "wired" else width
+            )
+        assert frames.inputs[prefix + "frame_count"] == 19
+        assert frames.inputs[prefix + "method"] == (
+            "bicubic (ffmpeg)" if "FFmpeg" in source else "lanczos"
+        )
+        if "FFmpeg" not in source:
+            assert frames.slot_variants[prefix + "pick"] == "every-nth"
+            assert frames.inputs[prefix + "pick.nth"] == 3

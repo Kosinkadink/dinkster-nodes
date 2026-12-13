@@ -55,7 +55,7 @@
       "displayName": "Load Images"
     },
     "dinkster.image.image_blur": {
-      "displayName": "Blur Image"
+      "displayName": "Blur image or mask"
     },
     "dinkster.image.image_quantize": {
       "displayName": "Quantize Image"

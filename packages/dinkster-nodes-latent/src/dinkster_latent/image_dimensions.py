@@ -32,8 +32,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.latent_description import latent_metadata
-
-from .scale import latent_scale
+from dinkster_pack_helpers.latent_scale import latent_scale
 
 
 class GetLatentSize(Node):
@@ -68,6 +67,7 @@ class GetLatentSize(Node):
                     ),
                 ),
                 description=(
+                    "Reads a latent's size, frame count and channels. "
                     "Unknown pixel dimensions and picture frames are not returned. "
                     "Connect a VAE to resolve them."
                 ),

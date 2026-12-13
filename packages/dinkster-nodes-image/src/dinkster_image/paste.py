@@ -531,7 +531,20 @@ class CompositeImages(Node):
         return replace(
             schema,
             replacements=(
-                ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
+                ReplacementRule(
+                    "ImageCompositeMasked",
+                    # ComfyUI 9e7bef50 nodes_mask.py: x, y, resize_source.
+                    source_body=(
+                        Input("destination", IMAGE),
+                        Input("source", IMAGE),
+                        number("x", 0),
+                        number("y", 0),
+                        Input("resize_source", BOOL, default=False),
+                        Input("mask", MASK, required=False),
+                        Output("IMAGE", IMAGE),
+                    ),
+                    cases=(resized, base),
+                ),
                 ReplacementRule(
                     "DrawMaskOnImage",
                     migration=ReplacementMigration(("image", "mask", "color", "device")),

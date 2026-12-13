@@ -58,7 +58,7 @@
       "displayName": "VAE Encode (for Inpainting)"
     },
     "dinkster.latent.get_latent_size": {
-      "displayName": "Get Image/Video Latent Size"
+      "displayName": "Latent Info"
     },
     "dinkster.latent.trim_video_latent": {
       "displayName": "Trim Video Latent"

@@ -253,7 +253,7 @@ def load_image_batch(
     preserve_precision = False
     fitting = Record(
         "resize to the first",
-        {"method": "bilinear", "antialias": False, "fit": "fill and crop"},
+        {"method": "lanczos", "antialias": False, "fit": "fill and crop"},
     )
 
     def put(image: Any, alpha: Any = None) -> None:
@@ -271,9 +271,14 @@ def load_image_batch(
         if position >= count:
             raise ValueError("image frame count changed while loading")
         if image.shape[:2] != result.shape[1:3]:
+            # Pillow's RGBA Lanczos filters premultiplied color before alpha is inverted.
+            if alpha is not None:
+                image = torch.cat((image, alpha.unsqueeze(-1)), dim=-1)
             image = match_media_sizes(
                 [image.unsqueeze(0)], fitting, target_size=tuple(result.shape[1:3])
             )[0][0]
+            if alpha is not None:
+                image, alpha = image[..., :3], image[..., 3]
         result[position].copy_(image)
         if include_masks and alpha is not None:
             if masks.shape[1:] != result.shape[1:3]:
@@ -284,10 +289,6 @@ def load_image_batch(
                 # Real alpha needs picture-sized planes; earlier no-alpha frames stay zero.
                 masks = torch.zeros(result.shape[:3], dtype=torch.float32)
             mask = 1.0 - alpha
-            if mask.shape != result.shape[1:3]:
-                mask = match_media_sizes(
-                    [mask.unsqueeze(0)], fitting, target_size=tuple(result.shape[1:3])
-                )[0][0]
             masks[position].copy_(mask)
         position += 1
 
@@ -335,7 +336,7 @@ def load_image_batch(
                         if pixels.ndim == 2:
                             pixels = numpy.repeat(pixels[..., None], 3, axis=-1)
                         else:
-                            if include_masks and pixels.shape[-1] == 4:
+                            if pixels.shape[-1] == 4:
                                 alpha = torch.from_numpy(pixels[..., 3].copy())
                             pixels = pixels[..., 2::-1]
                         put(torch.from_numpy(numpy.ascontiguousarray(pixels)), alpha)
@@ -349,8 +350,7 @@ def load_image_batch(
                                 )
                                 / 255.0
                             )
-                            if include_masks
-                            and ("A" in frame.getbands() or "transparency" in frame.info)
+                            if "A" in frame.getbands() or "transparency" in frame.info
                             else None
                         )
                         put(
@@ -371,7 +371,7 @@ def load_image_batch(
                     put(
                         torch.from_numpy(components.pixels),
                         torch.from_numpy(components.alpha[..., 0])
-                        if include_masks and components.alpha is not None
+                        if components.alpha is not None
                         else None,
                     )
     if result is None or position != count:
