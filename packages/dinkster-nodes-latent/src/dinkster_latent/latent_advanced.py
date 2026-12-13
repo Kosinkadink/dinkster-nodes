@@ -266,6 +266,36 @@ class LatentConcat(Node):
             first, second = second, first
         axis = -1 if "x" in dim else -2 if "y" in dim else -3
         result["samples"] = torch.cat((first, second), dim=axis)
+        if axis != -3 and samples1.get("description", {}).get("kind") == "video":
+            if "noise_mask" in samples1 or "noise_mask" in samples2:
+                masks: list[Any] = []
+                for latent in (samples1, samples2):
+                    value = latent["samples"]
+                    mask = latent.get("noise_mask")
+                    if mask is None:
+                        mask = value.new_ones((value.shape[0], 1, *value.shape[2:]))
+                    if mask.ndim == 3:
+                        mask = mask.unsqueeze(1)
+                    if mask.ndim == 4 and value.ndim == 5:
+                        mask = mask.unsqueeze(2)
+                    if mask.ndim != value.ndim or mask.shape[1] != 1:
+                        raise ValueError("The noise mask dimensions must match its latent.")
+                    if value.ndim == 5 and mask.shape[2] not in (1, value.shape[2]):
+                        raise ValueError("The noise mask frame count must match its latent.")
+                    mask = resize_spatial(
+                        mask,
+                        value.shape[-2:],
+                        Record(
+                            "resize to the first",
+                            {"method": "bilinear", "fit": "stretch", "antialias": False},
+                        ),
+                        mask=True,
+                    )
+                    mask = mask.expand(mask.shape[0], 1, *value.shape[2:])
+                    masks.append(match_batch_counts([mask], count=first.shape[0])[0])
+                if "-" in dim:
+                    masks.reverse()
+                result["noise_mask"] = torch.cat(masks, dim=axis)
         return cls.outputs(LATENT=result)
 
 

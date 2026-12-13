@@ -259,6 +259,75 @@ def test_combine_imports_arithmetic_and_blend_values() -> None:
     )
 
 
+def test_spatial_video_concat_keeps_each_mask_with_its_samples() -> None:
+    for time_axis in (0, 2):
+        description = {"kind": "video", "temporal": {"axis": time_axis, "sizes": [1, 4, 4]}}
+        prefix = (3, 2) if time_axis == 0 else (3, 2, 3)
+        for dim, a_size, b_size, axis in (("x", (2, 2), (2, 3), -1), ("y", (2, 2), (3, 2), -2)):
+            a = torch.arange(prod((*prefix, *a_size))).reshape(*prefix, *a_size).float()
+            b = torch.full((2, *prefix[1:], *b_size), 100.0)
+            a_mask = torch.full_like(a[:, :1], 0.25)
+            b_mask = torch.stack([torch.full_like(b[0, :1], 0.5), torch.full_like(b[1, :1], 0.75)])
+            matched_b = torch.cat((b, b[-1:]))
+            matched_mask = torch.cat((b_mask, b_mask[-1:]))
+            for reverse in (False, True):
+                for absent in (None, "first", "second", "both"):
+                    left = {"samples": a, "description": description, "batch_index": [7, 2, 9]}
+                    right = {"samples": b, "description": description}
+                    if absent not in ("first", "both"):
+                        left["noise_mask"] = a_mask
+                    if absent not in ("second", "both"):
+                        right["noise_mask"] = b_mask
+                    result = LatentConcat.execute(
+                        samples1=left, samples2=right, dim=("-" if reverse else "") + dim
+                    )["LATENT"]
+                    expected_samples = (matched_b, a) if reverse else (a, matched_b)
+                    torch.testing.assert_close(result["samples"], torch.cat(expected_samples, axis))
+                    if absent == "both":
+                        assert "noise_mask" not in result
+                    else:
+                        masks = (
+                            torch.ones_like(a_mask) if absent == "first" else a_mask,
+                            torch.ones_like(matched_mask) if absent == "second" else matched_mask,
+                        )
+                        torch.testing.assert_close(
+                            result["noise_mask"], torch.cat(masks[::-1] if reverse else masks, axis)
+                        )
+                    assert result["description"] == description
+                    assert result["batch_index"] == [7, 2, 9]
+            for attached in (
+                a_mask,
+                a_mask.repeat_interleave(2, -2).repeat_interleave(2, -1),
+                a_mask[:, 0] if time_axis == 0 else a_mask[:, :, 0],
+            ):
+                result = LatentConcat.execute(
+                    samples1={"samples": a, "description": description, "noise_mask": attached},
+                    samples2={"samples": b, "description": description},
+                    dim=dim,
+                )["LATENT"]
+                torch.testing.assert_close(
+                    result["noise_mask"], torch.cat((a_mask, torch.ones_like(matched_mask)), axis)
+                )
+            torch.testing.assert_close(a_mask, torch.full_like(a_mask, 0.25))
+            for metadata in ({}, {"description": {"kind": "picture"}}):
+                result = LatentConcat.execute(
+                    samples1={"samples": a, "noise_mask": a_mask, **metadata},
+                    samples2={"samples": b, "noise_mask": b_mask},
+                    dim=dim,
+                )["LATENT"]
+                assert result["noise_mask"] is a_mask
+    with pytest.raises(ValueError, match="noise mask frame count must match its latent"):
+        LatentConcat.execute(
+            samples1={
+                "samples": torch.zeros(1, 2, 3, 2, 2),
+                "noise_mask": torch.zeros(1, 1, 2, 2, 2),
+                "description": description,
+            },
+            samples2={"samples": torch.zeros(1, 2, 3, 2, 3)},
+            dim="x",
+        )
+
+
 def test_crop_resolves_non_eight_pixel_scale() -> None:
     values = torch.arange(12, dtype=torch.float32).reshape(1, 1, 3, 4)
     result = _core(
