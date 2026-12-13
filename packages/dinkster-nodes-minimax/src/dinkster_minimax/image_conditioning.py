@@ -163,7 +163,14 @@ class MiniMaxH3ImageConditioning(Node):
         latent = torch.zeros(
             (1, 24, 1, height // 16, width // 16), device=management.intermediate_device()
         )
-        return cls.outputs(positive=cond, LATENT={"samples": latent})
+        return cls.outputs(
+            positive=cond,
+            LATENT={
+                "samples": latent,
+                "description": {"kind": "picture"},
+                "downscale_ratio_spacial": 16,
+            },
+        )
 
 
 class PH3ImageConditioning(Node):
