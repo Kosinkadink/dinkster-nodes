@@ -10,6 +10,7 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
@@ -120,7 +121,7 @@ def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Inp
         )
     elif name in ("x", "y"):
         length = "width" if name == "x" else "height"
-        lower = Formula(f"{pixel} - set_by.{length}")
+        lower = Formula(f"min(0, {pixel} - set_by.{length})")
         maximum = Formula(f"{extent} - {pixel}")
     else:
         lower = Formula(pixel)
@@ -483,6 +484,11 @@ def _set_by_steps() -> tuple[Step, ...]:
     def full(name: str) -> str:
         return f"(100 if set_by.unit == 'percent' else {_side(name)})"
 
+    first_rectangle = (
+        "set_by == 'rectangle' and not rectangle_initialized "
+        "and set_by.x == 0 and set_by.y == 0 "
+        "and set_by.width == 0 and set_by.height == 0"
+    )
     pairs = {
         ("rectangle", "edges"): {
             "left": "set_by.x",
@@ -501,15 +507,26 @@ def _set_by_steps() -> tuple[Step, ...]:
     for (before, after), fields in pairs.items():
         for name, value in fields.items():
             field = f"set_by.{name}"
+            initial = (
+                "(100 if set_by.unit == 'percent' else "
+                f"({_side(name)} if known({_side(name)}) else 0))"
+                if after == "rectangle" and name in ("width", "height")
+                else "0"
+            )
             steps.append(
                 Set(
                     field,
                     Formula(
                         f"({value}) if previous(set_by) == '{before}' and set_by == '{after}' "
+                        f"else {initial} if {first_rectangle} "
+                        f"and set_by == '{after}' "
                         f"else {field}"
                     ),
                 )
             )
+    steps.append(
+        Set("rectangle_initialized", Formula("rectangle_initialized or set_by == 'rectangle'"))
+    )
     return tuple(steps)
 
 
@@ -747,6 +764,14 @@ class Crop(Node):
                 ),
                 State("last_width", _INT, part_of_run=False),
                 State("last_height", _INT, part_of_run=False),
+                Input(
+                    "rectangle_initialized",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    hidden=True,
+                    pin=False,
+                    sent=False,
+                ),
                 Choice(
                     "result_kind",
                     leader=Formula(
