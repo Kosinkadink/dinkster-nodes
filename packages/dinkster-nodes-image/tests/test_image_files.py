@@ -347,7 +347,7 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         assert path.with_suffix(".txt").read_text() == "a caption"
         if format == "png":
             with Image.open(path) as saved:
-                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 229], [204, 25, 102]]])
+                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 230], [204, 26, 102]]])
         if format == "exr":
             continue
         with Image.open(path) as saved:
@@ -462,7 +462,7 @@ def test_imported_alpha_save_preserves_resized_bytes_and_shorter_count(
         (512, 512), Image.Resampling.LANCZOS
     )
     expected = np.full((512, 512, 4), 51, dtype=np.uint8)
-    expected[..., 3] = np.clip(np.asarray(alpha), 0, 255).astype(np.uint8)
+    expected[..., 3] = np.rint(np.clip(np.asarray(alpha), 0, 255)).astype(np.uint8)
     for image_count, mask_count in ((2, 1), (1, 2), (1, 0)):
         prefix = f"alpha-{image_count}-{mask_count}"
         joined = JoinImageWithAlpha.execute(
@@ -542,6 +542,21 @@ def test_save_image_writes_the_chosen_bit_depth_and_color_space(
     _mount(tmp_path, monkeypatch)
     pixels = torch.full((1, 16, 16, 3), 0.5)
     pixels[..., 0] = 0.3
+    pixels[0, 0, :11] = torch.tensor(
+        [
+            -0.2,
+            0.49 / 65535,
+            0.51 / 65535,
+            1.49 / 65535,
+            1.51 / 65535,
+            0.49 / 255,
+            0.51 / 255,
+            1.49 / 255,
+            1.51 / 255,
+            0.5,
+            1.2,
+        ]
+    )[:, None]
 
     def save(name: str, format: str, rows: dict[str, str], **options: object) -> Path:
         SaveImage.execute(
@@ -559,13 +574,18 @@ def test_save_image_writes_the_chosen_bit_depth_and_color_space(
             frame = next(container.decode(video=0))
             return frame, frame.reformat(format=pixel_format).to_ndarray()
 
-    # 0.3 is 19660 in 16 bits and 76 (19532 once widened) in 8 bits.
     frame, values = decoded(save("deep", "png", {"bit_depth": "16-bit"}), "rgb48le")
     assert frame.format.name == "rgb48be"
-    assert values[0, 0].tolist() == [19660, 32767, 32767]
+    assert values[1, 0].tolist() == [19660, 32768, 32768]
+    np.testing.assert_array_equal(
+        values[0, :11, 0], [0, 0, 1, 1, 2, 126, 131, 383, 388, 32768, 65535]
+    )
     with Image.open(tmp_path / "deep_00001.png") as saved:
         assert saved.info["note"] == "kept"
-    assert decoded(save("plain", "png", {}), "rgb24")[0].format.name == "rgb24"
+    frame, values = decoded(save("plain", "png", {}), "rgb24")
+    assert frame.format.name == "rgb24"
+    np.testing.assert_array_equal(values[0, :11, 0], [0, 0, 0, 0, 0, 0, 1, 1, 2, 128, 255])
+    pixels[0, 0] = pixels[0, 1]
 
     # ISO/IEC 23091-2 codes: transfer 18 HLG, 16 PQ, 13 sRGB; primaries 9 BT.2020, 1 BT.709.
     for name, rows, transfer in (

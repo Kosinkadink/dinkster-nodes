@@ -1466,7 +1466,7 @@ class SaveImage(Node):
                                 )
                             )
                         else:
-                            pixels = (frame.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
+                            pixels = (frame.clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
                             image = pil.fromarray(
                                 pixels[..., 0] if pixels.shape[-1] == 1 else pixels
                             )
