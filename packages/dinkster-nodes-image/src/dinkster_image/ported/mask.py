@@ -28,7 +28,10 @@ class MaskToImage(Node):
                 "dinkster.image.mask_to_image",
                 display_name="Convert Mask to Image",
                 category="image/mask",
-                body=(Input("mask", _MASK), Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE))),
+                body=(
+                    Input("mask", _MASK, preserve_precision=False),
+                    Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), preserve_precision=False),
+                ),
             ),
             "MaskToImage",
         )
@@ -48,7 +51,10 @@ class InvertMask(Node):
                 "dinkster.image.invert_mask",
                 display_name="Invert Mask",
                 category="image/mask",
-                body=(Input("mask", _MASK), Output("MASK", _MASK)),
+                body=(
+                    Input("mask", _MASK, preserve_precision=False),
+                    Output("MASK", _MASK, preserve_precision=False),
+                ),
             ),
             "InvertMask",
         )

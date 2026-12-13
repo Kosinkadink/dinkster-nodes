@@ -613,6 +613,7 @@ def test_layer_creation_normalizes_premultiplied_pixels_before_png_storage() -> 
     assert media_semantics(outputs["transparency_mask"]) == {
         "polarity": "transparency",
         "semantic": "alpha",
+        "preserve_precision": True,
     }
     actual = np.asarray(outputs["image"])
     np.testing.assert_array_equal(actual[..., :3], [[[[1, 0, 0]]]])
