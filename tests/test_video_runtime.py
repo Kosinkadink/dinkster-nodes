@@ -97,7 +97,7 @@ def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
         result = await engine.run(graph, ["frames"], requested_outputs={"frames": ["fps"]})
         frames = result.outputs["frames"]
         assert frames["fps"].resolve() == 10.0
-        pictures = disassemble_video(frames["video"].resolve())["images"]
+        pictures = cast(np.ndarray, disassemble_video(frames["video"].resolve())["images"])
         assert pictures.shape == (5, 32, 64, 3)
         np.testing.assert_allclose(pictures[:, 0, 0, 0], [30, 40, 50, 60, 70], atol=2)
 
