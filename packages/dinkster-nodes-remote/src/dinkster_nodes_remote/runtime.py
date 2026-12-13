@@ -144,6 +144,7 @@ class _RunAuthority:
     token: str = field(repr=False)
     key: OKPKey = field(repr=False)
     run_id: str
+    step_paths: tuple[str, ...]
 
     @classmethod
     def read(cls, raw: str) -> _RunAuthority:
@@ -161,7 +162,16 @@ class _RunAuthority:
             key = OKPKey.import_key(document["engine_key"])
             if key.curve_name != "Ed25519" or not key.is_private:
                 raise ValueError
-            return cls(token, key, run_id)
+            raw_paths = document["step_paths"]
+            if not isinstance(raw_paths, list) or not raw_paths:
+                raise ValueError
+            paths = cast(list[object], raw_paths)
+            if not all(isinstance(path, str) and path for path in paths):
+                raise ValueError
+            step_paths = tuple(cast(str, path) for path in paths)
+            if len(set(step_paths)) != len(step_paths):
+                raise ValueError
+            return cls(token, key, run_id, step_paths)
         except (JoseError, ValueError, TypeError, KeyError, AttributeError):
             raise GatewayError(
                 "unauthenticated",
@@ -169,6 +179,18 @@ class _RunAuthority:
                 False,
                 "The run credential is invalid or belongs to another run.",
             ) from None
+
+    def step_id(self, node_id: str) -> str:
+        matches = [
+            path
+            for path in self.step_paths
+            if re.fullmatch(re.escape(path).replace(r"\[\*\]", r"\[[0-9]+\]"), node_id)
+        ]
+        if len(matches) != 1:
+            raise GatewayError(
+                "unauthenticated", "client", False, "Remote nodes require a bound run step."
+            )
+        return hashlib.sha256(matches[0].encode("utf-8")).hexdigest()
 
     def sign(self, request: httpx.Request, body_digest: str) -> None:
         payload = {
@@ -978,7 +1000,14 @@ class RemoteRuntime:
                 "No remote gateway base URL is configured.",
             )
         token = self.config.auth_token
-        token()
+        credential = self.config.credential()
+        run_step: dict[str, object] = {}
+        if isinstance(credential, _RunAuthority):
+            context = current_execution_context()
+            run_step = {
+                "runId": credential.run_id,
+                "runStepId": credential.step_id((context.node_id or "") if context else ""),
+            }
         vault_root = os.environ.get("DINKSTER_ASSET_VAULT", "")
         if not vault_root:
             raise GatewayError(
@@ -1008,22 +1037,8 @@ class RemoteRuntime:
                     "resultDelivery": "client",
                     "waitSeconds": 0 if is_video else 30,
                 }
-                credential = self.config.credential()
-                if isinstance(credential, _RunAuthority):
-                    context = current_execution_context()
-                    if context is None or not context.node_id:
-                        raise GatewayError(
-                            "unauthenticated",
-                            "client",
-                            False,
-                            "Remote nodes require a bound run step.",
-                        )
-                    path = re.sub(r"\[[0-9]+\]", "", context.node_id)
-                    submission.update(
-                        runId=credential.run_id,
-                        runStepId=hashlib.sha256(path.encode("utf-8")).hexdigest(),
-                        runInvocationId=invocation_key,
-                    )
+                if run_step:
+                    submission.update(run_step, runInvocationId=invocation_key)
                 headers = {
                     "Idempotency-Key": invocation_key,
                     "X-Dinkster-Job-Capabilities": "same-job-continuation-v1",

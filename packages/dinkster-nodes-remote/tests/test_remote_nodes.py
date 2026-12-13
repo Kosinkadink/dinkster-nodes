@@ -1097,8 +1097,17 @@ class ProjectRunContext(ExecutionContext):
 
 
 @pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize(
+    ("node_path", "step_path"),
+    [
+        ("repeat[7]/image", "repeat[7]/image"),
+        ("repeat[7]/image", "repeat[*]/image"),
+        ("outer[2]/repeat[7]/image", "outer[*]/repeat[7]/image"),
+        ("outer[2]/repeat[7]/image", "outer[2]/repeat[*]/image"),
+    ],
+)
 def test_one_run_credentials_sign_uploads_submissions_polls_and_cancellation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool, node_path: str, step_path: str
 ) -> None:
     async def scenario() -> None:
         directory = tmp_path / "runs"
@@ -1108,11 +1117,15 @@ def test_one_run_credentials_sign_uploads_submissions_polls_and_cancellation(
         path = directory / hashlib.sha256(job_ref.encode()).hexdigest()
         key = OKPKey.generate_key("Ed25519")
         public = OKPKey.import_key(key.as_dict(private=False))
+        step_paths = [step_path]
+        if "[7]" in step_path:
+            step_paths.append(step_path.replace("[7]", "[8]"))
         document = {
             "format": "dinkster.partner-run/1",
             "run_id": str(run_id),
             "access_token": "session-token",
             "engine_key": key.as_dict(private=True),
+            "step_paths": step_paths,
         }
         path.write_text(json.dumps(document), encoding="utf-8")
         cancelled = asyncio.Event()
@@ -1183,7 +1196,7 @@ def test_one_run_credentials_sign_uploads_submissions_polls_and_cancellation(
             context = ProjectRunContext(
                 None,
                 None,
-                node_id="repeat[7]/image",
+                node_id=node_path,
                 job_ref=job_ref,
                 cancelled=cancelled.is_set,
             )
@@ -1201,15 +1214,52 @@ def test_one_run_credentials_sign_uploads_submissions_polls_and_cancellation(
             assert gateway.cancelled.is_set() == cancel
             submission = gateway.submissions[0]
             assert submission["runId"] == str(run_id)
-            assert submission["runStepId"] == hashlib.sha256(b"repeat/image").hexdigest()
+            assert submission["runStepId"] == hashlib.sha256(step_path.encode()).hexdigest()
             assert submission["runInvocationId"] == gateway.idempotency_keys[0]
             assert gateway.download_authorizations and not any(gateway.download_authorizations)
+            if not cancel and len(step_paths) > 1:
+                with use_execution_context(
+                    replace(context, node_id=node_path.replace("[7]", "[8]"))
+                ):
+                    await runtime.invoke(
+                        runtime.snapshot.schemas[0], {"prompt": "boat", "model": "another-model"}
+                    )
+                assert (
+                    gateway.submissions[1]["runStepId"]
+                    == hashlib.sha256(step_paths[1].encode()).hexdigest()
+                )
+                assert gateway.submissions[1]["runStepId"] != submission["runStepId"]
+            submitted = len(gateway.submissions)
+            uploaded = len(gateway.uploads)
+            with use_execution_context(
+                replace(context, node_id="other[7]/image", cancelled=lambda: False)
+            ):
+                with pytest.raises(GatewayError, match="bound run step"):
+                    await runtime.invoke(
+                        runtime.snapshot.schemas[0], {"prompt": "unlisted", "source": source}
+                    )
+            assert len(gateway.submissions) == submitted
+            assert len(gateway.uploads) == uploaded
+            overlapping = (
+                node_path
+                if node_path not in step_paths
+                else node_path.replace("[2]", "[*]").replace("[7]", "[*]")
+            )
+            document["step_paths"] = [*step_paths, overlapping]
+            path.write_text(json.dumps(document), encoding="utf-8")
+            with use_execution_context(replace(context, cancelled=lambda: False)):
+                with pytest.raises(GatewayError, match="bound run step"):
+                    await runtime.invoke(
+                        runtime.snapshot.schemas[0], {"prompt": "ambiguous", "source": source}
+                    )
+            assert len(gateway.submissions) == submitted
+            assert len(gateway.uploads) == uploaded
             document["run_id"] = str(uuid.uuid4())
             path.write_text(json.dumps(document), encoding="utf-8")
             with use_execution_context(replace(context, cancelled=lambda: False)):
                 with pytest.raises(GatewayError, match="another run"):
                     await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "foreign"})
-            assert len(gateway.submissions) == 1
+            assert len(gateway.submissions) == submitted
 
     asyncio.run(scenario())
 
