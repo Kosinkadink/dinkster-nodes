@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import logging
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -21,6 +20,7 @@ from dinkster_api.v1 import (
     Section,
     TypeExpr,
     materialize_latent,
+    report_log,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
@@ -306,7 +306,9 @@ class ReplaceVideoLatentFrames(Node):
         if index < 0:
             index += frames
         if index > frames or index + source_frames > frames:
-            logging.warning("ReplaceVideoLatentFrames: Source frames do not fit at index %s", index)
+            report_log(
+                "warning", f"Nothing was replaced: the source does not fit at position {index}."
+            )
             return cls.outputs(LATENT=destination)
         result = materialized_source.copy()
         samples = destination["samples"].clone()

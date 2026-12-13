@@ -20,6 +20,7 @@ from dinkster_latent.latent_operations import (
     LatentOperationTonemapReinhard,
     ReplaceVideoLatentFrames,
 )
+from dinkster_schema.reporting import use_reporter
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -256,8 +257,15 @@ def test_video_replacement_uses_source_metadata_and_copies_destination_storage()
     )
     torch.testing.assert_close(original, torch.arange(21).reshape(3, 1, 7, 1, 1))
     assert result["note"] == "source"
-    assert (
-        ReplaceVideoLatentFrames.execute(destination=destination, source=source, index=6)["LATENT"]
-        is destination
-    )
+    warnings: list[Mapping[str, object]] = []
+    with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
+        assert (
+            ReplaceVideoLatentFrames.execute(destination=destination, source=source, index=6)[
+                "LATENT"
+            ]
+            is destination
+        )
+    assert [(event["level"], event["message"]) for event in warnings] == [
+        ("warning", "Nothing was replaced: the source does not fit at position 6.")
+    ]
     assert ReplaceVideoLatentFrames.execute(destination=destination)["LATENT"] is destination
