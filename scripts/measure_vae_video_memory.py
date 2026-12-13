@@ -282,7 +282,12 @@ def child(spec: dict[str, Any], output: Path) -> None:
             LoadVideo,
             registry,
             {"file": (ASSET_TYPE, asset), "frames.frame_count": ("INT", count)},
-            variants={"frames": "on", "frames.pick": "every-nth", "frames.fit_to": "nothing"},
+            variants={
+                "frames": "on",
+                "frames.pick": "every-nth",
+                "frames.fit_to": "nothing",
+                "frames.load_as": "images",
+            },
             needed=("frames.images", "frames.frame_count", "frames.fps"),
         )
         return {key.removeprefix("frames."): value for key, value in loaded.items()}
