@@ -16,6 +16,11 @@ repeat the accepted CPU pretrained comparison. No numerical tolerance is added.
 Old sd.py is the unchanged file at inference commit OLD_COMMIT, obtained with
 git show; its digest is checked. Only batch_number=max(...) is replaced in the
 forced chunk cells. Old methods execute with the installed sd module's globals.
+The old worker's image_input normalization precedes whole materialization.
+Load Video and current VAE Encode run through InProcessWorker.invoke. The
+observer at node entry rejects worker-side whole materialization/normalization;
+it delegates unchanged to the actual VAEEncode method and inherits its schema.
+The CPU smoke also supplies compact storage to test both input capabilities.
 
 Host peaks are sampled summed process-tree RSS/PSS, not an exact allocation
 trace. RSS double-counts shared pages; PSS avoids that. Short-lived descendants
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import asyncio
 import hashlib
 import importlib.metadata
 import itertools
@@ -90,22 +96,74 @@ def old_method(sd: Any, name: str, chunk: int) -> Any:
     return namespace[name]
 
 
+def worker_execute(
+    node: Any,
+    registry: Any,
+    inputs: dict[str, tuple[str, Any]],
+    *,
+    variants: dict[str, str] | None = None,
+    needed: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Exercise declaration-driven conversion and output wrapping, not execute alone."""
+    from dinkster_protocol import Invocation
+    from dinkster_schema import elaborate
+    from dinkster_workers import InProcessWorker
+
+    schema = node.define_schema()
+    effective = elaborate(schema, {k: v for k, (_, v) in inputs.items()}, slot_variants=variants)
+
+    async def invoke() -> dict[str, Any]:
+        worker = InProcessWorker({schema.node_type: node}, registry)
+        try:
+            result = await worker.invoke(
+                Invocation(
+                    invocation_id="vae-memory",
+                    node_id="measurement",
+                    node_type=schema.node_type,
+                    inputs={k: registry.wrap(t, v) for k, (t, v) in inputs.items()},
+                    effective_schema=effective,
+                    needed_outputs=needed,
+                )
+            )
+            if result.error is not None:
+                raise RuntimeError(f"worker invocation failed: {result.error.message}")
+            if result.outputs is None:
+                raise RuntimeError("worker invocation returned no outputs")
+            return {k: v.resolve() for k, v in result.outputs.items()}
+        finally:
+            await worker.close()
+
+    return asyncio.run(invoke())
+
+
 def child(spec: dict[str, Any], output: Path) -> None:
     # All state paths are set before importing first-party or inference modules.
     import numpy as np
     import psutil
     import torch
-    from dinkster_api.v1 import Record, initialize_inference_process, materialize_image
+    from dinkster_api.v1 import (
+        ASSET_TYPE,
+        IMAGE_TYPE,
+        VAE_TYPE,
+        initialize_inference_process,
+        materialize_image,
+    )
     from dinkster_assets import MountDef, MountTable
+    from dinkster_inference_wire import register_inference_types
     from dinkster_latent.vae import VAEDecode, VAEEncode
-    from dinkster_schema.execution import use_needed_outputs
     from dinkster_schema.reporting import use_reporter
+    from dinkster_values import TypeRegistry, image_input, is_edited_image, register_core_types
+    from dinkster_values.storage import image_storage_input, storage_dtype
     from dinkster_video.video_load import LoadVideo
 
     torch.manual_seed(2492)
     torch.set_num_threads(spec["threads"])
     initialize_inference_process()
     from dinkster_inference import model_management, sd
+
+    registry = TypeRegistry()
+    register_core_types(registry)
+    register_inference_types(registry)
 
     device = torch.device(spec["device"])
     dtype = getattr(torch, spec["dtype"])
@@ -185,6 +243,54 @@ def child(spec: dict[str, Any], output: Path) -> None:
 
     vae.encode = measured_encode
 
+    bounded_inputs: list[dict[str, Any]] = []
+    expected_pixels: Any = None
+
+    class ObservedVAEEncode(VAEEncode):
+        @classmethod
+        def execute(cls, *, vae: Any, pixels: object, **kwargs: Any) -> Any:
+            before_edit, after_edit = is_edited_image(expected_pixels), is_edited_image(pixels)
+            before_dtype = None if before_edit else storage_dtype(expected_pixels)
+            after_dtype = None if after_edit else storage_dtype(pixels)
+            preserved = (before_edit == after_edit) and (before_dtype == after_dtype)
+            bounded_inputs.append(
+                {
+                    "source_type": type(expected_pixels).__name__,
+                    "node_input_type": type(pixels).__name__,
+                    "source_edited": before_edit,
+                    "node_input_edited": after_edit,
+                    "source_storage_dtype": before_dtype,
+                    "node_input_storage_dtype": after_dtype,
+                    "preserved_without_whole_conversion": preserved,
+                }
+            )
+            write_json(output / "bounded-inputs.json", bounded_inputs)
+            if not preserved:
+                raise ValueError(
+                    "worker materialized or normalized the whole VAE input before execution"
+                )
+            return VAEEncode.execute(vae=vae, pixels=pixels, **kwargs)
+
+    def load_frames(count: int) -> dict[str, Any]:
+        loaded = worker_execute(
+            LoadVideo,
+            registry,
+            {"file": (ASSET_TYPE, asset), "frames.frame_count": ("INT", count)},
+            variants={"frames": "on", "frames.pick": "every-nth", "frames.fit_to": "nothing"},
+            needed=("frames.images", "frames.frame_count", "frames.fps"),
+        )
+        return {key.removeprefix("frames."): value for key, value in loaded.items()}
+
+    def fixed_encode(source: Any) -> Any:
+        nonlocal expected_pixels
+        expected_pixels = source
+        return worker_execute(
+            ObservedVAEEncode,
+            registry,
+            {"vae": (VAE_TYPE, vae), "pixels": (IMAGE_TYPE, source)},
+            needed=("LATENT",),
+        )["LATENT"]
+
     def snapshot() -> dict[str, Any]:
         if device.type == "cuda":
             torch.cuda.synchronize(device)
@@ -215,17 +321,15 @@ def child(spec: dict[str, Any], output: Path) -> None:
     asset = table.bind_name(Path(spec["video"]).name, "media/video")
     started = time.monotonic()
     phase("loading_video")
-    with use_needed_outputs(("frames.images", "frames.frame_count", "frames.fps")):
-        loaded = LoadVideo.execute(file=asset, frames=Record("on", {"frame_count": spec["count"]}))
-    frames = cast(dict[str, Any], loaded["frames"])
+    frames = load_frames(spec["count"])
     if frames["frame_count"] != spec["count"]:
         raise ValueError(f"requested {spec['count']} frames, got {frames['frame_count']}")
     pixels = frames["images"]
     loaded_snapshot = phase("loaded")
     if spec["mode"] == "old":
-        # The old node materialized the entire image before calling the old VAE.
+        # The old worker normalized IMAGE inputs before the node materialized them.
         phase("whole_materializing")
-        pixels = materialize_image(pixels)
+        pixels = materialize_image(image_input(pixels))
         materialized = phase("whole_materialized")
     else:
         materialized = None
@@ -241,7 +345,7 @@ def child(spec: dict[str, Any], output: Path) -> None:
 
             latent = encoded_latent(vae.encode(pixels), vae)
         else:
-            latent = VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"]
+            latent = fixed_encode(pixels)
     elapsed = time.monotonic() - started
     encoded = phase("encoded_output_resident")
     samples = cast(Any, latent)["samples"]
@@ -262,19 +366,20 @@ def child(spec: dict[str, Any], output: Path) -> None:
                         for part in samples
                     ]
                 )
-                repeat = cast(Any, VAEEncode.execute(vae=vae, pixels=pixels))["LATENT"]["samples"]
-                with use_needed_outputs(("frames.images",)):
-                    prefix_pixels = cast(
-                        Any, LoadVideo.execute(file=asset, frames=Record("on", {"frame_count": 1}))
-                    )["frames"]["images"]
-                prefix = cast(Any, VAEEncode.execute(vae=vae, pixels=prefix_pixels))["LATENT"][
-                    "samples"
-                ]
+                repeat = fixed_encode(pixels)["samples"]
+                prefix = fixed_encode(load_frames(1)["images"])["samples"]
                 numerical.update(
                     repeat_exact=torch.equal(samples, repeat),
                     prefix_exact=torch.equal(samples[:1], prefix),
                 )
             np.save(output / "decoded.npy", decoded.detach().cpu().numpy())
+    if spec["smoke"] and spec["mode"] == "fixed":
+        # This small storage control also catches losing accepts_storage when
+        # the loader supplies edited values for every selected frame count.
+        storage = image_storage_input(frames["images"])
+        storage_result = fixed_encode(storage)["samples"]
+        if not torch.equal(samples, storage_result):
+            raise ValueError("compact-storage worker input changes the fixed output")
     final = phase("finished")
     output_bytes = samples.numel() * samples.element_size()
     result = {
@@ -304,6 +409,8 @@ def child(spec: dict[str, Any], output: Path) -> None:
             "visible_device": os.environ.get("CUDA_VISIBLE_DEVICES"),
         },
         "source_frames_type": type(frames["images"]).__name__,
+        "worker_boundary": "InProcessWorker.invoke",
+        "bounded_inputs": bounded_inputs,
         "encode_input_descriptors_and_call_counts": encode_inputs,
         "fps": frames["fps"],
         "tiled_calls": tiled_calls,
