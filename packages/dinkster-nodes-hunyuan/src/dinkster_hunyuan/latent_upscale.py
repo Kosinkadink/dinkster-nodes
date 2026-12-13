@@ -87,4 +87,6 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
         initialize_inference_process()
         utils = importlib.import_module("dinkster_inference.utils")
         upscaled = utils.common_upscale(latent, width // 16, height // 16, upscale_method, crop)
-        return cls.outputs(LATENT={"samples": model.resample_latent(upscaled).cpu().float()})
+        return cls.outputs(
+            LATENT={**source, "samples": model.resample_latent(upscaled).cpu().float()}
+        )
