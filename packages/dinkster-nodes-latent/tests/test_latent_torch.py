@@ -211,6 +211,58 @@ def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
         torch.testing.assert_close(masked["samples"], latent["samples"])
 
 
+def test_set_mask_keeps_video_frames_instead_of_matching_clip_count() -> None:
+    from dinkster_inference.utils import reshape_mask
+
+    for axis in (0, 2):
+        values = torch.arange(36).reshape(3, 2, 2, 3).float()
+        if axis == 2:
+            values = values.movedim(0, 1).unsqueeze(0).repeat(2, 1, 1, 1, 1)
+        for packing, masks, expected in (
+            ({"sizes": [1, 1, 1]}, [0.1, 0.4, 0.9], [0.1, 0.4, 0.9]),
+            ({"first": 1, "stride": 4}, [i / 10 for i in range(1, 10)], [0.2, 0.5, 0.8]),
+        ):
+            source = {
+                "samples": values,
+                "description": {"kind": "video", "temporal": {"axis": axis, **packing}},
+                "batch_index": [8, 3] if axis == 2 else [8, 3, 11],
+            }
+            mask = torch.tensor(masks).float()[:, None, None].expand(-1, 2, 3).clone()
+            original = mask.clone()
+            result = SetLatentNoiseMask.execute(samples=source, mask=mask)["LATENT"]
+            expected_mask = torch.tensor(expected).reshape(3, 1, 1, 1).expand(3, 1, 2, 3)
+            if axis == 2:
+                expected_mask = expected_mask.movedim(0, 1).unsqueeze(0)
+            torch.testing.assert_close(result["noise_mask"], expected_mask)
+            torch.testing.assert_close(
+                reshape_mask(result["noise_mask"], values.shape),
+                expected_mask.expand_as(values),
+            )
+            torch.testing.assert_close(result["samples"], values, atol=0, rtol=0)
+            torch.testing.assert_close(mask, original, atol=0, rtol=0)
+            assert result["description"] == source["description"]
+            assert result["batch_index"] == source["batch_index"]
+
+    source = {
+        "samples": values,
+        "description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 1, 1]}},
+    }
+    mask = torch.tensor([0.2, 0.7]).reshape(2, 1, 1)
+    for policy, expected in (
+        ("repeat the last", [0.2, 0.7, 0.7]),
+        ("cycle", [0.2, 0.7, 0.2]),
+    ):
+        result = SetLatentNoiseMask.execute(samples=source, mask=mask, if_counts_differ=policy)[
+            "LATENT"
+        ]
+        torch.testing.assert_close(result["noise_mask"].flatten(), torch.tensor(expected))
+    for description in ({}, {"description": {"kind": "picture"}}):
+        result = SetLatentNoiseMask.execute(samples={"samples": values, **description}, mask=mask)[
+            "LATENT"
+        ]
+        torch.testing.assert_close(result["noise_mask"], mask.unsqueeze(1))
+
+
 def test_transform_rotates_and_flips_samples_and_masks_together() -> None:
     values = torch.tensor([[[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]]])
     latent = {"samples": values, "noise_mask": values / 6}

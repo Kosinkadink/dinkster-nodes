@@ -968,6 +968,18 @@ class SetLatentNoiseMask(Node):
         samples = materialize_latent(samples)
         mask = materialize_image(mask)
         result = samples.copy()
+        description = samples.get("description", {})
+        temporal = description.get("temporal", {})
+        if description.get("kind") == "video" and temporal.get("axis") in (0, 2):
+            _, frames = latent_scale(samples)
+            mask = match_batch_counts([mask], if_counts_differ, count=frames)[0]
+            axis = temporal["axis"]
+            utils = importlib.import_module("dinkster_inference.utils")
+            mask = utils.reshape_mask(
+                mask, (1, 1, samples["samples"].shape[axis], *mask.shape[-2:])
+            )
+            result["noise_mask"] = mask[0].movedim(0, 1) if axis == 0 else mask
+            return cls.outputs(LATENT=result)
         mask = match_batch_counts([mask], if_counts_differ, count=samples["samples"].shape[0])[0]
         result["noise_mask"] = mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1]))
         return cls.outputs(LATENT=result)
