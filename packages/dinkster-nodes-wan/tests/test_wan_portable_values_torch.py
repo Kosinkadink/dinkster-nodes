@@ -34,6 +34,7 @@ from dinkster_wan.wan_sound import (
     WanSoundImageToVideo,
     WanSoundImageToVideoExtend,
 )
+from dinkster_wan.wan_track_conditioning import WanTrackToVideo
 from dinkster_wan.wandancer_video import WanDancerVideo
 
 _CAMERA = TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE)
@@ -47,6 +48,17 @@ def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
         (Wan22ImageToVideoLatent, {}, "LATENT"),
         (WanFunControlToVideo, {"positive": [], "negative": []}, "latent"),
         (WanPhantomSubjectToVideo, {"positive": [], "negative": []}, "latent"),
+        (
+            WanTrackToVideo,
+            {
+                "positive": [],
+                "negative": [],
+                "tracks": '[[{"x": 2, "y": 3}, {"x": 5, "y": 7}]]',
+                "temperature": 220.0,
+                "topk": 2,
+            },
+            "latent",
+        ),
         (
             WanSCAILToVideo,
             {
