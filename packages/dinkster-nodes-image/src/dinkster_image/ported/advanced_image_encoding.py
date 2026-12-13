@@ -97,7 +97,7 @@ def encode_exr_preview(image: Any, colorspace: str) -> bytes:
     linear = x[0].movedim(0, -1).clamp(0.0, 1.0)
     rgb = linear[..., :3]
     linear[..., :3] = torch.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb.pow(1 / 2.4) - 0.055)
-    pixels = (linear * 255 + 0.5).to(torch.uint8).cpu().numpy()
+    pixels = (linear * 255).round().to(torch.uint8).cpu().numpy()
     image = pil_image.fromarray(pixels, "RGBA" if has_alpha else "RGB")
     with BytesIO() as stream:
         image.save(stream, format="WEBP" if has_alpha else "JPEG", quality=80 if has_alpha else 85)
@@ -129,6 +129,7 @@ def encode_image(
         image_array = (
             (image * scale)
             .clamp(0, scale)
+            .round()
             .to(torch.int32)
             .cpu()
             .numpy()
@@ -501,12 +502,18 @@ def _avif_frame(image: Any, bit_depth: str, colorspace: str, pixel_format: str) 
         )
     if bit_depth == "10-bit YUV420":
         image_array, frame_format = (
-            (image * 65535.0).clamp(0, 65535).to(torch.int32).cpu().numpy().astype(numpy.uint16),
+            (image * 65535.0)
+            .clamp(0, 65535)
+            .round()
+            .to(torch.int32)
+            .cpu()
+            .numpy()
+            .astype(numpy.uint16),
             "gray16le" if channels == 1 else "rgb48le",
         )
     else:
         image_array, frame_format = (
-            (image * 255.0).clamp(0, 255).to(torch.uint8).cpu().numpy(),
+            (image * 255.0).clamp(0, 255).round().to(torch.uint8).cpu().numpy(),
             "gray" if channels == 1 else "rgb24",
         )
     if channels == 1:
@@ -577,7 +584,7 @@ def encode_animation(
 ) -> bytes:
     """Animated gif, webp or png bytes. ``loop`` 0 plays forever, 1 plays once."""
     pil, torch = importlib.import_module("PIL.Image"), _torch()
-    pixels = (images.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
+    pixels = (images.clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
     frames = [pil.fromarray(frame[..., 0] if frame.shape[-1] == 1 else frame) for frame in pixels]
     settings: JsonMapping = {"duration": max(1, round(1000 / fps)), **options}
     if file_format == "gif":

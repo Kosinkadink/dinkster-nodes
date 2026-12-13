@@ -102,7 +102,11 @@ def _schema(*, encode: bool) -> NodeSchema:
                     if not encode
                     else ()
                 ),
-                Output(output, TypeExpr.concrete(LATENT_TYPE if encode else IMAGE_TYPE)),
+                Output(
+                    output,
+                    TypeExpr.concrete(LATENT_TYPE if encode else IMAGE_TYPE),
+                    preserve_precision=encode,
+                ),
             ),
         ),
         name,

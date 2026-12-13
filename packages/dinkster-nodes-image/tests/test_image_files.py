@@ -1,21 +1,42 @@
 """Image file nodes preserve pixels, ordering and mounted export names."""
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import cv2
 import numpy as np
 import pytest
 import torch
-from dinkster_api.v1 import ExportSnapshot, Members, Record, SlotValue, edited_image_from_array
-from dinkster_assets import MountDef, MountTable
+from dinkster_api.v1 import (
+    AssetRef,
+    ExportSnapshot,
+    Members,
+    Node,
+    NodeSchema,
+    Output,
+    Record,
+    SlotValue,
+    TypeExpr,
+    edited_image_from_array,
+)
+from dinkster_assets import MountDef, MountTable, digest_file
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine, ExecutionRuntime
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_image import register_types
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
 from dinkster_image.ported.compositing import JoinImageWithAlpha
+from dinkster_memory import GovernorReservationService, MemoryGovernor
 from dinkster_protocol import use_export_snapshot
+from dinkster_schema import build_node_types, build_schemas
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.reporting import capture_saved_artifacts
+from dinkster_values import ASSET_TYPE, TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
+from dinkster_workers.saved_artifacts import SavedArtifactAuthority
 from PIL import Image
 
 
@@ -46,6 +67,105 @@ def test_load_image_returns_rgb_and_selected_mask() -> None:
         result = LoadImage.execute(image=rgba, mask_from=channel)
         torch.testing.assert_close(result["images"], rgba[..., :3])
         torch.testing.assert_close(result["mask"], expected)
+
+
+@pytest.mark.parametrize("high_bit", (False, True))
+def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, high_bit: bool
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    levels = np.arange(256, dtype=np.uint8)
+    original = np.stack((levels, levels[::-1], np.roll(levels, 37)), axis=-1)[None]
+    path = tmp_path / "levels.png"
+    if high_bit:
+        original = original.astype(np.uint16) * 251
+        assert cv2.imwrite(str(path), original[..., ::-1])
+    else:
+        Image.fromarray(original).save(path)
+    expected_pixels = original.astype(np.float32) / (65535 if high_bit else 255)
+    expected_saved = np.rint(expected_pixels * 255).astype(np.uint8)
+    asset = AssetRef(
+        digest_file(path),
+        path.name,
+        path.stat().st_size,
+        resolver=SimpleNamespace(resolve=lambda _digest: path),
+    )
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.image-file", body=(Output("file", TypeExpr.concrete(ASSET_TYPE)),)
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(file=asset)
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        nodes = (Source, LoadImage, SaveImage)
+        worker = InProcessWorker(
+            build_node_types(nodes),
+            registry,
+            reservations=GovernorReservationService(MemoryGovernor({"ram": 1024 * 1024})),
+        )
+
+        async def validate_saved(node_id, claims, started_at_ns):
+            return SavedArtifactAuthority(tmp_path / "mounts.json").capture_mounted(
+                claims, node_id, started_at_ns
+            )
+
+        runtime = ExecutionRuntime(worker=worker, validate_saved_artifacts=validate_saved)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=worker,
+            cache=MemoryLRUCache(),
+            pin_execution=lambda: runtime,
+        )
+        full_precision = None
+        full_saved = None
+        for compact in (False, True):
+            graph = Graph(
+                {
+                    "source": GraphNode("test.image-file"),
+                    "load": GraphNode(
+                        "dinkster.image.load_image",
+                        {
+                            "image": Link("source", "file"),
+                        },
+                    ),
+                    "save": GraphNode(
+                        "dinkster.image.save_image",
+                        {
+                            "images": Link("load", "images"),
+                            "filename_prefix": f"roundtrip-{compact}",
+                        },
+                        slot_variants={"format": "png", "images": "one"},
+                    ),
+                }
+            )
+            result = await engine.run(graph, ["load", "save"], image_storage_float16=compact)
+            assert not result.diagnostics, result.diagnostics
+            assert result.outputs["load"]["images"].meta.get("storage_dtype") == (
+                "fp16" if compact and not high_bit else "fp32"
+            )
+            if high_bit:
+                pixels = result.outputs["load"]["images"].resolve()
+                if not compact:
+                    full_precision = np.asarray(pixels).copy()
+                np.testing.assert_array_equal(pixels, full_precision)
+            with Image.open(tmp_path / f"roundtrip-{compact}_00001.png") as saved:
+                if not compact:
+                    full_saved = np.asarray(saved).copy()
+                np.testing.assert_array_equal(
+                    np.asarray(saved), full_saved if high_bit else expected_saved
+                )
+
+    asyncio.run(scenario())
 
 
 def test_load_images_masks_follow_files_and_batch_fitting(
@@ -161,7 +281,7 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         assert path.with_suffix(".txt").read_text() == "a caption"
         if format == "png":
             with Image.open(path) as saved:
-                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 229], [204, 25, 102]]])
+                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 230], [204, 26, 102]]])
         if format == "exr":
             continue
         with Image.open(path) as saved:
@@ -276,7 +396,7 @@ def test_imported_alpha_save_preserves_resized_bytes_and_shorter_count(
         (512, 512), Image.Resampling.LANCZOS
     )
     expected = np.full((512, 512, 4), 51, dtype=np.uint8)
-    expected[..., 3] = np.clip(np.asarray(alpha), 0, 255).astype(np.uint8)
+    expected[..., 3] = np.rint(np.clip(np.asarray(alpha), 0, 255)).astype(np.uint8)
     for image_count, mask_count in ((2, 1), (1, 2), (1, 0)):
         prefix = f"alpha-{image_count}-{mask_count}"
         joined = JoinImageWithAlpha.execute(
@@ -376,7 +496,7 @@ def test_save_image_writes_the_chosen_bit_depth_and_color_space(
     # 0.3 is 19660 in 16 bits and 76 (19532 once widened) in 8 bits.
     frame, values = decoded(save("deep", "png", {"bit_depth": "16-bit"}), "rgb48le")
     assert frame.format.name == "rgb48be"
-    assert values[0, 0].tolist() == [19660, 32767, 32767]
+    assert values[0, 0].tolist() == [19660, 32768, 32768]
     with Image.open(tmp_path / "deep_00001.png") as saved:
         assert saved.info["note"] == "kept"
     assert decoded(save("plain", "png", {}), "rgb24")[0].format.name == "rgb24"

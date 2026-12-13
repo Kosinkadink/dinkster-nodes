@@ -51,7 +51,7 @@ def _schema(
         category=category,
         body=(
             *inputs,
-            output if output is not None else Output("IMAGE", _IMAGE),
+            output if output is not None else Output("IMAGE", _IMAGE, preserve_precision=False),
         ),
     )
 
@@ -64,7 +64,7 @@ class ImageInvert(Node):
                 "dinkster.image.image_invert",
                 "Invert Image Colors",
                 "image/color",
-                (Input("image", _IMAGE),),
+                (Input("image", _IMAGE, preserve_precision=False),),
             ),
             "ImageInvert",
         )

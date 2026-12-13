@@ -34,7 +34,10 @@ from dinkster_api.v1 import (
     Record,
     SourceFilenameSpec,
     TypeExpr,
+    annotate_image,
+    annotate_mask,
     materialize_image,
+    media_semantics,
     open_image_components,
     render_image_png,
     report_preview,
@@ -95,13 +98,23 @@ def image_batch(
 def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
     if not isinstance(asset, (AssetRef, LocalAssetRef)):
         batch = image_batch(asset)
+        preserve_precision = media_semantics(asset).get("preserve_precision") is not False
         torch = importlib.import_module("torch")
         if not include_mask:
-            return batch[..., :3].expand(-1, -1, -1, 3), None
+            return annotate_image(
+                batch[..., :3].expand(-1, -1, -1, 3), preserve_precision=preserve_precision
+            ), None
         if batch.shape[-1] == 4:
-            return batch[..., :3], 1.0 - batch[..., 3]
-        return batch.expand(-1, -1, -1, 3), torch.zeros(
-            (batch.shape[0], 64, 64), dtype=batch.dtype, device=batch.device
+            return (
+                annotate_image(batch[..., :3], preserve_precision=preserve_precision),
+                annotate_mask(1.0 - batch[..., 3], preserve_precision=preserve_precision),
+            )
+        return (
+            annotate_image(batch.expand(-1, -1, -1, 3), preserve_precision=preserve_precision),
+            annotate_mask(
+                torch.zeros((batch.shape[0], 64, 64), dtype=batch.dtype, device=batch.device),
+                preserve_precision=preserve_precision,
+            ),
         )
     if asset.size > IMAGE_WORKING_SET_LIMIT_BYTES:
         raise ValueError("image asset exceeds the input byte limit")
@@ -124,6 +137,7 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
     images: list[Any] = []
     masks: list[Any] = []
     decoded_bytes = 0
+    preserve_precision = False
     # Retained outputs use at most half the budget, leaving the other half
     # for the next shared decoder frame and its conversion scratch.
     with open_image_components(
@@ -133,6 +147,7 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
         max_working_set_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 2,
     ) as frames:
         for components in frames:
+            preserve_precision |= components.preserve_precision
             if len(images) >= _MAX_IMAGE_FRAMES:
                 raise ValueError("image asset exceeds the frame limit")
             height, width = components.pixels.shape[:2]
@@ -153,7 +168,12 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
                     if components.alpha is not None
                     else torch.zeros((64, 64), dtype=torch.float32)
                 )
-    return torch.stack(images), torch.stack(masks) if include_mask else None
+    return (
+        annotate_image(torch.stack(images), preserve_precision=preserve_precision),
+        annotate_mask(torch.stack(masks), preserve_precision=preserve_precision)
+        if include_mask
+        else None,
+    )
 
 
 def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) -> tuple[Any, Any]:
@@ -198,7 +218,10 @@ def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) ->
                     masks.append(torch.zeros((64, 64), dtype=torch.float32))
     if not images:
         raise ValueError("image contains no readable frames")
-    return torch.stack(images), torch.stack(masks) if include_mask else None
+    return (
+        annotate_image(torch.stack(images), preserve_precision=False),
+        annotate_mask(torch.stack(masks), preserve_precision=False) if include_mask else None,
+    )
 
 
 def load_image_batch(
@@ -227,6 +250,7 @@ def load_image_batch(
     result = None
     masks: Any = None
     position = 0
+    preserve_precision = False
     fitting = Record(
         "resize to the first",
         {"method": "bilinear", "antialias": False, "fit": "fill and crop"},
@@ -272,6 +296,7 @@ def load_image_batch(
             # FFmpeg omits TIFF/AVIF pages and cannot decode animated WebP.
             # Seek one page at a time; OpenCV retains TIFF depth and orientation.
             with asset.open() as handle, image_module.open(handle) as source:
+                preserve_precision |= source.format not in {"GIF", "WEBP"}
                 output_bytes = (
                     result.numel() * result.element_size()
                     if result is not None
@@ -342,6 +367,7 @@ def load_image_batch(
                 max_working_set_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 2,
             ) as decoded:
                 for components in decoded:
+                    preserve_precision |= components.preserve_precision
                     put(
                         torch.from_numpy(components.pixels),
                         torch.from_numpy(components.alpha[..., 0])
@@ -350,7 +376,10 @@ def load_image_batch(
                     )
     if result is None or position != count:
         raise ValueError("image frame count changed while loading")
-    return result, masks
+    return (
+        annotate_image(result, preserve_precision=preserve_precision),
+        annotate_mask(masks, preserve_precision=preserve_precision) if include_masks else None,
+    )
 
 
 class Painter(Node):

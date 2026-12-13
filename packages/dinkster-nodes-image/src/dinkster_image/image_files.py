@@ -66,10 +66,12 @@ from dinkster_api.v1 import (
     Use,
     ValueTransform,
     Variant,
+    annotate_mask,
     attach_saved_artifact,
     current_export_snapshot,
     image_place_files,
     is_edited_image,
+    media_semantics,
     needed_outputs,
     open_media_window,
     pack_logger,
@@ -415,9 +417,10 @@ class LoadImage(Node):
                 Output(
                     "images",
                     _IMAGE,
+                    preserve_precision=False,
                     represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
                 ),
-                Output("mask", _MASK),
+                Output("mask", _MASK, preserve_precision=False),
             ),
             search_terms=(
                 "open image",
@@ -587,7 +590,10 @@ class LoadImage(Node):
             channels = {"red": 0, "green": 1, "blue": 2}
             if mask_from not in channels:
                 raise ValueError("mask from must be alpha, red, green or blue")
-            mask = images[..., channels[mask_from]].clone()
+            mask = annotate_mask(
+                images[..., channels[mask_from]].clone(),
+                preserve_precision=media_semantics(images).get("preserve_precision") is not False,
+            )
         return cls.outputs(images=images, mask=mask)
 
 
@@ -797,11 +803,19 @@ class LoadImages(Node):
                         Option(
                             "list",
                             rows=(
-                                Output("images", TypeExpr.list_of(_IMAGE)),
-                                Output("masks", TypeExpr.list_of(_MASK)),
+                                Output(
+                                    "images", TypeExpr.list_of(_IMAGE), preserve_precision=False
+                                ),
+                                Output("masks", TypeExpr.list_of(_MASK), preserve_precision=False),
                             ),
                         ),
-                        Option("batch", rows=(Output("images", _IMAGE), Output("masks", _MASK))),
+                        Option(
+                            "batch",
+                            rows=(
+                                Output("images", _IMAGE, preserve_precision=False),
+                                Output("masks", _MASK, preserve_precision=False),
+                            ),
+                        ),
                     ),
                 ),
                 Output("file_names", TypeExpr.list_of(_STRING)),
@@ -903,6 +917,10 @@ class SaveImage(Node):
                     variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
                     default="one",
                     type_variable="T",
+                    allow_rounding_when={
+                        "format": ("png", "jpeg", "webp"),
+                        "png_bit_depth": ("auto", "8-bit"),
+                    },
                 ),
                 *_target(),
                 Choice(
@@ -975,7 +993,7 @@ class SaveImage(Node):
                         ),
                     ),
                 ),
-                Output("images", TypeExpr.variable("T")),
+                Output("images", TypeExpr.variable("T"), preserve_precision=False),
             ),
             idempotent=False,
             output_node=True,
@@ -1504,7 +1522,7 @@ class SaveImage(Node):
                                 )
                             )
                         else:
-                            pixels = (frame.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
+                            pixels = (frame.clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
                             image = pil.fromarray(
                                 pixels[..., 0] if pixels.shape[-1] == 1 else pixels
                             )

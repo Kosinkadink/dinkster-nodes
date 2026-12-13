@@ -281,7 +281,7 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
 
 def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
     return (
-        Output("images", TypeExpr.concrete(IMAGE_TYPE), visible=visible),
+        Output("images", TypeExpr.concrete(IMAGE_TYPE), visible=visible, preserve_precision=False),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True, visible=visible),
         Output("fps", _FLOAT, visible=visible, mirror=Formula("selected_fps")),
         Output(
