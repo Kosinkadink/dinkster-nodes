@@ -155,8 +155,10 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
         ("VHS_LoadVideoFFmpegPath", 0.5),
     ],
 )
-@pytest.mark.parametrize("width", [None, 0, 34])
-def test_video_import_preserves_model_fit(source: str, start: float, width: int | None) -> None:
+@pytest.mark.parametrize("width", [None, 0, 34, "wired"])
+def test_video_import_preserves_model_fit(
+    source: str, start: float, width: int | str | None
+) -> None:
     from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
     from dinkster_schema import build_schemas
     from dinkster_video import NODES
@@ -180,14 +182,18 @@ def test_video_import_preserves_model_fit(source: str, start: float, width: int 
             {
                 "video": "clip.mp4",
                 "start_time": start,
-                **({"custom_width": width} if width is not None else {}),
+                **(
+                    {"custom_width": Link("width", "INT") if width == "wired" else width}
+                    if width is not None
+                    else {}
+                ),
                 "frame_load_cap": 19,
                 "select_every_nth": 3,
                 **({"format": saved} if saved is not None else {}),
             },
         )
         migrated = migrate_node_replacements(Graph({"load": original}), schemas)
-        if expected is None:
+        if expected is None or ("FFmpeg" in source and width == "wired" and saved != "None"):
             assert migrated.nodes["load"] == original
             continue
         assert migrated.nodes["load"].node_type == "dinkster.video.load_video"
@@ -201,7 +207,7 @@ def test_video_import_preserves_model_fit(source: str, start: float, width: int 
         else:
             frames = migrated.nodes["load"]
             prefix = "frames."
-        if "FFmpeg" in source and not width:
+        if "FFmpeg" in source and (not width or width == "wired"):
             assert frames.slot_variants[prefix + "fit_to"] == "custom"
             assert frames.inputs[prefix + "fit_to.size_multiple"] == 1
             step, extra = {
@@ -219,7 +225,9 @@ def test_video_import_preserves_model_fit(source: str, start: float, width: int 
         else:
             assert frames.slot_variants[prefix + "fit_to"] == expected
         if width is not None:
-            assert frames.inputs[prefix + "width"] == width
+            assert frames.inputs[prefix + "width"] == (
+                Link("width", "INT") if width == "wired" else width
+            )
         assert frames.inputs[prefix + "frame_count"] == 19
         assert frames.inputs[prefix + "method"] == (
             "bicubic (ffmpeg)" if "FFmpeg" in source else "lanczos"

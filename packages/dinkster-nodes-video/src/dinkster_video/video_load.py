@@ -127,6 +127,17 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                 ),
             ]
             if ffmpeg:
+                if model != "None":
+                    # VHS rounds model dimensions only when a size is requested.
+                    # A runtime size can cross zero after this static case is chosen.
+                    conditions.extend(
+                        ReplacementPredicate.not_(predicate(name))
+                        for name in ("custom_width", "custom_height")
+                        for predicate in (
+                            ReplacementPredicate.input_connected,
+                            ReplacementPredicate.input_controlled,
+                        )
+                    )
                 zero_dimensions = ReplacementPredicate.all_of(
                     *(
                         ReplacementPredicate.all_of(
