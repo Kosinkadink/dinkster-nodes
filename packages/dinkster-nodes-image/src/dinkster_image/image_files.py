@@ -491,6 +491,9 @@ class LoadImage(Node):
                         ReplacementCase.build(
                             target,
                             when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.output_connected("mask")
+                                ),
                                 *(
                                     (
                                         ReplacementPredicate.value_equals("custom_width", 0),
@@ -506,9 +509,7 @@ class LoadImage(Node):
                                     else ()
                                 ),
                                 *((ReplacementPredicate.input_connected("vae"),) if encode else ()),
-                            )
-                            if not resized or encode
-                            else None,
+                            ),
                             nodes={
                                 **(
                                     {"resize": ReplacementNode.build("dinkster.image.resize")}
@@ -534,8 +535,10 @@ class LoadImage(Node):
                                     {
                                         "resize:to.width": MappingSource.copy("custom_width"),
                                         "resize:to.height": MappingSource.copy("custom_height"),
-                                        "resize:multiple": MappingSource.constant(8),
-                                        "resize:method": MappingSource.constant("lanczos"),
+                                        "resize:multiple": MappingSource.constant(1),
+                                        "resize:method": MappingSource.constant(
+                                            "bicubic (ffmpeg, 8-bit)"
+                                        ),
                                     }
                                     if resized
                                     else {}
