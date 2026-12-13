@@ -1323,7 +1323,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-minimax"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-minimax" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1346,7 +1346,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-misc-models"
-version = "0.0.14"
+version = "0.0.15"
 source = { editable = "packages/dinkster-nodes-misc-models" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1520,7 +1520,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-qwen"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-qwen" }
 dependencies = [
     { name = "dinkster-api" },

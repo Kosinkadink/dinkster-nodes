@@ -31,6 +31,66 @@ from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
 
+def test_named_picture_conditioning_reports_pixels_without_an_info_vae() -> None:
+    from dinkster_api.v1 import Item, Members, initialize_inference_process
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_minimax.image_conditioning import PH3ImageConditioning
+    from dinkster_misc_models.fibo2_encoders import TextEncodeFibo2
+    from dinkster_misc_models.mage_image_encoders import TextEncodeMageFlowEdit
+    from dinkster_qwen.qwen_image_encoders import TextEncodeQwenImage21
+
+    initialize_inference_process()
+    from dinkster_inference.sd import CLIP
+    from dinkster_inference.sd1_clip import SD1ClipModel, SD1Tokenizer
+    from dinkster_inference.supported_models_base import ClipTarget
+
+    clip = CLIP(
+        ClipTarget(SD1Tokenizer, SD1ClipModel),
+        model_options={
+            "dtype": torch.float32,
+            "clip_l_model_config": {
+                "hidden_size": 8,
+                "num_hidden_layers": 1,
+                "num_attention_heads": 2,
+                "intermediate_size": 16,
+            },
+        },
+    )
+    with torch.no_grad():
+        for parameter in clip.cond_stage_model.parameters():
+            parameter.fill_(0.01)
+    for width, height in ((96, 32), (32, 96)):
+        for producer in (TextEncodeFibo2, TextEncodeMageFlowEdit):
+            output = producer.execute(
+                clip=clip,
+                prompt="a blue bird",
+                width=width,
+                height=height,
+                batch_size=2,
+            )
+            info = GetLatentSize.execute(latent=output["latent"])
+            assert info["is_video"] is False
+            assert (info["picture_frames"], info["batch_size"]) == (1, 2)
+            assert (info["pixel_width"], info["pixel_height"]) == (width, height)
+        qwen = TextEncodeQwenImage21.execute(
+            clip=clip,
+            prompt="a blue bird",
+            negative_prompt="blur",
+            resolution=0,
+            images=Members((Item("image_1", torch.zeros(1, height, width, 3)),)),
+        )
+        ph3 = PH3ImageConditioning.execute(
+            clip=clip, prompt="a blue bird", width=width, height=height
+        )
+        for latent in (qwen["latent"], ph3["LATENT"]):
+            info = GetLatentSize.execute(latent=latent)
+            assert info["is_video"] is False
+            assert (info["picture_frames"], info["batch_size"]) == (1, 1)
+            assert (info["pixel_width"], info["pixel_height"]) == (width, height)
+        assert ph3["LATENT"]["samples"].roles == ("video", "audio")
+        assert not ph3["LATENT"]["samples"].by_role("audio").count_nonzero()
+
+
 @pytest.mark.parametrize("producer", ["svd", "sv3d"])
 def test_stable_video_conditioning_reports_one_video_instead_of_a_picture_batch(
     producer: str,

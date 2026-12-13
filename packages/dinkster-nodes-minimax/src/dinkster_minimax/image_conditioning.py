@@ -249,6 +249,12 @@ class PH3ImageConditioning(Node):
                         ),
                         LatentStream("audio", torch.zeros((1, 32, 2, 2), device=device)),
                     )
-                )
+                ),
+                "stream_metadata": {
+                    "video": {
+                        "description": {"kind": "picture"},
+                        "downscale_ratio_spacial": 16,
+                    }
+                },
             },
         )

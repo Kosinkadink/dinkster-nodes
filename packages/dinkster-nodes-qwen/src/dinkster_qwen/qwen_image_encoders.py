@@ -254,7 +254,11 @@ class TextEncodeQwenImage21(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": torch.zeros((1, 64, latent_height // 16, latent_width // 16))},
+            latent={
+                "samples": torch.zeros((1, 64, latent_height // 16, latent_width // 16)),
+                "downscale_ratio_spacial": 16,
+                "description": {"kind": "picture"},
+            },
         )
 
 

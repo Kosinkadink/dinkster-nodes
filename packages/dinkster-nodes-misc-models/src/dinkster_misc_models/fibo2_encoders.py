@@ -174,5 +174,9 @@ class TextEncodeFibo2(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": torch.zeros((batch_size, 128, height // 16, width // 16))},
+            latent={
+                "samples": torch.zeros((batch_size, 128, height // 16, width // 16)),
+                "downscale_ratio_spacial": 16,
+                "description": {"kind": "picture"},
+            },
         )
