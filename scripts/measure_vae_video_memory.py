@@ -282,7 +282,12 @@ def child(spec: dict[str, Any], output: Path) -> None:
             LoadVideo,
             registry,
             {"file": (ASSET_TYPE, asset), "frames.frame_count": ("INT", count)},
-            variants={"frames": "on", "frames.pick": "every-nth", "frames.fit_to": "nothing"},
+            variants={
+                "frames": "on",
+                "frames.pick": "every-nth",
+                "frames.fit_to": "nothing",
+                "frames.load_as": "images",
+            },
             needed=("frames.images", "frames.frame_count", "frames.fps"),
         )
         return {key.removeprefix("frames."): value for key, value in loaded.items()}
@@ -347,7 +352,7 @@ def child(spec: dict[str, Any], output: Path) -> None:
     phase("encoding")
     with use_reporter(capture), torch.inference_mode():
         if spec["mode"] == "old":
-            from dinkster_latent.scale import encoded_latent
+            from dinkster_pack_helpers.latent_scale import encoded_latent
 
             latent = encoded_latent(vae.encode(pixels), vae)
         else:
