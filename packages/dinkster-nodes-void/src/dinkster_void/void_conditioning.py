@@ -17,7 +17,6 @@ from dinkster_api.v1 import (
     Input,
     Node,
     NodeSchema,
-    Note,
     NumberWidget,
     Output,
     TypeExpr,
@@ -34,15 +33,6 @@ _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
 _MASK = TypeExpr.concrete(MASK_TYPE)
-
-_DECODED_FRAMES = "(max(2, (((length - 1) // 4 + 1) // 2) * 2) - 1) * 4 + 1"
-LENGTH_NOTE = Note(
-    "made_frames",
-    Formula(f"'Makes ' + str({_DECODED_FRAMES}) + ' frames, not ' + str(length) + '.'"),
-    visible=Formula(f"known(length) and length != ({_DECODED_FRAMES})"),
-    tooltip="This model makes videos of 5, 13, 21 frames and so on.",
-    role="result",
-)
 
 
 def _valid_length(length: int) -> int:
@@ -133,14 +123,13 @@ class VOIDInpaintConditioning(Node):
                     "length",
                     TypeExpr.concrete(CORE_INT),
                     default=45,
-                    widget=NumberWidget(min=1, max=16384, step=1),
+                    widget=NumberWidget(min=5, max=16384, step=8),
                     tooltip=(
                         "Number of pixel frames to process. For CogVideoX-Fun-V1.5 "
                         "(patch_size_t=2), latent_t must be even - lengths that produce "
                         "odd latent_t are rounded down (e.g. 49 -> 45)."
                     ),
                 ),
-                LENGTH_NOTE,
                 Input(
                     "batch_size",
                     TypeExpr.concrete(CORE_INT),

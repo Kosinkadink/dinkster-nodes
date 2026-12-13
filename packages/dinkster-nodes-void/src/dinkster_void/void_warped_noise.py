@@ -22,8 +22,6 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
-from .void_conditioning import LENGTH_NOTE
-
 
 class VOIDWarpedNoise(Node):
     @classmethod
@@ -59,13 +57,12 @@ class VOIDWarpedNoise(Node):
                     "length",
                     integer,
                     default=45,
-                    widget=NumberWidget(min=1, max=16384, step=1),
+                    widget=NumberWidget(min=5, max=16384, step=8),
                     tooltip=(
                         "Number of pixel frames. Rounded down to make latent_t even "
                         "(patch_size_t=2 requirement), e.g. 49 -> 45."
                     ),
                 ),
-                LENGTH_NOTE,
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
                 Output(
                     "LATENT",

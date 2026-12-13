@@ -16,7 +16,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -53,7 +53,6 @@ def _schema(
             _integer("width", width, spatial_minimum, maximum, spatial_step),
             _integer("height", height, spatial_minimum, maximum, spatial_step),
             _integer("length", length, 1, temporal_maximum or maximum, temporal_step),
-            video_length_note(4),
             _integer("batch_size", 1, 1, batch_maximum),
             Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
         ),

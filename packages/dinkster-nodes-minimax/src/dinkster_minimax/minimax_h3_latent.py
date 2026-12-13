@@ -20,7 +20,6 @@ from dinkster_api.v1 import (
     MultiStreamLatent,
     Node,
     NodeSchema,
-    Note,
     NumberWidget,
     Output,
     StringWidget,
@@ -32,15 +31,6 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_DECODED_FRAMES = "max(5, length) + (5 - max(5, length)) % 17"
-LENGTH_NOTE = Note(
-    "made_frames",
-    Formula(f"'Makes ' + str({_DECODED_FRAMES}) + ' frames, not ' + str(length) + '.'"),
-    visible=Formula(f"known(length) and length != ({_DECODED_FRAMES})"),
-    tooltip="This model makes videos of 5, 22, 39 frames and so on.",
-    role="result",
-)
 
 
 def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, object], int]:
@@ -122,7 +112,6 @@ class EmptyMiniMaxH3LatentAV(Node):
                         "(124 = ~5s; trained range is ~124-362, longer is untested)"
                     ),
                 ),
-                LENGTH_NOTE,
                 Output(
                     "LATENT",
                     TypeExpr.concrete(LATENT_TYPE),
@@ -159,7 +148,6 @@ class MiniMaxH3ImageToVideo(Node):
                     widget=StringWidget(multiline=True, dynamic_prompts=True),
                 ),
                 *EmptyMiniMaxH3LatentAV.schema().inputs,
-                LENGTH_NOTE,
                 Input("first_frame", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Input("last_frame", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),

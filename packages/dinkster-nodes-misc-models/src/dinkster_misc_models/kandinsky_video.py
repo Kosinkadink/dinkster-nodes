@@ -24,7 +24,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -46,7 +46,6 @@ class Kandinsky5ImageToVideo(Node):
                 Input("width", _INT, default=768, widget=NumberWidget(min=16, max=16384, step=16)),
                 Input("height", _INT, default=512, widget=NumberWidget(min=16, max=16384, step=16)),
                 Input("length", _INT, default=121, widget=NumberWidget(min=1, max=16384, step=4)),
-                video_length_note(4),
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Input("start_image", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Output("positive", _CONDITIONING),

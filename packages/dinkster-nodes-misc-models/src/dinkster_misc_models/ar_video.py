@@ -24,7 +24,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.video_latent import empty_video_latent, video_length_note
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class SamplerARVideo(Node):
@@ -77,7 +77,6 @@ class ARVideoI2V(Node):
                     "height", integer, default=480, widget=NumberWidget(min=16, max=8192, step=16)
                 ),
                 Input("length", integer, default=81, widget=NumberWidget(min=1, max=1024, step=4)),
-                video_length_note(4),
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
                 Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
                 Output(
