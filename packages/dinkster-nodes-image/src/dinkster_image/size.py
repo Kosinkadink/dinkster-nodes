@@ -114,7 +114,7 @@ def tensor(value: Any) -> tuple[Any, bool]:
 def resize(value: Any, width: int, height: int, method: str, *, antialias: bool = True) -> Any:
     import torch.nn.functional as F
 
-    if value.shape[1:3] == (height, width) and method != "lanczos":
+    if value.shape[1:3] == (height, width) and method not in ("lanczos", "bicubic (ffmpeg, 8-bit)"):
         return value
     if method == "bicubic (ffmpeg, 8-bit)":
         import av
@@ -869,12 +869,14 @@ class Resize(Node):
                 top = round((height - height * (old_aspect / new_aspect)) / 2)
         cropped_width, cropped_height = width - 2 * left, height - 2 * top
         if method == "bicubic (ffmpeg, 8-bit)" and fit == "fill and crop" and not crop_multiple:
-            # FFmpeg rounds the crop extent, allowing an odd number of discarded pixels.
+            # FFmpeg rounds extent and centered offset, with ties to even.
             cropped_width = min(width, round(height * target_width / target_height))
             cropped_height = min(height, round(width * target_height / target_width))
-            left, top = (width - cropped_width) // 2, (height - cropped_height) // 2
-        needs_resize = (out_width, out_height) != (cropped_width, cropped_height) or (
-            method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch")
+            left, top = round((width - cropped_width) / 2), round((height - cropped_height) / 2)
+        needs_resize = (
+            method == "bicubic (ffmpeg, 8-bit)"
+            or (out_width, out_height) != (cropped_width, cropped_height)
+            or (method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch"))
         )
         if (
             method != "bicubic (ffmpeg, 8-bit)"
