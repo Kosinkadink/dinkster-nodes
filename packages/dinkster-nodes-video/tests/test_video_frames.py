@@ -114,7 +114,8 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
         with use_needed_outputs(("video", "fps", "frame_count")):
             metadata = GetVideoFrames.execute(video=video, start_frame=15, frame_count=8)
-    assert metadata["frame_count"] == 3
+    # A header estimate cannot cap the requested window before decoding its actual frames.
+    assert metadata["frame_count"] == 8
     assert warnings[0]["level"] == "warning"
     assert warnings[0]["code"] == "video.estimated_timing"
     assert "estimated and may be slightly off" in warnings[0]["message"]
