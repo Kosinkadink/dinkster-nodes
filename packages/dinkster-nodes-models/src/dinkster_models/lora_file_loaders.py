@@ -451,6 +451,10 @@ class LoadLoraModel(Node):
                             },
                             outputs={"MODEL": "model"},
                             discard_inputs=("opt_lora_path", "blocks", *layer_names),
+                            warning_inputs=(
+                                *(("opt_lora_path",) if drop_path else ()),
+                                *(("blocks", *layer_names) if drop_weights else ()),
+                            ),
                             warning=" ".join(
                                 text
                                 for text in (

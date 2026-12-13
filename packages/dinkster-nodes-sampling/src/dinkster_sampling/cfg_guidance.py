@@ -94,6 +94,7 @@ class CFGZeroStar(Node):
                             inputs={"model": MappingSource.copy("model")},
                             outputs={"MODEL": "MODEL"},
                             discard_inputs=("use_zero_init", "zero_init_steps"),
+                            warning_inputs=() if disabled else ("use_zero_init", "zero_init_steps"),
                             warning=(
                                 "The guidance correction changes, so sampling results change."
                                 + (

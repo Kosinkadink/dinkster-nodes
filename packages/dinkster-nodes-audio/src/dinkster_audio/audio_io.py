@@ -115,6 +115,7 @@ class LoadAudio(Node):
                             outputs={"AUDIO": "audio", "duration": "duration"},
                             warning="" if upload else "The file must be chosen again.",
                             discard_inputs=() if upload else ("audio_file",),
+                            warning_inputs=() if upload else ("audio_file",),
                         ),
                     ),
                     migration=ReplacementMigration(

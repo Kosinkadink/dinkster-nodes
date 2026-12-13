@@ -398,6 +398,7 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
                 body=(
                     Output("original", TypeExpr.concrete(IMAGE_TYPE)),
                     Output("crop", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("mask", TypeExpr.concrete(MASK_TYPE)),
                     Output("region", TypeExpr.concrete(REGION_TYPE)),
                 ),
             )
@@ -407,6 +408,7 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
             return cls.outputs(
                 original=original,
                 crop=piece,
+                mask=np.arange(35, dtype="f").reshape(1, 7, 5) % 7 / 6,
                 region=Regions(((RegionItem(Region(2, 3, 4, 3)),),)),
             )
 
@@ -459,6 +461,63 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
                     .numpy()
                 )
                 np.testing.assert_allclose(actual, expected, atol=1e-7)
+
+        for square in (False, True):
+            graph = migrate_node_replacements(
+                Graph(
+                    {
+                        "source": GraphNode("test.paste_source"),
+                        "paste": GraphNode(
+                            "BatchUncropAdvanced",
+                            {
+                                "original_images": Link("source", "original"),
+                                "cropped_images": Link("source", "crop"),
+                                "cropped_masks": Link("source", "mask"),
+                                "combined_crop_mask": Link("source", "mask"),
+                                "combined_bounding_box": Link("source", "region"),
+                                "bboxes": Link("source", "region"),
+                                "border_blending": 0,
+                                "crop_rescale": 1,
+                                "use_combined_mask": False,
+                                "use_square_mask": square,
+                            },
+                        ),
+                    }
+                ),
+                schemas,
+            )
+            result = await engine.run(graph, ["paste"], cache_enabled=False)
+            expected = original.copy()
+            fitted = (
+                torch.nn.functional.interpolate(
+                    piece.permute(0, 3, 1, 2),
+                    size=(3, 4),
+                    mode="bicubic",
+                    align_corners=False,
+                    antialias=True,
+                )
+                .permute(0, 2, 3, 1)
+                .clamp(0, 1)
+                .numpy()
+            )
+            coverage = (
+                1
+                if square
+                else torch.nn.functional.interpolate(
+                    torch.from_numpy(np.arange(35, dtype="f").reshape(1, 1, 7, 5) % 7 / 6),
+                    size=(3, 4),
+                    mode="bicubic",
+                    align_corners=False,
+                    antialias=True,
+                )
+                .clamp(0, 1)
+                .permute(0, 2, 3, 1)
+                .numpy()
+            )
+            expected[:, 3:6, 2:6] = fitted * coverage + 0.2 * (1 - coverage)
+            np.testing.assert_allclose(
+                result.outputs["paste"]["image"].resolve(), expected, atol=1e-7
+            )
 
     asyncio.run(current_graph_defaults())
 
