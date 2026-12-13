@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     attach_saved_artifact,
     bind_video_value,
+    current_execution_context,
     current_export_snapshot,
     effective_video_facts,
     resolver_from_env,
@@ -201,6 +202,7 @@ class SaveVideo(Node):
         metadata = None
         if submitted is not None:
             metadata = {**(submitted.extra_pnginfo or {}), "prompt": submitted.prompt}
+        context = current_execution_context()
         with EncodedVideoSpool() as encoded:
             suffix, mime = save_video_stream(
                 value,
@@ -210,6 +212,7 @@ class SaveVideo(Node):
                 crf=cast(float | None, crf),
                 metadata=metadata,
                 source_components="components" in value and not value["edits"],
+                round_8bit=context is not None and context.image_storage_float16,
             )
             encoded.seek(0)
             ref = writer.save_stream(

@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     assemble_video,
     bind_video_value,
     coerce_video,
+    current_execution_context,
     disassemble_video,
     edit_video,
     effective_video_facts,
@@ -47,8 +48,15 @@ def _trim_video(
                 f"Failed to {action} video:\nSource duration: {float(cast(float, source_duration))}"
                 f"\nStart time: {start_time}\nTarget duration: {duration}"
             )
+        context = current_execution_context()
         with io.BytesIO() as encoded:
-            save_video_stream(value, encoded, container="mp4", source_components=True)
+            save_video_stream(
+                value,
+                encoded,
+                container="mp4",
+                source_components=True,
+                round_8bit=context is not None and context.image_storage_float16,
+            )
             value = video_from_source(encoded.getvalue())
     else:
         # File trims replace the previous duration and add raw start offsets.

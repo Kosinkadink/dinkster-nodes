@@ -165,6 +165,90 @@ def test_create_and_get_components_allow_no_audio_without_mutating_images() -> N
     np.testing.assert_array_equal(images, before)
 
 
+@pytest.mark.parametrize("source_mode", ("sdr", "high_bit", "hdr", "unknown"))
+def test_video_frame_storage_obeys_source_and_output_precision(source_mode: str) -> None:
+    from dinkster_api.v1 import annotate_image, assemble_video
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_image.ported.image_core import ImageInvert
+    from dinkster_memory import GovernorReservationService, MemoryGovernor
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import TypeRegistry, register_core_types
+    from dinkster_video import register_types
+    from dinkster_workers import InProcessWorker
+
+    pixels = np.array([[[[0.125, 0.5012345, 0.75]]]], dtype=np.float32)
+    if source_mode == "unknown":
+        pixels = annotate_image(pixels, color={"primaries": 2, "transfer": 2, "range": 2})
+    source = assemble_video(
+        pixels,
+        fps=24,
+        bit_depth="10" if source_mode == "high_bit" else "8",
+        color_space="HDR PQ" if source_mode == "hdr" else None,
+    )
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                node_type="test.storage-video", outputs=(OutputSpec("video", _VIDEO),)
+            )
+
+        @classmethod
+        def execute(cls) -> Mapping[str, object]:
+            return cls.outputs(video=source)
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        nodes = (Source, GetVideoComponents, ImageInvert, CreateVideo)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            cache=MemoryLRUCache(),
+            worker=InProcessWorker(
+                build_node_types(nodes),
+                registry,
+                reservations=GovernorReservationService(MemoryGovernor({"ram": 4096})),
+            ),
+        )
+        for depth, color in ((8, "sRGB"), (10, "sRGB"), (8, "HDR")):
+            graph = Graph(
+                nodes={
+                    "source": GraphNode("test.storage-video"),
+                    "frames": GraphNode(
+                        "dinkster.video.get_video_components", {"video": Link("source", "video")}
+                    ),
+                    "invert": GraphNode(
+                        "dinkster.image.image_invert", {"image": Link("frames", "images")}
+                    ),
+                    "video": GraphNode(
+                        "dinkster.video.create_video",
+                        {
+                            "images": Link("invert", "IMAGE"),
+                            "bit_depth": depth,
+                            "color_space": color,
+                        },
+                    ),
+                }
+            )
+            for enabled in (False, True, False):
+                result = await engine.run(graph, ["frames", "video"], image_storage_float16=enabled)
+                compact = enabled and source_mode == "sdr" and depth == 8 and color == "sRGB"
+                frames = result.outputs["frames"]["images"]
+                assert frames.meta.get("storage_dtype") == ("fp16" if compact else "fp32")
+                expected = np.array(
+                    [[[[0.125, 0.50146484375 if compact else 0.5012345, 0.75]]]],
+                    dtype=np.float32,
+                )
+                np.testing.assert_array_equal(frames.resolve(), expected)
+                actual = result.outputs["video"]["video"].resolve()["components"]["images"]
+                np.testing.assert_array_equal(actual, 1 - expected)
+
+    asyncio.run(scenario())
+
+
 def test_get_components_keeps_component_audio_longer_than_video() -> None:
     images = np.array(
         [

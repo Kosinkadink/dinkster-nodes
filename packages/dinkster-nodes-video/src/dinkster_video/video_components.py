@@ -24,10 +24,12 @@ from dinkster_api.v1 import (
     NumberWidget,
     OutputSpec,
     TypeExpr,
+    annotate_image,
     assemble_video,
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
+    current_execution_context,
     disassemble_video,
     resolver_from_env,
     save_video_stream,
@@ -52,7 +54,12 @@ class CreateVideo(Node):
             description="Create a video from images.",
             search_terms=("images to video",),
             inputs=(
-                InputSpec("images", _IMAGE, doc="The images to create a video from."),
+                InputSpec(
+                    "images",
+                    _IMAGE,
+                    doc="The images to create a video from.",
+                    allow_rounding_when={"bit_depth": ("auto", 8), "color_space": ("sRGB",)},
+                ),
                 InputSpec(
                     "fps",
                     _FLOAT,
@@ -127,9 +134,15 @@ class CreateVideo(Node):
         if codec != "none":
             if codec not in ("auto", "h264", "av1"):
                 raise ValueError(f"Unsupported video codec: {codec}")
+            context = current_execution_context()
             with io.BytesIO() as encoded:
                 save_video_stream(
-                    video, encoded, container="mkv", codec=codec, source_components=True
+                    video,
+                    encoded,
+                    container="mkv",
+                    codec=codec,
+                    source_components=True,
+                    round_8bit=context is not None and context.image_storage_float16,
                 )
                 video = video_from_source(encoded.getvalue())
         return cls.outputs(video=video)
@@ -146,7 +159,7 @@ class GetVideoComponents(Node):
             search_terms=("extract frames", "split video", "video to images", "demux"),
             inputs=(InputSpec("video", _VIDEO, doc="The video to extract components from."),),
             outputs=(
-                OutputSpec("images", _IMAGE),
+                OutputSpec("images", _IMAGE, preserve_precision=False),
                 OutputSpec("audio", _AUDIO, optional=True),
                 OutputSpec("fps", _FLOAT),
                 OutputSpec("bit_depth", _COMBO),
@@ -164,8 +177,14 @@ class GetVideoComponents(Node):
             if "components" in value and not value["edits"]
             else disassemble_video(value),
         )
+        images = components["images"]
+        if "components" in value and not value["edits"]:
+            images = annotate_image(
+                images,
+                color={**components["color"], "range": 2, "bit_depth": components["bit_depth"]},
+            )
         return cls.outputs(
-            images=components["images"],
+            images=images,
             audio=ABSENT if components["audio"] is None else components["audio"],
             fps=float(components["fps"]),
             bit_depth=components["bit_depth"],
