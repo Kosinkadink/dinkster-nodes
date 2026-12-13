@@ -11,7 +11,7 @@ from typing import Any, cast
 import av
 import numpy as np
 import pytest
-from dinkster_api.v1 import VIDEO_TYPE, edit_video
+from dinkster_api.v1 import VIDEO_TYPE, edit_video, image_input
 from dinkster_schema import elaborate
 from dinkster_values import TypeRegistry, video_from_source
 
@@ -141,7 +141,7 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
             assert frames.error is None
             assert frames.outputs is not None
             assert frames.outputs["frame_count"].resolve() == 10
-            return cast(np.ndarray, frames.outputs["images"].resolve())
+            return cast(np.ndarray, image_input(frames.outputs["images"].resolve()))
 
         expected = await run(InProcessWorker(build_node_types(NODES), registry))
         diagnostics: list[BoundaryDiagnostic] = []
@@ -179,13 +179,13 @@ def test_video_imports_preserve_consecutive_frames(
     from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_utilities import NODES as UTILITY_NODES
-    from dinkster_values import materialize_media, register_core_types
+    from dinkster_values import register_core_types
     from dinkster_video import NODES, register_types
     from dinkster_video_runtime import disassemble_video
     from dinkster_workers import InProcessWorker
 
     source = video_from_source(_source())
-    expected = np.asarray(disassemble_video(source)["images"])[indices]
+    expected = cast(np.ndarray, image_input(disassemble_video(source)["images"]))[indices]
 
     class Source(Node):
         @classmethod
@@ -241,7 +241,7 @@ def test_video_imports_preserve_consecutive_frames(
         graph = migrate_node_replacements(graph, schemas)
         target = "frames" if strategy else "imported"
         result = await engine.run(graph, [target])
-        actual = materialize_media(result.outputs[target]["images"].resolve(), normalize=False)
+        actual = image_input(result.outputs[target]["images"].resolve())
         np.testing.assert_array_equal(actual, expected)
         assert result.outputs[target]["fps"].resolve() == 10
 
