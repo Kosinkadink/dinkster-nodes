@@ -27,6 +27,7 @@ from dinkster_api.v1 import (
     ReplacementRule,
     Section,
     TypeExpr,
+    image_input,
     materialize_image,
     materialize_latent,
     report_log,
@@ -65,6 +66,8 @@ def _schema(*, encode: bool) -> NodeSchema:
                     source,
                     TypeExpr.concrete(IMAGE_TYPE if encode else LATENT_TYPE),
                     label="image" if encode else "latent",
+                    accepts_edits=encode,
+                    accepts_storage=encode,
                 ),
                 Input("vae", TypeExpr.concrete(VAE_TYPE)),
                 Input(
@@ -278,6 +281,7 @@ class VAEEncode(Node):
         def encode(image: Any) -> Any:
             nonlocal part
             part += 1
+            image = materialize_image(image_input(image))
 
             def tiled_fallback(settings: Mapping[str, object]) -> None:
                 recovered_parts.append({"part": part, "tile_settings": dict(settings)})

@@ -190,11 +190,17 @@ def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> Non
                 parameter.fill_(1)
             else:
                 parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.02)
-    pixels = torch.rand(5, 16, 24, 3, generator=generator)
+    stored = torch.randint(0, 256, (5, 16, 24, 3), generator=generator, dtype=torch.uint8)
+    pixels = stored.float() / 255
     with torch.inference_mode():
         expected = torch.cat([vae.encode(frame[None]) for frame in pixels])
     for count in (1, 3, 5):
-        for source in (pixels[:count], edited_image_from_array(pixels[:count].numpy())):
+        for source in (
+            pixels[:count],
+            stored[:count],
+            stored[:count].numpy(),
+            edited_image_from_array(stored[:count].numpy()),
+        ):
             result = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=source)["LATENT"])
             torch.testing.assert_close(result["samples"], expected[:count], rtol=0, atol=0)
             assert not result["samples"].requires_grad
