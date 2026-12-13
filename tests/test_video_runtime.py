@@ -71,7 +71,11 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
                     effective_schema=elaborate(
                         worker.schemas["dinkster.video.get_video_frames"],
                         (),
-                        slot_variants={"pick": "every-frame", "fit_to": "nothing"},
+                        slot_variants={
+                            "pick": "every-frame",
+                            "fit_to": "nothing",
+                            "load_as": "images",
+                        },
                     ),
                 )
             )
@@ -163,7 +167,11 @@ def test_video_imports_preserve_consecutive_frames(
                         "frames": GraphNode(
                             "dinkster.video.get_video_frames",
                             {"video": Link("imported", "video")},
-                            slot_variants={"pick": "every-frame", "fit_to": "nothing"},
+                            slot_variants={
+                                "pick": "every-frame",
+                                "fit_to": "nothing",
+                                "load_as": "images",
+                            },
                         )
                     }
                     if strategy
