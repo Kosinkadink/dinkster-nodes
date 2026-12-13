@@ -23,7 +23,7 @@ from dinkster_latent.latent import (
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
 from dinkster_latent.latent_operations import LatentApplyOperation, LatentOperationSharpen
 from dinkster_latent.post_processing import BatchLatentsNode
-from dinkster_latent.video_latent_ops import TrimVideoLatent
+from dinkster_latent.video_latent_ops import NormalizeVideoLatentStart, TrimVideoLatent
 from dinkster_schema.nest import nest_inputs
 from safetensors.torch import load_file
 
@@ -509,6 +509,56 @@ def test_cut_keeps_declared_video_time_and_attachments() -> None:
         result = LatentCut.execute(samples=source, dim="t", index=1, amount=2)["LATENT"]
         torch.testing.assert_close(result["samples"], values[:, :, 1:3], atol=0, rtol=0)
         assert result.get("description") == source.get("description")
+
+
+def test_normalize_video_start_uses_declared_time_without_changing_attachments() -> None:
+    frames = torch.arange(48).reshape(4, 2, 2, 3).float()
+    expected = frames.clone()
+    # Each start frame has sample variance 13; the reference hits both upper clamps.
+    for offset in (0, 12):
+        expected[offset // 12] = torch.tensor(
+            [
+                offset + 5.85 + (value - 5.5) * (13**0.5 + 0.5) / (13**0.5 + 1e-8)
+                for value in range(12)
+            ]
+        ).reshape(2, 2, 3)
+    for axis, description in (
+        (0, {"kind": "video", "temporal": {"axis": 0, "first": 1, "stride": 1}}),
+        (2, {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4, 4, 4]}}),
+        (2, {"kind": "picture"}),
+        (2, None),
+    ):
+        values = frames if axis == 0 else frames.unsqueeze(0).movedim(1, 2)
+        original = values.clone()
+        mask = torch.full_like(values, 0.25)
+        source = {
+            "samples": values,
+            "noise_mask": mask,
+            "batch_index": [9, 2, 8, 3] if axis == 0 else [9],
+        }
+        if description is not None:
+            source["description"] = description
+        result = NormalizeVideoLatentStart.execute(
+            latent=source, start_frame_count=2, reference_frame_count=2
+        )["latent"]
+        actual = result["samples"] if axis == 0 else result["samples"].squeeze(0).movedim(1, 0)
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(values, original, atol=0, rtol=0)
+        torch.testing.assert_close(result["noise_mask"], mask, atol=0, rtol=0)
+        assert result["batch_index"] == source["batch_index"]
+        assert result.get("description") == description
+        single = {
+            **source,
+            "samples": values.narrow(axis, 0, 1),
+            "noise_mask": mask.narrow(axis, 0, 1),
+            "batch_index": [9],
+        }
+        if description is not None and description["kind"] == "video":
+            single["description"] = {"kind": "video", "temporal": {"axis": axis, "sizes": [1]}}
+        result = NormalizeVideoLatentStart.execute(
+            latent=single, start_frame_count=1, reference_frame_count=2
+        )["latent"]
+        torch.testing.assert_close(result["samples"], single["samples"], atol=0, rtol=0)
 
 
 def test_trim_keeps_described_video_spans_masks_and_indexes_aligned() -> None:

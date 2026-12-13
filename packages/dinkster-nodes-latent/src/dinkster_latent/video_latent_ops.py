@@ -107,24 +107,35 @@ class NormalizeVideoLatentStart(Node):
     ) -> Mapping[str, object]:
         latent = materialize_latent(latent)
         samples = latent["samples"]
-        if samples.shape[2] <= 1:
+        axis = 2
+        reduction: tuple[int, ...] = (1, 3, 4)
+        description = latent.get("description", {})
+        temporal = description.get("temporal")
+        if description.get("kind") == "video" and temporal is not None:
+            axis = temporal["axis"]
+            reduction = tuple(
+                dim for dim in range(samples.ndim) if dim != axis and (axis == 0 or dim != 0)
+            )
+        if samples.shape[axis] <= 1:
             return cls.outputs(latent=latent)
 
         torch = importlib.import_module("torch")
         result = latent.copy()
         normalized_samples = samples.clone()
-        source = normalized_samples[:, :, :start_frame_count]
-        reference = normalized_samples[
-            :,
-            :,
-            start_frame_count : start_frame_count
-            + min(reference_frame_count, samples.shape[2] - 1),
-        ]
-        source_mean = source.mean(dim=(1, 3, 4), keepdim=True)
-        source_std = source.std(dim=(1, 3, 4), keepdim=True)
+        selection = (slice(None),) * axis + (slice(None, start_frame_count),)
+        source = normalized_samples[selection]
+        reference_selection = (slice(None),) * axis + (
+            slice(
+                start_frame_count,
+                start_frame_count + min(reference_frame_count, samples.shape[axis] - 1),
+            ),
+        )
+        reference = normalized_samples[reference_selection]
+        source_mean = source.mean(dim=reduction, keepdim=True)
+        source_std = source.std(dim=reduction, keepdim=True)
         reference_mean = torch.clamp(reference.mean(), source_mean - 0.3, source_mean + 0.35)
         reference_std = torch.clamp(reference.std(), source_std - 0.35, source_std + 0.5)
-        normalized_samples[:, :, :start_frame_count] = (source - source_mean) / (
+        normalized_samples[selection] = (source - source_mean) / (
             source_std + 1e-8
         ) * reference_std + reference_mean
         result["samples"] = normalized_samples
