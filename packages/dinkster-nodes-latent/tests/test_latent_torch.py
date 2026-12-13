@@ -393,6 +393,21 @@ def test_sharpen_refuses_video_latents_and_keeps_picture_values() -> None:
     with pytest.raises(ValueError, match="Latent Operation Sharpen takes picture latents only"):
         LatentApplyOperation.execute(samples={"samples": video}, operation=operation)
     picture = video[:, :, 1]
+    with pytest.raises(ValueError, match="Latent Operation Sharpen takes picture latents only"):
+        LatentApplyOperation.execute(
+            samples={
+                "samples": picture,
+                "description": {
+                    "kind": "video",
+                    "temporal": {"axis": 0, "first": 1, "stride": 1},
+                },
+            },
+            operation=operation,
+        )
+    described_picture = LatentApplyOperation.execute(
+        samples={"samples": picture, "description": {"kind": "picture"}}, operation=operation
+    )
+    torch.testing.assert_close(described_picture["LATENT"]["samples"], picture)
     result = LatentApplyOperation.execute(samples={"samples": picture}, operation=operation)
     torch.testing.assert_close(result["LATENT"]["samples"], picture)
 

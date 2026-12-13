@@ -37,3 +37,19 @@ _METADATA_FIELDS = (
 
 def latent_metadata(latent: Mapping[str, Any]) -> dict[str, Any]:
     return {key: latent[key] for key in _METADATA_FIELDS if key in latent}
+
+
+def validate_latent_operation(latent: Mapping[str, Any], operation: Any) -> None:
+    """Honor an operation's picture-only refusal without guessing unknown kinds."""
+    message = getattr(operation, "picture_only_error", None)
+    if message is None:
+        return
+    descriptions = [
+        latent.get("description", {}),
+        *(
+            metadata.get("description", {})
+            for metadata in latent.get("stream_metadata", {}).values()
+        ),
+    ]
+    if any(description.get("kind") == "video" for description in descriptions):
+        raise ValueError(message)

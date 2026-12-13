@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import logging
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_FLOAT,
@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
+from dinkster_pack_helpers.latent_description import validate_latent_operation
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -74,6 +75,7 @@ class LatentApplyOperation(Node):
     @classmethod
     def execute(cls, *, samples: dict[str, Any], operation: Any) -> Mapping[str, object]:
         samples = materialize_latent(samples)
+        validate_latent_operation(samples, operation)
         result = samples.copy()
         result["samples"] = operation(latent=samples["samples"])
         return cls.outputs(LATENT=result)
@@ -117,6 +119,7 @@ class LatentApplyOperationCFG(Node):
                 outputs[0] = operation(latent=outputs[0])
             return outputs
 
+        cast(Any, pre_cfg).picture_only_error = getattr(operation, "picture_only_error", None)
         result.set_model_sampler_pre_cfg_function(pre_cfg)
         return cls.outputs(MODEL=result)
 
@@ -233,10 +236,12 @@ class LatentOperationSharpen(Node):
 
     @classmethod
     def execute(cls, *, sharpen_radius: int, sigma: float, alpha: float) -> Mapping[str, object]:
+        picture_only_error = "Latent Operation Sharpen takes picture latents only."
+
         def sharpen(latent: Any, **kwargs: Any) -> Any:
             torch = importlib.import_module("torch")
             if not isinstance(latent, torch.Tensor) or latent.is_nested or latent.ndim != 4:
-                raise ValueError("Latent Operation Sharpen takes picture latents only.")
+                raise ValueError(picture_only_error)
             luminance = (torch.linalg.vector_norm(latent, dim=1) + 1e-6)[:, None]
             normalized = latent / luminance
             channels = latent.shape[1]
@@ -261,6 +266,7 @@ class LatentOperationSharpen(Node):
             )[:, :, sharpen_radius:-sharpen_radius, sharpen_radius:-sharpen_radius]
             return luminance * result
 
+        cast(Any, sharpen).picture_only_error = picture_only_error
         return cls.outputs(LATENT_OPERATION=sharpen)
 
 

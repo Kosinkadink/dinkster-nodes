@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import importlib
+from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import LatentStream, MultiStreamLatent
+
+from .latent_description import validate_latent_operation
+
+
+def validate_sampling_latent(latent: Mapping[str, Any], model: Any) -> None:
+    for operation in model.model_options.get("sampler_pre_cfg_function", ()):
+        validate_latent_operation(latent, operation)
 
 
 def sampled_scale(latent: dict[str, Any], model: Any) -> None:

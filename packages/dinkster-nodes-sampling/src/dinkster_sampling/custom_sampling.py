@@ -29,7 +29,12 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
+from dinkster_pack_helpers.sampling_boundary import (
+    sampled_scale,
+    to_public,
+    to_runtime,
+    validate_sampling_latent,
+)
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
@@ -83,6 +88,7 @@ def _prepare_latent(
     if not isinstance(materialized, Mapping):
         raise TypeError("latent_image must be a mapping")
     source = dict(cast(Mapping[str, object], materialized))
+    validate_sampling_latent(source, model)
     public_samples = source.get("samples")
     if public_samples is None:
         raise ValueError("latent_image is missing samples")

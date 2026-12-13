@@ -27,7 +27,12 @@ from dinkster_api.v1 import (
     prepare_sampling_model,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
+from dinkster_pack_helpers.sampling_boundary import (
+    sampled_scale,
+    to_public,
+    to_runtime,
+    validate_sampling_latent,
+)
 
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -97,6 +102,7 @@ def _sample(
     latent = to_runtime(public_latent)
     initialize_inference_process()
     model = prepare_sampling_model(model)
+    validate_sampling_latent(source, model)
     sampling = importlib.import_module("dinkster_inference.sample")
     latent = sampling.fix_empty_latent_channels(
         model,
