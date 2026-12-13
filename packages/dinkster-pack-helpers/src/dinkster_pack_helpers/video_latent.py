@@ -68,15 +68,18 @@ def _empty_video_latent(
     width: int,
     spatial_ratio: int,
     downscale_ratio_spacial: int | None = None,
+    *,
+    reference_cells: int = 0,
 ) -> dict[str, object]:
     torch = importlib.import_module("torch")
     management = importlib.import_module("dinkster_inference.model_management")
+    cells = ((length - 1) // temporal_ratio) + 1
     latent: dict[str, object] = {
         "samples": torch.zeros(
             [
                 batch_size,
                 channels,
-                ((length - 1) // temporal_ratio) + 1,
+                cells + reference_cells,
                 height // spatial_ratio,
                 width // spatial_ratio,
             ],
@@ -90,9 +93,14 @@ def _empty_video_latent(
         "kind": "video",
         "temporal": {"axis": 2, "first": 1, "stride": temporal_ratio},
     }
+    if reference_cells:
+        description["temporal"] = {
+            "axis": 2,
+            "sizes": [0] * reference_cells + [1] + [temporal_ratio] * (cells - 1),
+        }
     latent["description"] = description
-    latent["picture_frames"] = 1 + ((length - 1) // temporal_ratio) * temporal_ratio
-    latent["frame_count_latent"] = ((length - 1) // temporal_ratio) + 1
+    latent["picture_frames"] = 1 + (cells - 1) * temporal_ratio
+    latent["frame_count_latent"] = cells + reference_cells
     return latent
 
 

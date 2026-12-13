@@ -268,7 +268,6 @@ class WanVaceToVideo(Node):
         torch = importlib.import_module("torch")
         functional = importlib.import_module("torch.nn.functional")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
         latent_length = ((length - 1) // 4) + 1
         if control_video is not None:
             control = _common_upscale(materialize_image(control_video)[:length], width, height)
@@ -318,20 +317,18 @@ class WanVaceToVideo(Node):
         trim_latent = 0
         if reference is not None:
             mask = torch.cat((torch.zeros_like(mask[:, : reference.shape[2], :, :]), mask), dim=1)
-            latent_length += reference.shape[2]
             trim_latent = reference.shape[2]
         mask = mask.unsqueeze(0)
         values = {"vace_frames": [frames], "vace_mask": [mask], "vace_strength": [strength]}
         positive = _append_values(positive, values)
         negative = _append_values(negative, values)
-        latent = torch.zeros(
-            (batch_size, 16, latent_length, height // 8, width // 8),
-            device=management.intermediate_device(),
+        latent = empty_video_latent(
+            batch_size, 16, length, 4, height, width, 8, reference_cells=trim_latent
         )
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=latent,
             trim_latent=trim_latent,
         )
 
@@ -375,11 +372,7 @@ class WanPhantomSubjectToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         negative_text = negative
         negative_img_text = negative
         if images is not None:
@@ -397,5 +390,5 @@ class WanPhantomSubjectToVideo(Node):
             positive=positive,
             negative_text=negative_text,
             negative_img_text=negative_img_text,
-            latent={"samples": latent},
+            latent=latent,
         )

@@ -17,7 +17,9 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     Record,
+    SlotValue,
     TypeExpr,
+    edited_image_from_array,
 )
 from dinkster_assets import MountDef, MountTable
 from dinkster_caches import MemoryLRUCache
@@ -358,6 +360,70 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         workflow=False,
     )
     assert (tmp_path / "original_00001.png").is_file()
+
+
+@pytest.mark.parametrize(
+    ("format", "depth", "repeats"),
+    [
+        ("png", "auto", 60),
+        ("png", "16-bit", 2),
+        ("jpeg", "auto", 2),
+        ("webp", "auto", 2),
+        ("avif", "auto", 2),
+        ("avif", "10-bit", 2),
+        ("exr", "32-bit float", 2),
+    ],
+)
+def test_save_image_lazy_batches_preserve_order_names_and_file_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format: str, depth: str, repeats: int
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    rng = np.random.default_rng(2493)
+    sources = [
+        rng.random((2, 256, 256, 3), dtype=np.float32),
+        rng.random((3, 16, 24, 3), dtype=np.float32),
+    ]
+    lazy = [
+        edited_image_from_array(source, edits=({"op": "repeat", "times": repeats},))
+        for source in sources
+    ]
+    options = dict(
+        format=Record(format, {}),
+        png_bit_depth=depth if format == "png" else "auto",
+        avif_bit_depth=depth if format == "avif" else "auto",
+        exr_bit_depth=depth if format == "exr" else "auto",
+        counter="before the name",
+        digits=3,
+        workflow=False,
+        settings_text=True,
+        prompt="an asymmetric batch",
+        seed=17,
+        extra=Members([Record("1", {"name": "note", "value": "kept verbatim"})]),
+    )
+    expected_names = []
+    for source, name, caption in zip(sources, ("wide", "small"), ("first", "second"), strict=True):
+        for index in range(len(source) * repeats):
+            SaveImage.execute(
+                images=source[index % len(source) : index % len(source) + 1],
+                filename_prefix="expected/prefix",
+                file_names=[name],
+                captions=[caption],
+                **options,
+            )
+            expected_names.append(f"{index + 1:03d}_{name}.{format}")
+    with capture_saved_artifacts() as saved:
+        result = SaveImage.execute(
+            images=SlotValue("many", lazy),
+            filename_prefix="actual/prefix",
+            file_names=["wide.webp", "small.jpg"],
+            captions=["first", "second"],
+            **options,
+        )
+    assert result["images"] is lazy
+    assert [ref["name"] for ref in saved] == expected_names
+    expected = {path.name: path.read_bytes() for path in (tmp_path / "expected").iterdir()}
+    actual = {path.name: path.read_bytes() for path in (tmp_path / "actual").iterdir()}
+    assert actual == expected
 
 
 def test_imported_alpha_save_preserves_resized_bytes_and_shorter_count(
