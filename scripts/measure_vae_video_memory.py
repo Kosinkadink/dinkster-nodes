@@ -173,6 +173,18 @@ def child(spec: dict[str, Any], output: Path) -> None:
         vae.encode = MethodType(old_method(sd, "encode", spec["chunk"]), vae)
         vae.decode = MethodType(old_method(sd, "decode", spec["decode_chunk"]), vae)
 
+    encode_inputs: dict[str, int] = {}
+    encode_method = vae.encode
+
+    def measured_encode(pixel_samples: Any, **kwargs: Any) -> Any:
+        descriptor = json.dumps(
+            {"shape": list(pixel_samples.shape), "dtype": str(pixel_samples.dtype)}
+        )
+        encode_inputs[descriptor] = encode_inputs.get(descriptor, 0) + 1
+        return encode_method(pixel_samples, **kwargs)
+
+    vae.encode = measured_encode
+
     def snapshot() -> dict[str, Any]:
         if device.type == "cuda":
             torch.cuda.synchronize(device)
@@ -292,6 +304,7 @@ def child(spec: dict[str, Any], output: Path) -> None:
             "visible_device": os.environ.get("CUDA_VISIBLE_DEVICES"),
         },
         "source_frames_type": type(frames["images"]).__name__,
+        "encode_input_descriptors_and_call_counts": encode_inputs,
         "fps": frames["fps"],
         "tiled_calls": tiled_calls,
         "log_events": events,
