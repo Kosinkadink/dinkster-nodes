@@ -1,6 +1,6 @@
-# Development only: landed engine and inference sources, not published inputs.
+# Development only: landed engine and its declared inference release.
 dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e
 dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e#subdirectory=packages/dinkster-api
 dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e#subdirectory=packages/dinkster-engine
 dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@8c9e3a40067d8c7c1f484d3e9e901aace3e9bc2e#subdirectory=packages/dinkster-supervisor
-dinkster-inference @ git+https://github.com/Kosinkadink/dinkster-inference.git@50330c56c8231f59ce787c95b120c4932fad4dba
+dinkster-inference==0.1.19.dev6371
