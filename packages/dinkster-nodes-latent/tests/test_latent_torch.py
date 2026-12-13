@@ -68,6 +68,82 @@ def test_resize_uses_pixels_only_when_known_and_imports_both_upscalers() -> None
             samples={"samples": values}, to=Record("size", {"width": 32, "height": 16})
         )
 
+    for axis in (0, 2):
+        shape = (3, 2, 2, 8) if axis == 0 else (1, 2, 3, 2, 8)
+        values = torch.arange(prod(shape)).reshape(shape).float()
+        mask = values[:, :1] / 128
+        lower_rank = mask[:, 0] if axis == 0 else mask[:, :, 0]
+        description = {"kind": "video", "temporal": {"axis": axis, "sizes": [1, 4, 4]}}
+        target = Record("size", {"width": 32, "height": 16})
+        for attached, expected in (
+            (mask, mask[..., 2:6]),
+            (lower_rank, lower_rank[..., 2:6]),
+            (mask.repeat_interleave(2, -2).repeat_interleave(2, -1), mask[..., 2:6]),
+            (mask[..., :1, :], mask[..., :1, 2:6].expand(*mask.shape[:-2], 2, 4)),
+            (mask[..., :, :1], mask[..., :, :1].expand(*mask.shape[:-2], 2, 4)),
+            (mask[..., :1, :1], mask[..., :1, :1]),
+        ):
+            original_mask = attached.clone()
+            latent = {
+                "samples": values,
+                "noise_mask": attached,
+                "description": description,
+                "downscale_ratio_spacial": 8,
+            }
+            resized = ResizeLatent.execute(samples=latent, to=target, crop="center")["LATENT"]
+            torch.testing.assert_close(resized["samples"], values[..., 2:6], rtol=0, atol=0)
+            torch.testing.assert_close(resized["noise_mask"], expected, rtol=0, atol=0)
+            assert resized["description"] == description
+            torch.testing.assert_close(attached, original_mask, rtol=0, atol=0)
+            torch.testing.assert_close(values, torch.arange(prod(shape)).reshape(shape).float())
+            plain = ResizeLatent.execute(samples=latent, to=target)["LATENT"]
+            assert plain["noise_mask"] is attached
+        smaller = ResizeLatent.execute(
+            samples={
+                "samples": values,
+                "noise_mask": mask,
+                "description": description,
+                "downscale_ratio_spacial": 8,
+            },
+            to=Record("size", {"width": 16, "height": 8}),
+            crop="center",
+        )["LATENT"]
+        pooled = torch.nn.functional.avg_pool2d(mask[..., 2:6].reshape(-1, 1, 2, 4), 2)
+        torch.testing.assert_close(
+            smaller["noise_mask"], pooled.reshape(*mask.shape[:-2], 1, 2), rtol=0, atol=0
+        )
+        for metadata in ({}, {"description": {"kind": "picture"}}):
+            latent = {
+                "samples": values,
+                "noise_mask": mask,
+                "downscale_ratio_spacial": 8,
+                **metadata,
+            }
+            resized = ResizeLatent.execute(samples=latent, to=target, crop="center")["LATENT"]
+            assert resized["noise_mask"] is mask
+        unmasked = ResizeLatent.execute(
+            samples={"samples": values, "description": description, "downscale_ratio_spacial": 8},
+            to=target,
+            crop="center",
+        )["LATENT"]
+        assert "noise_mask" not in unmasked
+
+    values = torch.arange(15).reshape(1, 1, 3, 5).float()
+    resized = ResizeLatent.execute(
+        samples={
+            "samples": values,
+            "noise_mask": values / 32,
+            "description": {"kind": "video", "temporal": {"axis": 0, "sizes": [1]}},
+            "downscale_ratio_spacial": 8,
+        },
+        to=Record("size", {"width": 32, "height": 24}),
+        crop="center",
+    )["LATENT"]
+    expected = torch.tensor([1.0, 1.625, 2.375, 3.0]) + torch.tensor([0.0, 5.0, 10.0])[:, None]
+    torch.testing.assert_close(
+        resized["noise_mask"], expected.reshape(1, 1, 3, 4) / 32, rtol=0, atol=0
+    )
+
 
 def test_split_preserves_matching_tensors_and_leaves_other_metadata_unchanged() -> None:
     latent = {

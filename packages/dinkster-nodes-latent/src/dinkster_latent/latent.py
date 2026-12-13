@@ -385,9 +385,27 @@ class ResizeLatent(Node):
         result = latent.copy()
         if spatial is not None:
             result["downscale_ratio_spacial"] = spatial
-        result["samples"] = importlib.import_module("dinkster_inference.utils").common_upscale(
-            source, int(width), int(height), method, crop
-        )
+        upscale = importlib.import_module("dinkster_inference.utils").common_upscale
+        result["samples"] = upscale(source, int(width), int(height), method, crop)
+        mask = latent.get("noise_mask")
+        if (
+            crop == "center"
+            and latent.get("description", {}).get("kind") == "video"
+            and mask is not None
+            and mask.shape[-2:] != (1, 1)
+        ):
+            mask = resize_spatial(
+                mask,
+                (h, w),
+                Record(
+                    "resize to the first",
+                    {"method": "bilinear", "fit": "stretch", "antialias": False},
+                ),
+                mask=True,
+            )
+            result["noise_mask"] = upscale(
+                mask.reshape(-1, 1, h, w), int(width), int(height), "bilinear", crop
+            ).reshape(*mask.shape[:-2], int(height), int(width))
         return cls.outputs(LATENT=result)
 
 
