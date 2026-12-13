@@ -1,5 +1,6 @@
 """Image file nodes preserve pixels, ordering and mounted export names."""
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -8,14 +9,32 @@ import cv2
 import numpy as np
 import pytest
 import torch
-from dinkster_api.v1 import ExportSnapshot, Members, Record, SlotValue, edited_image_from_array
+from dinkster_api.v1 import (
+    ExportSnapshot,
+    Input,
+    Members,
+    Node,
+    NodeSchema,
+    Output,
+    Record,
+    SlotValue,
+    TypeExpr,
+    edited_image_from_array,
+)
 from dinkster_assets import MountDef, MountTable
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_image import register_types
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
 from dinkster_image.ported.compositing import JoinImageWithAlpha
+from dinkster_image.size import ImageInfo
 from dinkster_protocol import use_export_snapshot
+from dinkster_schema import build_node_types, build_schemas
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.reporting import capture_saved_artifacts
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_workers import InProcessWorker
 from PIL import Image
 
 
@@ -79,6 +98,43 @@ def test_load_images_masks_follow_files_and_batch_fitting(
     assert "masks" not in unwired
 
 
+def test_load_images_batch_resizes_color_with_opacity_before_inverting_alpha(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for index, (width, height) in enumerate(((4, 2), (8, 4), (4, 2))):
+        y, x = np.indices((height, width))
+        rgba = np.stack(
+            (
+                (x * 71 + y * 43 + index * 37) % 256,
+                (x * 19 + y * 97 + index * 61) % 256,
+                (x * 137 + y * 11 + index * 83) % 256,
+                (x * 53 + y * 31 + index * 29) % 256,
+            ),
+            axis=-1,
+        ).astype(np.uint8)
+        Image.fromarray(rgba).save(tmp_path / f"{index:02}.png")
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    # Pinned VHS 775ae691 folder-loader output, including Pillow's RGBA filtering.
+    expected = (
+        np.array(
+            [
+                [[132, 125, 154], [139, 142, 170], [127, 150, 130], [122, 88, 56]],
+                [[165, 114, 188], [72, 91, 112], [111, 146, 63], [104, 159, 92]],
+            ],
+            dtype=np.float32,
+        )
+        / 255
+    )
+    opacity = np.array([[71, 186, 98, 121], [145, 168, 80, 195]], dtype=np.float32) / 255
+    np.testing.assert_array_equal(result["images"][1].numpy(), expected)
+    np.testing.assert_array_equal(result["masks"][1].numpy(), 1 - opacity)
+    with use_needed_outputs(("load_as.images",)):
+        unwired = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    np.testing.assert_array_equal(unwired["images"].numpy(), result["images"].numpy())
+    assert "masks" not in unwired
+
+
 def test_load_images_reads_current_place_and_applies_folder_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -95,6 +151,136 @@ def test_load_images_reads_current_place_and_applies_folder_range(
     )
     recursive = LoadImages.execute(place="mounts/images", include_subfolders=True)
     assert recursive["file_names"] == ["a.png", "b.png", "c.png"]
+
+
+@pytest.mark.parametrize("mode", ("list", "batch"))
+def test_load_images_picks_files_before_decoding_and_limits_the_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    Image.new("RGB", (3, 2), (7, 13, 23)).save(tmp_path / "0.png")
+    Image.new("RGBA", (3, 2), (31, 73, 127, 51)).save(tmp_path / "1.png")
+    (tmp_path / "2.png").write_bytes(b"not a picture")
+    Image.new("RGBA", (3, 2), (191, 107, 43, 204)).save(tmp_path / "3.png")
+    (tmp_path / "4.png").write_bytes(b"also not a picture")
+    _mount(tmp_path, monkeypatch)
+    result = LoadImages.execute(
+        place="mounts/images",
+        start=1,
+        limit=2,
+        pick=Record("every-nth", {"nth": 2}),
+        load_as=Record(mode, {}),
+    )
+    assert result["file_names"] == ["1.png", "3.png"]
+    images, masks = result["load_as"]["images"], result["load_as"]["masks"]
+    if mode == "list":
+        images, masks = torch.cat(images), torch.cat(masks)
+    expected = torch.tensor([(31, 73, 127), (191, 107, 43)])[:, None, None, :]
+    torch.testing.assert_close(images * 255, expected.expand(2, 2, 3, 3).float())
+    torch.testing.assert_close(masks, torch.tensor([0.8, 0.2])[:, None, None].expand(2, 2, 3))
+    for pick in (Record("every-file", {}), Record("every-nth", {"nth": 1})):
+        all_files = LoadImages.execute(place="mounts/images", limit=2, pick=pick)
+        assert all_files["file_names"] == ["0.png", "1.png"]
+
+
+@pytest.mark.parametrize("wired", (False, True))
+def test_imported_vhs_folder_preserves_selected_pixels_masks_and_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wired: bool
+) -> None:
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    for index in range(6):
+        if index in (2, 4):
+            (folder / f"{index}.png").write_bytes(b"unselected corrupt picture")
+        else:
+            Image.new("RGBA", (3, 2), (index * 31, 73, 127, index * 40)).save(
+                folder / f"{index}.png"
+            )
+    table = _mount(tmp_path, monkeypatch)
+    table.add(MountDef("input", tmp_path, mode="readwrite", kind="media/image"))
+    table.scan("input")
+
+    class Values(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.folder_values",
+                body=tuple(
+                    Output(name, TypeExpr.concrete("INT")) for name in ("cap", "nth", "start")
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(cap=cap, nth=2, start=1)
+
+    observed = {}
+
+    class Observe(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.folder_observe",
+                body=tuple(
+                    Input(name, TypeExpr.concrete(kind))
+                    for name, kind in (("image", "IMAGE"), ("mask", "MASK"), ("count", "INT"))
+                ),
+            )
+
+        @classmethod
+        def execute(cls, **inputs):
+            observed.update(inputs)
+            return {}
+
+    nodes = (LoadImages, ImageInfo, Values, Observe)
+    schemas = build_schemas(nodes)
+    registry = TypeRegistry()
+    register_core_types(registry)
+    register_types(registry)
+    engine = Engine(
+        schemas=schemas,
+        registry=registry,
+        worker=InProcessWorker(build_node_types(nodes), registry),
+        cache=MemoryLRUCache(),
+    )
+    for cap, selected in ((2, [1, 3]), (0, [1, 3, 5])):
+        graph = migrate_node_replacements(
+            Graph(
+                {
+                    "values": GraphNode("test.folder_values"),
+                    "load": GraphNode(
+                        "VHS_LoadImages",
+                        {
+                            "directory": "frames",
+                            "skip_first_images": Link("values", "start") if wired else 1,
+                            "select_every_nth": Link("values", "nth") if wired else 2,
+                            "image_load_cap": Link("values", "cap") if wired else cap,
+                        },
+                    ),
+                    "observe": GraphNode(
+                        "test.folder_observe",
+                        {
+                            name: Link("load", port)
+                            for name, port in (
+                                ("image", "IMAGE"),
+                                ("mask", "MASK"),
+                                ("count", "frame_count"),
+                            )
+                        },
+                    ),
+                }
+            ),
+            schemas,
+        )
+        asyncio.run(engine.run(graph, ["observe"], cache_enabled=False))
+        assert observed["count"] == len(selected)
+        colors = np.array([(index * 31, 73, 127) for index in selected], dtype=np.float32) / 255
+        np.testing.assert_array_equal(
+            observed["image"], np.broadcast_to(colors[:, None, None, :], (len(selected), 2, 3, 3))
+        )
+        masks = 1 - np.array(selected, dtype=np.float32) * 40 / 255
+        np.testing.assert_array_equal(
+            observed["mask"], np.broadcast_to(masks[:, None, None], (len(selected), 2, 3))
+        )
 
 
 def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
@@ -161,7 +347,7 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         assert path.with_suffix(".txt").read_text() == "a caption"
         if format == "png":
             with Image.open(path) as saved:
-                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 229], [204, 25, 102]]])
+                np.testing.assert_array_equal(np.array(saved), [[[51, 153, 230], [204, 26, 102]]])
         if format == "exr":
             continue
         with Image.open(path) as saved:
@@ -276,7 +462,7 @@ def test_imported_alpha_save_preserves_resized_bytes_and_shorter_count(
         (512, 512), Image.Resampling.LANCZOS
     )
     expected = np.full((512, 512, 4), 51, dtype=np.uint8)
-    expected[..., 3] = np.clip(np.asarray(alpha), 0, 255).astype(np.uint8)
+    expected[..., 3] = np.rint(np.clip(np.asarray(alpha), 0, 255)).astype(np.uint8)
     for image_count, mask_count in ((2, 1), (1, 2), (1, 0)):
         prefix = f"alpha-{image_count}-{mask_count}"
         joined = JoinImageWithAlpha.execute(
@@ -356,6 +542,21 @@ def test_save_image_writes_the_chosen_bit_depth_and_color_space(
     _mount(tmp_path, monkeypatch)
     pixels = torch.full((1, 16, 16, 3), 0.5)
     pixels[..., 0] = 0.3
+    pixels[0, 0, :11] = torch.tensor(
+        [
+            -0.2,
+            0.49 / 65535,
+            0.51 / 65535,
+            1.49 / 65535,
+            1.51 / 65535,
+            0.49 / 255,
+            0.51 / 255,
+            1.49 / 255,
+            1.51 / 255,
+            0.5,
+            1.2,
+        ]
+    )[:, None]
 
     def save(name: str, format: str, rows: dict[str, str], **options: object) -> Path:
         SaveImage.execute(
@@ -373,13 +574,18 @@ def test_save_image_writes_the_chosen_bit_depth_and_color_space(
             frame = next(container.decode(video=0))
             return frame, frame.reformat(format=pixel_format).to_ndarray()
 
-    # 0.3 is 19660 in 16 bits and 76 (19532 once widened) in 8 bits.
     frame, values = decoded(save("deep", "png", {"bit_depth": "16-bit"}), "rgb48le")
     assert frame.format.name == "rgb48be"
-    assert values[0, 0].tolist() == [19660, 32767, 32767]
+    assert values[1, 0].tolist() == [19660, 32768, 32768]
+    np.testing.assert_array_equal(
+        values[0, :11, 0], [0, 0, 1, 1, 2, 126, 131, 383, 388, 32768, 65535]
+    )
     with Image.open(tmp_path / "deep_00001.png") as saved:
         assert saved.info["note"] == "kept"
-    assert decoded(save("plain", "png", {}), "rgb24")[0].format.name == "rgb24"
+    frame, values = decoded(save("plain", "png", {}), "rgb24")
+    assert frame.format.name == "rgb24"
+    np.testing.assert_array_equal(values[0, :11, 0], [0, 0, 0, 0, 0, 0, 1, 1, 2, 128, 255])
+    pixels[0, 0] = pixels[0, 1]
 
     # ISO/IEC 23091-2 codes: transfer 18 HLG, 16 PQ, 13 sRGB; primaries 9 BT.2020, 1 BT.709.
     for name, rows, transfer in (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import product
 from typing import cast
 
 from dinkster_api.v1 import (
@@ -42,7 +43,7 @@ from dinkster_api.v1 import (
     coerce_video,
 )
 
-from .video_frames import frame_estimates, frame_outputs, window_outputs, window_rows
+from .video_frames import FIT_RULES, frame_estimates, frame_outputs, window_outputs, window_rows
 
 
 def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
@@ -56,81 +57,149 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
         ffmpeg = "FFmpeg" in source
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for trim in (False, True) if ffmpeg else (False,):
-            for encode in (True, False):
-                nodes: dict[str, ReplacementNode] = {}
-                links: list[ReplacementLink] = []
-                inputs: dict[str, MappingSource] = {}
-                variants = {"frames": "off" if trim else "on"}
-                window = "window:" if trim else "frames."
-                variants[window + "fit_to"] = "nothing"
-                if not path:
-                    inputs["file"] = MappingSource.copy("video")
-                if trim:
-                    nodes["trim"] = ReplacementNode.build("dinkster.video.trim_video")
-                    nodes["window"] = ReplacementNode.build("dinkster.video.get_video_frames")
-                    variants.update({"trim:unit": "time", "window:pick": "every-nth"})
-                    inputs["trim:unit.start_time"] = MappingSource.copy("start_time")
-                    links.extend(
-                        (
-                            ReplacementLink("video", "trim:video"),
-                            ReplacementLink("trim:video", "window:video"),
-                        )
-                    )
-                else:
-                    variants["frames.pick"] = "every-nth"
-                for old, new in (
-                    ("force_rate", "fps"),
-                    ("custom_width", "width"),
-                    ("custom_height", "height"),
-                    ("frame_load_cap", "frame_count"),
-                ):
-                    inputs[window + new] = MappingSource.copy(old)
-                if not ffmpeg:
-                    inputs["frames.start_frame"] = MappingSource.copy("skip_first_frames")
-                    inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
-                image = window + "images"
-                if encode:
-                    nodes["encode"] = ReplacementNode.build("dinkster.latent.vae_encode")
-                    inputs["encode:vae"] = MappingSource.copy("vae")
-                    links.append(ReplacementLink(image, "encode:pixels"))
-                    image = "encode:LATENT"
-                conditions: list[ReplacementPredicate] = []
-                if ffmpeg and not trim:
-                    conditions.extend(
-                        (
-                            ReplacementPredicate.value_equals("start_time", 0),
-                            ReplacementPredicate.not_(
-                                ReplacementPredicate.input_connected("start_time")
-                            ),
-                        )
-                    )
-                if encode:
-                    conditions.append(ReplacementPredicate.input_connected("vae"))
-                warning = "The size and frame count are no longer rounded to suit a model."
-                if path:
-                    warning = "The file must be chosen again. " + warning
-                if ffmpeg:
-                    warning += " The transparency mask was not kept."
-                cases.append(
-                    ReplacementCase.build(
-                        "dinkster.video.load_video",
-                        when=ReplacementPredicate.all_of(*conditions) if conditions else None,
-                        nodes=nodes,
-                        slot_variants=variants,
-                        inputs=inputs,
-                        links=links,
-                        outputs={
-                            image: "IMAGE",
-                            window + "audio": "audio",
-                            ("window:video" if trim else "video"): "video_info",
-                            **({"frames.frame_count": "frame_count"} if not ffmpeg else {}),
-                        },
-                        warning=warning,
-                        discard_inputs=("meta_batch", "video") if path else ("meta_batch",),
-                        warning_inputs=("video",) if path else (),
+        for trim, every, model, vae, unchanged_size in product(
+            (False, True) if ffmpeg else (False,),
+            (True,) if ffmpeg else (True, False),
+            ("None", "AnimateDiff", "Mochi", "LTXV", "Hunyuan", "Cosmos", "Wan", "H3"),
+            (False, True),
+            (False, True) if ffmpeg else (False,),
+        ):
+            nodes: dict[str, ReplacementNode] = {}
+            links: list[ReplacementLink] = []
+            inputs: dict[str, MappingSource] = {}
+            variants = {"frames": "off" if trim else "on"}
+            window = "window:" if trim else "frames."
+            inputs[window + "method"] = MappingSource.constant(
+                "bicubic (ffmpeg)" if ffmpeg else "lanczos"
+            )
+            variants[window + "fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
+            if unchanged_size:
+                _, step, extra = FIT_RULES[variants[window + "fit_to"]]
+                variants[window + "fit_to"] = "custom"
+                inputs[window + "fit_to.size_multiple"] = MappingSource.constant(1)
+                inputs[window + "fit_to.frame_step"] = MappingSource.constant(step)
+                inputs[window + "fit_to.frame_extra"] = MappingSource.constant(extra)
+            variants[window + "pick"] = "every-frame" if every else "every-nth"
+            variants[window + "load_as"] = "latent" if vae else "images"
+            if vae:
+                inputs[window + "load_as.vae"] = MappingSource.copy("vae")
+            if not path:
+                inputs["file"] = MappingSource.copy("video")
+            if trim:
+                nodes["trim"] = ReplacementNode.build("dinkster.video.trim_video")
+                nodes["window"] = ReplacementNode.build("dinkster.video.get_video_frames")
+                variants["trim:unit"] = "time"
+                inputs["trim:unit.start_time"] = MappingSource.copy("start_time")
+                links.extend(
+                    (
+                        ReplacementLink("video", "trim:video"),
+                        ReplacementLink("trim:video", "window:video"),
                     )
                 )
+            for old, new in (
+                ("force_rate", "fps"),
+                ("custom_width", "width"),
+                ("custom_height", "height"),
+                ("frame_load_cap", "frame_count"),
+            ):
+                inputs[window + new] = MappingSource.copy(old)
+            if not ffmpeg:
+                inputs["frames.start_frame"] = MappingSource.copy("skip_first_frames")
+                if not every:
+                    inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
+            conditions = [
+                ReplacementPredicate.input_connected("vae")
+                if vae
+                else ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae")),
+                ReplacementPredicate.not_(ReplacementPredicate.input_connected("format")),
+                ReplacementPredicate.not_(
+                    ReplacementPredicate.input_controlled(
+                        "start_time" if ffmpeg else "select_every_nth"
+                    )
+                ),
+                ReplacementPredicate.any_of(
+                    ReplacementPredicate.value_equals("format", model),
+                    *(
+                        (ReplacementPredicate.not_(ReplacementPredicate.value_present("format")),)
+                        if model == "AnimateDiff"
+                        else ()
+                    ),
+                ),
+            ]
+            if ffmpeg:
+                if model != "None":
+                    # VHS rounds model dimensions only when a size is requested.
+                    # A runtime size can cross zero after this static case is chosen.
+                    conditions.extend(
+                        ReplacementPredicate.not_(predicate(name))
+                        for name in ("custom_width", "custom_height")
+                        for predicate in (
+                            ReplacementPredicate.input_connected,
+                            ReplacementPredicate.input_controlled,
+                        )
+                    )
+                zero_dimensions = ReplacementPredicate.all_of(
+                    *(
+                        ReplacementPredicate.all_of(
+                            ReplacementPredicate.not_(ReplacementPredicate.input_controlled(name)),
+                            ReplacementPredicate.any_of(
+                                ReplacementPredicate.value_equals(name, 0),
+                                ReplacementPredicate.not_(ReplacementPredicate.value_present(name)),
+                            ),
+                        )
+                        for name in ("custom_width", "custom_height")
+                    )
+                )
+                conditions.append(
+                    zero_dimensions
+                    if unchanged_size
+                    else ReplacementPredicate.not_(zero_dimensions)
+                )
+            if not ffmpeg and every:
+                conditions.extend(
+                    (
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.input_connected("select_every_nth")
+                        ),
+                        ReplacementPredicate.any_of(
+                            ReplacementPredicate.value_equals("select_every_nth", 1),
+                            ReplacementPredicate.not_(
+                                ReplacementPredicate.value_present("select_every_nth")
+                            ),
+                        ),
+                    )
+                )
+            if ffmpeg and not trim:
+                conditions.extend(
+                    (
+                        ReplacementPredicate.value_equals("start_time", 0),
+                        ReplacementPredicate.not_(
+                            ReplacementPredicate.input_connected("start_time")
+                        ),
+                    )
+                )
+            warning = "The file must be chosen again." if path else ""
+            if ffmpeg:
+                warning = (warning + " The transparency mask was not kept.").strip()
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.video.load_video",
+                    when=ReplacementPredicate.all_of(*conditions),
+                    nodes=nodes,
+                    slot_variants=variants,
+                    inputs=inputs,
+                    links=links,
+                    outputs={
+                        window + ("load_as.latent" if vae else "images"): "IMAGE",
+                        window + "audio": "audio",
+                        ("window:video" if trim else "video"): "video_info",
+                        **({"frames.frame_count": "frame_count"} if not ffmpeg else {}),
+                    },
+                    warning=warning,
+                    discard_inputs=("meta_batch", "video") if path else ("meta_batch",),
+                    warning_inputs=("video",) if path else (),
+                )
+            )
         rules.append(
             ReplacementRule(
                 from_type=source,
@@ -282,6 +351,8 @@ class LoadVideo(Node):
             width=cast(int, frames.get("width", 0)),
             height=cast(int, frames.get("height", 0)),
             fit_to=cast(Record | None, frames.get("fit_to")),
+            method=cast(str, frames.get("method", "lanczos")),
+            load_as=cast(Record | None, frames.get("load_as")),
             output_prefix="frames.",
         )
         video = outputs.pop("video", None)
