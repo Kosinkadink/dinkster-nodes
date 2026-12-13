@@ -215,8 +215,11 @@ def _vhs_combine_rule() -> ReplacementRule:
                 )
             ):
                 animated = codec in ("gif", "webp")
+                png = source_format in ("video/8bit-png", "video/16bit-png")
                 for loop in (
-                    ("forever", "once", "set number")
+                    ("plain", "repeat", "live repeat")
+                    if png
+                    else ("forever", "once", "set number")
                     if codec == "webp"
                     else ("forever", "set number")
                     if animated
@@ -293,6 +296,44 @@ def _vhs_combine_rule() -> ReplacementRule:
                         when.append(ReplacementPredicate.value_equals("loop_count", 0))
                     elif loop == "once":
                         when.append(ReplacementPredicate.value_equals("loop_count", 1))
+                    if png:
+                        when.extend(
+                            (
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("pingpong")
+                                ),
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_controlled("pingpong")
+                                ),
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.value_present("pingpong")
+                                    ),
+                                    ReplacementPredicate.value_equals("pingpong", False),
+                                ),
+                            )
+                        )
+                        live_count = ReplacementPredicate.any_of(
+                            ReplacementPredicate.input_connected("loop_count"),
+                            ReplacementPredicate.input_controlled("loop_count"),
+                        )
+                        when.append(
+                            live_count
+                            if loop == "live repeat"
+                            else ReplacementPredicate.not_(live_count)
+                        )
+                        if loop != "live repeat":
+                            no_repeats = ReplacementPredicate.any_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.value_present("loop_count")
+                                ),
+                                ReplacementPredicate.value_equals("loop_count", 0),
+                            )
+                            when.append(
+                                no_repeats
+                                if loop == "plain"
+                                else ReplacementPredicate.not_(no_repeats)
+                            )
                     if dither is False:
                         when.append(ReplacementPredicate.value_equals("dither", "none"))
                     if codec == "ffv1":
@@ -325,7 +366,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                                     accepted,
                                 )
                             when.append(accepted)
-                    png = source_format in ("video/8bit-png", "video/16bit-png")
                     target = (
                         "dinkster.utilities.preview"
                         if preview
@@ -338,6 +378,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                         if video_preview
                         else "input"
                         if preview
+                        else "repeat:batch"
+                        if png and loop != "plain"
                         else "images"
                         if png
                         else "video"
@@ -437,6 +479,36 @@ def _vhs_combine_rule() -> ReplacementRule:
                             mapped["png_bit_depth"] = MappingSource.constant(
                                 "16-bit" if source_format == "video/16bit-png" else "8-bit"
                             )
+                            if loop != "plain":
+                                nodes["repeat"] = ReplacementNode.build("dinkster.image.edit_batch")
+                                variants.update(
+                                    {
+                                        "repeat:do": "repeat",
+                                        "repeat:insert_sizes": "stop",
+                                        "repeat:replacement_sizes": "stop",
+                                    }
+                                )
+                                mapped["repeat:do.order"] = MappingSource.constant("whole batch")
+                                links.append(ReplacementLink("repeat:batch", "images"))
+                                if loop == "live repeat":
+                                    nodes["repeats"] = ReplacementNode.build(
+                                        "dinkster.utilities.primitive_int"
+                                    )
+                                    nodes["plays"] = ReplacementNode.build(
+                                        "dinkster.utilities.math_expression",
+                                        values={"expression": "a + 1"},
+                                    )
+                                    mapped["repeats:value"] = MappingSource.copy("loop_count")
+                                    links.extend(
+                                        (
+                                            ReplacementLink("repeats:INT", "plays:values.a"),
+                                            ReplacementLink("plays:INT", "repeat:do.times"),
+                                        )
+                                    )
+                                else:
+                                    mapped["repeat:do.times"] = MappingSource.from_value(
+                                        "loop_count", ValueTransform.scale(1, 1)
+                                    )
                         else:
                             variants["video"] = "images"
                             mapped["video.fps"] = MappingSource.copy("frame_rate")
@@ -512,12 +584,12 @@ def _vhs_combine_rule() -> ReplacementRule:
                         nodes=nodes,
                         links=tuple(links),
                         input_families={
-                            "cap:values": InputFamilyMapping.from_members(
+                            f"{name}:values": InputFamilyMapping.from_members(
                                 InputFamilyMember.build("a", inputs={})
                             )
-                        }
-                        if "cap" in nodes
-                        else {},
+                            for name in ("cap", "plays")
+                            if name in nodes
+                        },
                         slot_variants=variants,
                         inputs=mapped,
                         warning=warning,

@@ -328,6 +328,122 @@ def test_save_video_ping_pong_plays_interior_pictures_backward(
     np.testing.assert_allclose(pixels, np.repeat(np.array(expected)[:, None], 3, axis=1), atol=10)
 
 
+@pytest.mark.usefixtures("saved_artifact_context")
+def test_imported_vhs_png_frames_preserve_whole_batch_repeats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from collections.abc import Mapping, Sequence
+
+    from dinkster_api.v1 import Node, NodeSchema, Output, TypeExpr
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine, ExecutionRuntime
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_image import register_types
+    from dinkster_image.image_files import SaveImage
+    from dinkster_image.media_batch import EditBatch
+    from dinkster_protocol import SavedArtifact
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_utilities.math import ComfyMathExpression
+    from dinkster_utilities.primitive import PrimitiveInt
+    from dinkster_values import TypeRegistry, register_core_types
+    from dinkster_workers import InProcessWorker
+    from dinkster_workers.saved_artifacts import SavedArtifactAuthority
+
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    expected = np.zeros((3, 2, 5, 3), dtype=np.uint8)
+    for frame in range(3):
+        expected[frame, :, frame : frame + 2, frame] = 255
+    images = expected.astype(np.float32) / 255
+    repeats = 0
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                "test.png_frames",
+                body=(
+                    Output("images", TypeExpr.concrete("IMAGE")),
+                    Output("repeats", TypeExpr.concrete("INT")),
+                ),
+            )
+
+        @classmethod
+        def execute(cls) -> dict[str, object]:
+            return cls.outputs(images=images, repeats=repeats)
+
+    classes = (Source, SaveVideo, SaveImage, EditBatch, PrimitiveInt, ComfyMathExpression)
+    schemas = build_schemas(classes)
+    registry = TypeRegistry()
+    register_core_types(registry)
+    register_types(registry)
+    worker = InProcessWorker(build_node_types(classes), registry)
+
+    async def validate_saved(
+        node_id: str, claims: Sequence[Mapping[str, object]], started_at_ns: int
+    ) -> tuple[SavedArtifact, ...]:
+        return SavedArtifactAuthority(snapshot).capture_mounted(claims, node_id, started_at_ns)
+
+    runtime = ExecutionRuntime(worker=worker, validate_saved_artifacts=validate_saved)
+    engine = Engine(
+        schemas=schemas,
+        registry=registry,
+        worker=worker,
+        pin_execution=lambda: runtime,
+        cache=MemoryLRUCache(),
+    )
+    for depth in (8, 16):
+        for wired in (False, True):
+            for repeats in (2, 0):
+                prefix = f"frames-{depth}-{wired}-{repeats}"
+                source = GraphNode(
+                    "VHS_VideoCombine",
+                    {
+                        "images": Link("source", "images"),
+                        "format": f"video/{depth}bit-png",
+                        "save_output": True,
+                        "pingpong": False,
+                        "loop_count": Link("source", "repeats") if wired else repeats,
+                        "filename_prefix": prefix,
+                    },
+                )
+                graph = migrate_node_replacements(
+                    Graph({"source": GraphNode("test.png_frames"), "save": source}), schemas
+                )
+                asyncio.run(engine.run(graph, ["save"], cache_enabled=False))
+                files = sorted(tmp_path.glob(f"{prefix}_*.png"))
+                assert len(files) == 3 * (repeats + 1)
+                for index, path in enumerate(files):
+                    with av.open(path) as container:
+                        frame = next(container.decode(video=0))
+                        saved = frame.to_ndarray(format="rgb24" if depth == 8 else "rgb48le")
+                    pixels = expected[index % 3].astype(np.uint16)
+                    np.testing.assert_array_equal(saved, pixels * (1 if depth == 8 else 257))
+                refused = migrate_node_replacements(
+                    Graph(
+                        {
+                            "source": GraphNode("test.png_frames"),
+                            "save": GraphNode(
+                                source.node_type, {**source.inputs, "pingpong": True}
+                            ),
+                        }
+                    ),
+                    schemas,
+                )
+                assert refused.nodes["save"].node_type == "VHS_VideoCombine"
+                assert refused.nodes["save"].inputs == source.inputs | {"pingpong": True}
+
+
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
