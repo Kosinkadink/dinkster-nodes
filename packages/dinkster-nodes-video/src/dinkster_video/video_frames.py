@@ -510,7 +510,11 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             nodes={"info": ReplacementNode.build("dinkster.video.video_info")},
-                            slot_variants={"pick": "every-frame", "fit_to": "nothing"},
+                            slot_variants={
+                                "pick": "every-frame",
+                                "fit_to": "nothing",
+                                "load_as": "images",
+                            },
                             inputs={"video": MappingSource.copy("video")},
                             links=(ReplacementLink("video", "info:video"),),
                             outputs={
@@ -544,7 +548,11 @@ class GetVideoFrames(Node):
                         ReplacementCase.build(
                             "dinkster.video.get_video_frames",
                             when=ReplacementPredicate.value_equals("strategy", "head"),
-                            slot_variants={"pick": "every-frame", "fit_to": "nothing"},
+                            slot_variants={
+                                "pick": "every-frame",
+                                "fit_to": "nothing",
+                                "load_as": "images",
+                            },
                             inputs={
                                 "video": MappingSource.copy("video"),
                                 "frame_count": MappingSource.copy("num_frames"),
@@ -563,8 +571,10 @@ class GetVideoFrames(Node):
                                 slot_variants={
                                     "pick": "every-frame",
                                     "fit_to": "nothing",
+                                    "load_as": "images",
                                     "window:pick": "every-frame",
                                     "window:fit_to": "nothing",
+                                    "window:load_as": "images",
                                 },
                                 nodes={
                                     "window": ReplacementNode.build(
@@ -626,8 +636,10 @@ class GetVideoFrames(Node):
                                 slot_variants={
                                     "pick": "every-frame",
                                     "fit_to": "nothing",
+                                    "load_as": "images",
                                     "window:pick": strategy,
                                     "window:fit_to": "nothing",
+                                    "window:load_as": "images",
                                 },
                                 nodes={
                                     "window": ReplacementNode.build(

@@ -6,12 +6,15 @@ from io import BytesIO
 import av
 import numpy as np
 import pytest
+import torch
 from dinkster_api.v1 import (
+    ABSENT,
     Record,
     assemble_video,
     disassemble_video,
     effective_video_facts,
     image_input,
+    initialize_inference_process,
     video_from_source,
 )
 from dinkster_schema.execution import use_needed_outputs
@@ -177,3 +180,31 @@ def test_load_video_resizes_once_after_sizing_and_model_rounding(
         46,
         37,
     )
+
+
+def test_latent_mode_encodes_the_selected_clip_without_returning_pictures() -> None:
+    initialize_inference_process()
+    from dinkster_inference.sd import VAE
+
+    vae = VAE(sd={"pixel_space_vae": torch.tensor(1.0)}, device=torch.device("cpu"))
+    pixels = np.arange(11 * 6 * 8 * 3, dtype=np.float32).reshape(11, 6, 8, 3) / 1700
+    video = assemble_video(pixels, fps=12)
+    window = {
+        "start_frame": 1,
+        "frame_count": 4,
+        "pick": Record("every-nth", {"nth": 2}),
+        "load_as": Record("latent", {"vae": vae}),
+    }
+    expected = torch.from_numpy(pixels[[1, 3, 5, 7]]).movedim(-1, 1) * 2 - 1
+    for loader in (LoadVideo, GetVideoFrames):
+        prefix = "frames." if loader is LoadVideo else ""
+        for needed in (None, (prefix + "load_as.latent",)):
+            with use_needed_outputs(needed):
+                if loader is LoadVideo:
+                    result = loader.execute(file=video, frames=Record("on", window))["frames"]
+                else:
+                    result = loader.execute(video=video, **window)
+            latent = result["load_as"]["latent"]
+            torch.testing.assert_close(latent["samples"], expected, rtol=0, atol=0)
+            assert latent["downscale_ratio_spacial"] == 1
+            assert result.get("images", ABSENT) is ABSENT

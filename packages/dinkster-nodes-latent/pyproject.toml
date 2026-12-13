@@ -8,7 +8,7 @@ dependencies = [
     "torch",
     "safetensors",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.13,<1",
+    "dinkster-pack-helpers>=0.0.16,<1",
 ]
 
 [build-system]
