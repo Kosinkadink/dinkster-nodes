@@ -30,7 +30,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
-from dinkster_pack_helpers.latent_description import latent_kind_facts
+from dinkster_pack_helpers.latent_description import latent_kind_facts, select_temporal_description
 
 from .latent import float_input, replacement
 
@@ -316,7 +316,12 @@ class LatentCut(Node):
             if mask is not None:
                 result["noise_mask"] = mask.replace("video", cut["noise_mask"])
             return cls.outputs(LATENT=result)
+        description = samples.get("description", {})
+        temporal = description.get("temporal")
+        declared_time = dim == "t" and description.get("kind") == "video" and temporal is not None
         axis = source.ndim - (1 if dim == "x" else 2 if dim == "y" else 3)
+        if declared_time and temporal is not None:
+            axis = temporal["axis"]
         if index >= 0:
             index = min(index, source.shape[axis] - 1)
             amount = min(source.shape[axis] - index, amount)
@@ -324,11 +329,17 @@ class LatentCut(Node):
             index = max(index, -source.shape[axis])
             amount = min(-index, amount)
         result["samples"] = torch.narrow(source, axis, index, amount)
+        if declared_time:
+            start = index if index >= 0 else source.shape[axis] + index
+            selection = slice(start, start + amount)
+            select_temporal_description(samples, result, axis, selection)
+            if axis == 0 and "batch_index" in samples:
+                result["batch_index"] = samples["batch_index"][selection]
         mask = samples.get("noise_mask")
-        mask_axis = axis - source.ndim
+        mask_axis = 0 if declared_time and axis == 0 else axis - source.ndim
         if (
             mask is not None
-            and mask.ndim >= (4 if dim == "t" else -mask_axis)
+            and mask.ndim >= (1 if mask_axis == 0 else 4 if dim == "t" else -mask_axis)
             and mask.shape[mask_axis] != 1
             and mask.shape[mask_axis] == source.shape[axis]
         ):
