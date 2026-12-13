@@ -3,9 +3,40 @@
 from __future__ import annotations
 
 import torch
+from dinkster_api.v1 import initialize_inference_process
 from dinkster_hunyuan.hunyuan_latent import EmptyHunyuanImageLatent, HunyuanRefinerLatent
 from dinkster_hunyuan.hunyuan_video_image import HunyuanImageToVideo, HunyuanVideo15ImageToVideo
+from dinkster_hunyuan.latent_upscale import HunyuanVideo15LatentUpscaleWithModel
 from dinkster_latent.image_dimensions import GetLatentSize
+
+
+def test_hunyuan_model_upscale_keeps_video_time_and_clip_identity() -> None:
+    initialize_inference_process()
+    from dinkster_inference.ldm.hunyuan_video.upsampler import HunyuanVideo15SRModel
+
+    model = HunyuanVideo15SRModel(
+        "720p", {"in_channels": 32, "out_channels": 32, "hidden_channels": 8, "num_blocks": 1}
+    )
+    with torch.no_grad():
+        for parameter in model.model.parameters():
+            parameter.fill_(0.01)
+    source = HunyuanVideo15ImageToVideo.execute(
+        positive=[], negative=[], vae=None, width=96, height=64, length=9, batch_size=2
+    )["latent"]
+    source["batch_index"] = [7, 2]
+    result = HunyuanVideo15LatentUpscaleWithModel.execute(
+        model=model,
+        samples=source,
+        upscale_method="bilinear",
+        width=128,
+        height=80,
+        crop="disabled",
+    )["LATENT"]
+    info = GetLatentSize.execute(latent=result)
+    assert (info["picture_frames"], info["frames"], info["batch_size"]) == (9, 3, 2)
+    assert (info["pixel_width"], info["pixel_height"]) == (128, 80)
+    assert result["batch_index"] == [7, 2]
+    assert GetLatentSize.execute(latent=source)["pixel_width"] == 96
 
 
 def test_hunyuan_video_latents_report_representable_frames_without_a_vae() -> None:

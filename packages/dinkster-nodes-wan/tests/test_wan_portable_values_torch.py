@@ -26,6 +26,7 @@ from dinkster_wan.wan_control_conditioning import (
 )
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
 from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
+from dinkster_wan.wan_scail_conditioning import WanSCAILToVideo
 from dinkster_wan.wan_sound import (
     WanHuMoImageToVideo,
     WanSoundImageToVideo,
@@ -53,6 +54,19 @@ def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
                 "tracks": '[[{"x": 2, "y": 3}, {"x": 5, "y": 7}]]',
                 "temperature": 220.0,
                 "topk": 2,
+            },
+            "latent",
+        ),
+        (
+            WanSCAILToVideo,
+            {
+                "positive": [],
+                "negative": [],
+                "pose_strength": 1.0,
+                "pose_start": 0.0,
+                "pose_end": 1.0,
+                "video_frame_offset": 0,
+                "previous_frame_count": 5,
             },
             "latent",
         ),
