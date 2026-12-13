@@ -110,6 +110,7 @@ def test_video_conditioning_reports_output_pictures_without_a_vae_connection() -
     from dinkster_misc_models.ar_video import ARVideoI2V
     from dinkster_misc_models.bernini_conditioning import BerniniConditioning
     from dinkster_misc_models.kandinsky_video import Kandinsky5ImageToVideo
+    from dinkster_void.void_conditioning import VOIDInpaintConditioning
 
     initialize_inference_process()
     from dinkster_inference.model_patcher import CoreModelPatcher
@@ -146,7 +147,7 @@ def test_video_conditioning_reports_output_pictures_without_a_vae_connection() -
     model = CoreModelPatcher(torch.nn.Linear(1, 1), torch.device("cpu"), torch.device("cpu"))
     images = torch.linspace(0, 1, 2 * 32 * 48 * 3).reshape(2, 32, 48, 3)
     expected_initial = vae.encode(images[:1])
-    for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+    for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9), (13, 13)):
         result = ARVideoI2V.execute(
             model=model,
             vae=vae,
@@ -187,6 +188,20 @@ def test_video_conditioning_reports_output_pictures_without_a_vae_connection() -
                 clean_info = GetLatentSize.execute(latent=conditioned["cond_latent"])
                 assert clean_info["is_video"] is True
                 assert clean_info["picture_frames"] == 1
+        inpaint = VOIDInpaintConditioning.execute(
+            positive=[[torch.ones(1, 2, 4), {}]],
+            negative=[[torch.zeros(1, 2, 4), {}]],
+            vae=vae,
+            video=images,
+            quadmask=torch.linspace(0, 1, 2 * 32 * 48).reshape(2, 32, 48),
+            width=48,
+            height=32,
+            length=requested,
+            batch_size=2,
+        )
+        assert GetLatentSize.execute(latent=inpaint["latent"])["picture_frames"] == (
+            13 if requested == 13 else 5
+        )
     assert "transformer_options" not in model.model_options or (
         "ar_config" not in model.model_options["transformer_options"]
     )

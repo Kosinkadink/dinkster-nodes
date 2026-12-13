@@ -127,4 +127,13 @@ class VOIDWarpedNoise(Node):
         samples = warped.permute(3, 0, 1, 2).unsqueeze(0)
         if batch_size > 1:
             samples = samples.repeat(batch_size, 1, 1, 1, 1)
-        return cls.outputs(LATENT={"samples": samples.to(management.intermediate_device())})
+        return cls.outputs(
+            LATENT={
+                "samples": samples.to(management.intermediate_device()),
+                "downscale_ratio_spacial": 8,
+                "description": {
+                    "kind": "video",
+                    "temporal": {"axis": 2, "first": 1, "stride": 4},
+                },
+            }
+        )

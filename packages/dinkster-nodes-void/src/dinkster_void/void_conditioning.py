@@ -201,7 +201,18 @@ class VOIDInpaintConditioning(Node):
             (batch_size, 16, latent_t, height // 8, width // 8),
             device=management.intermediate_device(),
         )
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(
+            positive=positive,
+            negative=negative,
+            latent={
+                "samples": latent,
+                "downscale_ratio_spacial": 8,
+                "description": {
+                    "kind": "video",
+                    "temporal": {"axis": 2, "first": 1, "stride": 4},
+                },
+            },
+        )
 
 
 class _NoiseFromLatent:
