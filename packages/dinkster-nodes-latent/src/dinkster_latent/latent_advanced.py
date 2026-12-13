@@ -30,6 +30,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 from .latent import float_input, replacement
 
@@ -71,6 +72,7 @@ def _schema(
     display_name: str,
     inputs: tuple[Input, ...],
     category: str,
+    source: str,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -78,7 +80,7 @@ def _schema(
         category=category,
         body=(
             *inputs,
-            Output("LATENT", _LATENT),
+            Output("LATENT", _LATENT, declared_facts=latent_kind_facts(source)),
         ),
     )
 
@@ -100,6 +102,7 @@ class LatentMultiply(Node):
                     ),
                 ),
                 "model/latent/advanced",
+                "samples",
             ),
             "LatentMultiply",
         )
@@ -148,7 +151,7 @@ class CombineLatents(Node):
                     collapsed=True,
                     rows=(batch_count_input(fixed_count=True),),
                 ),
-                Output("LATENT", _LATENT),
+                Output("LATENT", _LATENT, declared_facts=latent_kind_facts("samples1")),
             ),
         )
         for source, how in (
@@ -245,6 +248,7 @@ class LatentConcat(Node):
                     _combo("dim", ("x", "-x", "y", "-y", "t", "-t")),
                 ),
                 "model/latent/advanced",
+                "samples1",
             ),
             "LatentConcat",
         )
@@ -279,6 +283,7 @@ class LatentCut(Node):
                     _integer("amount", 1, 1, _MAX_RESOLUTION),
                 ),
                 "model/latent/advanced",
+                "samples",
             ),
             "LatentCut",
         )
@@ -345,6 +350,7 @@ class LatentCutToBatch(Node):
                     _integer("slice_size", 1, 1, _MAX_RESOLUTION),
                 ),
                 "model/latent/advanced",
+                "samples",
             ),
             "LatentCutToBatch",
         )
@@ -378,6 +384,7 @@ class LatentBatchSeedBehavior(Node):
                     _combo("seed_behavior", ("random", "fixed"), "fixed"),
                 ),
                 "model/latent/advanced",
+                "samples",
             ),
             "LatentBatchSeedBehavior",
         )

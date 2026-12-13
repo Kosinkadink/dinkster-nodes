@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -38,7 +39,7 @@ class TrimVideoLatent(Node):
                         default=0,
                         widget=NumberWidget(min=0, max=99999),
                     ),
-                    Output("LATENT", _LATENT),
+                    Output("LATENT", _LATENT, declared_facts=latent_kind_facts("samples")),
                 ),
             ),
             "TrimVideoLatent",
@@ -74,7 +75,7 @@ class NormalizeVideoLatentStart(Node):
                         default=5,
                         widget=NumberWidget(min=1, max=16384, step=1),
                     ),
-                    Output("latent", _LATENT),
+                    Output("latent", _LATENT, declared_facts=latent_kind_facts("latent")),
                 ),
             ),
             "NormalizeVideoLatentStart",

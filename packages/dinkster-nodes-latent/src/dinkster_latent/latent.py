@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     Choice,
     ComboOption,
     ComboWidget,
+    Formula,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -47,6 +48,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 from .scale import latent_scale
 
@@ -110,13 +112,18 @@ def _combo(name: str, options: tuple[str, ...]) -> Input:
 
 
 def _schema(
-    node_type: str, display_name: str, body: tuple[Any, ...], category: str = "model/latent"
+    node_type: str,
+    display_name: str,
+    body: tuple[Any, ...],
+    category: str = "model/latent",
+    *,
+    declared_facts: Mapping[str, Formula],
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         display_name=display_name,
         category=category,
-        body=(*body, Output("LATENT", _LATENT)),
+        body=(*body, Output("LATENT", _LATENT, declared_facts=declared_facts)),
     )
 
 
@@ -165,6 +172,7 @@ class EmptyLatentImage(Node):
                     _integer("height", 1024, 16, 16384, 8),
                     _integer("batch_size", 1, 1, 4096),
                 ),
+                declared_facts={"latent_kind": Formula('"picture"')},
             ),
             "EmptyLatentImage",
         )
@@ -338,6 +346,7 @@ class ResizeLatent(Node):
                     ),
                 ),
             ),
+            declared_facts=latent_kind_facts("samples"),
         )
         schema = replacement(
             schema,
@@ -503,6 +512,7 @@ class PickFromLatentBatch(Node):
                     ),
                 ),
             ),
+            declared_facts=latent_kind_facts("samples"),
         )
         schema = replacement(
             schema,
@@ -687,9 +697,9 @@ class SplitLatentBatch(Node):
             category="model/latent/batch",
             body=(
                 Input("batch", _LATENT),
-                Output("first", _LATENT),
+                Output("first", _LATENT, declared_facts=latent_kind_facts("batch")),
                 _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
-                Output("second", _LATENT, own_row=True),
+                Output("second", _LATENT, own_row=True, declared_facts=latent_kind_facts("batch")),
             ),
             replacements=(
                 ReplacementRule(
@@ -774,6 +784,7 @@ class RepeatLatentBatch(Node):
                 "Repeat Latent Batch",
                 (_SAMPLES, _integer("amount", 1, 1, 64)),
                 "model/latent/batch",
+                declared_facts=latent_kind_facts("samples"),
             ),
             "RepeatLatentBatch",
         )
@@ -896,6 +907,7 @@ class TransformLatent(Node):
                 _combo("flip", ("none", "horizontal", "vertical")),
                 _combo("rotate", ("none", "90 degrees", "180 degrees", "270 degrees")),
             ),
+            declared_facts=latent_kind_facts("samples"),
         )
         schema = replacement(
             schema,
@@ -953,6 +965,7 @@ class SetLatentNoiseMask(Node):
                         rows=(batch_count_input(fixed_count=True),),
                     ),
                 ),
+                declared_facts=latent_kind_facts("samples"),
             ),
             "SetLatentNoiseMask",
         )
@@ -985,6 +998,7 @@ class LatentCrop(Node):
                     _integer("y", 0, 0, 16384),
                 ),
                 "model/latent/transform",
+                declared_facts=latent_kind_facts("samples"),
             ),
             "LatentCrop",
         )
@@ -1036,6 +1050,7 @@ class LatentComposite(Node):
                         ),
                     ),
                 ),
+                declared_facts=latent_kind_facts("samples_to"),
             ),
             "LatentComposite",
         )
