@@ -17,8 +17,70 @@ from dinkster_api.v1 import (
 from dinkster_image.size import ImageInfo
 from dinkster_protocol import ExportSnapshot, use_export_snapshot
 from dinkster_schema import elaborate
+from dinkster_schema.reporting import use_reporter
 from dinkster_video.video_save import SaveVideo
 from PIL import Image
+
+
+@pytest.mark.usefixtures("saved_artifact_context")
+@pytest.mark.parametrize("codec", ["h265", "av1"])
+@pytest.mark.parametrize("depth", [None, "8-bit", "10-bit"])
+@pytest.mark.parametrize("translucent", [False, True])
+@pytest.mark.parametrize("source", ["images", "10-bit video"])
+def test_save_video_depth_default_and_successful_transparency_note(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    codec: str,
+    depth: str | None,
+    translucent: bool,
+    source: str,
+) -> None:
+    schema = elaborate(
+        SaveVideo.define_schema(),
+        {"video": None},
+        slot_variants={"video": "images", "format": codec},
+    )
+    field = schema.input("format.bit_depth")
+    assert field is not None and field.default == "same as the video"
+    assert field.widget is not None
+    assert field.widget.options == ("same as the video", "8-bit", "10-bit")
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(tmp_path), "mode": "readwrite"}],
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    images = np.ones((2, 64, 96, 4), dtype=np.float32)
+    images[..., :3] = [0.2, 0.4, 0.6]
+    if translucent:
+        images[1, ..., 3] = 0.25
+    logs = []
+    with use_reporter(lambda name, data, blob: logs.append(data) if name == "log" else None):
+        SaveVideo.execute(
+            video=SlotValue("images", images, {"fps": 5})
+            if source == "images"
+            else SlotValue("video", assemble_video(images, fps=5, bit_depth="10")),
+            format=Record(codec, {} if depth is None else {"bit_depth": depth}),
+            filename_prefix="chosen",
+        )
+    assert [log["level"] for log in logs] == (["info"] if translucent else [])
+    if translucent:
+        assert logs[0]["code"] == "transparency_over_black"
+        assert logs[0]["message"] == "See-through parts were saved over black in the chosen format."
+    path = next(tmp_path.glob("chosen_*"))
+    with av.open(path) as saved:
+        stream = saved.streams.video[0]
+        assert stream.codec_context.codec.canonical_name == ("hevc" if codec == "h265" else "av1")
+        assert stream.codec_context.format.components[0].bits == (
+            10 if depth == "10-bit" or depth is None and source == "10-bit video" else 8
+        )
+        frames = np.stack([frame.to_ndarray(format="rgb24") for frame in saved.decode(video=0)])
+    np.testing.assert_allclose(frames / 255, images[..., :3] * images[..., 3:], atol=0.025)
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
