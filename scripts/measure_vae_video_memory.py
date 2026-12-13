@@ -20,7 +20,7 @@ The old worker's image_input normalization precedes whole materialization.
 Load Video and current VAE Encode run through InProcessWorker.invoke. The
 observer at node entry rejects worker-side whole materialization/normalization;
 it delegates unchanged to the actual VAEEncode method and inherits its schema.
-The CPU smoke also supplies compact storage to test both input capabilities.
+The CPU smoke supplies compact-storage and edited controls for both capabilities.
 
 Host peaks are sampled summed process-tree RSS/PSS, not an exact allocation
 trace. RSS double-counts shared pages; PSS avoids that. Short-lived descendants
@@ -152,7 +152,13 @@ def child(spec: dict[str, Any], output: Path) -> None:
     from dinkster_inference_wire import register_inference_types
     from dinkster_latent.vae import VAEDecode, VAEEncode
     from dinkster_schema.reporting import use_reporter
-    from dinkster_values import TypeRegistry, image_input, is_edited_image, register_core_types
+    from dinkster_values import (
+        TypeRegistry,
+        edited_image_from_array,
+        image_input,
+        is_edited_image,
+        register_core_types,
+    )
     from dinkster_values.storage import image_storage_input, storage_dtype
     from dinkster_video.video_load import LoadVideo
 
@@ -374,12 +380,14 @@ def child(spec: dict[str, Any], output: Path) -> None:
                 )
             np.save(output / "decoded.npy", decoded.detach().cpu().numpy())
     if spec["smoke"] and spec["mode"] == "fixed":
-        # This small storage control also catches losing accepts_storage when
-        # the loader supplies edited values for every selected frame count.
+        # Both controls stay small and outside the encode measurement phases.
         storage = image_storage_input(frames["images"])
         storage_result = fixed_encode(storage)["samples"]
         if not torch.equal(samples, storage_result):
             raise ValueError("compact-storage worker input changes the fixed output")
+        edited_result = fixed_encode(edited_image_from_array(storage))["samples"]
+        if not torch.equal(samples, edited_result):
+            raise ValueError("edited worker input changes the fixed output")
     final = phase("finished")
     output_bytes = samples.numel() * samples.element_size()
     result = {
