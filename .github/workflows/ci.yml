@@ -36,6 +36,13 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pyright
       - run: uv run --no-sync pyright --pythonplatform Windows
+      - name: Check English node names against declarations
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          DINKSTER_ACCELERATOR: cpu
+        run: >-
+          uv run --no-sync pytest -q tests/test_first_party_node_ids.py
+          -k english_names_match_declarations --timeout=180
       - name: Prepare every pack runtime catalog
         env:
           CUDA_VISIBLE_DEVICES: ""
