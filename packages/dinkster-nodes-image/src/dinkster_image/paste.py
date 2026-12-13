@@ -11,7 +11,9 @@ import numpy as np
 from dinkster_api.v1 import (
     CORE_STRING,
     REGION_TYPE,
+    BooleanWidget,
     Choice,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -100,6 +102,7 @@ class PasteBack(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             "dinkster.image.paste_back",
+            version=2,
             display_name="Paste Back",
             category="image/compositing",
             search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
@@ -117,6 +120,13 @@ class PasteBack(Node):
                         replace(
                             combo("method", (*RESIZE_METHODS, "lanczos (full precision)")),
                             default="bilinear",
+                        ),
+                        Input(
+                            "antialias",
+                            BOOL,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            disabled=Formula("method not in ['bilinear', 'bicubic']"),
                         ),
                         replace(
                             combo("see_through_parts", ("show the original", "stay see-through")),
@@ -157,9 +167,31 @@ class PasteBack(Node):
             ReplacementPredicate.input_connected("use_combined_mask"),
             ReplacementPredicate.value_equals("use_combined_mask", True),
         )
+        saved_inputs = tuple(row.id for row in schema.inputs if row.id != "antialias")
         return replace(
             schema,
             replacements=(
+                ReplacementRule(
+                    schema.node_type,
+                    migration=ReplacementMigration(saved_inputs),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.not_(
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.value_present("antialias"),
+                                    ReplacementPredicate.input_connected("antialias"),
+                                    ReplacementPredicate.input_controlled("antialias"),
+                                )
+                            ),
+                            inputs={
+                                **{name: MappingSource.copy(name) for name in saved_inputs},
+                                "antialias": MappingSource.constant(False),
+                            },
+                            outputs={"image": "image"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "ImageUncropByMask",
                     migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
@@ -179,6 +211,7 @@ class PasteBack(Node):
                                 "mask": MappingSource.copy("mask"),
                                 "region": MappingSource.copy("bbox"),
                                 "method": MappingSource.constant("lanczos"),
+                                "antialias": MappingSource.constant(False),
                                 "see_through_parts": MappingSource.constant("stay see-through"),
                             },
                             outputs={"image": "image"},
@@ -239,6 +272,8 @@ class PasteBack(Node):
                                 "original": MappingSource.copy("original_images"),
                                 "crop": MappingSource.copy("cropped_images"),
                                 "region": MappingSource.copy("bboxes"),
+                                "method": MappingSource.constant("bicubic"),
+                                "antialias": MappingSource.constant(True),
                             },
                             outputs={"image": "IMAGE"},
                             warning=" ".join(
@@ -247,11 +282,6 @@ class PasteBack(Node):
                                     (blend_loss, "Edge blending is not kept."),
                                     (scale_loss, "The crop is not rescaled."),
                                     (edges_loss, "The edge switches are not kept."),
-                                    (
-                                        True,
-                                        "When the crop is resized to fit, "
-                                        "a different resize filter is used.",
-                                    ),
                                 )
                                 if changed
                             ),
@@ -315,6 +345,8 @@ class PasteBack(Node):
                                 "original": MappingSource.copy("original_images"),
                                 "crop": MappingSource.copy("cropped_images"),
                                 "region": MappingSource.copy("bboxes"),
+                                "method": MappingSource.constant("bicubic"),
+                                "antialias": MappingSource.constant(True),
                             },
                             outputs={"image": "IMAGE"},
                             warning=" ".join(
@@ -330,11 +362,6 @@ class PasteBack(Node):
                                         combined_loss,
                                         "Each frame is pasted at its own box, "
                                         "not one combined box.",
-                                    ),
-                                    (
-                                        True,
-                                        "When the crop is resized to fit, "
-                                        "a different resize filter is used.",
                                     ),
                                 )
                                 if changed
@@ -359,6 +386,7 @@ class PasteBack(Node):
         mask: Any = None,
         feather: int = 0,
         method: str = "bilinear",
+        antialias: bool = True,
         see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
@@ -383,7 +411,7 @@ class PasteBack(Node):
                     [crops[index : index + 1]],
                     Record(
                         "resize to the first",
-                        {"method": method, "fit": "stretch", "antialias": False},
+                        {"method": method, "fit": "stretch", "antialias": antialias},
                     ),
                     target_size=(h, w),
                 )[0][0]

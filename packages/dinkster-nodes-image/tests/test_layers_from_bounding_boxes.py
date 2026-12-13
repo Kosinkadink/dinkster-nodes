@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import Record
+from dinkster_api.v1 import Record, Region, RegionItem, Regions
 from dinkster_image.layers_from_bounding_boxes import LayersFromBoundingBoxes
 
 
@@ -195,3 +195,35 @@ def test_layer_crop_disabled_preserves_scaling_and_repeats_last_short_mask():
     assert (layers[0]["x"], layers[0]["y"], layers[0]["w"], layers[0]["h"]) == (8, 9, 15, 17)
     np.testing.assert_array_equal(layers[1]["mask"], mask[1:2])
     np.testing.assert_array_equal(layers[2]["mask"], mask[1:2])
+
+
+def test_region_frames_follow_the_count_policy_without_changing_picture_pairing():
+    image = np.arange(3 * 5 * 7 * 3, dtype=np.float32).reshape(3, 5, 7, 3) / 315
+    mask = np.arange(3 * 5 * 7, dtype=np.float32).reshape(3, 5, 7) / 105
+    frames = tuple(
+        (RegionItem(Region(index + 1, index, 2, 3), f"guide-{index}"),) for index in range(4)
+    )
+    for count, policy, selected in (
+        (2, "repeat the last", [0, 1, 1]),
+        (2, "cycle", [0, 1, 0]),
+        (2, "stop at the shorter", [0, 1]),
+        (4, "repeat the last", [0, 1, 2]),
+        (1, "repeat the last", [0, 0, 0]),
+        (3, "repeat the last", [0, 1, 2]),
+    ):
+        layers: Any = LayersFromBoundingBoxes.execute(
+            image=image,
+            mask=mask,
+            bboxes=Regions(frames[:count], (5, 7)),
+            if_counts_differ=policy,
+        )["LAYERS"]["layers"]
+        assert [(layer["x"], layer["y"], layer["name"]) for layer in layers] == [
+            (index + 1, index, f"guide-{index}") for index in selected
+        ]
+        for frame_index, layer in enumerate(layers):
+            np.testing.assert_array_equal(layer["image"], image[frame_index : frame_index + 1])
+            np.testing.assert_array_equal(layer["mask"], mask[frame_index : frame_index + 1])
+    assert (
+        LayersFromBoundingBoxes.execute(image=image, bboxes=Regions((), (5, 7)))["LAYERS"]["layers"]
+        == []
+    )

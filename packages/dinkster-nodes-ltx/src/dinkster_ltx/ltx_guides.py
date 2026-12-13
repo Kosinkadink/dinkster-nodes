@@ -27,7 +27,11 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
-from .ltx_video_conditioning import get_noise_mask, video_vae_downscale_factors
+from .ltx_video_conditioning import (
+    get_noise_mask,
+    latent_with_guide_samples,
+    video_vae_downscale_factors,
+)
 
 
 def conditioning_get_any_value(
@@ -244,7 +248,7 @@ def add_image_guide(
         causal_fix=causal_fix,
         attention_mask=materialize_image(attention_mask) if attention_mask is not None else None,
     )
-    return positive, negative, {"samples": samples, "noise_mask": mask}
+    return positive, negative, latent_with_guide_samples(source, samples, mask)
 
 
 class GetICLoRAParameters(Node):
@@ -467,5 +471,5 @@ class LTXVAddLatentGuide(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={**source, "samples": samples, "noise_mask": mask},
+            latent=latent_with_guide_samples(source, samples, mask),
         )

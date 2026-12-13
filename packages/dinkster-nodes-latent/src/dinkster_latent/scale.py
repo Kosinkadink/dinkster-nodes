@@ -13,14 +13,26 @@ def latent_scale(
     samples = latent.get("samples")
     frames = samples.shape[-3] if samples is not None and samples.ndim == 5 else 1
     picture_frames = None
-    if vae is not None:
-        spatial = int(vae.spacial_compression_decode())
-        if samples is not None and samples.ndim == 5:
-            picture_frames = int(vae.upscale_ratio[0](frames))
+    spatial = (
+        int(vae.spacial_compression_decode())
+        if vae is not None
+        else latent.get("downscale_ratio_spacial")
+    )
+    description = latent.get("description", {})
+    temporal = description.get("temporal")
+    if description.get("kind") == "video" and temporal is not None and samples is not None:
+        count = samples.shape[temporal["axis"]]
+        if "sizes" in temporal:
+            picture_frames = sum(temporal["sizes"])
         else:
-            picture_frames = 1
+            picture_frames = temporal["first"] + (count - 1) * temporal["stride"] if count else 0
+    elif description.get("kind") == "picture":
+        picture_frames = 1
+    elif vae is not None:
+        picture_frames = (
+            int(vae.upscale_ratio[0](frames)) if samples is not None and samples.ndim == 5 else 1
+        )
     else:
-        spatial = latent.get("downscale_ratio_spacial")
         if samples is not None and samples.ndim == 4:
             picture_frames = 1
         elif latent.get("frame_count_latent") == frames:

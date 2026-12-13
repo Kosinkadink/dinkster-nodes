@@ -1254,7 +1254,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-latent"
-version = "0.0.17"
+version = "0.0.18"
 source = { editable = "packages/dinkster-nodes-latent" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1294,7 +1294,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-ltx"
-version = "0.0.16"
+version = "0.0.17"
 source = { editable = "packages/dinkster-nodes-ltx" }
 dependencies = [
     { name = "av" },
@@ -1975,7 +1975,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },

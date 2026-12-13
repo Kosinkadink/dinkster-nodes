@@ -53,7 +53,9 @@ native, KJNodes, and Essentials workflows migrate to this single schema.
 `Crop` provides steady or following selections for images, masks and videos.
 `Paste Back` places cropped images into each supplied region, with soft mask
 coverage and optional feathering. A single regions frame applies to every
-image in a batch.
+image in a batch. Saved documents without an antialias setting migrate to off;
+new nodes and executable API graphs that omit it use on. API callers preserving
+the older fitting must send `antialias: false` explicitly.
 
 Graph-native composition uses `dinkster.layers` as the ordered runtime value and
 keeps source pixels in graph topology. Add Layer appends an image batch and its

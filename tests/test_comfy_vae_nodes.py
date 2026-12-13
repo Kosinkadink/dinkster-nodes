@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import pytest
 from dinkster_api.v1 import Node, inference_nodes, initialize_inference_process
+from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.vae import VAEDecode, VAEEncode
 
 
@@ -128,11 +129,30 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
         cells = result["samples"].shape[packing["axis"]]
         assert packing["first"] + (cells - 1) * packing["stride"] == decoded.shape[0]
 
+        guided = {
+            "samples": torch.cat((result["samples"], result["samples"][:, :, :1]), dim=2),
+            "description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 1, 1, 0]}},
+        }
+        for vae in (None, tiny_vae):
+            info = GetLatentSize.execute(latent=guided, vae=vae)
+            assert info["picture_frames"] == decoded.shape[0]
+            assert info["frames"] == 4 and info["is_video"] is True
+        axis0 = {
+            "samples": result["samples"][0].movedim(1, 0),
+            "description": {"kind": "video", "temporal": {"axis": 0, "first": 1, "stride": 1}},
+        }
+        info = GetLatentSize.execute(latent=axis0, vae=tiny_vae)
+        assert info["picture_frames"] == 3 and info["frames"] == 3
+        assert info["is_video"] is True and info["batch_size"] == 1
+
     tiny_vae.not_video = True
     pictures = cast(dict[str, Any], VAEEncode.execute(vae=tiny_vae, pixels=pixels)["LATENT"])
     assert pictures["samples"].ndim == result["samples"].ndim
     assert pictures["description"]["kind"] == "picture"
     assert "temporal" not in pictures["description"]
+    info = GetLatentSize.execute(latent=pictures, vae=tiny_vae)
+    assert info["is_video"] is False and info["frames"] == 1
+    assert info["picture_frames"] == 1
 
 
 @pytest.mark.parametrize("fail", (False, True))
