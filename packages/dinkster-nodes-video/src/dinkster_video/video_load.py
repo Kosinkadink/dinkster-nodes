@@ -128,6 +128,7 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                         },
                         warning=warning,
                         discard_inputs=("meta_batch", "video") if path else ("meta_batch",),
+                        warning_inputs=("video",) if path else (),
                     )
                 )
         rules.append(

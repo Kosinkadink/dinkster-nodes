@@ -112,6 +112,11 @@ class NativeImageCompare(Node):
                                 "image_b": MappingSource.link("images.image1"),
                             },
                             discard_inputs=("mask", "fps", "images.image2", "images.image3"),
+                            warning_inputs=(
+                                "fps",
+                                *(("images.image2", "images.image3") if extra else ()),
+                                *(("mask",) if mask else ()),
+                            ),
                             warning=" ".join(
                                 (
                                     "The playback rate is not kept.",

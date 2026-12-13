@@ -339,6 +339,7 @@ class BatchLatentsNode(Node):
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
                             discard_inputs=("merge_strategy", "scale_method", "crop"),
                             warning="Bislerp scaling becomes bilinear." if bislerp else "",
+                            warning_inputs=("scale_method",) if bislerp else (),
                         )
                         for strategy, size_policy in (
                             ("match larger", "resize to the largest"),
