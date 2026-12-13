@@ -83,13 +83,15 @@ def _capture_x0(output: dict[str, object]) -> Any:
 
 
 def _prepare_latent(
-    model: Any, latent_image: object
+    model: Any, latent_image: object, *, model_negative: Any = None
 ) -> tuple[dict[str, object], object, object, object | None]:
     materialized = materialize_latent(latent_image)
     if not isinstance(materialized, Mapping):
         raise TypeError("latent_image must be a mapping")
     source = dict(cast(Mapping[str, object], materialized))
     validate_sampling_latent(source, model)
+    if model_negative is not None:
+        validate_sampling_latent(source, model_negative)
     public_samples = source.get("samples")
     if public_samples is None:
         raise ValueError("latent_image is missing samples")
@@ -254,7 +256,9 @@ class SamplerCustomAdvanced(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         latent, public_samples, samples, noise_mask = _prepare_latent(
-            guider.model_patcher, latent_image
+            guider.model_patcher,
+            latent_image,
+            model_negative=getattr(guider, "uncond_model_patcher", None),
         )
         x0_output: dict[str, object] = {}
         callback = _capture_x0(x0_output)
