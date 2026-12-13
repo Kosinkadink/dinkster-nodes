@@ -1075,31 +1075,6 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
             migration=ReplacementMigration(("video", "crop")),
         ),
         ReplacementRule(
-            from_type="ImageCropToMask",
-            cases=(
-                ReplacementCase.build(
-                    target,
-                    inputs={
-                        "input": MappingSource.copy("images"),
-                        "set_by.mask": MappingSource.copy("masks"),
-                        "set_by.grow": MappingSource.copy("pad_factor"),
-                        "set_by.ratio": MappingSource.constant("1:1"),
-                    },
-                    outputs={"result_kind.result": "IMAGE"},
-                    slot_variants={
-                        "input": "image",
-                        "set_by": "mask",
-                        "set_by.box": "steady",
-                        "set_by.if_sizes_differ": "stop",
-                        "result_kind": "batch",
-                    },
-                ),
-            ),
-            migration=ReplacementMigration(
-                ("images", "masks", "width", "height", "pad_factor", "grow_mask", "background")
-            ),
-        ),
-        ReplacementRule(
             from_type="ImageCropByMask",
             source_body=(Input("image", _IMAGE), Input("mask", _MASK), Output("image", _IMAGE)),
             migration=ReplacementMigration(("image", "mask")),
