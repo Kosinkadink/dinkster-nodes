@@ -26,12 +26,14 @@ from PIL import Image
 @pytest.mark.parametrize("codec", ["h265", "av1"])
 @pytest.mark.parametrize("depth", [None, "8-bit", "10-bit"])
 @pytest.mark.parametrize("translucent", [False, True])
+@pytest.mark.parametrize("source", ["images", "10-bit video"])
 def test_save_video_depth_default_and_successful_transparency_note(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     codec: str,
     depth: str | None,
     translucent: bool,
+    source: str,
 ) -> None:
     schema = elaborate(
         SaveVideo.define_schema(),
@@ -60,7 +62,9 @@ def test_save_video_depth_default_and_successful_transparency_note(
     logs = []
     with use_reporter(lambda name, data, blob: logs.append(data) if name == "log" else None):
         SaveVideo.execute(
-            video=SlotValue("images", images, {"fps": 5}),
+            video=SlotValue("images", images, {"fps": 5})
+            if source == "images"
+            else SlotValue("video", assemble_video(images, fps=5, bit_depth="10")),
             format=Record(codec, {} if depth is None else {"bit_depth": depth}),
             filename_prefix="chosen",
         )
@@ -72,7 +76,9 @@ def test_save_video_depth_default_and_successful_transparency_note(
     with av.open(path) as saved:
         stream = saved.streams.video[0]
         assert stream.codec_context.codec.canonical_name == ("hevc" if codec == "h265" else "av1")
-        assert stream.codec_context.format.components[0].bits == (10 if depth == "10-bit" else 8)
+        assert stream.codec_context.format.components[0].bits == (
+            10 if depth == "10-bit" or depth is None and source == "10-bit video" else 8
+        )
         frames = np.stack([frame.to_ndarray(format="rgb24") for frame in saved.decode(video=0)])
     np.testing.assert_allclose(frames / 255, images[..., :3] * images[..., 3:], atol=0.025)
 
