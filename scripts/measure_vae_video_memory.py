@@ -632,11 +632,11 @@ def main() -> None:
         not smoke
         and args.device == "cuda"
         and (
-            not os.environ.get("CUDA_VISIBLE_DEVICES", "").startswith("GPU-66e690fe")
+            not os.environ.get("CUDA_VISIBLE_DEVICES", "").startswith("GPU-")
             or os.environ.get("DINKSTER_ACCELERATOR") == "cpu"
         )
     ):
-        parser.error("device runs require the RipperPC GPU2 claim's UUID visibility")
+        parser.error("device runs require a claimed NVIDIA GPU's UUID visibility")
     if args.threads < 1 or args.timeout <= 0 or (not smoke and min(args.counts) < 1):
         parser.error("threads, timeout and counts must be positive")
     old_sd = args.old_sd.resolve(strict=True)
