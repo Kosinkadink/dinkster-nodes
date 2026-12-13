@@ -247,3 +247,21 @@ def test_ltx_image_conditioning_keeps_frame_coverage_and_source_metadata() -> No
         "kind": "video",
         "temporal": {"axis": 2, "first": 1, "stride": 8},
     }
+    pictures = cast(
+        dict[str, Any],
+        LTXVSeparateGeneratedKeyframes.execute(
+            positive=generated["positive"],
+            negative=generated["negative"],
+            latent=augmented,
+            keyframes_to_batch=True,
+        )["keyframes"],
+    )
+    info = GetLatentSize.execute(latent=pictures)
+    assert info["is_video"] is False
+    assert info["picture_frames"] == 1
+    assert info["batch_size"] == 2
+    assert (info["pixel_height"], info["pixel_width"]) == (64, 96)
+    for sample, reference in zip(
+        pictures["samples"].split(1), (encoded, replacement_encoded), strict=True
+    ):
+        torch.testing.assert_close(sample, reference, atol=0, rtol=0)

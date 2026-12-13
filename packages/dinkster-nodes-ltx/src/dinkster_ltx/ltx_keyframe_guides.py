@@ -688,13 +688,18 @@ class LTXVSeparateGeneratedKeyframes(Node):
         pixel_frames = record.get("num_pixel_frames")
         if pixel_frames is None:
             pixel_frames = (first - 1) * 8 + 1
+        keyframes: dict[str, Any] = {
+            "samples": keyframe_samples,
+            "generated_keyframe_indices": list(record["frame_indices"]),
+            "generated_keyframe_num_frames": int(pixel_frames),
+        }
+        if keyframes_to_batch:
+            keyframes["description"] = {"kind": "picture"}
+            if "downscale_ratio_spacial" in source:
+                keyframes["downscale_ratio_spacial"] = source["downscale_ratio_spacial"]
         return cls.outputs(
             positive=conditions[0],
             negative=conditions[1],
             latent=latent_with_guide_samples(source, video_samples, video_mask),
-            keyframes={
-                "samples": keyframe_samples,
-                "generated_keyframe_indices": list(record["frame_indices"]),
-                "generated_keyframe_num_frames": int(pixel_frames),
-            },
+            keyframes=keyframes,
         )
