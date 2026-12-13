@@ -408,9 +408,7 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
             return cls.outputs(
                 original=original,
                 crop=piece,
-                mask=np.array(
-                    [[[0, 0.25, 0.5, 1], [1, 0.75, 0.25, 0], [0.5, 0, 1, 0.75]]], dtype="f"
-                ),
+                mask=np.arange(35, dtype="f").reshape(1, 7, 5) % 7 / 6,
                 region=Regions(((RegionItem(Region(2, 3, 4, 3)),),)),
             )
 
@@ -505,9 +503,16 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
             coverage = (
                 1
                 if square
-                else np.array(
-                    [[[0, 0.25, 0.5, 1], [1, 0.75, 0.25, 0], [0.5, 0, 1, 0.75]]], dtype="f"
-                )[..., None]
+                else torch.nn.functional.interpolate(
+                    torch.from_numpy(np.arange(35, dtype="f").reshape(1, 1, 7, 5) % 7 / 6),
+                    size=(3, 4),
+                    mode="bicubic",
+                    align_corners=False,
+                    antialias=True,
+                )
+                .clamp(0, 1)
+                .permute(0, 2, 3, 1)
+                .numpy()
             )
             expected[:, 3:6, 2:6] = fitted * coverage + 0.2 * (1 - coverage)
             np.testing.assert_allclose(

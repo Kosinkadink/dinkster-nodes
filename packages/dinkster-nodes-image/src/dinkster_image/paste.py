@@ -129,6 +129,11 @@ class PasteBack(Node):
                             disabled=Formula("method not in ['bilinear', 'bicubic']"),
                         ),
                         replace(
+                            combo("mask_method", ("bilinear", "same as the piece")),
+                            label="mask method",
+                            visible=Formula("linked(mask)"),
+                        ),
+                        replace(
                             combo("see_through_parts", ("show the original", "stay see-through")),
                             label="see-through parts",
                         ),
@@ -159,7 +164,9 @@ class PasteBack(Node):
                 )
             ),
         )
-        saved_inputs = tuple(row.id for row in schema.inputs if row.id != "antialias")
+        saved_inputs = tuple(
+            row.id for row in schema.inputs if row.id not in {"antialias", "mask_method"}
+        )
         return replace(
             schema,
             replacements=(
@@ -204,6 +211,7 @@ class PasteBack(Node):
                                 "region": MappingSource.copy("bbox"),
                                 "method": MappingSource.constant("lanczos"),
                                 "antialias": MappingSource.constant(False),
+                                "mask_method": MappingSource.constant("bilinear"),
                                 "see_through_parts": MappingSource.constant("stay see-through"),
                             },
                             outputs={"image": "image"},
@@ -348,6 +356,7 @@ class PasteBack(Node):
                                 ),
                                 "method": MappingSource.constant("bicubic"),
                                 "antialias": MappingSource.constant(True),
+                                "mask_method": MappingSource.constant("same as the piece"),
                             },
                             outputs={"image": "IMAGE"},
                             discard_inputs=(
@@ -383,6 +392,7 @@ class PasteBack(Node):
         feather: int = 0,
         method: str = "bilinear",
         antialias: bool = True,
+        mask_method: str = "bilinear",
         see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
@@ -417,7 +427,15 @@ class PasteBack(Node):
                         [masks[index : index + 1]],
                         Record(
                             "resize to the first",
-                            {"method": "bilinear", "fit": "stretch", "antialias": False},
+                            {
+                                "method": method
+                                if mask_method == "same as the piece"
+                                else "bilinear",
+                                "fit": "stretch",
+                                "antialias": antialias
+                                if mask_method == "same as the piece"
+                                else False,
+                            },
                         ),
                         target_size=(h, w),
                     )[0][0]
