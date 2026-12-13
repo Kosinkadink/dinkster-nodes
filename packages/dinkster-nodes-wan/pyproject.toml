@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-wan"
-version = "0.0.17"
+version = "0.0.18"
 description = "Dinkster wan model nodes"
 requires-python = ">=3.12"
 dependencies = [
