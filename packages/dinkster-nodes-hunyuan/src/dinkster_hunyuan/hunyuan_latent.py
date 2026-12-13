@@ -128,5 +128,7 @@ class HunyuanRefinerLatent(Node):
                     [samples.shape[0], 32, *samples.shape[-3:]],
                     device=management.intermediate_device(),
                 ),
+                "description": {"kind": "picture"},
+                "downscale_ratio_spacial": 16,
             },
         )

@@ -54,3 +54,19 @@ def test_hunyuan_image_latent_schemas_match_the_fixed_reference_contract() -> No
     ]
     assert schema_to_wire(empty_schema)
     assert schema_to_wire(refiner_schema)
+
+
+def test_hunyuan_refiner_reports_picture_dimensions_without_a_vae() -> None:
+    import pytest
+    from dinkster_latent.image_dimensions import GetLatentSize
+
+    torch = pytest.importorskip("torch")
+    source = torch.linspace(-1, 2, 2 * 64 * 1 * 3 * 5).reshape(2, 64, 1, 3, 5)
+    result = HunyuanRefinerLatent.execute(
+        positive=[], negative=[], latent={"samples": source}, noise_augmentation=0.1
+    )
+    info = GetLatentSize.execute(latent=result["latent"])
+    assert info["is_video"] is False
+    assert info["picture_frames"] == 1
+    assert info["batch_size"] == 2
+    assert (info["pixel_width"], info["pixel_height"]) == (80, 48)
