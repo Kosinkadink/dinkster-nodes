@@ -43,7 +43,7 @@ from dinkster_api.v1 import (
     coerce_video,
 )
 
-from .video_frames import frame_estimates, frame_outputs, window_outputs, window_rows
+from .video_frames import FIT_RULES, frame_estimates, frame_outputs, window_outputs, window_rows
 
 
 def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
@@ -57,11 +57,12 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
         ffmpeg = "FFmpeg" in source
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for trim, every, model, vae in product(
+        for trim, every, model, vae, unchanged_size in product(
             (False, True) if ffmpeg else (False,),
             (True,) if ffmpeg else (True, False),
             ("None", "AnimateDiff", "Mochi", "LTXV", "Hunyuan", "Cosmos", "Wan", "H3"),
             (False, True),
+            (False, True) if ffmpeg else (False,),
         ):
             nodes: dict[str, ReplacementNode] = {}
             links: list[ReplacementLink] = []
@@ -72,6 +73,12 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                 "bicubic (ffmpeg)" if ffmpeg else "lanczos"
             )
             variants[window + "fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
+            if unchanged_size:
+                _, step, extra = FIT_RULES[variants[window + "fit_to"]]
+                variants[window + "fit_to"] = "custom"
+                inputs[window + "fit_to.size_multiple"] = MappingSource.constant(1)
+                inputs[window + "fit_to.frame_step"] = MappingSource.constant(step)
+                inputs[window + "fit_to.frame_extra"] = MappingSource.constant(extra)
             variants[window + "pick"] = "every-frame" if every else "every-nth"
             variants[window + "load_as"] = "latent" if vae else "images"
             if vae:
@@ -119,6 +126,24 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                     ),
                 ),
             ]
+            if ffmpeg:
+                zero_dimensions = ReplacementPredicate.all_of(
+                    *(
+                        ReplacementPredicate.all_of(
+                            ReplacementPredicate.not_(ReplacementPredicate.input_controlled(name)),
+                            ReplacementPredicate.any_of(
+                                ReplacementPredicate.value_equals(name, 0),
+                                ReplacementPredicate.not_(ReplacementPredicate.value_present(name)),
+                            ),
+                        )
+                        for name in ("custom_width", "custom_height")
+                    )
+                )
+                conditions.append(
+                    zero_dimensions
+                    if unchanged_size
+                    else ReplacementPredicate.not_(zero_dimensions)
+                )
             if not ffmpeg and every:
                 conditions.extend(
                     (

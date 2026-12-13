@@ -135,7 +135,8 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
         ("VHS_LoadVideoFFmpegPath", 0.5),
     ],
 )
-def test_video_import_preserves_model_fit(source: str, start: float) -> None:
+@pytest.mark.parametrize("width", [None, 0, 34])
+def test_video_import_preserves_model_fit(source: str, start: float, width: int | None) -> None:
     from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
     from dinkster_schema import build_schemas
     from dinkster_video import NODES
@@ -159,7 +160,7 @@ def test_video_import_preserves_model_fit(source: str, start: float) -> None:
             {
                 "video": "clip.mp4",
                 "start_time": start,
-                "custom_width": 34,
+                **({"custom_width": width} if width is not None else {}),
                 "frame_load_cap": 19,
                 "select_every_nth": 3,
                 **({"format": saved} if saved is not None else {}),
@@ -180,8 +181,25 @@ def test_video_import_preserves_model_fit(source: str, start: float) -> None:
         else:
             frames = migrated.nodes["load"]
             prefix = "frames."
-        assert frames.slot_variants[prefix + "fit_to"] == expected
-        assert frames.inputs[prefix + "width"] == 34
+        if "FFmpeg" in source and not width:
+            assert frames.slot_variants[prefix + "fit_to"] == "custom"
+            assert frames.inputs[prefix + "fit_to.size_multiple"] == 1
+            step, extra = {
+                "nothing": (1, 0),
+                "AnimateDiff": (1, 0),
+                "Mochi": (6, 1),
+                "LTXV": (8, 1),
+                "Hunyuan": (4, 1),
+                "Cosmos": (8, 1),
+                "Wan": (4, 1),
+                "MiniMax H3": (17, 5),
+            }[expected]
+            assert frames.inputs[prefix + "fit_to.frame_step"] == step
+            assert frames.inputs[prefix + "fit_to.frame_extra"] == extra
+        else:
+            assert frames.slot_variants[prefix + "fit_to"] == expected
+        if width is not None:
+            assert frames.inputs[prefix + "width"] == width
         assert frames.inputs[prefix + "frame_count"] == 19
         assert frames.inputs[prefix + "method"] == (
             "bicubic (ffmpeg)" if "FFmpeg" in source else "lanczos"
