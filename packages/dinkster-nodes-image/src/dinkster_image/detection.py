@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
+    IMAGE_TYPE,
     MASK_TYPE,
     REGION_TYPE,
     BooleanWidget,
@@ -37,6 +38,7 @@ from dinkster_api.v1 import (
 )
 from scipy import ndimage
 
+from .drawing import draw_region_masks
 from .support import MAX_DIMENSION
 from .support import combo_input as _combo
 from .support import mask_array as _mask_array
@@ -376,7 +378,15 @@ class RegionsToMasks(Node):
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Output("masks", TypeExpr.list_of(TypeExpr.list_of(MASK))),
-                Output("combined", MASK, preview=True),
+                Output("combined", MASK),
+                # The node shows every region of a frame told apart, without a socket.
+                Output(
+                    "drawn",
+                    TypeExpr.concrete(IMAGE_TYPE),
+                    preview=True,
+                    visible=False,
+                    optional=True,
+                ),
             ),
         )
         selected = ReplacementCase.build(
@@ -432,6 +442,7 @@ class RegionsToMasks(Node):
             height, width = regions.image_size
         _validate_canvas(width, height, max(1, len(regions.frames)))
         masks: list[list[np.ndarray]] = []
+        shown: list[list[tuple[RegionItem, np.ndarray]]] = []
         combined = np.zeros((len(regions.frames), height, width), dtype=np.float32)
         for index, frame in enumerate(regions.frames):
             frame_masks: list[np.ndarray] = []
@@ -445,7 +456,9 @@ class RegionsToMasks(Node):
                 frame_masks.append(pixels[None])
                 np.maximum(combined[index], pixels, out=combined[index])
             masks.append(frame_masks)
-        return cls.outputs(masks=masks, combined=combined)
+            shown.append([(item, mask[0]) for item, mask in zip(frame, frame_masks, strict=True)])
+        drawn = draw_region_masks(shown, width, height) if shown else ABSENT
+        return cls.outputs(masks=masks, combined=combined, drawn=drawn)
 
 
 REGION_NODES: tuple[type[Node], ...] = (
