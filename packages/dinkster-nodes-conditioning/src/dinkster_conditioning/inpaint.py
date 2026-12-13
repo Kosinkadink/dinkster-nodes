@@ -22,9 +22,9 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_latent.scale import encoded_latent
 from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.latent_scale import encoded_latent
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 

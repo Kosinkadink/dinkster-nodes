@@ -49,8 +49,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
 from dinkster_pack_helpers.latent_description import latent_kind_facts
-
-from .scale import latent_scale
+from dinkster_pack_helpers.latent_scale import latent_scale
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 _SAMPLES = Input("samples", _LATENT, label="latent")

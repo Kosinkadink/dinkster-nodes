@@ -23,8 +23,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-
-from .scale import encoded_latent
+from dinkster_pack_helpers.latent_scale import encoded_latent
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 

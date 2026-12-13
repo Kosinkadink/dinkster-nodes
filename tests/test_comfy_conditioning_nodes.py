@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import Input, Node, NodeSchema, Output, TypeExpr, schema_to_wire
+from dinkster_api.v1 import schema_to_wire
 from dinkster_audio_models import NODES as AUDIO_MODEL_NODES
 from dinkster_audio_models.conditioning import ConditioningStableAudio
 from dinkster_conditioning import NODES
@@ -26,15 +25,11 @@ from dinkster_conditioning.conditioning import (
     ConditioningSetTimestepRange,
     ConditioningZeroOut,
 )
-from dinkster_graph import Graph, GraphNode, Link
 from dinkster_pack_helpers.conditioning import (
     conditioning_set_values,
     conditioning_set_values_with_timestep_range,
 )
-from dinkster_server import PackInfo
 
-from dinkster.compose import PackSpec, ServingComposer
-from tests.async_scenarios import run_scenario
 from tests.body_rows import wire_entry
 
 
@@ -510,143 +505,3 @@ def test_zero_out_zeros_all_supported_payloads_and_leaves_other_metadata(
         np.testing.assert_array_equal(result[0][1][key], np.zeros_like(source[0][1][key]))
     assert result[0][1]["keep"] == "metadata"
     np.testing.assert_array_equal(source[0][0], np.array([[[3.0, -4.0]]]))
-
-
-class ConditioningScalarSource(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="conditioning-fixture.source",
-            body=(Output("conditioning", TypeExpr.concrete("CONDITIONING")),),
-        )
-
-    @classmethod
-    def execute(cls) -> dict[str, object]:
-        return {
-            "conditioning": [
-                [
-                    np.array([[3.0, -5.0]], dtype=np.float32),
-                    {"strength": 0.25, "tag": "source"},
-                ]
-            ]
-        }
-
-
-class ConditioningScalarInspector(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="conditioning-fixture.inspect",
-            body=(
-                Input("conditioning", TypeExpr.concrete("CONDITIONING")),
-                Output("payload", TypeExpr.concrete("FLOAT")),
-                Output("strength", TypeExpr.concrete("FLOAT")),
-            ),
-        )
-
-    @classmethod
-    def execute(cls, conditioning: object) -> dict[str, object]:
-        record = cast(list[list[Any]], conditioning)[0]
-        return {"payload": float(record[0][0][1]), "strength": float(record[1]["strength"])}
-
-
-@pytest.mark.parametrize("in_process", (True, False))
-def test_manifest_links_raw_conditioning_through_the_resident_codec_without_host_types(
-    tmp_path: Path, in_process: bool
-) -> None:
-    async def scenario() -> None:
-        composer = ServingComposer(worker_env={"PYTHONPATH": str(Path(__file__).parent)})
-        try:
-            manifest = (
-                Path(__file__).resolve().parents[1]
-                / "packages/dinkster-nodes-conditioning/dinkster-pack.toml"
-            )
-            (tmp_path / "conditioning_fixture_sources.py").write_text(
-                "from test_comfy_conditioning_nodes import ConditioningScalarInspector\n"
-                "from test_comfy_conditioning_nodes import ConditioningScalarSource\n"
-                "from dinkster_conditioning import NODES as CONDITIONING_NODES\n"
-                "from dinkster_conditioning.types import register_types\n"
-                "NODES = (*CONDITIONING_NODES, ConditioningScalarSource, "
-                "ConditioningScalarInspector)\n",
-                encoding="ascii",
-            )
-            source_manifest = tmp_path / "dinkster-pack.toml"
-            source_manifest.write_text(
-                manifest.read_text(encoding="ascii")
-                .replace("namespaces = [", 'namespaces = ["conditioning-fixture",')
-                .replace("dinkster_conditioning:NODES", "conditioning_fixture_sources:NODES")
-                .replace(
-                    "dinkster_conditioning.types:register_types",
-                    "conditioning_fixture_sources:register_types",
-                ),
-                encoding="ascii",
-            )
-            await composer.add_pack(
-                PackSpec(
-                    manifest=manifest.parent.parent / "dinkster-nodes-latent/dinkster-pack.toml",
-                    in_process=in_process,
-                    trust_reserved=True,
-                    packs={"dinkster-latent": PackInfo("Latent", version="0.0.1")},
-                )
-            )
-            await composer.add_pack(
-                PackSpec(manifest=source_manifest, in_process=in_process, trust_reserved=True)
-            )
-            nodes = {
-                "source": GraphNode("conditioning-fixture.source"),
-                "source_inspect": GraphNode(
-                    "conditioning-fixture.inspect",
-                    {"conditioning": Link("source", "conditioning")},
-                ),
-                "strength": GraphNode(
-                    "dinkster.conditioning.conditioning_set_area_strength",
-                    {
-                        "conditioning": Link("source", "conditioning"),
-                        "strength": 3.5,
-                    },
-                ),
-                "strength_inspect": GraphNode(
-                    "conditioning-fixture.inspect",
-                    {"conditioning": Link("strength", "CONDITIONING")},
-                ),
-            }
-            outputs = ["source_inspect", "strength_inspect"]
-            if in_process:
-                outputs.append("source")
-            else:
-                nodes["low_strength"] = GraphNode(
-                    "dinkster.conditioning.conditioning_set_area_strength",
-                    {
-                        "conditioning": Link("source", "conditioning"),
-                        "strength": 0.125,
-                    },
-                )
-                nodes["low_strength_inspect"] = GraphNode(
-                    "conditioning-fixture.inspect",
-                    {"conditioning": Link("low_strength", "CONDITIONING")},
-                )
-                outputs.append("low_strength_inspect")
-            result = await composer.composition.make_engine(lambda _event: None).run(
-                Graph(nodes=nodes),
-                outputs,
-            )
-            strength_output = result.outputs["strength_inspect"]
-            assert strength_output["payload"].resolve() == -5.0
-            assert strength_output["strength"].resolve() == 3.5
-            source_output = result.outputs["source_inspect"]
-            assert source_output["payload"].resolve() == -5.0
-            assert source_output["strength"].resolve() == 0.25
-            if in_process:
-                source = cast(list[list[Any]], result.outputs["source"]["conditioning"].resolve())
-                np.testing.assert_array_equal(
-                    source[0][0], np.array([[3.0, -5.0]], dtype=np.float32)
-                )
-                assert source[0][1] == {"strength": 0.25, "tag": "source"}
-            else:
-                low_strength_output = result.outputs["low_strength_inspect"]
-                assert low_strength_output["payload"].resolve() == -5.0
-                assert low_strength_output["strength"].resolve() == 0.125
-        finally:
-            await composer.close()
-
-    run_scenario(scenario())

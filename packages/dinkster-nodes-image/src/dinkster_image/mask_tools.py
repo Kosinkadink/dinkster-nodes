@@ -116,6 +116,7 @@ def replacement(
     inputs: dict[str, MappingSource],
     output: str = "MASK",
     migration: ReplacementMigration | None = None,
+    source_body: tuple[Input | Output, ...] | None = None,
     **choices: str,
 ) -> NodeSchema:
     rule = ReplacementRule(
@@ -129,6 +130,7 @@ def replacement(
             ),
         ),
         migration=migration,
+        source_body=source_body,
     )
     return replace(
         schema, replacements=(*schema.replacements, rule), search_terms=(*schema.search_terms, core)
@@ -234,24 +236,37 @@ class AdjustMask(Node):
                 Output("mask", MASK),
             ),
         )
-        for core, mappings in (
+        # ComfyUI 9e7bef50 nodes_mask.py defines these saved widget orders.
+        for core, mappings, source_body in (
             (
                 "GrowMask",
                 {
                     "grow": MappingSource.copy("expand"),
                     "tapered_corners": MappingSource.copy("tapered_corners"),
                 },
+                (
+                    Input("mask", MASK),
+                    number("expand", 0, -16384),
+                    Input("tapered_corners", BOOL, default=True),
+                    Output("MASK", MASK),
+                ),
             ),
             (
                 "FeatherMask",
                 {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
+                (
+                    Input("mask", MASK),
+                    *(number(key, 0) for key in ("left", "top", "right", "bottom")),
+                    Output("MASK", MASK),
+                ),
             ),
-            ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}),
+            ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}, None),
         ):
             schema = replacement(
                 schema,
                 core,
                 {"mask": MappingSource.copy("mask"), **mappings},
+                source_body=source_body,
                 snap="off",
                 threshold="on" if core == "ThresholdMask" else "off",
             )

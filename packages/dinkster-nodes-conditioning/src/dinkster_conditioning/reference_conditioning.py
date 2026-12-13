@@ -31,7 +31,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_latent.scale import encoded_latent
+from dinkster_pack_helpers.latent_scale import encoded_latent
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 

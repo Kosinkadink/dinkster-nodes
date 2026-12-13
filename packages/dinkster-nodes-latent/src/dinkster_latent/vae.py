@@ -30,8 +30,8 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-from .scale import encoded_latent, latent_scale
+from dinkster_pack_helpers.latent_scale import encoded_latent, latent_scale
+from dinkster_pack_helpers.vae_encode import encode_images
 
 
 def _schema(*, encode: bool) -> NodeSchema:
@@ -63,6 +63,8 @@ def _schema(*, encode: bool) -> NodeSchema:
                     source,
                     TypeExpr.concrete(IMAGE_TYPE if encode else LATENT_TYPE),
                     label="image" if encode else "latent",
+                    accepts_edits=encode,
+                    accepts_storage=encode,
                 ),
                 Input("vae", TypeExpr.concrete(VAE_TYPE)),
                 Input(
@@ -268,24 +270,13 @@ class VAEEncode(Node):
         temporal_size: int = 64,
         temporal_overlap: int = 8,
     ) -> Mapping[str, object]:
-        image = materialize_image(pixels)
-        tensor: Any = None
-        if tiles:
-            fallback = False
-            try:
-                tensor = vae.encode_tiled(
-                    image,
-                    tile_x=tile_size,
-                    tile_y=tile_size,
-                    overlap=overlap,
-                    tile_t=temporal_size,
-                    overlap_t=temporal_overlap,
-                )
-            except Exception as error:
-                importlib.import_module("dinkster_inference.model_management").raise_non_oom(error)
-                fallback = True
-            if fallback:
-                tensor = vae.encode(image)
-        else:
-            tensor = vae.encode(image)
+        tensor = encode_images(
+            vae,
+            pixels,
+            tiles=tiles,
+            tile_size=tile_size,
+            overlap=overlap,
+            temporal_size=temporal_size,
+            temporal_overlap=temporal_overlap,
+        )
         return cls.outputs(LATENT=encoded_latent(tensor, vae))

@@ -59,6 +59,7 @@ SAMPLER_NAMES = (
     "dpm_2",
     "dpm_2_ancestral",
     "lms",
+    "ab3",
     "dpm_fast",
     "dpm_adaptive",
     "dpmpp_2s_ancestral",

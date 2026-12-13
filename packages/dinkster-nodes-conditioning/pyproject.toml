@@ -9,7 +9,7 @@ dependencies = [
     "safetensors",
     "dinkster-inference",
     "dinkster-latent>=0.0.19,<1",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.18,<1",
 ]
 
 [build-system]
