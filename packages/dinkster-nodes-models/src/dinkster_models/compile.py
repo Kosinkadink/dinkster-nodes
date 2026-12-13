@@ -129,6 +129,11 @@ class TorchCompileModel(Node):
                                     "mode",
                                     *(row.id for row in settings),
                                 ),
+                                warning_inputs=(
+                                    "fullgraph",
+                                    "mode",
+                                    *(row.id for row in settings),
+                                ),
                                 warning="Other compilation settings are not kept.",
                             ),
                         ),

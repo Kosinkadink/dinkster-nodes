@@ -441,6 +441,14 @@ class AdjustMask(Node):
                                 "lerp_alpha",
                                 "decay_factor",
                             ),
+                            warning_inputs=(
+                                *(
+                                    ("incremental_expandrate", "lerp_alpha", "decay_factor")
+                                    if temporal
+                                    else ()
+                                ),
+                                *(("flip_input",) if flip else ()),
+                            ),
                             warning=" ".join(
                                 text
                                 for show, text in (

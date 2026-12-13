@@ -567,6 +567,7 @@ class LoadImage(Node):
                             },
                             discard_inputs=("image",),
                             warning="The file must be chosen again.",
+                            warning_inputs=("image",),
                         )
                         for resized in (False, True)
                         for encode in (True, False)
@@ -724,6 +725,7 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                     outputs={image: "IMAGE", "info:count": "frame_count"},
                     warning=warning,
                     discard_inputs=("meta_batch", "directory") if path else ("meta_batch",),
+                    warning_inputs=("directory",) if path else (),
                 )
             )
         rules.append(

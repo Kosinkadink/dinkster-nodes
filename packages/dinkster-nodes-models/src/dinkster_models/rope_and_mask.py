@@ -155,6 +155,7 @@ class DifferentialDiffusion(Node):
                             outputs={"MODEL": "MODEL", "mask:LATENT": "LATENT"},
                             discard_inputs=("multiplier",),
                             warning="" if unchanged else "The mask multiplier is not kept.",
+                            warning_inputs=() if unchanged else ("multiplier",),
                         )
                         for unchanged in (True, False)
                     ),
