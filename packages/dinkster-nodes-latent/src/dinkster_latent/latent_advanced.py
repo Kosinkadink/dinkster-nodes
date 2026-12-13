@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     ComboWidget,
     Input,
     MappingSource,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -290,6 +291,26 @@ class LatentCut(Node):
         torch = importlib.import_module("torch")
         result = samples.copy()
         source = samples["samples"]
+        if isinstance(source, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], source)
+            if dim == "t":
+                raise ValueError(
+                    "This latent holds sound and video. Separate them before cutting in time."
+                )
+            if "video" not in streams.roles:
+                return cls.outputs(LATENT=result)
+            video = {"samples": streams.by_role("video")}
+            mask = samples.get("noise_mask")
+            if mask is not None:
+                video["noise_mask"] = mask.by_role("video")
+            cut = cast(
+                Mapping[str, Any],
+                cls.execute(samples=video, dim=dim, index=index, amount=amount)["LATENT"],
+            )
+            result["samples"] = streams.replace("video", cut["samples"])
+            if mask is not None:
+                result["noise_mask"] = mask.replace("video", cut["noise_mask"])
+            return cls.outputs(LATENT=result)
         axis = source.ndim - (1 if dim == "x" else 2 if dim == "y" else 3)
         if index >= 0:
             index = min(index, source.shape[axis] - 1)
