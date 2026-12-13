@@ -217,7 +217,11 @@ def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
     untiled = (pixels * 2 - 1).movedim(-1, 1)
     with torch.inference_mode():
         expected = torch.cat(
-            [vae.encode_tiled(pixels[:1], tile_x=512, tile_y=512, overlap=64), untiled[1:]]
+            [
+                vae.encode_tiled(pixels[:1], tile_x=512, tile_y=512, overlap=64),
+                vae.encode_tiled(pixels[1:2], tile_x=512, tile_y=512, overlap=64),
+                untiled[2:],
+            ]
         )
     records: list[dict[str, Any]] = []
 
@@ -231,17 +235,30 @@ def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
         monkeypatch.setattr(vae.first_stage_model, "encode", forward)
         raise torch.OutOfMemoryError("injected allocation failure")
 
-    monkeypatch.setattr(vae.first_stage_model, "encode", allocation_failure)
+    normal_encode = vae.encode
+    calls = 0
+
+    def encode_under_pressure(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        if calls < 2:
+            monkeypatch.setattr(vae.first_stage_model, "encode", allocation_failure)
+        calls += 1
+        return normal_encode(*args, **kwargs)
+
+    monkeypatch.setattr(vae, "encode", encode_under_pressure)
     with use_reporter(capture):
         result = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"])
     torch.testing.assert_close(result["samples"], expected, rtol=0, atol=0)
     assert len(records) == 1
     assert records[0]["level"] == "info"
+    assert records[0]["logOnly"] is True
     assert records[0]["message"] == (
         "Memory ran out, so this was encoded in tiles. The result can differ slightly."
     )
-    assert records[0]["part"] == 1
-    assert records[0]["tile_settings"] == {"tile_x": 512, "tile_y": 512, "overlap": 64}
+    assert records[0]["parts"] == [
+        {"part": part, "tile_settings": {"tile_x": 512, "tile_y": 512, "overlap": 64}}
+        for part in (1, 2)
+    ]
     records.clear()
     with use_reporter(capture):
         normal = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"])

@@ -273,17 +273,14 @@ class VAEEncode(Node):
         temporal_overlap: int = 8,
     ) -> Mapping[str, object]:
         part = 0
+        recovered_parts: list[dict[str, object]] = []
 
         def encode(image: Any) -> Any:
             nonlocal part
             part += 1
 
             def tiled_fallback(settings: Mapping[str, object]) -> None:
-                report_log(
-                    "info",
-                    "Memory ran out, so this was encoded in tiles. The result can differ slightly.",
-                    data={"part": part, "tile_settings": dict(settings)},
-                )
+                recovered_parts.append({"part": part, "tile_settings": dict(settings)})
 
             if tiles:
                 try:
@@ -305,4 +302,10 @@ class VAEEncode(Node):
             tensor = cls.image_operation.run(pixels, encode)
         else:
             tensor = encode(materialize_image(pixels))
+        if recovered_parts:
+            report_log(
+                "info",
+                "Memory ran out, so this was encoded in tiles. The result can differ slightly.",
+                data={"logOnly": True, "parts": recovered_parts},
+            )
         return cls.outputs(LATENT=encoded_latent(tensor, vae))
