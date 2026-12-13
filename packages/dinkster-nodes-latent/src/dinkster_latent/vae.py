@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_image,
     materialize_latent,
+    report_log,
     with_identity_replacement,
 )
 
@@ -271,7 +272,19 @@ class VAEEncode(Node):
         temporal_size: int = 64,
         temporal_overlap: int = 8,
     ) -> Mapping[str, object]:
+        part = 0
+
         def encode(image: Any) -> Any:
+            nonlocal part
+            part += 1
+
+            def tiled_fallback(settings: Mapping[str, object]) -> None:
+                report_log(
+                    "warning",
+                    "Memory ran out, so this was encoded in tiles. The result can differ slightly.",
+                    data={"part": part, "tile_settings": dict(settings)},
+                )
+
             if tiles:
                 try:
                     return vae.encode_tiled(
@@ -286,7 +299,7 @@ class VAEEncode(Node):
                     importlib.import_module("dinkster_inference.model_management").raise_non_oom(
                         error
                     )
-            return vae.encode(image)
+            return vae.encode(image, on_tiled_fallback=tiled_fallback)
 
         if getattr(vae, "encode_independent_images", False):
             tensor = cls.image_operation.run(pixels, encode)

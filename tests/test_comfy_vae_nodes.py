@@ -200,6 +200,54 @@ def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> Non
             assert not result["samples"].requires_grad
 
 
+def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    torch = pytest.importorskip("torch")
+    from dinkster_schema import use_reporter
+
+    initialize_inference_process()
+    runtime = importlib.import_module("dinkster_inference.sd")
+    vae = runtime.VAE(
+        sd={"pixel_space_vae": torch.tensor(1.0)},
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    pixels = torch.linspace(0, 1, 3 * 24 * 32 * 3).reshape(3, 24, 32, 3)
+    untiled = (pixels * 2 - 1).movedim(-1, 1)
+    with torch.inference_mode():
+        expected = torch.cat(
+            [vae.encode_tiled(pixels[:1], tile_x=512, tile_y=512, overlap=64), untiled[1:]]
+        )
+    records: list[dict[str, Any]] = []
+
+    def capture(name: str, data: Any, blob: Any) -> None:
+        if name == "log" and data.get("level") == "warning":
+            records.append(dict(data))
+
+    forward = vae.first_stage_model.encode
+
+    def allocation_failure(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(vae.first_stage_model, "encode", forward)
+        raise torch.OutOfMemoryError("injected allocation failure")
+
+    monkeypatch.setattr(vae.first_stage_model, "encode", allocation_failure)
+    with use_reporter(capture):
+        result = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"])
+    torch.testing.assert_close(result["samples"], expected, rtol=0, atol=0)
+    assert len(records) == 1
+    assert records[0]["message"] == (
+        "Memory ran out, so this was encoded in tiles. The result can differ slightly."
+    )
+    assert records[0]["part"] == 1
+    assert records[0]["tile_settings"] == {"tile_x": 512, "tile_y": 512, "overlap": 64}
+    records.clear()
+    with use_reporter(capture):
+        normal = cast(dict[str, Any], VAEEncode.execute(vae=vae, pixels=pixels)["LATENT"])
+    torch.testing.assert_close(normal["samples"], untiled, rtol=0, atol=0)
+    assert records == []
+
+
 @pytest.mark.parametrize("fail", (False, True))
 def test_ported_execution_restores_mode_and_preserves_ordinary_gradients(fail: bool) -> None:
     torch = pytest.importorskip("torch")
