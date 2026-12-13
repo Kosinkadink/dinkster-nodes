@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     Formula,
     Input,
     NodeSchema,
+    Note,
     NumberWidget,
     Output,
     TypeExpr,
@@ -17,9 +18,23 @@ from dinkster_api.v1 import (
 
 from .latent_description import LatentDescription
 
-__all__ = ["video_latent_schema", "empty_video_latent"]
+__all__ = ["video_latent_schema", "empty_video_latent", "video_length_note"]
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
+
+
+def video_length_note(temporal_ratio: int) -> Note:
+    frames = f"((length - 1) // {temporal_ratio}) * {temporal_ratio} + 1"
+    return Note(
+        "made_frames",
+        Formula(f"'Makes ' + str({frames}) + ' frames, not ' + str(length) + '.'"),
+        visible=Formula(f"known(length) and length != ({frames})"),
+        tooltip=(
+            f"This model makes videos of 1, {1 + temporal_ratio}, "
+            f"{1 + 2 * temporal_ratio} frames and so on."
+        ),
+        role="result",
+    )
 
 
 def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
@@ -45,6 +60,7 @@ def _schema(
     spatial_minimum: int = 16,
     spatial_step: int = 16,
     temporal_step: int = 4,
+    temporal_ratio: int = 4,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -54,6 +70,7 @@ def _schema(
             _integer("width", width, spatial_minimum, maximum, spatial_step),
             _integer("height", height, spatial_minimum, maximum, spatial_step),
             _integer("length", length, 1, temporal_maximum or maximum, temporal_step),
+            video_length_note(temporal_ratio),
             _integer("batch_size", 1, 1, batch_maximum),
             Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
         ),

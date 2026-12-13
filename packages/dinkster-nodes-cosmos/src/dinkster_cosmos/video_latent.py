@@ -22,6 +22,7 @@ class EmptyCosmosLatentVideo(Node):
             height=704,
             length=121,
             temporal_step=8,
+            temporal_ratio=8,
         )
         return with_identity_replacement(schema, "EmptyCosmosLatentVideo")
 
