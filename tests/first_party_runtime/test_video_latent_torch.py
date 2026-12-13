@@ -267,6 +267,44 @@ def test_video_conditioning_reports_output_pictures_without_a_vae_connection() -
     )
 
 
+def test_relay_conditioning_counts_pictures_across_irregular_keyframes() -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_wan.relay_vsr import RelayVSRConditioning
+
+    initialize_inference_process()
+    from dinkster_inference.model_patcher import CoreModelPatcher
+    from dinkster_inference.supported_models import WAN22_RelayVSR
+
+    config = WAN22_RelayVSR(
+        {
+            "image_model": "wan2.1",
+            "model_type": "relayvsr",
+            "upscale_factor": 2,
+            "dim": 64,
+            "ffn_dim": 128,
+            "freq_dim": 16,
+            "text_dim": 8,
+            "text_len": 3,
+            "num_heads": 1,
+            "num_layers": 1,
+            "in_dim": 48,
+            "out_dim": 48,
+        }
+    )
+    config.set_inference_dtype(torch.float32, None)
+    model = config.get_model({}, device=torch.device("cpu"))
+    model.diffusion_model.positive_conditioning.fill_(0.01)
+    patcher = CoreModelPatcher(model, torch.device("cpu"), torch.device("cpu"))
+    for pictures in (1, 15, 16, 17, 31, 32):
+        source = torch.linspace(0, 1, pictures * 17 * 25 * 3).reshape(pictures, 17, 25, 3)
+        result = RelayVSRConditioning.execute(model=patcher, images=source)
+        info = GetLatentSize.execute(latent=result["latent"])
+        assert info["is_video"] is True
+        assert info["picture_frames"] == pictures
+        assert info["batch_size"] == 1
+
+
 @pytest.mark.parametrize("trim_amount", (0, 2, 5, 99))
 def test_trim_video_latent_slices_only_the_temporal_axis_and_preserves_metadata(
     trim_amount: int,

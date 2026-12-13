@@ -75,7 +75,23 @@ class RelayVSRConditioning(Node):
             (1, model.model.latent_format.latent_channels, len(keyframes), *size),
             device=management.intermediate_device(),
         )
-        return cls.outputs(positive=positive, latent={"samples": latent})
+        return cls.outputs(
+            positive=positive,
+            latent={
+                "samples": latent,
+                "description": {
+                    "kind": "video",
+                    "temporal": {
+                        "axis": 2,
+                        "sizes": [1]
+                        + [
+                            end - start
+                            for start, end in zip(keyframes, keyframes[1:], strict=False)
+                        ],
+                    },
+                },
+            },
+        )
 
 
 class VSRDecode(Node):
