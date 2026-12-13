@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     ComboWidget,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -28,6 +29,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
@@ -102,7 +104,7 @@ class HunyuanImageToVideo(Node):
                     ),
                 ),
                 Output("positive", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
             ),
         )
         return with_identity_replacement(schema, "HunyuanImageToVideo")
@@ -165,7 +167,7 @@ class HunyuanVideo15ImageToVideo(Node):
                 Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
             ),
         )
         return with_identity_replacement(schema, "HunyuanVideo15ImageToVideo")
@@ -242,7 +244,7 @@ class HunyuanVideo15SuperResolution(Node):
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts=latent_kind_facts("latent")),
             ),
         )
         return with_identity_replacement(schema, "HunyuanVideo15SuperResolution")

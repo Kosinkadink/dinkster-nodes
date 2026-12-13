@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     BooleanWidget,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -25,6 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
@@ -115,7 +117,12 @@ class LTXVImgToVideo(Node):
                 Input("strength", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0)),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVImgToVideo")
@@ -172,7 +179,9 @@ class LTXVImgToVideoInplace(Node):
                     tooltip="Bypass the conditioning.",
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent", _LATENT, label="latent", declared_facts=latent_kind_facts("latent")
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVImgToVideoInplace")
@@ -248,7 +257,9 @@ class LTXVCropGuides(Node):
                 Input("latent", _LATENT),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent", _LATENT, label="latent", declared_facts=latent_kind_facts("latent")
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVCropGuides")

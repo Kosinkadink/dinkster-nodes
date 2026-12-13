@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -83,7 +84,7 @@ class _CosmosImageToVideoLatent(Node):
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Input("start_image", _IMAGE, required=False),
                 Input("end_image", _IMAGE, required=False),
-                Output("LATENT", _LATENT),
+                Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
             ),
         )
         return with_identity_replacement(schema, cls.source_type)

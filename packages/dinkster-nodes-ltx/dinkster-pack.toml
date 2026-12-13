@@ -4,7 +4,7 @@ version = "0.0.18"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.ltx"]
-requires = ["torch", "av>=14", "dinkster-inference", "dinkster-pack-helpers>=0.0.14,<1"]
+requires = ["torch", "av>=14", "dinkster-inference", "dinkster-pack-helpers>=0.0.16,<1"]
 type-namespaces = ["IC_LORA_PARAMETERS"]
 
 [pack.sandbox]
