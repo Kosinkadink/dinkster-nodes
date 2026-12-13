@@ -65,6 +65,7 @@ class CreateVideo(Node):
                     _IMAGE,
                     accepts_edits=True,
                     tooltip="The images to create a video from.",
+                    allow_rounding_when={"bit_depth": ("auto", 8), "color_space": ("sRGB",)},
                 ),
                 Input(
                     "fps",

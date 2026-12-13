@@ -237,7 +237,7 @@ class Resize(Node):
                 "Resize Image/Mask",
             ),
             body=(
-                Input("input", MEDIA, accepts_edits=True),
+                Input("input", MEDIA, accepts_edits=True, preserve_precision=False),
                 Choice(
                     "to",
                     options=(
@@ -337,7 +337,7 @@ class Resize(Node):
                         ),
                     ),
                 ),
-                Output("output", MEDIA),
+                Output("output", MEDIA, preserve_precision=False),
             ),
         )
         rules: list[ReplacementRule] = []
@@ -947,7 +947,7 @@ class Pad(Node):
             category="image/size",
             search_terms=("image", "mask", "video", "Pad Image for Outpainting", "Pad Image"),
             body=(
-                Input("input", MEDIA),
+                Input("input", MEDIA, preserve_precision=False),
                 Choice(
                     "pad",
                     options=(
@@ -982,8 +982,8 @@ class Pad(Node):
                 ),
                 fill_choice(mirror=True),
                 number("feather", 0),
-                Output("output", MEDIA),
-                Output("mask", MASK),
+                Output("output", MEDIA, preserve_precision=False),
+                Output("mask", MASK, preserve_precision=False),
             ),
         )
         outpaint = ReplacementRule(

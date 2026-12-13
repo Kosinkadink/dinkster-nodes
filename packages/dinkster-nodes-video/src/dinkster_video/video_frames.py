@@ -340,6 +340,7 @@ def frame_outputs() -> tuple[Choice | Output, ...]:
             TypeExpr.concrete(IMAGE_TYPE),
             optional=True,
             visible=Formula("load_as == 'images'"),
+            preserve_precision=False,
         ),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True),
         Output("fps", _FLOAT, mirror=Formula("selected_fps")),

@@ -474,8 +474,8 @@ class CompositeImages(Node):
             category="image/compositing",
             search_terms=("Blend Images", "Image Composite Masked"),
             body=(
-                Input("background", IMAGE),
-                Input("foreground", IMAGE),
+                Input("background", IMAGE, preserve_precision=False),
+                Input("foreground", IMAGE, preserve_precision=False),
                 Choice(
                     "at",
                     default="position",
@@ -503,7 +503,7 @@ class CompositeImages(Node):
                     collapsed=True,
                     rows=(combo("fit", ("original size", "stretch", "fill")), batch_count_input()),
                 ),
-                Output("image", IMAGE),
+                Output("image", IMAGE, preserve_precision=False),
             ),
         )
         schema = replacement(

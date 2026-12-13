@@ -97,7 +97,7 @@ def encode_exr_preview(image: Any, colorspace: str) -> bytes:
     linear = x[0].movedim(0, -1).clamp(0.0, 1.0)
     rgb = linear[..., :3]
     linear[..., :3] = torch.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb.pow(1 / 2.4) - 0.055)
-    pixels = (linear * 255 + 0.5).to(torch.uint8).cpu().numpy()
+    pixels = (linear * 255).round().to(torch.uint8).cpu().numpy()
     image = pil_image.fromarray(pixels, "RGBA" if has_alpha else "RGB")
     with BytesIO() as stream:
         image.save(stream, format="WEBP" if has_alpha else "JPEG", quality=80 if has_alpha else 85)

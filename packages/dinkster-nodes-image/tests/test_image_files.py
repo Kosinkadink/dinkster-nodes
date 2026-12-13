@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import av
 import cv2
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import (
+    AssetRef,
     ExportSnapshot,
     Input,
     Members,
@@ -19,23 +21,29 @@ from dinkster_api.v1 import (
     Record,
     SlotValue,
     TypeExpr,
+    annotate_image,
     edited_image_from_array,
+    media_semantics,
 )
-from dinkster_assets import MountDef, MountTable
+from dinkster_assets import MountDef, MountTable, digest_file
 from dinkster_caches import MemoryLRUCache
-from dinkster_engine import Engine
+from dinkster_engine import Engine, ExecutionRuntime
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_image import register_types
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
+from dinkster_image.paste import CompositeImages
 from dinkster_image.ported.compositing import JoinImageWithAlpha
 from dinkster_image.size import ImageInfo
+from dinkster_memory import GovernorReservationService, MemoryGovernor
 from dinkster_protocol import use_export_snapshot
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_schema.execution import use_needed_outputs
 from dinkster_schema.reporting import capture_saved_artifacts
-from dinkster_values import TypeRegistry, register_core_types
+from dinkster_values import ASSET_TYPE, TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
+from dinkster_workers.saved_artifacts import SavedArtifactAuthority
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +63,10 @@ def _mount(root: Path, monkeypatch: pytest.MonkeyPatch) -> MountTable:
 
 
 def test_load_image_returns_rgb_and_selected_mask() -> None:
-    rgba = torch.tensor([[[[0.1, 0.6, 0.8, 0.25], [0.9, 0.3, 0.2, 0.75]]]])
+    color = {"primaries": 9, "transfer": 16, "matrix": 0, "range": 2}
+    rgba = annotate_image(
+        torch.tensor([[[[0.1, 0.6, 0.8, 0.25], [0.9, 0.3, 0.2, 0.75]]]]), color=color
+    )
     for channel, expected in (
         ("alpha", 1 - rgba[..., 3]),
         ("red", rgba[..., 0]),
@@ -64,7 +75,234 @@ def test_load_image_returns_rgb_and_selected_mask() -> None:
     ):
         result = LoadImage.execute(image=rgba, mask_from=channel)
         torch.testing.assert_close(result["images"], rgba[..., :3])
+        assert media_semantics(result["images"])["color"] == color
         torch.testing.assert_close(result["mask"], expected)
+
+
+@pytest.mark.parametrize(
+    ("high_bit", "color"),
+    (
+        (False, None),
+        (True, None),
+        (False, (1, 13)),
+        (False, (2, 2)),
+        (False, (9, 14)),
+        (False, (9, 16)),
+        (False, (9, 18)),
+    ),
+)
+@pytest.mark.parametrize("batch", (False, True))
+def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    high_bit: bool,
+    color: tuple[int, int] | None,
+    batch: bool,
+) -> None:
+    levels = np.arange(256, dtype=np.uint8)
+    original = np.stack((levels, levels[::-1], np.roll(levels, 37)), axis=-1)[None]
+    path = tmp_path / "levels.png"
+    if high_bit:
+        original = original.astype(np.uint16) * 251
+        assert cv2.imwrite(str(path), original[..., ::-1])
+    else:
+        metadata = PngInfo()
+        if color is not None:
+            metadata.add(b"cICP", bytes([*color, 0, 1]))
+        Image.fromarray(original).save(path, pnginfo=metadata)
+    _mount(tmp_path, monkeypatch)
+    protected = high_bit or color not in (None, (1, 13))
+    expected_pixels = original.astype(np.float32) / (65535 if high_bit else 255)
+    expected_saved = np.rint(expected_pixels * 255).astype(np.uint8)
+    asset = AssetRef(
+        digest_file(path),
+        path.name,
+        path.stat().st_size,
+        resolver=SimpleNamespace(resolve=lambda _digest: path),
+    )
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.image-file", body=(Output("file", TypeExpr.concrete(ASSET_TYPE)),)
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(file=asset)
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        nodes = (Source, LoadImage, LoadImages, SaveImage)
+        worker = InProcessWorker(
+            build_node_types(nodes),
+            registry,
+            reservations=GovernorReservationService(MemoryGovernor({"ram": 1024 * 1024})),
+        )
+
+        async def validate_saved(node_id, claims, started_at_ns):
+            return SavedArtifactAuthority(tmp_path / "mounts.json").capture_mounted(
+                claims, node_id, started_at_ns
+            )
+
+        runtime = ExecutionRuntime(worker=worker, validate_saved_artifacts=validate_saved)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=worker,
+            cache=MemoryLRUCache(),
+            pin_execution=lambda: runtime,
+        )
+        full_precision = None
+        full_saved = None
+        output = "load_as.images" if batch else "images"
+        for compact in (False, True):
+            graph = Graph(
+                {
+                    "source": GraphNode("test.image-file"),
+                    "load": GraphNode(
+                        "dinkster.image.load_images",
+                        {"place": "mounts/images", "limit": 1},
+                        slot_variants={"load_as": "batch", "pick": "every-file"},
+                    )
+                    if batch
+                    else GraphNode(
+                        "dinkster.image.load_image",
+                        {
+                            "image": Link("source", "file"),
+                        },
+                    ),
+                    "save": GraphNode(
+                        "dinkster.image.save_image",
+                        {
+                            "images": Link("load", output),
+                            "filename_prefix": f"roundtrip-{compact}",
+                        },
+                        slot_variants={"format": "png", "images": "one"},
+                    ),
+                }
+            )
+            result = await engine.run(graph, ["load", "save"], image_storage_float16=compact)
+            assert not result.diagnostics, result.diagnostics
+            assert result.outputs["load"][output].meta.get("storage_dtype") == (
+                "fp16" if compact and not protected else "fp32"
+            )
+            pixels = result.outputs["load"][output].resolve()
+            if color is not None:
+                assert media_semantics(pixels)["color"] == {
+                    "primaries": color[0],
+                    "transfer": color[1],
+                    "matrix": 0,
+                    "range": 2,
+                }
+            if protected:
+                if not compact:
+                    full_precision = np.asarray(pixels).copy()
+                np.testing.assert_array_equal(pixels, full_precision)
+            with Image.open(tmp_path / f"roundtrip-{compact}_00001.png") as saved:
+                if not compact:
+                    full_saved = np.asarray(saved).copy()
+                np.testing.assert_array_equal(
+                    np.asarray(saved), full_saved if protected else expected_saved
+                )
+
+    asyncio.run(scenario())
+
+
+def test_repeated_small_blends_keep_the_measured_storage_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    levels = np.arange(256, dtype=np.float32) / 255
+    pixels = np.broadcast_to(
+        np.stack((levels, levels[::-1], np.roll(levels, 73)), axis=-1), (1, 64, 256, 3)
+    ).copy()
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.blend-source",
+                body=(
+                    Output("image", TypeExpr.concrete("IMAGE"), preserve_precision=False),
+                    Output("white", TypeExpr.concrete("IMAGE"), preserve_precision=False),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(image=pixels.copy(), white=np.ones_like(pixels))
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        classes = (Source, CompositeImages, SaveImage)
+        worker = InProcessWorker(
+            build_node_types(classes),
+            registry,
+            reservations=GovernorReservationService(MemoryGovernor({"ram": 128 * 1024**2})),
+        )
+
+        async def validate_saved(node_id, claims, started_at_ns):
+            return SavedArtifactAuthority(tmp_path / "mounts.json").capture_mounted(
+                claims, node_id, started_at_ns
+            )
+
+        engine = Engine(
+            schemas=build_schemas(classes),
+            registry=registry,
+            worker=worker,
+            cache=MemoryLRUCache(),
+            pin_execution=lambda: ExecutionRuntime(
+                worker=worker, validate_saved_artifacts=validate_saved
+            ),
+        )
+        nodes = {"source": GraphNode("test.blend-source")}
+        previous = Link("source", "image")
+        for index in range(128):
+            key = f"blend-{index}"
+            nodes[key] = GraphNode(
+                "dinkster.image.composite_images",
+                {
+                    "background": previous,
+                    "foreground": Link("source", "white"),
+                    "opacity": 0.0002,
+                    "blend_mode": "normal",
+                },
+                slot_variants={"at": "position"},
+            )
+            previous = Link(key, "image")
+        saved_pixels = []
+        for compact in (False, True):
+            graph = Graph(
+                {
+                    **nodes,
+                    "save": GraphNode(
+                        "dinkster.image.save_image",
+                        {"images": previous, "filename_prefix": f"blends-{compact}"},
+                        slot_variants={"format": "png", "images": "one"},
+                    ),
+                }
+            )
+            result = await engine.run(graph, [key, "save"], image_storage_float16=compact)
+            assert not result.diagnostics, result.diagnostics
+            assert result.outputs[key]["image"].meta.get("storage_dtype") == (
+                "fp16" if compact else "fp32"
+            )
+            with Image.open(tmp_path / f"blends-{compact}_00001.png") as saved:
+                saved_pixels.append(np.asarray(saved).astype(np.int16))
+        full, reduced = saved_pixels
+        expected = np.rint((1 - (1 - pixels.astype(np.float64)) * 0.9998**128) * 255)
+        np.testing.assert_array_equal(full, expected[0])
+        assert full[0, 128, 0] == 131
+        assert reduced[0, 128, 0] == 128
+        assert np.abs(full - reduced).max() == 4
+
+    asyncio.run(scenario())
 
 
 def test_load_images_masks_follow_files_and_batch_fitting(
@@ -96,6 +334,12 @@ def test_load_images_masks_follow_files_and_batch_fitting(
     with use_needed_outputs(("load_as.images",)):
         unwired = LoadImages.execute(place="mounts/images")["load_as"]
     assert "masks" not in unwired
+
+    metadata = PngInfo()
+    metadata.add(b"cICP", bytes([9, 16, 0, 1]))
+    Image.fromarray(rgba).save(tmp_path / "b.png", pnginfo=metadata)
+    with pytest.raises(ValueError, match="different color semantics"):
+        LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))
 
 
 def test_load_images_batch_resizes_color_with_opacity_before_inverting_alpha(
@@ -283,23 +527,40 @@ def test_imported_vhs_folder_preserves_selected_pixels_masks_and_count(
         )
 
 
+@pytest.mark.parametrize("format", ("webp", "png"))
 def test_load_images_batch_fits_to_first_and_keeps_animated_frame_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format: str
 ) -> None:
-    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png")
+    metadata = PngInfo()
+    if format == "png":
+        metadata.add(b"cICP", bytes([9, 16, 0, 1]))
+    Image.new("RGB", (4, 2), (17, 83, 209)).save(tmp_path / "a.png", pnginfo=metadata)
     # The wide picture's outer red columns are cropped, not stretched into the batch.
     wide = np.full((2, 8, 3), (211, 11, 37), dtype=np.uint8)
     wide[:, 2:6] = (31, 151, 67)
-    Image.fromarray(wide).save(tmp_path / "b.png")
+    Image.fromarray(wide).save(tmp_path / "b.png", pnginfo=metadata)
     frames = [Image.new("RGB", (4, 2), color) for color in [(19, 41, 101), (167, 59, 13)]]
-    frames[0].save(tmp_path / "c.webp", save_all=True, append_images=frames[1:], lossless=True)
+    frames[0].save(
+        tmp_path / f"c.{format}",
+        save_all=True,
+        append_images=frames[1:],
+        lossless=True,
+        pnginfo=metadata,
+    )
     _mount(tmp_path, monkeypatch)
     result = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))
     images = result["load_as"]["images"]
     expected = torch.tensor([(17, 83, 209), (31, 151, 67), (19, 41, 101), (167, 59, 13)])
     torch.testing.assert_close(images * 255, expected[:, None, None, :].expand(4, 2, 4, 3).float())
     torch.testing.assert_close(result["load_as"]["masks"], torch.zeros((4, 64, 64)))
-    assert result["file_names"] == ["a.png", "b.png", "c.webp"]
+    assert result["file_names"] == ["a.png", "b.png", f"c.{format}"]
+    if format == "png":
+        assert media_semantics(images)["color"] == {
+            "primaries": 9,
+            "transfer": 16,
+            "matrix": 0,
+            "range": 2,
+        }
     assert LoadImages.execute(place="mounts/images", start=3)["load_as"]["images"] == []
     with pytest.raises(ValueError, match="No pictures in this folder"):
         LoadImages.execute(place="mounts/images", start=3, load_as=Record("batch", {}))
