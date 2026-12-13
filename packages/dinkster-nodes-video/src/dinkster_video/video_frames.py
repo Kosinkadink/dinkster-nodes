@@ -416,7 +416,7 @@ def window_outputs(
     out_height = height or (source_height * width / source_width if width else source_height)
     out_width = int(out_width / multiple + 0.5) * multiple
     out_height = int(out_height / multiple + 0.5) * multiple
-    if (out_width, out_height) != (source_width, source_height):
+    if (out_width, out_height) != (source_width, source_height) or method == "bicubic (ffmpeg)":
         value = edit_video(
             value,
             {

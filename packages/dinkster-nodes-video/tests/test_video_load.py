@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     AssetRef,
     Record,
     disassemble_video,
+    image_input,
 )
 from dinkster_assets import LocalAssetRef, MountDef, MountTable, digest_file
 from dinkster_schema.execution import use_needed_outputs
@@ -118,6 +119,25 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
         metadata = LoadVideo.execute(file=selected, frames=Record("on", {"frame_count": 1}))
     assert set(metadata["frames"]) == {"fps", "frame_count"}
     assert metadata["frames"]["frame_count"] == 1
+
+    with av.open(path) as container:
+        ffmpeg_expected = (
+            np.stack(
+                [
+                    frame.to_ndarray(format="rgba64le")[..., :3]
+                    for frame in container.decode(video=0)
+                ]
+            ).astype(np.float32)
+            / 65535
+        )
+    assert not np.array_equal(ffmpeg_expected, expected.astype(np.float32) / 255)
+    ffmpeg_frames = LoadVideo.execute(
+        file=selected, frames=Record("on", {"method": "bicubic (ffmpeg)"})
+    )
+    np.testing.assert_array_equal(image_input(ffmpeg_frames["frames"]["images"]), ffmpeg_expected)
+    np.testing.assert_array_equal(
+        image_input(disassemble_video(ffmpeg_frames["video"])["images"]), ffmpeg_expected
+    )
 
     path.write_bytes(original + b"changed")
     with pytest.raises(AssetIntegrityError):
