@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 from .wan_move_tracks import points_tensors
 
@@ -139,11 +140,7 @@ class WanMoveTrackToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         if start_image is not None:
             utils = importlib.import_module("dinkster_inference.utils")
             image = utils.common_upscale(
@@ -162,7 +159,7 @@ class WanMoveTrackToVideo(Node):
             full[: image.shape[0]] = image
             encoded = vae.encode(full[:, :, :, :3])
             mask = torch.ones(
-                (1, 1, latent.shape[2], encoded.shape[-2], encoded.shape[-1]),
+                (1, 1, latent["frame_count_latent"], encoded.shape[-2], encoded.shape[-1]),
                 device=image.device,
                 dtype=image.dtype,
             )
@@ -187,4 +184,4 @@ class WanMoveTrackToVideo(Node):
                 conditioning_set_values(positive, values),
                 conditioning_set_values(negative, values),
             )
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=latent)

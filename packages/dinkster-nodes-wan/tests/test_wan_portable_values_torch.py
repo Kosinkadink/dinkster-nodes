@@ -25,11 +25,13 @@ from dinkster_wan.wan_control_conditioning import (
     WanVaceToVideo,
 )
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
+from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
 from dinkster_wan.wan_sound import (
     WanHuMoImageToVideo,
     WanSoundImageToVideo,
     WanSoundImageToVideoExtend,
 )
+from dinkster_wan.wandancer_video import WanDancerVideo
 
 _CAMERA = TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE)
 _AUDIO_ENCODER_OUTPUT = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
@@ -70,6 +72,22 @@ def test_wan_sound_outputs_report_the_new_segment_picture_count() -> None:
             assert info["frames"] == (represented - 1) // 4 + 1
             assert info["batch_size"] == 2
             assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+
+
+def test_wan_motion_producers_report_output_pictures_without_start_images() -> None:
+    for node, inputs in (
+        (WanMoveTrackToVideo, {"batch_size": 2, "strength": 0.7}),
+        (WanDancerVideo, {}),
+    ):
+        for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+            result = node.execute(
+                positive=[], negative=[], vae=None, width=80, height=48, length=requested, **inputs
+            )
+            info = GetLatentSize.execute(latent=result["latent"])
+            assert info["picture_frames"] == represented
+            assert info["frames"] == (represented - 1) // 4 + 1
+            assert info["batch_size"] == (2 if node is WanMoveTrackToVideo else 1)
+            assert (info["pixel_width"], info["pixel_height"]) == (80, 48)
 
 
 def test_wan_reference_cells_do_not_increase_output_picture_counts() -> None:
