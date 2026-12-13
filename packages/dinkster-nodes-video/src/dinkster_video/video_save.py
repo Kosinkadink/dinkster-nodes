@@ -201,7 +201,7 @@ def _vhs_combine_rule() -> ReplacementRule:
             if decode
             else {}
         )
-        for preview in (True, False):
+        for preview, video_preview in ((True, True), (True, False), (False, False)):
             for source_format, codec, dither, bit_depth in (
                 ((None, "", None, None),)
                 if preview
@@ -255,6 +255,14 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 ReplacementPredicate.value_equals("save_output", False),
                                 ReplacementPredicate.value_equals("save_image", False),
                             )
+                        )
+                        needs_video = ReplacementPredicate.any_of(
+                            ReplacementPredicate.input_connected("audio"),
+                            ReplacementPredicate.input_connected("frame_rate"),
+                            ReplacementPredicate.input_controlled("frame_rate"),
+                        )
+                        when.append(
+                            needs_video if video_preview else ReplacementPredicate.not_(needs_video)
                         )
                     if source_format is not None:
                         when.append(ReplacementPredicate.value_equals("format", source_format))
@@ -325,7 +333,15 @@ def _vhs_combine_rule() -> ReplacementRule:
                         if png
                         else "dinkster.video.save_video"
                     )
-                    port = "input" if preview else "images" if png else "video"
+                    port = (
+                        "create:images"
+                        if video_preview
+                        else "input"
+                        if preview
+                        else "images"
+                        if png
+                        else "video"
+                    )
                     mapped = dict(inputs)
                     nodes = dict(decoder)
                     links = [ReplacementLink("decode:IMAGE", port)] if decode else []
@@ -333,7 +349,13 @@ def _vhs_combine_rule() -> ReplacementRule:
                         mapped[port] = MappingSource.copy("images")
                     variants: dict[str, str] = {}
                     if preview:
-                        mapped["frame_rate"] = MappingSource.from_value("frame_rate")
+                        if video_preview:
+                            nodes["create"] = ReplacementNode.build("dinkster.video.create_video")
+                            mapped["create:fps"] = MappingSource.copy("frame_rate")
+                            mapped["create:audio"] = MappingSource.copy("audio")
+                            links.append(ReplacementLink("create:video", "input"))
+                        else:
+                            mapped["frame_rate"] = MappingSource.from_value("frame_rate")
                         animated_source = ReplacementPredicate.any_of(
                             *(
                                 ReplacementPredicate.value_equals("format", source)
@@ -342,7 +364,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                             )
                         )
                         losses = (
-                            ("sound", ReplacementPredicate.input_connected("audio")),
                             (
                                 "ping-pong",
                                 ReplacementPredicate.any_of(

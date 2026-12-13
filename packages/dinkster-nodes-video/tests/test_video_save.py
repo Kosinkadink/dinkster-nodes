@@ -333,10 +333,12 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     from dinkster_image.image_files import SaveImage
     from dinkster_latent.vae import VAEDecode
     from dinkster_utilities.preview import Preview
+    from dinkster_video.video_components import CreateVideo
 
     schemas = {
         s.node_type: s
         for s in (
+            CreateVideo.define_schema(),
             SaveImage.define_schema(),
             SaveVideo.define_schema(),
             VAEDecode.define_schema(),
@@ -472,6 +474,35 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
         assert retained.node_type == "VHS_VideoCombine"
         assert retained.inputs["vae"] == Link("model", "VAE")
         assert retained.inputs["images"] == Link("up", "IMAGE")
+
+    for connected in (
+        {"frame_rate": Link("rate", "FLOAT")},
+        {"audio": Link("sound", "AUDIO")},
+        {"frame_rate": Link("rate", "FLOAT"), "audio": Link("sound", "AUDIO")},
+    ):
+        source = GraphNode(
+            "VHS_VideoCombine",
+            {
+                "images": Link("up", "IMAGE"),
+                "frame_rate": 7.5,
+                "save_output": False,
+                "pingpong": True,
+                "loop_count": 3,
+                **connected,
+            },
+        )
+        graph = migrate_node_replacements(Graph({"n": source}), schemas)
+        preview = graph.nodes["n"]
+        assert preview.node_type == "dinkster.utilities.preview"
+        video_link = preview.inputs["input"]
+        assert isinstance(video_link, Link)
+        assert video_link.output_id == "video"
+        video = graph.nodes[video_link.node_id]
+        assert video.node_type == "dinkster.video.create_video"
+        assert video.inputs["images"] == source.inputs["images"]
+        assert video.inputs["fps"] == source.inputs["frame_rate"]
+        if "audio" in connected:
+            assert video.inputs["audio"] == connected["audio"]
 
 
 @pytest.mark.usefixtures("saved_artifact_context")
