@@ -22,6 +22,7 @@ from dinkster_api.v1 import (
     SlotValue,
     TypeExpr,
     edited_image_from_array,
+    media_semantics,
 )
 from dinkster_assets import MountDef, MountTable, digest_file
 from dinkster_caches import MemoryLRUCache
@@ -41,6 +42,7 @@ from dinkster_values import ASSET_TYPE, TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 from dinkster_workers.saved_artifacts import SavedArtifactAuthority
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
 
 @pytest.fixture(autouse=True)
@@ -72,9 +74,23 @@ def test_load_image_returns_rgb_and_selected_mask() -> None:
         torch.testing.assert_close(result["mask"], expected)
 
 
-@pytest.mark.parametrize("high_bit", (False, True))
+@pytest.mark.parametrize(
+    ("high_bit", "color"),
+    (
+        (False, None),
+        (True, None),
+        (False, (1, 13)),
+        (False, (2, 2)),
+        (False, (9, 14)),
+        (False, (9, 16)),
+        (False, (9, 18)),
+    ),
+)
 def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, high_bit: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    high_bit: bool,
+    color: tuple[int, int] | None,
 ) -> None:
     _mount(tmp_path, monkeypatch)
     levels = np.arange(256, dtype=np.uint8)
@@ -84,7 +100,11 @@ def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
         original = original.astype(np.uint16) * 251
         assert cv2.imwrite(str(path), original[..., ::-1])
     else:
-        Image.fromarray(original).save(path)
+        metadata = PngInfo()
+        if color is not None:
+            metadata.add(b"cICP", bytes([*color, 0, 1]))
+        Image.fromarray(original).save(path, pnginfo=metadata)
+    protected = high_bit or color not in (None, (1, 13))
     expected_pixels = original.astype(np.float32) / (65535 if high_bit else 255)
     expected_saved = np.rint(expected_pixels * 255).astype(np.uint8)
     asset = AssetRef(
@@ -154,10 +174,17 @@ def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
             result = await engine.run(graph, ["load", "save"], image_storage_float16=compact)
             assert not result.diagnostics, result.diagnostics
             assert result.outputs["load"]["images"].meta.get("storage_dtype") == (
-                "fp16" if compact and not high_bit else "fp32"
+                "fp16" if compact and not protected else "fp32"
             )
-            if high_bit:
-                pixels = result.outputs["load"]["images"].resolve()
+            pixels = result.outputs["load"]["images"].resolve()
+            if color is not None:
+                assert media_semantics(pixels)["color"] == {
+                    "primaries": color[0],
+                    "transfer": color[1],
+                    "matrix": 0,
+                    "range": 2,
+                }
+            if protected:
                 if not compact:
                     full_precision = np.asarray(pixels).copy()
                 np.testing.assert_array_equal(pixels, full_precision)
@@ -165,7 +192,7 @@ def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
                 if not compact:
                     full_saved = np.asarray(saved).copy()
                 np.testing.assert_array_equal(
-                    np.asarray(saved), full_saved if high_bit else expected_saved
+                    np.asarray(saved), full_saved if protected else expected_saved
                 )
 
     asyncio.run(scenario())

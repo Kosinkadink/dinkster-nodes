@@ -138,6 +138,7 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
     masks: list[Any] = []
     decoded_bytes = 0
     preserve_precision = False
+    color: Mapping[str, object] | None = None
     # Retained outputs use at most half the budget, leaving the other half
     # for the next shared decoder frame and its conversion scratch.
     with open_image_components(
@@ -148,6 +149,9 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
     ) as frames:
         for components in frames:
             preserve_precision |= components.preserve_precision
+            if images and color != components.color:
+                raise ValueError("image frames have different color semantics")
+            color = components.color
             if len(images) >= _MAX_IMAGE_FRAMES:
                 raise ValueError("image asset exceeds the frame limit")
             height, width = components.pixels.shape[:2]
@@ -169,7 +173,7 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
                     else torch.zeros((64, 64), dtype=torch.float32)
                 )
     return (
-        annotate_image(torch.stack(images), preserve_precision=preserve_precision),
+        annotate_image(torch.stack(images), color=color, preserve_precision=preserve_precision),
         annotate_mask(torch.stack(masks), preserve_precision=preserve_precision)
         if include_mask
         else None,
