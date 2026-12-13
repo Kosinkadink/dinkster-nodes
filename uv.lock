@@ -1150,7 +1150,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-hunyuan"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-hunyuan" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1975,7 +1975,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.17"
+version = "0.0.20"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },

@@ -26,6 +26,12 @@ from dinkster_wan.wan_control_conditioning import (
 )
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
 from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
+from dinkster_wan.wan_scail_conditioning import WanSCAILToVideo
+from dinkster_wan.wan_sound import (
+    WanHuMoImageToVideo,
+    WanSoundImageToVideo,
+    WanSoundImageToVideoExtend,
+)
 from dinkster_wan.wandancer_video import WanDancerVideo
 
 _CAMERA = TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE)
@@ -39,6 +45,19 @@ def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
         (Wan22ImageToVideoLatent, {}, "LATENT"),
         (WanFunControlToVideo, {"positive": [], "negative": []}, "latent"),
         (WanPhantomSubjectToVideo, {"positive": [], "negative": []}, "latent"),
+        (
+            WanSCAILToVideo,
+            {
+                "positive": [],
+                "negative": [],
+                "pose_strength": 1.0,
+                "pose_start": 0.0,
+                "pose_end": 1.0,
+                "video_frame_offset": 0,
+                "previous_frame_count": 5,
+            },
+            "latent",
+        ),
     ):
         for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
             latent = node.execute(
@@ -51,6 +70,22 @@ def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
                 "kind": "video",
                 "temporal": {"axis": 2, "first": 1, "stride": 4},
             }
+
+
+def test_wan_sound_outputs_report_the_new_segment_picture_count() -> None:
+    previous = {"samples": torch.ones(2, 16, 3, 4, 6)}
+    for node, inputs in (
+        (WanSoundImageToVideo, {"width": 48, "height": 32, "batch_size": 2}),
+        (WanHuMoImageToVideo, {"width": 48, "height": 32, "batch_size": 2}),
+        (WanSoundImageToVideoExtend, {"video_latent": previous}),
+    ):
+        for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+            result = node.execute(positive=[], negative=[], vae=None, length=requested, **inputs)
+            info = GetLatentSize.execute(latent=result["latent"])
+            assert info["picture_frames"] == represented
+            assert info["frames"] == (represented - 1) // 4 + 1
+            assert info["batch_size"] == 2
+            assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
 
 
 def test_wan_motion_producers_report_output_pictures_without_start_images() -> None:

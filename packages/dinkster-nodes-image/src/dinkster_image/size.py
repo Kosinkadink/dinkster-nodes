@@ -548,8 +548,16 @@ class Resize(Node):
                                             ),
                                             (
                                                 lanczos,
-                                                ReplacementPredicate.value_equals(
-                                                    "upscale_method", "lanczos"
+                                                ReplacementPredicate.any_of(
+                                                    ReplacementPredicate.input_connected(
+                                                        "upscale_method"
+                                                    ),
+                                                    ReplacementPredicate.input_controlled(
+                                                        "upscale_method"
+                                                    ),
+                                                    ReplacementPredicate.value_equals(
+                                                        "upscale_method", "lanczos"
+                                                    ),
                                                 ),
                                             ),
                                         )
