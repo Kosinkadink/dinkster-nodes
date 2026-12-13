@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 from .ltx_guides import (
     add_image_guide,
@@ -150,7 +151,7 @@ class LTXVAddGeneratedKeyframes(Node):
                 ),
                 Output("positive", conditioning),
                 Output("negative", conditioning),
-                Output("latent", latent),
+                Output("latent", latent, declared_facts=latent_kind_facts("latent")),
             ),
         )
         return with_identity_replacement(schema, "LTXVAddGeneratedKeyframes")
@@ -447,7 +448,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 ),
                 Output("positive", conditioning),
                 Output("negative", conditioning),
-                Output("latent", latent),
+                Output("latent", latent, declared_facts=latent_kind_facts("latent")),
             ),
         )
         return with_identity_replacement(schema, "LTXVGeneratedKeyframesToGuides")
@@ -591,7 +592,7 @@ class LTXVSeparateGeneratedKeyframes(Node):
                 ),
                 Output("positive", conditioning),
                 Output("negative", conditioning),
-                Output("latent", latent),
+                Output("latent", latent, declared_facts=latent_kind_facts("latent")),
                 Output("keyframes", latent),
             ),
         )

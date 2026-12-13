@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 from .ltx_video_conditioning import (
     get_noise_mask,
@@ -333,7 +334,9 @@ class LTXVAddGuide(Node):
                 ),
                 Output("positive", conditioning, label="positive"),
                 Output("negative", conditioning, label="negative"),
-                Output("latent", latent, label="latent"),
+                Output(
+                    "latent", latent, label="latent", declared_facts=latent_kind_facts("latent")
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVAddGuide")
@@ -397,7 +400,7 @@ class LTXVAddLatentGuide(Node):
                 Input("attention_mask", TypeExpr.concrete(MASK_TYPE), required=False),
                 Output("positive", conditioning),
                 Output("negative", conditioning),
-                Output("latent", latent),
+                Output("latent", latent, declared_facts=latent_kind_facts("latent")),
             ),
         )
         return with_identity_replacement(schema, "LTXVAddLatentGuide")

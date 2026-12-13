@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
 
 _INT = TypeExpr.concrete(CORE_INT)
@@ -139,7 +140,7 @@ class AddNoise(Node):
                     Input("noise", _NOISE),
                     Input("sigmas", _SIGMAS),
                     Input("latent_image", _LATENT),
-                    Output("LATENT", _LATENT),
+                    Output("LATENT", _LATENT, declared_facts=latent_kind_facts("latent_image")),
                 ),
             ),
             "AddNoise",

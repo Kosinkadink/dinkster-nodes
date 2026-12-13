@@ -36,7 +36,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.latent_description import latent_metadata
+from dinkster_pack_helpers.latent_description import latent_kind_facts, latent_metadata
 
 _ASSET = TypeExpr.concrete(ASSET_TYPE)
 
@@ -130,7 +130,7 @@ class SaveLatent(Node):
                         "target",
                         SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
                     ),
-                    Output("samples", _LATENT),
+                    Output("samples", _LATENT, declared_facts=latent_kind_facts("samples")),
                 ),
                 idempotent=False,
                 output_node=True,

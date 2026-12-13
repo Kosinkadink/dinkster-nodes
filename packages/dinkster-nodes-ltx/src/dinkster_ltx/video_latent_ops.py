@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -27,7 +28,7 @@ class LTXVFreezeLatent(Node):
             category="model/latent/ltxv",
             body=(
                 Input("latent", _LATENT),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts=latent_kind_facts("latent")),
             ),
         )
         return with_identity_replacement(schema, "LTXVFreezeLatent")
