@@ -114,8 +114,37 @@ def tensor(value: Any) -> tuple[Any, bool]:
 def resize(value: Any, width: int, height: int, method: str, *, antialias: bool = True) -> Any:
     import torch.nn.functional as F
 
-    if value.shape[1:3] == (height, width) and method != "lanczos":
+    if value.shape[1:3] == (height, width) and method not in ("lanczos", "bicubic (ffmpeg, 8-bit)"):
         return value
+    if method == "bicubic (ffmpeg, 8-bit)":
+        import av
+        import numpy as np
+        import torch
+
+        channels = value.shape[-1]
+        result = value.new_empty((len(value), height, width, channels))
+        for index, picture in enumerate(value):
+            rgba = np.zeros((*picture.shape[:2], 4), dtype=np.uint8)
+            source = picture.detach().float().cpu().numpy()
+            if channels == 1:
+                # MASK stores transparency; FFmpeg filters opacity before inversion.
+                rgba[..., 3] = np.rint((1 - source[..., 0]).clip(0, 1) * 255).astype(np.uint8)
+            else:
+                rgba[..., :channels] = np.rint(source.clip(0, 1) * 255).astype(np.uint8)
+                if channels == 3:
+                    rgba[..., 3] = 255
+            frame = av.VideoFrame.from_ndarray(rgba, format="rgba")
+            output = (
+                frame.reformat(
+                    width=width, height=height, format="rgba64le", interpolation="BICUBIC"
+                )
+                .to_ndarray()
+                .astype(np.float32)
+                / 65535
+            )
+            planes = 1 - output[..., 3:] if channels == 1 else output[..., :channels]
+            result[index] = torch.tensor(planes, device=value.device, dtype=value.dtype)
+        return result
     planes = value.movedim(-1, 1)
     if method == "lanczos":
         utils = importlib.import_module("dinkster_inference.utils")
@@ -285,7 +314,7 @@ class Resize(Node):
                         ),
                         combo(
                             "method",
-                            RESIZE_METHODS,
+                            (*RESIZE_METHODS[:3], "bicubic (ffmpeg, 8-bit)", *RESIZE_METHODS[3:]),
                             "bicubic",
                         ),
                         Input(
@@ -519,8 +548,16 @@ class Resize(Node):
                                             ),
                                             (
                                                 lanczos,
-                                                ReplacementPredicate.value_equals(
-                                                    "upscale_method", "lanczos"
+                                                ReplacementPredicate.any_of(
+                                                    ReplacementPredicate.input_connected(
+                                                        "upscale_method"
+                                                    ),
+                                                    ReplacementPredicate.input_controlled(
+                                                        "upscale_method"
+                                                    ),
+                                                    ReplacementPredicate.value_equals(
+                                                        "upscale_method", "lanczos"
+                                                    ),
                                                 ),
                                             ),
                                         )
@@ -831,10 +868,23 @@ class Resize(Node):
             elif old_aspect < new_aspect:
                 top = round((height - height * (old_aspect / new_aspect)) / 2)
         cropped_width, cropped_height = width - 2 * left, height - 2 * top
-        needs_resize = (out_width, out_height) != (cropped_width, cropped_height) or (
-            method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch")
+        if method == "bicubic (ffmpeg, 8-bit)" and fit == "fill and crop" and not crop_multiple:
+            # FFmpeg rounds extent and centered offset, with ties to even.
+            cropped_width = min(width, round(height * target_width / target_height))
+            cropped_height = min(height, round(width * target_height / target_width))
+            left, top = round((width - cropped_width) / 2), round((height - cropped_height) / 2)
+        needs_resize = (
+            method == "bicubic (ffmpeg, 8-bit)"
+            or (out_width, out_height) != (cropped_width, cropped_height)
+            or (method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch"))
         )
-        if fit != "pad" and target_width > 0 and target_height > 0 and not is_non_cpu_tensor(input):
+        if (
+            method != "bicubic (ffmpeg, 8-bit)"
+            and fit != "pad"
+            and target_width > 0
+            and target_height > 0
+            and not is_non_cpu_tensor(input)
+        ):
             if not allowed:
                 return cls.outputs(output=input)
             edits: list[dict[str, object]] = []
@@ -862,7 +912,7 @@ class Resize(Node):
         value, mask = tensor(input)
         added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
         if allowed:
-            if left or top:
+            if (cropped_width, cropped_height) != (width, height):
                 value = value[:, top : top + cropped_height, left : left + cropped_width]
             if fit == "pad":
                 factor = min(target_width / width, target_height / height)

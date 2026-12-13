@@ -1150,7 +1150,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-hunyuan"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-hunyuan" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1171,7 +1171,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-image"
-version = "0.0.25"
+version = "0.0.26"
 source = { editable = "packages/dinkster-nodes-image" }
 dependencies = [
     { name = "av" },
@@ -1254,7 +1254,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-latent"
-version = "0.0.18"
+version = "0.0.19"
 source = { editable = "packages/dinkster-nodes-latent" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1346,7 +1346,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-misc-models"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-misc-models" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1975,7 +1975,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.16"
+version = "0.0.23"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },

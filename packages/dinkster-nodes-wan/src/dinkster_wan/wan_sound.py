@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -119,7 +120,7 @@ def _sound_conditioning(
     ref_motion: object = None,
     ref_motion_latent: Any = None,
 ) -> Mapping[str, object]:
-    torch, management, utils = _runtime()
+    torch, _, utils = _runtime()
     latent_t = (length - 1) // 4 + 1
     if audio_encoder_output is not None:
         audio = materialize_latent(audio_encoder_output)
@@ -158,12 +159,9 @@ def _sound_conditioning(
         positive = conditioning_set_values(positive, {"reference_motion": motion_latent})
         negative = conditioning_set_values(negative, {"reference_motion": motion_latent})
 
-    latent = torch.zeros(
-        [batch_size, 16, latent_t, height // 8, width // 8],
-        device=management.intermediate_device(),
-    )
+    latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
     formats = importlib.import_module("dinkster_inference.latent_formats")
-    control = formats.Wan21().process_out(torch.zeros_like(latent))
+    control = formats.Wan21().process_out(torch.zeros_like(latent["samples"]))
     if control_video is not None:
         video = materialize_image(control_video)
         video = utils.common_upscale(
@@ -174,7 +172,7 @@ def _sound_conditioning(
     return {
         "positive": conditioning_set_values(positive, {"control_video": control}),
         "negative": conditioning_set_values(negative, {"control_video": control}),
-        "latent": {"samples": latent},
+        "latent": latent,
     }
 
 
@@ -327,10 +325,7 @@ class WanHuMoImageToVideo(Node):
     ) -> Mapping[str, object]:
         torch, management, utils = _runtime()
         latent_t = (length - 1) // 4 + 1
-        latent = torch.zeros(
-            [batch_size, 16, latent_t, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         if ref_image is not None:
             image = materialize_image(ref_image)
             image = utils.common_upscale(
@@ -366,5 +361,5 @@ class WanHuMoImageToVideo(Node):
         return cls.outputs(
             positive=conditioning_set_values(positive, {"audio_embed": embedding}),
             negative=conditioning_set_values(negative, {"audio_embed": embedding_negative}),
-            latent={"samples": latent},
+            latent=latent,
         )

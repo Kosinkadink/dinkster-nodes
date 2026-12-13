@@ -31,6 +31,71 @@ from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
 
+def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_misc_models.ar_video import ARVideoI2V
+
+    initialize_inference_process()
+    from dinkster_inference.model_patcher import CoreModelPatcher
+    from dinkster_inference.sd import VAE
+
+    vae = VAE(
+        sd={},
+        config={
+            "params": {
+                "ddconfig": {
+                    "double_z": True,
+                    "z_channels": 16,
+                    "resolution": 32,
+                    "in_channels": 3,
+                    "out_ch": 3,
+                    "ch": 32,
+                    "ch_mult": [1, 1, 1, 1],
+                    "num_res_blocks": 1,
+                    "attn_resolutions": [],
+                    "conv3d": True,
+                    "time_compress": 4,
+                },
+                "embed_dim": 16,
+            }
+        },
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    vae.latent_dim = 3
+    vae.latent_channels = 16
+    with torch.no_grad():
+        for parameter in vae.first_stage_model.parameters():
+            parameter.fill_(0.01)
+    model = CoreModelPatcher(torch.nn.Linear(1, 1), torch.device("cpu"), torch.device("cpu"))
+    images = torch.linspace(0, 1, 2 * 32 * 48 * 3).reshape(2, 32, 48, 3)
+    expected_initial = vae.encode(images[:1])
+    for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+        result = ARVideoI2V.execute(
+            model=model,
+            vae=vae,
+            start_image=images,
+            width=48,
+            height=32,
+            length=requested,
+            batch_size=2,
+        )
+        info = GetLatentSize.execute(latent=result["LATENT"])
+        assert info["picture_frames"] == represented
+        assert info["frames"] == (represented - 1) // 4 + 1
+        assert info["batch_size"] == 2
+        assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+        initial = result["MODEL"].model_options["transformer_options"]["ar_config"][
+            "initial_latent"
+        ]
+        torch.testing.assert_close(initial, expected_initial, rtol=0, atol=0)
+        assert not result["LATENT"]["samples"].count_nonzero()
+    assert "transformer_options" not in model.model_options or (
+        "ar_config" not in model.model_options["transformer_options"]
+    )
+
+
 @pytest.mark.parametrize("trim_amount", (0, 2, 5, 99))
 def test_trim_video_latent_slices_only_the_temporal_axis_and_preserves_metadata(
     trim_amount: int,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ABSENT,
@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -30,6 +31,7 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_metadata
 from dinkster_pack_helpers.latent_scale import latent_scale
 
 
@@ -136,6 +138,16 @@ class GetLatentSize(Node):
     def execute(cls, *, latent: Any, vae: Any = None) -> Mapping[str, object]:
         latent = materialize_latent(latent)
         samples = latent["samples"]
+        if isinstance(samples, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], samples)
+            role = "video" if "video" in streams.roles else streams.roles[0]
+            samples = streams.by_role(role)
+            latent = {**latent, "samples": samples}
+            if "stream_metadata" in latent:
+                metadata = latent["stream_metadata"].get(role, {})
+                for key in latent_metadata(latent):
+                    latent.pop(key, None)
+                latent.update(metadata)
         if samples.is_nested:
             samples = samples.unbind()[0]
             latent = {**latent, "samples": samples}
