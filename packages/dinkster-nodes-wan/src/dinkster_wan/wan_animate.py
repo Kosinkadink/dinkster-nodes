@@ -28,6 +28,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
 
@@ -141,7 +142,6 @@ class WanAnimateToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         latent_length = ((length - 1) // 4) + 1
         trim_latent = 0
         reference = (
@@ -260,14 +260,13 @@ class WanAnimateToVideo(Node):
             conditioning_set_values(positive, values),
             conditioning_set_values(negative, values),
         )
-        latent = torch.zeros(
-            (batch_size, 16, latent_length + trim_latent, height // 8, width // 8),
-            device=management.intermediate_device(),
+        latent = empty_video_latent(
+            batch_size, 16, length, 4, height, width, 8, reference_cells=trim_latent
         )
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=latent,
             trim_latent=trim_latent,
             trim_image=max(0, ref_motion_latent_length * 4 - 3),
             video_frame_offset=video_frame_offset + length,
@@ -446,7 +445,6 @@ class WanAnimate2ToVideo(Node):
             )
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         latent_length = ((length - 1) // 4) + 1
         reference = (
             torch.zeros((1, height, width, 3))
@@ -549,14 +547,13 @@ class WanAnimate2ToVideo(Node):
                 conditioning_set_values(positive, pose_values),
                 conditioning_set_values(negative, pose_values),
             )
-        latent = torch.zeros(
-            (batch_size, 16, latent_length + trim_latent, height // 8, width // 8),
-            device=management.intermediate_device(),
+        latent = empty_video_latent(
+            batch_size, 16, length, 4, height, width, 8, reference_cells=trim_latent
         )
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=latent,
             trim_latent=trim_latent,
             trim_image=max(0, ref_motion_latent_length * 4 - 3),
             video_frame_offset=video_frame_offset + length,

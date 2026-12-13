@@ -12,7 +12,7 @@ dependencies = [
     "einops",
     "dinkster-models>=0.0.1",
     "dinkster-vision-sam3>=0.0.1",
-    "dinkster-pack-helpers>=0.0.14,<1",
+    "dinkster-pack-helpers>=0.0.15,<1",
 ]
 
 [build-system]
