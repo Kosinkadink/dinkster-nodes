@@ -31,6 +31,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_latent.scale import encoded_latent
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -177,7 +178,7 @@ class ReferenceMultiLatent(Node):
                 references.append(materialize_image(vae.encode(image)))
 
         if references:
-            empty_latent: Mapping[str, object] = {"samples": references[0] * 0.0}
+            empty_latent: Mapping[str, object] = encoded_latent(references[0] * 0.0, vae)
         else:
             from dinkster_latent.latent import EmptyLatentImage
 

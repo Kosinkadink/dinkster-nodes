@@ -104,6 +104,11 @@ def test_loop_decode_splices_video_and_leaves_short_video_alone(tiny_vae: Any) -
 
 
 def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> None:
+    from dinkster_api.v1 import Item, Members, Record
+    from dinkster_conditioning.inpaint import InpaintModelConditioning
+    from dinkster_conditioning.reference_conditioning import ReferenceMultiLatent
+    from dinkster_latent.inpaint import VAEEncodeForInpaint
+
     torch = pytest.importorskip("torch")
     pixels = torch.linspace(0, 1, 3 * 5 * 7 * 3).reshape(3, 5, 7, 3)
     for tiles in (False, True):
@@ -144,6 +149,27 @@ def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> Non
         info = GetLatentSize.execute(latent=axis0, vae=tiny_vae)
         assert info["picture_frames"] == 3 and info["frames"] == 3
         assert info["is_video"] is True and info["batch_size"] == 1
+
+    for frames in (1, 3):
+        images = torch.linspace(0, 1, frames * 17 * 25 * 3).reshape(frames, 17, 25, 3)
+        mask = torch.linspace(0, 1, frames * 17 * 25).reshape(frames, 17, 25)
+        inpaint = VAEEncodeForInpaint.execute(
+            vae=tiny_vae, pixels=images, mask=mask, grow_mask_by=0
+        )
+        conditioning = InpaintModelConditioning.execute(
+            positive=[], negative=[], vae=tiny_vae, pixels=images, mask=mask
+        )
+        reference = ReferenceMultiLatent.execute(
+            positive=[],
+            resolution=Record("keep resolution", {}),
+            vae=tiny_vae,
+            images=Members((Item("image_0", images),)),
+        )
+        for latent in (inpaint["LATENT"], conditioning["latent"], reference["empty_latent"]):
+            info = GetLatentSize.execute(latent=latent)
+            assert info["is_video"] is True
+            assert info["picture_frames"] == frames
+            assert info["batch_size"] == 1
 
     tiny_vae.not_video = True
     pictures = cast(dict[str, Any], VAEEncode.execute(vae=tiny_vae, pixels=pixels)["LATENT"])

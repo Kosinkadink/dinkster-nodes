@@ -22,6 +22,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_latent.scale import encoded_latent
 from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
@@ -123,7 +124,7 @@ class InpaintModelConditioning(Node):
         concat_latent = vae.encode(_masked_pixels(cropped_pixels, cropped_mask))
         original_latent = vae.encode(original_pixels)
         values = {"concat_latent_image": concat_latent, "concat_mask": cropped_mask}
-        latent: dict[str, object] = {"samples": original_latent}
+        latent = encoded_latent(original_latent, vae)
         if noise_mask:
             latent["noise_mask"] = cropped_mask
         return cls.outputs(

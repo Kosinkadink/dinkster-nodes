@@ -1048,7 +1048,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-conditioning"
-version = "0.0.11"
+version = "0.0.12"
 source = { editable = "packages/dinkster-nodes-conditioning" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1254,7 +1254,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-latent"
-version = "0.0.19"
+version = "0.0.20"
 source = { editable = "packages/dinkster-nodes-latent" }
 dependencies = [
     { name = "dinkster-api" },

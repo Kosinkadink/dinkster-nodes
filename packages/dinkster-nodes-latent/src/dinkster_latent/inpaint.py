@@ -24,6 +24,8 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
 
+from .scale import encoded_latent
+
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
@@ -116,7 +118,7 @@ class VAEEncodeForInpaint(Node):
         samples = vae.encode(_masked_pixels(image_value, mask_value))
         return cls.outputs(
             LATENT={
-                "samples": samples,
+                **encoded_latent(samples, vae),
                 "noise_mask": mask_erosion[
                     :, :, : image_value.shape[1], : image_value.shape[2]
                 ].round(),
