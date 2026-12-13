@@ -6,7 +6,7 @@ import importlib
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
@@ -103,24 +103,23 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
         source_color = metadata.get("color")
         if not isinstance(source_color, Mapping):
             source_color = None
+        color = cast(Mapping[str, object] | None, source_color)
         torch = importlib.import_module("torch")
         if not include_mask:
             return annotate_image(
                 batch[..., :3].expand(-1, -1, -1, 3),
-                color=source_color,
+                color=color,
                 preserve_precision=preserve_precision,
             ), None
         if batch.shape[-1] == 4:
             return (
-                annotate_image(
-                    batch[..., :3], color=source_color, preserve_precision=preserve_precision
-                ),
+                annotate_image(batch[..., :3], color=color, preserve_precision=preserve_precision),
                 annotate_mask(1.0 - batch[..., 3], preserve_precision=preserve_precision),
             )
         return (
             annotate_image(
                 batch.expand(-1, -1, -1, 3),
-                color=source_color,
+                color=color,
                 preserve_precision=preserve_precision,
             ),
             annotate_mask(
