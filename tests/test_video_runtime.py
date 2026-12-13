@@ -46,6 +46,65 @@ def _source(*, depth: int = 8, b_frames: int = 0, container: str = "mp4", offset
     return output.getvalue()
 
 
+def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_assets import AssetRef, AssetVault, digest_bytes
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_graph import Graph, GraphNode, Link
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_video import register_types
+    from dinkster_video.video_frames import GetVideoFrames
+    from dinkster_video.video_load import LoadVideo
+    from dinkster_video_runtime import disassemble_video
+    from dinkster_workers import InProcessWorker
+
+    source = _source()
+    digest = digest_bytes(source)
+    vault = AssetVault(tmp_path / "vault")
+    with vault.writer(digest) as writer:
+        writer.write(source)
+        writer.commit()
+    monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(vault.root))
+    asset = AssetRef(digest, "source.mp4", len(source), "video/mp4")
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        nodes = (LoadVideo, GetVideoFrames)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = Graph(
+            nodes={
+                "source": GraphNode(
+                    "dinkster.video.load_video",
+                    {"file": asset.to_wire()},
+                    slot_variants={"frames": "off"},
+                ),
+                "frames": GraphNode(
+                    "dinkster.video.get_video_frames",
+                    {"video": Link("source", "video"), "start_frame": 3, "frame_count": 5},
+                    slot_variants={"pick": "every-nth", "fit_to": "nothing"},
+                ),
+            }
+        )
+        result = await engine.run(graph, ["frames"], requested_outputs={"frames": ["fps"]})
+        frames = result.outputs["frames"]
+        assert frames["fps"].resolve() == 10.0
+        pictures = cast(np.ndarray, disassemble_video(frames["video"].resolve())["images"])
+        assert pictures.shape == (5, 32, 64, 3)
+        np.testing.assert_allclose(pictures[:, 0, 0, 0], [30, 40, 50, 60, 70], atol=2)
+
+    run_scenario(scenario())
+
+
 def test_native_video_chain_matches_across_worker_shared_memory() -> None:
     from dinkster_protocol import Invocation
     from dinkster_schema import build_node_types

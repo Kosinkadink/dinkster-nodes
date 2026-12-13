@@ -493,7 +493,7 @@ class GetVideoFrames(Node):
             body=(
                 Input("video", _VIDEO),
                 *window_rows("video"),
-                Output("video", _VIDEO),
+                Output("video", _VIDEO, preview=True),
                 *frame_outputs(),
             ),
             replacements=(

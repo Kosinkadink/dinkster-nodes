@@ -1323,7 +1323,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-minimax"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-minimax" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1718,7 +1718,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-video"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-video" }
 dependencies = [
     { name = "av" },
