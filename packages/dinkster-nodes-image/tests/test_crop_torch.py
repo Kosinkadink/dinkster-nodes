@@ -26,6 +26,82 @@ from dinkster_image.crop import Crop
 from dinkster_schema import elaborate
 
 
+def test_imported_batch_crop_fits_unequal_masks_before_finding_the_crop() -> None:
+    import asyncio
+
+    from dinkster_api.v1 import IMAGE_TYPE, MASK_TYPE, Node, NodeSchema, Output, TypeExpr
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_image.size import ImageInfo
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_workers import InProcessWorker
+
+    pixels = torch.arange(8 * 10 * 3).reshape(1, 8, 10, 3).float() / 240
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.crop_source",
+                body=(
+                    Output("image", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("mask", TypeExpr.concrete(MASK_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(image=pixels, mask=mask)
+
+    async def run():
+        nodes = (Crop, ImageInfo, Source)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for source, bottom in (("BatchCropFromMask", 5), ("BatchCropFromMaskAdvanced", 6)):
+            graph = migrate_node_replacements(
+                Graph(
+                    {
+                        "source": GraphNode("test.crop_source"),
+                        "crop": GraphNode(
+                            source,
+                            {
+                                "original_images": Link("source", "image"),
+                                "masks": Link("source", "mask"),
+                                "crop_size_mult": 1.0,
+                                "bbox_smooth_alpha": 0.0,
+                            },
+                        ),
+                    }
+                ),
+                schemas,
+            )
+            result = await engine.run(graph, ["crop"], cache_enabled=False)
+            outputs = result.outputs["crop"]
+            torch.testing.assert_close(
+                materialize_image(outputs["result_kind.result"].resolve()),
+                pixels[:, 1:bottom, 4:9] if unequal else pixels[:, 1:2, 2:3],
+            )
+            assert outputs["regions"].resolve() == Regions(
+                ((RegionItem(Region(4, 1, 5, bottom - 1) if unequal else Region(2, 1, 1, 1)),),),
+                (8, 10),
+            )
+
+    for unequal in (True, False):
+        mask = torch.zeros(1, 4, 4) if unequal else torch.zeros(1, 8, 10)
+        mask[0, 1, 2] = 1
+        asyncio.run(run())
+
+
 def test_crop_matches_only_the_guide_to_the_input_canvas_and_count() -> None:
     pixels = torch.arange(3 * 8 * 10 * 3).reshape(3, 8, 10, 3).remainder(251).float() / 255
     masks = torch.zeros(2, 4, 5)

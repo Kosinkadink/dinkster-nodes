@@ -1168,6 +1168,9 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.mask": MappingSource.copy("masks"),
                         "set_by.grow": MappingSource.copy("crop_size_mult"),
                         "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
+                        "set_by.if_sizes_differ.method": MappingSource.constant("bilinear"),
+                        "set_by.if_sizes_differ.antialias": MappingSource.constant(False),
+                        "set_by.if_sizes_differ.fit": MappingSource.constant("stretch"),
                     },
                     links=(
                         ReplacementLink("original:image", "input"),
@@ -1184,7 +1187,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "input": "image",
                         "set_by": "mask",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
+                        "set_by.if_sizes_differ": "resize to the first",
                         "result_kind": "batch",
                     },
                     warning="With several frames, the crop box moves and sizes differently.",
@@ -1248,6 +1251,9 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.grow": MappingSource.copy("crop_size_mult"),
                         "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
                         "set_by.ratio": MappingSource.constant("1:1"),
+                        "set_by.if_sizes_differ.method": MappingSource.constant("bilinear"),
+                        "set_by.if_sizes_differ.antialias": MappingSource.constant(False),
+                        "set_by.if_sizes_differ.fit": MappingSource.constant("stretch"),
                     },
                     links=(
                         ReplacementLink("original:image", "input"),
@@ -1265,7 +1271,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "input": "image",
                         "set_by": "mask",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
+                        "set_by.if_sizes_differ": "resize to the first",
                         "result_kind": "batch",
                     },
                     warning="With several frames, the crop box moves and sizes differently. "
