@@ -508,7 +508,11 @@ class LoadImage(Node):
                                     if not resized
                                     else ()
                                 ),
-                                *((ReplacementPredicate.input_connected("vae"),) if encode else ()),
+                                ReplacementPredicate.input_connected("vae")
+                                if encode
+                                else ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("vae")
+                                ),
                             ),
                             nodes={
                                 **(
@@ -576,6 +580,7 @@ class LoadImage(Node):
                         )
                         for resized in (False, True)
                         for encode in (True, False)
+                        if not (resized and encode)
                     ),
                 ),
             ),
