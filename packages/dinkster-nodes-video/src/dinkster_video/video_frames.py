@@ -45,14 +45,13 @@ from dinkster_api.v1 import (
     disassemble_video,
     edit_video,
     effective_video_facts,
-    image_input,
-    materialize_image,
     needed_outputs,
     report_log,
     resolver_from_env,
 )
 from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
 from dinkster_pack_helpers.latent_scale import encoded_latent
+from dinkster_pack_helpers.vae_encode import encode_images
 
 _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -459,10 +458,8 @@ def window_outputs(
         if want_latent:
             assert load_as is not None
             vae: Any = load_as["vae"]
-            pictures = materialize_image(image_input(components.pop("images")))
-            samples = vae.encode(pictures)
+            samples = encode_images(vae, components.pop("images"))
             result["load_as"] = {"latent": encoded_latent(samples, vae)}
-            del pictures
         elif want_images:
             result["images"] = components["images"]
         if "audio" in requested:

@@ -1,5 +1,6 @@
 """Encode independent pictures in fixed parts and preserve whole temporal inputs."""
 
+import importlib
 from collections.abc import Mapping
 from typing import Any
 
@@ -45,9 +46,7 @@ def encode_images(
                     overlap_t=temporal_overlap,
                 )
             except Exception as error:
-                from dinkster_inference.model_management import raise_non_oom
-
-                raise_non_oom(error)
+                importlib.import_module("dinkster_inference.model_management").raise_non_oom(error)
         return vae.encode(image, on_tiled_fallback=tiled_fallback)
 
     if getattr(vae, "encode_independent_images", False):

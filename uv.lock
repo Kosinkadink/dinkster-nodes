@@ -1254,7 +1254,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-latent"
-version = "0.0.19"
+version = "0.0.20"
 source = { editable = "packages/dinkster-nodes-latent" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1497,7 +1497,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-pack-helpers"
-version = "0.0.16"
+version = "0.0.17"
 source = { editable = "packages/dinkster-pack-helpers" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1718,7 +1718,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-video"
-version = "0.0.15"
+version = "0.0.16"
 source = { editable = "packages/dinkster-nodes-video" }
 dependencies = [
     { name = "av" },
