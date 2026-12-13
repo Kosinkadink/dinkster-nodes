@@ -113,7 +113,9 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
     assert path.read_bytes() == original
 
     extracted = LoadVideo.execute(file=selected, frames=Record("on", {"start_frame": 1}))
-    np.testing.assert_array_equal(extracted["frames"]["images"], expected[1:])
+    np.testing.assert_array_equal(
+        image_input(extracted["frames"]["images"]), expected[1:].astype(np.float32) / 255
+    )
     np.testing.assert_array_equal(disassemble_video(extracted["video"])["images"], expected[1:])
     with use_needed_outputs(("video", "frames.fps", "frames.frame_count")):
         metadata = LoadVideo.execute(file=selected, frames=Record("on", {"frame_count": 1}))

@@ -107,7 +107,9 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
         decoded = GetVideoFrames.execute(video=video, start_frame=15, frame_count=8)
     assert decoded["frame_count"] == 2
-    np.testing.assert_array_equal(decoded["images"][:, 0, 0, 0], [195, 208])
+    np.testing.assert_array_equal(
+        image_input(decoded["images"])[:, 0, 0, 0], np.array([195, 208], dtype=np.float32) / 255
+    )
     assert not warnings
     with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
         with use_needed_outputs(("video", "fps", "frame_count")):
