@@ -7,7 +7,8 @@ import importlib
 import json
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path, PurePosixPath
@@ -67,7 +68,9 @@ from dinkster_api.v1 import (
     attach_saved_artifact,
     current_export_snapshot,
     image_place_files,
+    is_edited_image,
     needed_outputs,
+    open_media_window,
     pack_logger,
 )
 
@@ -869,6 +872,21 @@ class LoadImages(Node):
         return cls.outputs(load_as=result, file_names=[name for name, _ in files])
 
 
+@contextmanager
+def _save_frames(source: Any) -> Iterator[tuple[Any, Iterator[Any]]]:
+    if is_edited_image(source):
+        with open_media_window(source) as reader:
+            frames = (
+                frame
+                for chunk in reader.iter_chunks(chunk_frames=1, normalize=True)
+                for frame in image_batch(chunk)
+            )
+            yield source.shape, frames
+    else:
+        batch = image_batch(source, allow_empty=True)
+        yield batch.shape, iter(batch)
+
+
 class SaveImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -1422,132 +1440,134 @@ class SaveImage(Node):
         pil = importlib.import_module("PIL.Image")
         torch = importlib.import_module("torch")
         for index, source in enumerate(items):
-            batch = image_batch(source, allow_empty=True)
-            prefix = filename_prefix
-            if file_names is not None:
-                name = file_names[index].replace("\\", "/").rsplit("/", 1)[-1]
-                if not name or name in {".", ".."}:
-                    raise ValueError("file names must contain a filename")
-                prefix = str(PurePosixPath(filename_prefix).parent / PurePosixPath(name).stem)
-            target = writer.output_target(
-                prefix,
-                mount=mount,
-                image_width=int(batch.shape[2]),
-                image_height=int(batch.shape[1]),
-            )
-            text = (
-                automatic1111_text(
-                    int(batch.shape[2]),
-                    int(batch.shape[1]),
-                    prompt=prompt,
-                    negative_prompt=negative_prompt,
-                    seed=seed,
-                    steps=steps,
-                    cfg=cfg,
-                    sampler=sampler,
-                    scheduler=scheduler,
-                    model=model,
+            with _save_frames(source) as (shape, frames):
+                prefix = filename_prefix
+                if file_names is not None:
+                    name = file_names[index].replace("\\", "/").rsplit("/", 1)[-1]
+                    if not name or name in {".", ".."}:
+                        raise ValueError("file names must contain a filename")
+                    prefix = str(PurePosixPath(filename_prefix).parent / PurePosixPath(name).stem)
+                target = writer.output_target(
+                    prefix,
+                    mount=mount,
+                    image_width=int(shape[2]),
+                    image_height=int(shape[1]),
                 )
-                if settings_text and format.key in {"png", "jpeg", "webp"}
-                else None
-            )
-            for frame in batch:
-                with BytesIO() as stream:
-                    if format.key == "exr":
-                        encoded = encoders.encode_image(frame, "exr", bit_depth, color_space)
-                        stream.write(
-                            encoders.inject_exr_metadata(encoded, None, metadata, color_space)
-                        )
-                    elif format.key == "png" and bit_depth == "16-bit":
-                        encoded = encoders.encode_image(
-                            frame,
-                            "png",
-                            "16-bit",
-                            "sRGB",
-                            compression=cast(int, format.get("compression", 4)),
-                        )
-                        stream.write(
-                            encoders.inject_png_metadata(
-                                encoded,
-                                metadata if text is None else {**metadata, "parameters": text},
-                            )
-                        )
-                    elif format.key == "avif" and bit_depth == "10-bit":
-                        stream.write(
-                            encoders.encode_avif(
-                                frame.unsqueeze(0),
-                                "10-bit YUV420",
-                                color_space,
-                                avif_crf(cast(int, format.get("quality", 80))),
-                                metadata=metadata,
-                            )
-                        )
-                    else:
-                        pixels = (frame.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
-                        image = pil.fromarray(pixels[..., 0] if pixels.shape[-1] == 1 else pixels)
-                        options: dict[str, Any] = {}
-                        if format.key == "png":
-                            info = importlib.import_module("PIL.PngImagePlugin").PngInfo()
-                            for key, value in metadata.items():
-                                info.add_text(key, value)
-                            if text is not None:
-                                # Pillow writes iTXt when the text is not Latin-1.
-                                info.add_text("parameters", text)
-                            options.update(
-                                compress_level=format.get("compression", 4), pnginfo=info
-                            )
-                        elif format.key in {"jpeg", "webp", "avif"}:
-                            options["quality"] = format.get("quality", 80)
-                            if format.key == "webp":
-                                options["lossless"] = format.get("lossless", False)
-                            if text is not None:
-                                # UserComment in the Exif IFD as Automatic1111 writes it
-                                # through piexif, so the metadata moves to where ComfyUI
-                                # writes it for webp: prompt in 0x0110, workflow first
-                                # from 0x010F down.
-                                exif = image.getexif()
-                                exif.get_ifd(0x8769)[0x9286] = b"UNICODE\x00" + text.encode(
-                                    "utf-16-be"
-                                )
-                                tag = 0x010F
-                                for key in sorted(metadata, key=lambda key: key != "workflow"):
-                                    if key == "prompt":
-                                        exif[0x0110] = f"prompt:{metadata[key]}"
-                                    else:
-                                        exif[tag] = f"{key}:{metadata[key]}"
-                                        tag -= 1
-                                options["exif"] = exif
-                            elif metadata:
-                                exif = image.getexif()
-                                exif[0x9286] = json.dumps(metadata).encode("utf-8")
-                                options["exif"] = exif
-                            if format.key == "jpeg":
-                                image = image.convert("RGB")
-                        image.save(stream, format=format.key.upper(), **options)
-                    ref = writer.save_stream(
-                        target,
-                        stream,
-                        suffix=f".{format.key}",
-                        media_type=f"image/{format.key}",
-                        limit=ENCODED_MEDIA_LIMIT_BYTES,
-                        counter_position=counter,
-                        counter_digits=digits,
+                text = (
+                    automatic1111_text(
+                        int(shape[2]),
+                        int(shape[1]),
+                        prompt=prompt,
+                        negative_prompt=negative_prompt,
+                        seed=seed,
+                        steps=steps,
+                        cfg=cfg,
+                        sampler=sampler,
+                        scheduler=scheduler,
+                        model=model,
                     )
-                attach_saved_artifact(ref.to_wire())
-                if captions is not None:
-                    caption_target = {
-                        "mount": target["mount"],
-                        "prefix": str(
-                            PurePosixPath(ref.virtual_path.split("/", 2)[2]).with_suffix(
-                                f".{file_type}"
+                    if settings_text and format.key in {"png", "jpeg", "webp"}
+                    else None
+                )
+                for frame in frames:
+                    with BytesIO() as stream:
+                        if format.key == "exr":
+                            encoded = encoders.encode_image(frame, "exr", bit_depth, color_space)
+                            stream.write(
+                                encoders.inject_exr_metadata(encoded, None, metadata, color_space)
                             )
-                        ),
-                    }
-                    with BytesIO(captions[index].encode("utf-8")) as stream:
-                        writer.save_named_stream(
-                            caption_target,
+                        elif format.key == "png" and bit_depth == "16-bit":
+                            encoded = encoders.encode_image(
+                                frame,
+                                "png",
+                                "16-bit",
+                                "sRGB",
+                                compression=cast(int, format.get("compression", 4)),
+                            )
+                            stream.write(
+                                encoders.inject_png_metadata(
+                                    encoded,
+                                    metadata if text is None else {**metadata, "parameters": text},
+                                )
+                            )
+                        elif format.key == "avif" and bit_depth == "10-bit":
+                            stream.write(
+                                encoders.encode_avif(
+                                    frame.unsqueeze(0),
+                                    "10-bit YUV420",
+                                    color_space,
+                                    avif_crf(cast(int, format.get("quality", 80))),
+                                    metadata=metadata,
+                                )
+                            )
+                        else:
+                            pixels = (frame.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
+                            image = pil.fromarray(
+                                pixels[..., 0] if pixels.shape[-1] == 1 else pixels
+                            )
+                            options: dict[str, Any] = {}
+                            if format.key == "png":
+                                info = importlib.import_module("PIL.PngImagePlugin").PngInfo()
+                                for key, value in metadata.items():
+                                    info.add_text(key, value)
+                                if text is not None:
+                                    # Pillow writes iTXt when the text is not Latin-1.
+                                    info.add_text("parameters", text)
+                                options.update(
+                                    compress_level=format.get("compression", 4), pnginfo=info
+                                )
+                            elif format.key in {"jpeg", "webp", "avif"}:
+                                options["quality"] = format.get("quality", 80)
+                                if format.key == "webp":
+                                    options["lossless"] = format.get("lossless", False)
+                                if text is not None:
+                                    # UserComment in the Exif IFD as Automatic1111 writes it
+                                    # through piexif, so the metadata moves to where ComfyUI
+                                    # writes it for webp: prompt in 0x0110, workflow first
+                                    # from 0x010F down.
+                                    exif = image.getexif()
+                                    exif.get_ifd(0x8769)[0x9286] = b"UNICODE\x00" + text.encode(
+                                        "utf-16-be"
+                                    )
+                                    tag = 0x010F
+                                    for key in sorted(metadata, key=lambda key: key != "workflow"):
+                                        if key == "prompt":
+                                            exif[0x0110] = f"prompt:{metadata[key]}"
+                                        else:
+                                            exif[tag] = f"{key}:{metadata[key]}"
+                                            tag -= 1
+                                    options["exif"] = exif
+                                elif metadata:
+                                    exif = image.getexif()
+                                    exif[0x9286] = json.dumps(metadata).encode("utf-8")
+                                    options["exif"] = exif
+                                if format.key == "jpeg":
+                                    image = image.convert("RGB")
+                            image.save(stream, format=format.key.upper(), **options)
+                        ref = writer.save_stream(
+                            target,
                             stream,
-                            media_type="text/plain",
+                            suffix=f".{format.key}",
+                            media_type=f"image/{format.key}",
                             limit=ENCODED_MEDIA_LIMIT_BYTES,
+                            counter_position=counter,
+                            counter_digits=digits,
                         )
+                    attach_saved_artifact(ref.to_wire())
+                    if captions is not None:
+                        caption_target = {
+                            "mount": target["mount"],
+                            "prefix": str(
+                                PurePosixPath(ref.virtual_path.split("/", 2)[2]).with_suffix(
+                                    f".{file_type}"
+                                )
+                            ),
+                        }
+                        with BytesIO(captions[index].encode("utf-8")) as stream:
+                            writer.save_named_stream(
+                                caption_target,
+                                stream,
+                                media_type="text/plain",
+                                limit=ENCODED_MEDIA_LIMIT_BYTES,
+                            )
         return cls.outputs(images=original)
