@@ -347,7 +347,7 @@ def child(spec: dict[str, Any], output: Path) -> None:
     phase("encoding")
     with use_reporter(capture), torch.inference_mode():
         if spec["mode"] == "old":
-            from dinkster_latent.scale import encoded_latent
+            from dinkster_pack_helpers.latent_scale import encoded_latent
 
             latent = encoded_latent(vae.encode(pixels), vae)
         else:

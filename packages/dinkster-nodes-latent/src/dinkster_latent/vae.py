@@ -15,7 +15,6 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     BooleanWidget,
     Formula,
-    IndependentImageOperation,
     Input,
     MappingSource,
     Node,
@@ -27,13 +26,12 @@ from dinkster_api.v1 import (
     ReplacementRule,
     Section,
     TypeExpr,
-    image_input,
     materialize_image,
     materialize_latent,
-    report_log,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.latent_scale import encoded_latent, latent_scale
+from dinkster_pack_helpers.vae_encode import encode_images
 
 
 def _schema(*, encode: bool) -> NodeSchema:
@@ -256,8 +254,6 @@ class VAEDecode(Node):
 
 
 class VAEEncode(Node):
-    image_operation = IndependentImageOperation(part_size=1)
-
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return _schema(encode=True)
@@ -274,41 +270,13 @@ class VAEEncode(Node):
         temporal_size: int = 64,
         temporal_overlap: int = 8,
     ) -> Mapping[str, object]:
-        part = 0
-        recovered_parts: list[dict[str, object]] = []
-
-        def encode(image: Any) -> Any:
-            nonlocal part
-            part += 1
-            image = materialize_image(image_input(image))
-
-            def tiled_fallback(settings: Mapping[str, object]) -> None:
-                recovered_parts.append({"part": part, "tile_settings": dict(settings)})
-
-            if tiles:
-                try:
-                    return vae.encode_tiled(
-                        image,
-                        tile_x=tile_size,
-                        tile_y=tile_size,
-                        overlap=overlap,
-                        tile_t=temporal_size,
-                        overlap_t=temporal_overlap,
-                    )
-                except Exception as error:
-                    importlib.import_module("dinkster_inference.model_management").raise_non_oom(
-                        error
-                    )
-            return vae.encode(image, on_tiled_fallback=tiled_fallback)
-
-        if getattr(vae, "encode_independent_images", False):
-            tensor = cls.image_operation.run(pixels, encode)
-        else:
-            tensor = encode(materialize_image(pixels))
-        if recovered_parts:
-            report_log(
-                "info",
-                "Memory ran out, so this was encoded in tiles. The result can differ slightly.",
-                data={"logOnly": True, "parts": recovered_parts},
-            )
+        tensor = encode_images(
+            vae,
+            pixels,
+            tiles=tiles,
+            tile_size=tile_size,
+            overlap=overlap,
+            temporal_size=temporal_size,
+            temporal_overlap=temporal_overlap,
+        )
         return cls.outputs(LATENT=encoded_latent(tensor, vae))
