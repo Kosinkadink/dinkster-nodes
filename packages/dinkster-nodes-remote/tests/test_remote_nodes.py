@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import shutil
 import ssl
 import sys
 import uuid
@@ -1705,9 +1706,15 @@ def test_default_doctor_uses_configured_remote_catalog(
     pack.mkdir(parents=True)
     manifest = pack / "dinkster-pack.toml"
     manifest.write_bytes(Path(spec.manifest).read_bytes())
+    package = pack / "src" / "dinkster_nodes_remote"
+    shutil.copytree(
+        Path(spec.manifest).parent / "src" / "dinkster_nodes_remote",
+        package,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     # Published archives omit tests, so provide an explicit authoring defect
     # instead of relying on this test module's host imports being scanned.
-    (pack / "invalid_authoring.py").write_text("import dinkster_workers\n", encoding="utf-8")
+    (package / "invalid_authoring.py").write_text("import dinkster_workers\n", encoding="utf-8")
     spec = replace(spec, manifest=manifest)
 
     def prepared(spec: compose.PackSpec, **kwargs: object) -> compose.PackSpec:
