@@ -109,8 +109,8 @@ class PasteBack(Node):
             body=(
                 Input("original", IMAGE),
                 Input("crop", IMAGE),
-                Input("mask", MASK, required=False),
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
+                Input("mask", MASK, required=False),
                 number("feather", 0),
                 Section(
                     "details",
