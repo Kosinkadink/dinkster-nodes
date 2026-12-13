@@ -25,6 +25,7 @@ from dinkster_wan.wan_control_conditioning import (
     WanVaceToVideo,
 )
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
+from dinkster_wan.wan_scail_conditioning import WanSCAILToVideo
 
 _CAMERA = TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE)
 _AUDIO_ENCODER_OUTPUT = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
@@ -37,6 +38,19 @@ def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
         (Wan22ImageToVideoLatent, {}, "LATENT"),
         (WanFunControlToVideo, {"positive": [], "negative": []}, "latent"),
         (WanPhantomSubjectToVideo, {"positive": [], "negative": []}, "latent"),
+        (
+            WanSCAILToVideo,
+            {
+                "positive": [],
+                "negative": [],
+                "pose_strength": 1.0,
+                "pose_start": 0.0,
+                "pose_end": 1.0,
+                "video_frame_offset": 0,
+                "previous_frame_count": 5,
+            },
+            "latent",
+        ),
     ):
         for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
             latent = node.execute(
