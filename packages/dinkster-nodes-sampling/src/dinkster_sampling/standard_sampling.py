@@ -27,6 +27,7 @@ from dinkster_api.v1 import (
     prepare_sampling_model,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts, latent_operation_rule
 from dinkster_pack_helpers.sampling_boundary import (
     sampled_scale,
     to_public,
@@ -189,8 +190,14 @@ class KSampler(Node):
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
-                    Output("LATENT", _LATENT, tooltip="The denoised latent."),
+                    Output(
+                        "LATENT",
+                        _LATENT,
+                        tooltip="The denoised latent.",
+                        declared_facts=latent_kind_facts("latent_image"),
+                    ),
                 ),
+                validate=(latent_operation_rule("latent_image", "model"),),
             ),
             "KSampler",
         )
@@ -289,8 +296,9 @@ class KSamplerAdvanced(Node):
                             ),
                         ),
                     ),
-                    Output("LATENT", _LATENT),
+                    Output("LATENT", _LATENT, declared_facts=latent_kind_facts("latent_image")),
                 ),
+                validate=(latent_operation_rule("latent_image", "model"),),
             ),
             "KSamplerAdvanced",
         )

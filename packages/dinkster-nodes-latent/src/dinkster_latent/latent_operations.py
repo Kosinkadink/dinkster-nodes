@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     INFERENCE_LATENT_OPERATION_TYPE,
     LATENT_TYPE,
     MODEL_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -24,7 +25,13 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-from dinkster_pack_helpers.latent_description import validate_latent_operation
+from dinkster_pack_helpers.latent_description import (
+    PICTURE_ONLY_ERROR,
+    latent_kind_facts,
+    latent_operation_facts,
+    latent_operation_rule,
+    validate_latent_operation,
+)
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -66,8 +73,9 @@ class LatentApplyOperation(Node):
                 body=(
                     Input("samples", _LATENT),
                     Input("operation", _OPERATION),
-                    Output("LATENT", _LATENT),
+                    Output("LATENT", _LATENT, declared_facts=latent_kind_facts("samples")),
                 ),
+                validate=(latent_operation_rule("samples", "operation"),),
             ),
             "LatentApplyOperation",
         )
@@ -93,7 +101,9 @@ class LatentApplyOperationCFG(Node):
                     Input("operation", _OPERATION),
                     _float("start_percent", 0.0, 0.0, 1.0, 0.001, optional=True),
                     _float("end_percent", 1.0, 0.0, 1.0, 0.001, optional=True),
-                    Output("MODEL", _MODEL),
+                    Output(
+                        "MODEL", _MODEL, declared_facts=latent_operation_facts("operation", "model")
+                    ),
                 ),
             ),
             "LatentApplyOperationCFG",
@@ -135,7 +145,11 @@ class LatentOperationBlend(Node):
                 body=(
                     Input("reference", _LATENT),
                     _float("strength", 1.0, 0.0, 1.0, 0.01),
-                    Output("LATENT_OPERATION", _OPERATION),
+                    Output(
+                        "LATENT_OPERATION",
+                        _OPERATION,
+                        declared_facts={"latent_kind_requirement": Formula('"any"')},
+                    ),
                 ),
             ),
             "LatentOperationBlend",
@@ -169,7 +183,11 @@ class LatentOperationTonemapReinhard(Node):
                 category=_CATEGORY,
                 body=(
                     _float("multiplier", 1.0, 0.0, 100.0, 0.01),
-                    Output("LATENT_OPERATION", _OPERATION),
+                    Output(
+                        "LATENT_OPERATION",
+                        _OPERATION,
+                        declared_facts={"latent_kind_requirement": Formula('"any"')},
+                    ),
                 ),
             ),
             "LatentOperationTonemapReinhard",
@@ -228,7 +246,14 @@ class LatentOperationSharpen(Node):
                             ),
                         ),
                     ),
-                    Output("LATENT_OPERATION", _OPERATION),
+                    Output(
+                        "LATENT_OPERATION",
+                        _OPERATION,
+                        declared_facts={
+                            "latent_kind_requirement": Formula('"picture"'),
+                            "latent_kind_error": Formula(repr(PICTURE_ONLY_ERROR)),
+                        },
+                    ),
                 ),
             ),
             "LatentOperationSharpen",
@@ -236,7 +261,7 @@ class LatentOperationSharpen(Node):
 
     @classmethod
     def execute(cls, *, sharpen_radius: int, sigma: float, alpha: float) -> Mapping[str, object]:
-        picture_only_error = "Latent Operation Sharpen takes picture latents only."
+        picture_only_error = PICTURE_ONLY_ERROR
 
         def sharpen(latent: Any, **kwargs: Any) -> Any:
             torch = importlib.import_module("torch")

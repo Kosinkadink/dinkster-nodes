@@ -7,6 +7,7 @@ import importlib
 from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
+    Formula,
     Input,
     NodeSchema,
     NumberWidget,
@@ -54,7 +55,7 @@ def _schema(
             _integer("height", height, spatial_minimum, maximum, spatial_step),
             _integer("length", length, 1, temporal_maximum or maximum, temporal_step),
             _integer("batch_size", 1, 1, batch_maximum),
-            Output("LATENT", _LATENT),
+            Output("LATENT", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
         ),
     )
 

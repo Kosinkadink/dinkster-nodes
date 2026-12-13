@@ -5,6 +5,41 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal, NotRequired, TypedDict
 
+from dinkster_api.v1 import Formula, Rule
+
+PICTURE_ONLY_ERROR = "Latent Operation Sharpen takes picture latents only."
+
+
+def latent_kind_facts(source: str) -> dict[str, Formula]:
+    return {"latent_kind": Formula(f'declared({source}, "latent_kind")')}
+
+
+def latent_operation_facts(*sources: str) -> dict[str, Formula]:
+    facts: dict[str, Formula] = {}
+    for fact in ("latent_kind_requirement", "latent_kind_error"):
+        expression = f'declared({sources[-1]}, "{fact}")'
+        for source in reversed(sources[:-1]):
+            requirement = f'declared({source}, "latent_kind_requirement")'
+            expression = (
+                f'declared({source}, "{fact}") if known({requirement}) '
+                f'and {requirement} == "picture" else ({expression})'
+            )
+        facts[fact] = Formula(expression)
+    return facts
+
+
+def latent_operation_rule(samples: str, operation: str) -> Rule:
+    return Rule(
+        Formula(
+            f'declared({operation}, "latent_kind_requirement") != "picture" '
+            f'or declared({samples}, "latent_kind") != "video"'
+        ),
+        Formula(
+            f'declared({operation}, "latent_kind_error")',
+            fallback="This operation takes picture latents only.",
+        ),
+    )
+
 
 class TemporalPacking(TypedDict):
     """Cell sizes in picture frames or waveform samples: first/stride or explicit sizes."""

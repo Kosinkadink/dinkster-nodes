@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts, latent_operation_rule
 from dinkster_pack_helpers.sampling_boundary import (
     sampled_scale,
     to_public,
@@ -132,7 +133,16 @@ def _schema(node_type: str, inputs: tuple[Input | Section, ...]) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         category="model/sampling/custom",
-        body=(*inputs, Output("output", _LATENT), Output("denoised_output", _LATENT)),
+        body=(
+            *inputs,
+            Output("output", _LATENT, declared_facts=latent_kind_facts("latent_image")),
+            Output("denoised_output", _LATENT, declared_facts=latent_kind_facts("latent_image")),
+        ),
+        validate=(
+            latent_operation_rule(
+                "latent_image", "guider" if any(row.id == "guider" for row in inputs) else "model"
+            ),
+        ),
     )
 
 

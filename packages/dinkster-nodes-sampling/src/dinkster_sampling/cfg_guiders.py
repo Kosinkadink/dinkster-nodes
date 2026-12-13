@@ -31,6 +31,7 @@ from dinkster_api.v1 import (
     prepare_sampling_model,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_operation_facts
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
@@ -71,7 +72,13 @@ def _guider_schema(
         search_terms=search_terms,
         body=(
             *inputs,
-            Output("GUIDER", _GUIDER),
+            Output(
+                "GUIDER",
+                _GUIDER,
+                declared_facts=latent_operation_facts(
+                    *(row.id for row in inputs if row.type == _MODEL)
+                ),
+            ),
         ),
     )
 
@@ -533,7 +540,7 @@ class CFGOverride(Node):
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     ),
-                    Output("MODEL", _MODEL),
+                    Output("MODEL", _MODEL, declared_facts=latent_operation_facts("model")),
                 ),
             ),
             "CFGOverride",
