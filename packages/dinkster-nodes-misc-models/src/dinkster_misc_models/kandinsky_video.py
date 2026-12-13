@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -49,7 +50,12 @@ class Kandinsky5ImageToVideo(Node):
                 Input("start_image", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT, tooltip="Empty video latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    tooltip="Empty video latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
                 Output(
                     "cond_latent",
                     _LATENT,

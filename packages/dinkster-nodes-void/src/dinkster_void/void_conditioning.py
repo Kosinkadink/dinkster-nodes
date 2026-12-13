@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     MASK_TYPE,
     NOISE_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -137,7 +138,12 @@ class VOIDInpaintConditioning(Node):
                 ),
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
+                Output(
+                    "latent",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "VOIDInpaintConditioning")

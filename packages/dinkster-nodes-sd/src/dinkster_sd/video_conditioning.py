@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -92,7 +93,7 @@ class SVD_img2vid_Conditioning(Node):
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"video"')}),
             ),
         )
         return with_identity_replacement(schema, "SVD_img2vid_Conditioning")

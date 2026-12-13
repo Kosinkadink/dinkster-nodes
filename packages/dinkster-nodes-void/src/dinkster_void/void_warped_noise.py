@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     OPTICAL_FLOW_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -63,7 +64,12 @@ class VOIDWarpedNoise(Node):
                     ),
                 ),
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE), label="warped noise"),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    label="warped noise",
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "VOIDWarpedNoise")

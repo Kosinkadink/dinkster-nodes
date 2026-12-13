@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     LatentStream,
     MultiStreamLatent,
@@ -111,7 +112,11 @@ class EmptyMiniMaxH3LatentAV(Node):
                         "(124 = ~5s; trained range is ~124-362, longer is untested)"
                     ),
                 ),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "EmptyMiniMaxH3LatentAV")
@@ -141,7 +146,11 @@ class MiniMaxH3ImageToVideo(Node):
                 Input("first_frame", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Input("last_frame", TypeExpr.concrete(IMAGE_TYPE), required=False),
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "MiniMaxH3ImageToVideo")

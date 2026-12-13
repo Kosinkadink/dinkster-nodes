@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 from dinkster_api.v1 import (
     CLIP_VISION_TYPE,
@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -80,11 +81,11 @@ def _angle(
     )
 
 
-def _conditioning_outputs() -> tuple[Output, ...]:
+def _conditioning_outputs(kind: Literal["picture", "video"]) -> tuple[Output, ...]:
     return (
         Output("positive", _CONDITIONING),
         Output("negative", _CONDITIONING),
-        Output("latent", _LATENT),
+        Output("latent", _LATENT, declared_facts={"latent_kind": Formula(repr(kind))}),
     )
 
 
@@ -115,7 +116,7 @@ class StableZero123_Conditioning(Node):
                 _integer("batch_size", 1, 1, 4096),
                 _angle("elevation", -180.0, 180.0),
                 _angle("azimuth", -180.0, 180.0),
-                *_conditioning_outputs(),
+                *_conditioning_outputs("picture"),
             ),
         )
         return with_identity_replacement(schema, "StableZero123_Conditioning")
@@ -184,7 +185,7 @@ class StableZero123_Conditioning_Batched(Node):
                         ),
                     ),
                 ),
-                *_conditioning_outputs(),
+                *_conditioning_outputs("picture"),
             ),
         )
         return with_identity_replacement(schema, "StableZero123_Conditioning_Batched")
@@ -243,7 +244,7 @@ class SV3D_Conditioning(Node):
                 _integer("height", 576, 16, 16384, 8),
                 _integer("video_frames", 21, 1, 4096),
                 _angle("elevation", -90.0, 90.0),
-                *_conditioning_outputs(),
+                *_conditioning_outputs("video"),
             ),
         )
         return with_identity_replacement(schema, "SV3D_Conditioning")
