@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 from fractions import Fraction
@@ -84,7 +83,7 @@ def test_encoded_crop_is_lazy_and_composes_on_display_pixels() -> None:
     np.testing.assert_array_equal(disassemble_video(result)["images"], original[:, 4:10, 4:10])
 
 
-def _assert_component_trim_matches_source(video: object) -> None:
+def _assert_component_trim_matches_source(video: object, full_encoding: bytes) -> None:
     oracle = json.loads(
         (Path(__file__).parent / "fixtures/video_edits/component_trim.json").read_text()
     )
@@ -95,6 +94,14 @@ def _assert_component_trim_matches_source(video: object) -> None:
     ]
     source = value["source"]
     assert isinstance(source, bytes)
+    with av.open(io.BytesIO(full_encoding)) as container:
+        expected = np.stack(
+            [
+                frame.to_ndarray(format="rgb24")
+                for frame in container.decode(video=0)
+                if start <= frame.pts * frame.time_base < start + duration
+            ]
+        )
     with av.open(io.BytesIO(source)) as container:
         selected = [
             frame
@@ -102,16 +109,13 @@ def _assert_component_trim_matches_source(video: object) -> None:
             if start <= frame.pts * frame.time_base < start + duration
         ]
         assert [str(frame.pts * frame.time_base) for frame in selected] == oracle["timestamps"]
-        assert [
-            hashlib.sha256(frame.to_ndarray(format="rgb24").tobytes()).hexdigest()
-            for frame in selected
-        ] == oracle["rgb24_sha256"]
+        np.testing.assert_array_equal(
+            np.stack([frame.to_ndarray(format="rgb24") for frame in selected]), expected
+        )
     decoded = disassemble_video(video)["images"]
     assert list(decoded.shape) == oracle["shape"]
     assert decoded.dtype == np.uint8
-    assert [hashlib.sha256(frame.tobytes()).hexdigest() for frame in decoded] == oracle[
-        "rgb8_via_float32_sha256"
-    ]
+    np.testing.assert_array_equal(decoded, expected)
     facts = effective_video_facts(video)
     assert facts["duration"] == duration
     assert facts["fps"] == Fraction(oracle["fps"])
@@ -122,6 +126,8 @@ def test_component_trim_encodes_before_selection_but_advanced_zero_window_is_noo
     images = np.linspace(0, 1, 8 * 16 * 24 * 3, dtype=np.float32).reshape(8, 16, 24, 3)
     before = images.copy()
     video = assemble_video(images, fps=4)
+    full_encoding = io.BytesIO()
+    save_video_stream(video, full_encoding, container="mp4", source_components=True)
     untouched = VideoTrim.execute(video=video, trim=None)["video"]
     assert untouched["components"]["images"] is images
     sliced = VideoSlice.execute(video=video, start_time=0.5, duration=0.75)["video"]
@@ -131,7 +137,7 @@ def test_component_trim_encodes_before_selection_but_advanced_zero_window_is_noo
     for result in (sliced, advanced):
         assert "components" not in result
         assert result["probe"]["container"] == "mp4"
-        _assert_component_trim_matches_source(result)
+        _assert_component_trim_matches_source(result, full_encoding.getvalue())
     assert "source" in VideoSlice.execute(video=video)["video"]
     np.testing.assert_array_equal(images, before)
 

@@ -224,7 +224,7 @@ def test_save_image_preserves_batch_counter_and_filename_tail(tmp_path: Path, mo
         index = position % 2
         stem = prefix.replace("%batch_num%", str(index))
         with Image.open(folder / f"{stem}_{counter:05d}_.png") as saved:
-            assert list(saved.getdata()) == [[(25, 127, 229)], [(204, 76, 51)]][index]
+            assert list(saved.getdata()) == [[(26, 128, 230)], [(204, 76, 51)]][index]
     assert existing.read_bytes() == b"existing"
     assert len(list(folder.glob("*.png"))) == 5
     assert torch.equal(images, before)
@@ -528,8 +528,8 @@ def test_animated_savers_preserve_frame_order_alpha_timing_and_dimension_prefix(
         )
     expected = np.array(
         [
-            [[[127, 63, 191, 255], [255, 0, 25, 127], [229, 51, 102, 191]]],
-            [[[0, 255, 127, 63], [25, 76, 178, 255], [153, 204, 51, 127]]],
+            [[[128, 64, 191, 255], [255, 0, 26, 128], [230, 51, 102, 191]]],
+            [[[0, 255, 128, 64], [26, 76, 178, 255], [153, 204, 51, 128]]],
         ],
         dtype=np.uint8,
     )[:count]
@@ -744,8 +744,8 @@ def test_advanced_image_png_keeps_depth_alpha_counters_and_mount(
     assert not list(default.iterdir())
     assert existing.read_bytes() == b"existing"
     scale, pixel_format = (255, "rgba") if depth == "8-bit" else (65535, "rgba64le")
-    expected = (
-        (images.numpy() * scale).clip(0, scale).astype(np.uint8 if depth == "8-bit" else np.uint16)
+    expected = np.rint((images.numpy() * scale).clip(0, scale)).astype(
+        np.uint8 if depth == "8-bit" else np.uint16
     )
     for index in range(2):
         with av.open(str(alternate / f"sample_{index + 5:05d}.png")) as container:
@@ -1161,9 +1161,11 @@ def test_save_image_attaches_every_batch_file_on_repeated_host_execution(
                         assert artifact.media_type == "image/png"
                         with Image.open(path) as image:
                             assert image.size == (3, 2)
-                            assert (
-                                list(image.getdata()) == [(index, 190 - index, 2 * index + 2)] * 6
+                            expected_pixel = tuple(
+                                round(level * 255 / 256)
+                                for level in (index + 1, 191 - index, 2 * index + 3)
                             )
+                            assert list(image.getdata()) == [expected_pixel] * 6
                         original_bytes[path] = path.read_bytes()
                 if attempt:
                     assert "source" in result.cached
@@ -1283,9 +1285,8 @@ def test_advanced_exports_attach_every_published_file_on_repeated_host_execution
                             if node == "png":
                                 expected = np.array(
                                     [
-                                        (index + 1) * 256 - 1,
-                                        (191 - index) * 256 - 1,
-                                        (2 * index + 3) * 256 - 1,
+                                        round(level * 65535 / 256)
+                                        for level in (index + 1, 191 - index, 2 * index + 3)
                                     ],
                                     dtype=np.uint16,
                                 )
@@ -1371,9 +1372,9 @@ def test_exr_previews_apply_input_transfer_before_srgb_quantization(
             )
         value = max(0.0, min(1.0, value))
         value = value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
-        pixel.append(math.floor(value * 255 + 0.5))
+        pixel.append(round(value * 255))
     if has_alpha:
-        pixel.append(math.floor(samples[3] * 255 + 0.5))
+        pixel.append(round(samples[3] * 255))
     expected = BytesIO()
     Image.fromarray(np.full((3, 5, len(pixel)), pixel, np.uint8)).save(
         expected, format="WEBP" if has_alpha else "JPEG", quality=80 if has_alpha else 85
@@ -1523,7 +1524,7 @@ def test_exr_exports_associate_lazy_optional_previews(
                             if value <= 0.0031308
                             else 1.055 * value ** (1 / 2.4) - 0.055
                         )
-                        return math.floor(encoded * 255 + 0.5)
+                        return round(encoded * 255)
 
                     if name == "rgb":
                         pixels = np.full((2, 3, 3), (srgb(index / 128), srgb(0.125), 255), np.uint8)
@@ -1641,7 +1642,7 @@ def test_animated_exports_attach_exact_mounted_files_on_each_execution(
                     assert artifact.media_type == f"image/{node}"
                     with Image.open(path) as image:
                         assert image.n_frames == 2
-                        for index, pixel in enumerate(((191, 31, 63), (31, 63, 159))):
+                        for index, pixel in enumerate(((191, 32, 64), (32, 64, 159))):
                             image.seek(index)
                             np.testing.assert_array_equal(
                                 np.asarray(image.convert("RGB")),

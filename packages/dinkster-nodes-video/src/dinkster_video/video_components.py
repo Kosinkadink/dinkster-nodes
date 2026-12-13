@@ -29,7 +29,6 @@ from dinkster_api.v1 import (
     bind_video_value,
     concatenate_video,
     copy_media_semantics,
-    current_execution_context,
     disassemble_video,
     resolver_from_env,
     save_video_stream,
@@ -134,7 +133,6 @@ class CreateVideo(Node):
         if codec != "none":
             if codec not in ("auto", "h264", "av1"):
                 raise ValueError(f"Unsupported video codec: {codec}")
-            context = current_execution_context()
             with io.BytesIO() as encoded:
                 save_video_stream(
                     video,
@@ -142,7 +140,6 @@ class CreateVideo(Node):
                     container="mkv",
                     codec=codec,
                     source_components=True,
-                    round_8bit=context is not None and context.image_storage_float16,
                 )
                 video = video_from_source(encoded.getvalue())
         return cls.outputs(video=video)

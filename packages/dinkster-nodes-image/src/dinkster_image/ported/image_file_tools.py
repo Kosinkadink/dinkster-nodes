@@ -42,7 +42,6 @@ from dinkster_api.v1 import (
     annotate_image,
     annotate_mask,
     attach_saved_artifact,
-    current_execution_context,
     current_export_snapshot,
     initialize_inference_process,
     materialize_image,
@@ -213,10 +212,7 @@ def _asset_input(category: Literal["input", "output"]) -> InputSpec:
 def _quantize_8bit(batch: Any) -> Any:
     torch = importlib.import_module("torch")
     scaled = torch.clamp(batch, 0, 1) * 255.0
-    context = current_execution_context()
-    if context is not None and context.image_storage_float16:
-        scaled = scaled + 0.5
-    return torch.floor(scaled)
+    return torch.round(scaled)
 
 
 def _save_animation(
