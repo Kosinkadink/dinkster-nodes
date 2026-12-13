@@ -34,7 +34,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 
-from .minimax_h3_latent import empty_av_latent
+from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, empty_av_latent
 
 
 def _resize(image: Any, width: int, height: int) -> Any:
@@ -117,7 +117,11 @@ class MiniMaxH3ReferenceToVideo(Node):
                     )
                 ),
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts=EmptyMiniMaxH3LatentAV.schema().outputs[0].declared_facts,
+                ),
             ),
         )
         return with_identity_replacement(schema, "MiniMaxH3ReferenceToVideo")

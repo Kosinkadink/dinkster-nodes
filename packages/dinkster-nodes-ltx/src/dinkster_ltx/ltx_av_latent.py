@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     LATENT_TYPE,
+    Formula,
     Input,
     LatentStream,
     MultiStreamLatent,
@@ -39,6 +40,18 @@ def _mask_streams(value: object) -> tuple[object, object]:
 class LTXVConcatAVLatent(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        is_av = (
+            'known(declared(video_latent, "latent_container")) '
+            'and declared(video_latent, "latent_container") == "av" '
+        )
+        video_kind = (
+            f'declared(video_latent, "video_latent_kind") if {is_av} '
+            'else declared(video_latent, "latent_kind")'
+        )
+        video_known = (
+            f'known(declared(video_latent, "video_latent_kind")) if {is_av} '
+            'else known(declared(video_latent, "latent_kind"))'
+        )
         schema = NodeSchema(
             node_type="dinkster.ltx.ltxv_concat_av_latent",
             display_name="Concat AV Latent",
@@ -50,7 +63,23 @@ class LTXVConcatAVLatent(Node):
             body=(
                 Input("video_latent", _LATENT),
                 Input("audio_latent", _LATENT),
-                Output("LATENT", _LATENT, label="latent"),
+                Output(
+                    "LATENT",
+                    _LATENT,
+                    label="latent",
+                    declared_facts={
+                        "latent_container": Formula('"av"'),
+                        "latent_kind": Formula(
+                            '"video" if '
+                            f'(({video_known}) and ({video_kind}) == "video") or '
+                            '(known(declared(audio_latent, "latent_kind")) '
+                            'and declared(audio_latent, "latent_kind") == "video") '
+                            f"else ({video_kind})"
+                        ),
+                        "video_latent_kind": Formula(video_kind),
+                        "audio_latent_kind": Formula('declared(audio_latent, "latent_kind")'),
+                    },
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVConcatAVLatent")
@@ -141,8 +170,20 @@ class LTXVSeparateAVLatent(Node):
             category="model/latent/ltxv",
             body=(
                 Input("av_latent", _LATENT),
-                Output("VIDEO_LATENT", _LATENT),
-                Output("AUDIO_LATENT", _LATENT),
+                Output(
+                    "VIDEO_LATENT",
+                    _LATENT,
+                    declared_facts={
+                        "latent_kind": Formula('declared(av_latent, "video_latent_kind")')
+                    },
+                ),
+                Output(
+                    "AUDIO_LATENT",
+                    _LATENT,
+                    declared_facts={
+                        "latent_kind": Formula('declared(av_latent, "audio_latent_kind")')
+                    },
+                ),
             ),
         )
         return with_identity_replacement(schema, "LTXVSeparateAVLatent")

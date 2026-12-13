@@ -115,7 +115,12 @@ class EmptyMiniMaxH3LatentAV(Node):
                 Output(
                     "LATENT",
                     TypeExpr.concrete(LATENT_TYPE),
-                    declared_facts={"latent_kind": Formula('"video"')},
+                    declared_facts={
+                        "latent_kind": Formula('"video"'),
+                        "latent_container": Formula('"av"'),
+                        "video_latent_kind": Formula('"video"'),
+                        "audio_latent_kind": Formula('"audio"'),
+                    },
                 ),
             ),
         )
@@ -149,7 +154,7 @@ class MiniMaxH3ImageToVideo(Node):
                 Output(
                     "LATENT",
                     TypeExpr.concrete(LATENT_TYPE),
-                    declared_facts={"latent_kind": Formula('"video"')},
+                    declared_facts=EmptyMiniMaxH3LatentAV.schema().outputs[0].declared_facts,
                 ),
             ),
         )

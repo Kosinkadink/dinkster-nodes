@@ -11,7 +11,10 @@ PICTURE_ONLY_ERROR = "Latent Operation Sharpen takes picture latents only."
 
 
 def latent_kind_facts(source: str) -> dict[str, Formula]:
-    return {"latent_kind": Formula(f'declared({source}, "latent_kind")')}
+    return {
+        fact: Formula(f'declared({source}, "{fact}")')
+        for fact in ("latent_kind", "latent_container", "video_latent_kind", "audio_latent_kind")
+    }
 
 
 def latent_operation_facts(*sources: str) -> dict[str, Formula]:

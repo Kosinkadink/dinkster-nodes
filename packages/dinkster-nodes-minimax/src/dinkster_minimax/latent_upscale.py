@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 
 class MiniMaxH3LatentUpscaleWithModel(Node):
@@ -48,7 +49,7 @@ class MiniMaxH3LatentUpscaleWithModel(Node):
                         default=1440,
                         widget=NumberWidget(min=32, max=16384, step=32),
                     ),
-                    Output("LATENT", latent),
+                    Output("LATENT", latent, declared_facts=latent_kind_facts("samples")),
                 ),
             ),
             "MiniMaxH3LatentUpscaleWithModel",

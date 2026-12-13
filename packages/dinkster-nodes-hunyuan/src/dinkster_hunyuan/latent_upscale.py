@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 _COMBO = TypeExpr.concrete(CORE_COMBO)
 
@@ -56,7 +57,7 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
                 Input("width", _INT, default=1280, widget=NumberWidget(min=0, max=16384, step=8)),
                 Input("height", _INT, default=720, widget=NumberWidget(min=0, max=16384, step=8)),
                 _combo("crop", ("disabled", "center")),
-                Output("LATENT", _LATENT),
+                Output("LATENT", _LATENT, declared_facts=latent_kind_facts("samples")),
             ),
         )
         return with_identity_replacement(schema, "HunyuanVideo15LatentUpscaleWithModel")
