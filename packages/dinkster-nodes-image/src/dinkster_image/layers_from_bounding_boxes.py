@@ -210,7 +210,6 @@ class LayersFromBoundingBoxes(Node):
     ) -> Mapping[str, object]:
         original = materialize_image(image)
         image = match_image_channels([original], kind="alpha", node="Layers From Bounding Boxes")[0]
-        source_count = len(image)
         if mask is not None:
             image, mask = match_batch_counts(
                 [image, materialize_image(mask)], if_counts_differ, count=len(image)
@@ -224,10 +223,11 @@ class LayersFromBoundingBoxes(Node):
             bboxes = bboxes.value
         placements: list[tuple[int, dict[str, Any]]] = []
         if isinstance(bboxes, Regions):
-            if len(bboxes.frames) not in (0, 1, source_count):
-                raise ValueError("regions must have one frame or match the image count")
-            for index in range(image.shape[0]):
-                for area in bboxes.frames[index % len(bboxes.frames)] if bboxes.frames else ():
+            frames = bboxes.frames
+            if frames:
+                frames = match_batch_counts([frames], if_counts_differ, count=len(image))[0]
+            for index, areas in enumerate(frames):
+                for area in areas:
                     placements.append(
                         (
                             index,
