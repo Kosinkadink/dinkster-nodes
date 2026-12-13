@@ -1950,7 +1950,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-void"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-void" }
 dependencies = [
     { name = "dinkster-api" },

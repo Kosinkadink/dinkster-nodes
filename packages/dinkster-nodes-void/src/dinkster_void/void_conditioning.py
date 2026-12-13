@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     Input,
     Node,
     NodeSchema,
+    Note,
     NumberWidget,
     Output,
     TypeExpr,
@@ -33,6 +34,15 @@ _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
 _MASK = TypeExpr.concrete(MASK_TYPE)
+
+_DECODED_FRAMES = "(max(2, (((length - 1) // 4 + 1) // 2) * 2) - 1) * 4 + 1"
+LENGTH_NOTE = Note(
+    "made_frames",
+    Formula(f"'Makes ' + str({_DECODED_FRAMES}) + ' frames, not ' + str(length) + '.'"),
+    visible=Formula(f"known(length) and length != ({_DECODED_FRAMES})"),
+    tooltip="This model makes videos of 5, 13, 21 frames and so on.",
+    role="result",
+)
 
 
 def _valid_length(length: int) -> int:
@@ -130,6 +140,7 @@ class VOIDInpaintConditioning(Node):
                         "odd latent_t are rounded down (e.g. 49 -> 45)."
                     ),
                 ),
+                LENGTH_NOTE,
                 Input(
                     "batch_size",
                     TypeExpr.concrete(CORE_INT),
