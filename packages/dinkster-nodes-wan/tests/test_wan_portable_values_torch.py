@@ -11,13 +11,19 @@ from dinkster_api.v1 import (
     WAN_CAMERA_EMBEDDING_TYPE,
     TypeExpr,
     TypeRegistry,
+    initialize_inference_process,
     materialize_latent,
 )
 from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_wan import register_types
 from dinkster_wan.wan22_latent import Wan22ImageToVideoLatent
+from dinkster_wan.wan_animate import WanAnimate2ToVideo, WanAnimateToVideo
 from dinkster_wan.wan_camera_conditioning import WanCameraImageToVideo
-from dinkster_wan.wan_control_conditioning import WanFunControlToVideo, WanPhantomSubjectToVideo
+from dinkster_wan.wan_control_conditioning import (
+    WanFunControlToVideo,
+    WanPhantomSubjectToVideo,
+    WanVaceToVideo,
+)
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
 from dinkster_wan.wan_sound import (
     WanHuMoImageToVideo,
@@ -64,6 +70,68 @@ def test_wan_sound_outputs_report_the_new_segment_picture_count() -> None:
             assert info["frames"] == (represented - 1) // 4 + 1
             assert info["batch_size"] == 2
             assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+
+
+def test_wan_reference_cells_do_not_increase_output_picture_counts() -> None:
+    initialize_inference_process()
+    from dinkster_inference.sd import VAE
+
+    vae = VAE(
+        sd={},
+        config={
+            "params": {
+                "ddconfig": {
+                    "double_z": True,
+                    "z_channels": 16,
+                    "resolution": 32,
+                    "in_channels": 3,
+                    "out_ch": 3,
+                    "ch": 32,
+                    "ch_mult": [1, 1, 1, 1],
+                    "num_res_blocks": 1,
+                    "attn_resolutions": [],
+                    "conv3d": True,
+                    "time_compress": 4,
+                },
+                "embed_dim": 16,
+            }
+        },
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    vae.latent_dim = 3
+    vae.latent_channels = 16
+    with torch.no_grad():
+        for parameter in vae.first_stage_model.parameters():
+            parameter.fill_(0.01)
+    reference = torch.linspace(0, 1, 5 * 32 * 48 * 3).reshape(5, 32, 48, 3)
+    for node, inputs, reference_cells in (
+        (WanVaceToVideo, {"strength": 0.7}, 0),
+        (WanVaceToVideo, {"strength": 0.7, "reference_image": reference}, 1),
+        (
+            WanAnimateToVideo,
+            {
+                "continue_motion_max_frames": 5,
+                "video_frame_offset": 0,
+                "reference_image": reference,
+            },
+            2,
+        ),
+        (WanAnimate2ToVideo, {"video_frame_offset": 0, "reference_image": reference}, 1),
+    ):
+        result = node.execute(
+            positive=[], negative=[], vae=vae, width=48, height=32, length=9, batch_size=2, **inputs
+        )
+        latent = result["latent"]
+        info = GetLatentSize.execute(latent=latent)
+        assert info["picture_frames"] == 9
+        assert info["frames"] == 3 + reference_cells
+        assert info["batch_size"] == 2
+        assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+        assert result["trim_latent"] == reference_cells
+        temporal = latent["description"]["temporal"]
+        if reference_cells:
+            assert temporal["sizes"] == [0] * reference_cells + [1, 4, 4]
 
 
 def _tensor_bytes(value: torch.Tensor) -> bytes:
