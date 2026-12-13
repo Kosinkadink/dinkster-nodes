@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.latent_description import latent_kind_facts
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -92,7 +93,12 @@ class SeedVR2TemporalChunk(Node):
                     ),
                     tooltip="manual uses frames_per_chunk; auto uses free device memory.",
                 ),
-                Output("latents", _LATENT_LIST, tooltip="Temporal chunks in sequence order."),
+                Output(
+                    "latents",
+                    _LATENT_LIST,
+                    tooltip="Temporal chunks in sequence order.",
+                    declared_facts=latent_kind_facts("latent"),
+                ),
                 Output("temporal_overlap", _INT, tooltip="Effective latent-frame overlap."),
             ),
         )
@@ -181,7 +187,12 @@ class SeedVR2TemporalMerge(Node):
                     widget=NumberWidget(min=0, max=_MAX_FRAMES),
                     pin_first=True,
                 ),
-                Output("latent", _LATENT, tooltip="The recombined latent."),
+                Output(
+                    "latent",
+                    _LATENT,
+                    tooltip="The recombined latent.",
+                    declared_facts=latent_kind_facts("latents"),
+                ),
             ),
         )
         return with_identity_replacement(schema, "SeedVR2TemporalMerge")
