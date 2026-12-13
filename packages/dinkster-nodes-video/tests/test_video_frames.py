@@ -118,16 +118,20 @@ def test_get_video_frames_selects_window_and_omits_unused_images() -> None:
     assert warnings[0]["level"] == "warning"
     assert warnings[0]["code"] == "video.estimated_timing"
     assert "estimated and may be slightly off" in warnings[0]["message"]
-    for source, start, expected, estimated in ((source, 11, 1, False), (video, 16, 2, True)):
+    for last_source, start, expected, estimated in ((source, 11, 1, False), (video, 16, 2, True)):
         warnings.clear()
-        with use_reporter(lambda name, data, blob: warnings.append(data) if name == "log" else None):
+        with use_reporter(
+            lambda name, data, blob: warnings.append(data) if name == "log" else None
+        ):
             with use_needed_outputs(("video", "fps", "frame_count")):
-                metadata = GetVideoFrames.execute(video=source, start_frame=start, frame_count=8)
+                metadata = GetVideoFrames.execute(
+                    video=last_source, start_frame=start, frame_count=8
+                )
         assert metadata["frame_count"] == expected
         assert len(warnings) == int(estimated)
         if estimated:
             assert warnings[0]["code"] == "video.estimated_timing"
-        decoded = GetVideoFrames.execute(video=source, start_frame=start, frame_count=8)
+        decoded = GetVideoFrames.execute(video=last_source, start_frame=start, frame_count=8)
         assert decoded["frame_count"] == 1
 
 
