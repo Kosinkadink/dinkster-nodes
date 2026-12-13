@@ -138,5 +138,12 @@ class SVD_img2vid_Conditioning(Node):
                     {**metadata, "concat_latent_image": torch.zeros_like(encoded)},
                 ]
             ],
-            latent={"samples": torch.zeros([video_frames, 4, height // 8, width // 8])},
+            latent={
+                "samples": torch.zeros([video_frames, 4, height // 8, width // 8]),
+                "downscale_ratio_spacial": 8,
+                "description": {
+                    "kind": "video",
+                    "temporal": {"axis": 0, "first": 1, "stride": 1},
+                },
+            },
         )

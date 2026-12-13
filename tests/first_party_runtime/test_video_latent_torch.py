@@ -31,6 +31,72 @@ from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
 
+def test_svd_conditioning_reports_one_video_instead_of_a_picture_batch() -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_sd.video_conditioning import SVD_img2vid_Conditioning
+
+    initialize_inference_process()
+    from dinkster_inference.clip_vision import ClipVisionModel
+    from dinkster_inference.sd import VAE
+
+    vision = ClipVisionModel(
+        {
+            "model_type": "clip_vision_model",
+            "num_hidden_layers": 2,
+            "hidden_size": 8,
+            "num_attention_heads": 2,
+            "intermediate_size": 16,
+            "hidden_act": "quick_gelu",
+            "num_channels": 3,
+            "patch_size": 8,
+            "image_size": 32,
+        }
+    )
+    vae = VAE(
+        sd={},
+        config={
+            "params": {
+                "ddconfig": {
+                    "double_z": True,
+                    "z_channels": 4,
+                    "resolution": 32,
+                    "in_channels": 3,
+                    "out_ch": 3,
+                    "ch": 32,
+                    "ch_mult": [1, 1, 1, 1],
+                    "num_res_blocks": 1,
+                    "attn_resolutions": [],
+                },
+                "embed_dim": 4,
+            }
+        },
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    with torch.no_grad():
+        for model in (vision.model, vae.first_stage_model):
+            for parameter in model.parameters():
+                parameter.fill_(0.01)
+    images = torch.linspace(0, 1, 2 * 40 * 56 * 3).reshape(2, 40, 56, 3)
+    for frames in (1, 5, 7):
+        result = SVD_img2vid_Conditioning.execute(
+            clip_vision=vision,
+            init_image=images,
+            vae=vae,
+            width=48,
+            height=32,
+            video_frames=frames,
+            motion_bucket_id=127,
+            fps=6,
+            augmentation_level=0,
+        )
+        info = GetLatentSize.execute(latent=result["latent"])
+        assert info["is_video"] is True
+        assert (info["frames"], info["picture_frames"], info["batch_size"]) == (frames, frames, 1)
+        assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+
+
 def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
     from dinkster_api.v1 import initialize_inference_process
     from dinkster_latent.image_dimensions import GetLatentSize
