@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     MODEL_TYPE,
     SAMPLER_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -78,7 +79,11 @@ class ARVideoI2V(Node):
                 Input("length", integer, default=81, widget=NumberWidget(min=1, max=1024, step=4)),
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
                 Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
-                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
+                Output(
+                    "LATENT",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    declared_facts={"latent_kind": Formula('"video"')},
+                ),
             ),
         )
         return with_identity_replacement(schema, "ARVideoI2V")
