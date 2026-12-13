@@ -7,7 +7,7 @@ import importlib
 import json
 import os
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from io import BytesIO
@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
+    IMAGE_WORKING_SET_LIMIT_BYTES,
     MASK_TYPE,
     MOUNT_TYPE,
     AssetRef,
@@ -873,9 +874,9 @@ class LoadImages(Node):
 
 
 @contextmanager
-def _save_frames(source: Any) -> Iterator[tuple[Any, Iterator[Any]]]:
+def _save_frames(source: Any) -> Generator[tuple[Any, Iterator[Any]]]:
     if is_edited_image(source):
-        with open_media_window(source) as reader:
+        with open_media_window(source, max_window_bytes=IMAGE_WORKING_SET_LIMIT_BYTES) as reader:
             frames = (
                 frame
                 for chunk in reader.iter_chunks(chunk_frames=1, normalize=True)
