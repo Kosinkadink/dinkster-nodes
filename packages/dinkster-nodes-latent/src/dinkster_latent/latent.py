@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -932,10 +933,19 @@ class TransformLatent(Node):
         for key in ("samples", "noise_mask"):
             if key not in result:
                 continue
-            tensor = result[key]
+            value = result[key]
+            streams: MultiStreamLatent[Any] | None = None
+            if isinstance(value, MultiStreamLatent):
+                streams = cast(MultiStreamLatent[Any], value)
+                if "video" not in streams.roles:
+                    continue
+                tensor = streams.by_role("video")
+            else:
+                tensor = value
             if flip != "none":
                 tensor = torch.flip(tensor, dims=[-1 if flip == "horizontal" else -2])
-            result[key] = torch.rot90(tensor, k=-turns, dims=(-2, -1))
+            tensor = torch.rot90(tensor, k=-turns, dims=(-2, -1))
+            result[key] = streams.replace("video", tensor) if streams is not None else tensor
         return cls.outputs(LATENT=result)
 
 
