@@ -1049,6 +1049,10 @@ class SaveVideo(Node):
                                     "profile",
                                     TypeExpr.concrete(CORE_COMBO),
                                     default="standard",
+                                    tooltip=(
+                                        "LT, Standard and HQ use 4:2:2 chroma subsampling. "
+                                        "4444 and 4444 XQ use 4:4:4."
+                                    ),
                                     widget=ComboWidget(
                                         options=("lt", "standard", "hq", "4444", "4444xq")
                                     ),
