@@ -519,7 +519,10 @@ class CompositeImages(Node):
             output="IMAGE",
             at="position",
         )
-        base = schema.replacements[0].cases[0]
+        base = replace(
+            schema.replacements[0].cases[0],
+            warning="See-through parts of the top picture now show what is behind them.",
+        )
         resized = replace(
             base,
             when=ReplacementPredicate.value_equals("resize_source", True),
@@ -649,6 +652,8 @@ class CompositeImages(Node):
                                 ReplacementLink("scaled:image", "foreground"),
                             ),
                             outputs={"image": "IMAGE"},
+                            warning="See-through parts of the top picture "
+                            "now show what is behind them.",
                         ),
                         ReplacementCase.build(
                             schema.node_type,
@@ -672,6 +677,8 @@ class CompositeImages(Node):
                                 "fit": MappingSource.constant("fill"),
                             },
                             outputs={"image": "IMAGE"},
+                            warning="See-through parts of the top picture "
+                            "now show what is behind them.",
                         ),
                     ),
                 ),
