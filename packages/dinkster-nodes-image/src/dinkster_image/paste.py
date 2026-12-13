@@ -129,6 +129,11 @@ class PasteBack(Node):
                             disabled=Formula("method not in ['bilinear', 'bicubic']"),
                         ),
                         replace(
+                            combo("mask_method", ("bilinear", "same as the piece")),
+                            label="mask method",
+                            visible=Formula("linked(mask)"),
+                        ),
+                        replace(
                             combo("see_through_parts", ("show the original", "stay see-through")),
                             label="see-through parts",
                         ),
@@ -159,15 +164,9 @@ class PasteBack(Node):
                 )
             ),
         )
-        mask_shape_changed = ReplacementPredicate.any_of(
-            ReplacementPredicate.input_connected("use_square_mask"),
-            ReplacementPredicate.value_equals("use_square_mask", False),
+        saved_inputs = tuple(
+            row.id for row in schema.inputs if row.id not in {"antialias", "mask_method"}
         )
-        combined_box_changed = ReplacementPredicate.any_of(
-            ReplacementPredicate.input_connected("use_combined_mask"),
-            ReplacementPredicate.value_equals("use_combined_mask", True),
-        )
-        saved_inputs = tuple(row.id for row in schema.inputs if row.id != "antialias")
         return replace(
             schema,
             replacements=(
@@ -212,6 +211,7 @@ class PasteBack(Node):
                                 "region": MappingSource.copy("bbox"),
                                 "method": MappingSource.constant("lanczos"),
                                 "antialias": MappingSource.constant(False),
+                                "mask_method": MappingSource.constant("bilinear"),
                                 "see_through_parts": MappingSource.constant("stay see-through"),
                             },
                             outputs={"image": "image"},
@@ -325,52 +325,57 @@ class PasteBack(Node):
                     cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=(
-                                ReplacementPredicate.all_of(
-                                    *(
-                                        predicate
-                                        for changed, predicate in (
-                                            (blend_loss, blend_changed),
-                                            (scale_loss, scale_changed),
-                                            (mask_loss, mask_shape_changed),
-                                            (combined_loss, combined_box_changed),
-                                        )
-                                        if changed
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("use_square_mask"),
+                                        ReplacementPredicate.input_controlled("use_square_mask"),
+                                        ReplacementPredicate.input_connected("use_combined_mask"),
+                                        ReplacementPredicate.input_controlled("use_combined_mask"),
                                     )
-                                )
-                                if blend_loss or scale_loss or mask_loss or combined_loss
-                                else None
+                                ),
+                                ReplacementPredicate.value_equals("use_combined_mask", False),
+                                ReplacementPredicate.value_equals("use_square_mask", not use_mask),
+                                *(
+                                    predicate
+                                    for changed, predicate in (
+                                        (blend_loss, blend_changed),
+                                        (scale_loss, scale_changed),
+                                    )
+                                    if changed
+                                ),
                             ),
                             inputs={
                                 "original": MappingSource.copy("original_images"),
                                 "crop": MappingSource.copy("cropped_images"),
                                 "region": MappingSource.copy("bboxes"),
+                                **(
+                                    {"mask": MappingSource.copy("cropped_masks")}
+                                    if use_mask
+                                    else {}
+                                ),
                                 "method": MappingSource.constant("bicubic"),
                                 "antialias": MappingSource.constant(True),
+                                "mask_method": MappingSource.constant("same as the piece"),
                             },
                             outputs={"image": "IMAGE"},
+                            discard_inputs=(
+                                "combined_crop_mask",
+                                "combined_bounding_box",
+                                *(("cropped_masks",) if not use_mask else ()),
+                            ),
                             warning=" ".join(
                                 sentence
                                 for changed, sentence in (
                                     (blend_loss, "Edge blending is not kept."),
                                     (scale_loss, "The crop is not rescaled."),
-                                    (
-                                        mask_loss,
-                                        "The mask shape is not used; the whole box is pasted.",
-                                    ),
-                                    (
-                                        combined_loss,
-                                        "Each frame is pasted at its own box, "
-                                        "not one combined box.",
-                                    ),
                                 )
                                 if changed
                             ),
                         )
                         for blend_loss in (True, False)
                         for scale_loss in (True, False)
-                        for mask_loss in (True, False)
-                        for combined_loss in (True, False)
+                        for use_mask in (True, False)
                     ),
                 ),
             ),
@@ -387,6 +392,7 @@ class PasteBack(Node):
         feather: int = 0,
         method: str = "bilinear",
         antialias: bool = True,
+        mask_method: str = "bilinear",
         see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
@@ -421,7 +427,15 @@ class PasteBack(Node):
                         [masks[index : index + 1]],
                         Record(
                             "resize to the first",
-                            {"method": "bilinear", "fit": "stretch", "antialias": False},
+                            {
+                                "method": method
+                                if mask_method == "same as the piece"
+                                else "bilinear",
+                                "fit": "stretch",
+                                "antialias": antialias
+                                if mask_method == "same as the piece"
+                                else False,
+                            },
                         ),
                         target_size=(h, w),
                     )[0][0]
