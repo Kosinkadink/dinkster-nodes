@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     ComboOption,
     ComboWidget,
+    Formula,
     Group,
     Input,
     Item,
@@ -185,7 +186,12 @@ class TextEncodeQwenImage21(Node):
                 _text("prompt"),
                 _text("negative_prompt"),
                 Input("vae", _VAE, required=False),
-                Output("latent", _LATENT, own_row=True),
+                Output(
+                    "latent",
+                    _LATENT,
+                    own_row=True,
+                    declared_facts={"latent_kind": Formula('"picture"')},
+                ),
                 Input(
                     "resolution", _INT, default=1024, widget=NumberWidget(min=0, max=4096, step=32)
                 ),

@@ -11,6 +11,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -38,7 +39,7 @@ class InstructPixToPixConditioning(Node):
                 Input("pixels", TypeExpr.concrete(IMAGE_TYPE)),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
-                Output("latent", _LATENT),
+                Output("latent", _LATENT, declared_facts={"latent_kind": Formula('"picture"')}),
             ),
         )
         return with_identity_replacement(schema, "InstructPixToPixConditioning")

@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     Node,
     NodeSchema,
@@ -32,7 +33,10 @@ _VAE = TypeExpr.concrete(VAE_TYPE)
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
-_STAGES = (Output("stage_c", _LATENT), Output("stage_b", _LATENT))
+_STAGES = (
+    Output("stage_c", _LATENT, declared_facts={"latent_kind": Formula('"picture"')}),
+    Output("stage_b", _LATENT, declared_facts={"latent_kind": Formula('"picture"')}),
+)
 
 _COMPRESSION = Input(
     "compression",

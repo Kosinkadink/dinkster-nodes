@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    Formula,
     Group,
     Input,
     Item,
@@ -90,7 +91,12 @@ class TextEncodeFibo2(Node):
                 Input("clip", _CLIP),
                 Input("prompt", _STRING, widget=StringWidget(multiline=True)),
                 Input("vae", _VAE, required=False),
-                Output("latent", _LATENT, own_row=True),
+                Output(
+                    "latent",
+                    _LATENT,
+                    own_row=True,
+                    declared_facts={"latent_kind": Formula('"picture"')},
+                ),
                 Group(
                     "images",
                     value=Input("image", _IMAGE, required=False),
