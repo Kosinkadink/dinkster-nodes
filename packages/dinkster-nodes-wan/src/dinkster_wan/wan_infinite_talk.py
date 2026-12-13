@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     AUDIO_ENCODER_OUTPUT_TYPE,
@@ -33,6 +33,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _INT = TypeExpr.concrete(CORE_INT)
 
@@ -148,7 +149,6 @@ class WanInfiniteTalkToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         utils = importlib.import_module("dinkster_inference.utils")
         runtime = importlib.import_module("dinkster_inference.ldm.wan.model_multitalk")
         extension = importlib.import_module("dinkster_inference.patcher_extension")
@@ -168,10 +168,8 @@ class WanInfiniteTalkToVideo(Node):
                 )
             ref_masks = torch.cat([materialize_image(mask_1), materialize_image(mask_2)])
 
-        latent = torch.zeros(
-            [1, 16, ((length - 1) // 4) + 1, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
+        output = empty_video_latent(1, 16, length, 4, height, width, 8)
+        latent = cast(Any, output["samples"])
         concat_latent_image: Any = None
         if start_image is not None:
             image = utils.common_upscale(
@@ -289,6 +287,6 @@ class WanInfiniteTalkToVideo(Node):
             model=patched,
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=output,
             trim_image=trim_image,
         )

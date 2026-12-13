@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 from .wan_image_conditioning import WanImageToVideo
 
@@ -295,12 +296,8 @@ class WanTrackToVideo(Node):
         numpy = importlib.import_module("numpy")
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
         utils = importlib.import_module("dinkster_inference.utils")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         if isinstance(tracks_data[0][0], dict):
             tracks_data = [tracks_data]
         processed_tracks: list[Any] = []
@@ -348,4 +345,4 @@ class WanTrackToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=latent)

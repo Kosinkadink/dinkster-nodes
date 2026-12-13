@@ -10,6 +10,7 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
@@ -24,7 +25,6 @@ from dinkster_api.v1 import (
     Editor,
     Formula,
     Input,
-    Keep,
     MappingSource,
     Node,
     NodeSchema,
@@ -97,16 +97,42 @@ def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Inp
     )
 
 
-def _number(
-    name: str, tooltip: str, *, minimum: float | None = None, chain: NumberChain | None = None
-) -> Input:
+def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Input:
+    size = _side(name)
+    pixel = (
+        f"((ceil(1000 / {size}) / 10 "
+        f"if known({size}) and {size} != None and {size} > 0 else 0.1) "
+        "if set_by.unit == 'percent' else 1)"
+    )
+    extent = f"(100 if set_by.unit == 'percent' else {size})"
+    maximum = None
+    lower: float | Formula | None = None
+    if name in ("left", "top"):
+        maximum = Formula(f"{extent} - {pixel}")
+    elif name in ("right", "bottom"):
+        opposite = "left" if name == "right" else "top"
+        removed = f"max(0, floor(set_by.{opposite} * {size} / 100 + 0.5))"
+        maximum = Formula(
+            f"(floor(({size} - {removed} - 1) * 1000 / {size}) / 10 "
+            f"if known({size}) and {size} != None and {size} > 0 "
+            f"else 100 - max(0, set_by.{opposite}) - 0.1) "
+            "if set_by.unit == 'percent' else "
+            f"{size} - max(0, floor(set_by.{opposite} + 0.5)) - 1"
+        )
+    elif name in ("x", "y"):
+        length = "width" if name == "x" else "height"
+        lower = Formula(f"min(0, {pixel} - set_by.{length})")
+        maximum = Formula(f"{extent} - {pixel}")
+    else:
+        lower = Formula(pixel)
     return Input(
         name,
         _FLOAT,
         default=0.0,
         # Whole pixels, or percent in tenths.
         widget=NumberWidget(
-            min=minimum,
+            min=lower,
+            max=maximum,
             step=Formula("1 if set_by.unit == 'pixels' else 0.1"),
             precision=Formula("0 if set_by.unit == 'pixels' else 1"),
             unit=Formula("'%' if set_by.unit == 'percent' else ''"),
@@ -456,6 +482,11 @@ def _set_by_steps() -> tuple[Step, ...]:
     def full(name: str) -> str:
         return f"(100 if set_by.unit == 'percent' else {_side(name)})"
 
+    first_rectangle = (
+        "set_by == 'rectangle' and not rectangle_initialized "
+        "and set_by.x == 0 and set_by.y == 0 "
+        "and set_by.width == 0 and set_by.height == 0"
+    )
     pairs = {
         ("rectangle", "edges"): {
             "left": "set_by.x",
@@ -474,26 +505,26 @@ def _set_by_steps() -> tuple[Step, ...]:
     for (before, after), fields in pairs.items():
         for name, value in fields.items():
             field = f"set_by.{name}"
+            initial = (
+                "(100 if set_by.unit == 'percent' else "
+                f"({_side(name)} if known({_side(name)}) else 0))"
+                if after == "rectangle" and name in ("width", "height")
+                else "0"
+            )
             steps.append(
                 Set(
                     field,
                     Formula(
                         f"({value}) if previous(set_by) == '{before}' and set_by == '{after}' "
+                        f"else {initial} if {first_rectangle} "
+                        f"and set_by == '{after}' "
                         f"else {field}"
                     ),
                 )
             )
-    for source in ("mask", "region"):
-        for destination, names in (("rectangle", RECTANGLE), ("edges", EDGES)):
-            steps.append(
-                Keep(
-                    tuple(f"set_by.{name}" for name in names),
-                    Formula(f"previous(set_by) == '{source}' and set_by == '{destination}'"),
-                    "a mask has no box to convert."
-                    if source == "mask"
-                    else "region values are not converted to manual coordinates.",
-                )
-            )
+    steps.append(
+        Set("rectangle_initialized", Formula("rectangle_initialized or set_by == 'rectangle'"))
+    )
     return tuple(steps)
 
 
@@ -610,13 +641,11 @@ class Crop(Node):
                                         _number(
                                             "width",
                                             "Width kept.",
-                                            minimum=0.0,
                                             chain=NumberChain(("width", "height"), "keep_ratio"),
                                         ),
                                         _number(
                                             "height",
                                             "Height kept.",
-                                            minimum=0.0,
                                             chain=NumberChain(("width", "height"), "keep_ratio"),
                                         ),
                                     )
@@ -733,6 +762,14 @@ class Crop(Node):
                 ),
                 State("last_width", _INT, part_of_run=False),
                 State("last_height", _INT, part_of_run=False),
+                Input(
+                    "rectangle_initialized",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    hidden=True,
+                    pin=False,
+                    sent=False,
+                ),
                 Choice(
                     "result_kind",
                     leader=Formula(
@@ -1038,31 +1075,6 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
             migration=ReplacementMigration(("video", "crop")),
         ),
         ReplacementRule(
-            from_type="ImageCropToMask",
-            cases=(
-                ReplacementCase.build(
-                    target,
-                    inputs={
-                        "input": MappingSource.copy("images"),
-                        "set_by.mask": MappingSource.copy("masks"),
-                        "set_by.grow": MappingSource.copy("pad_factor"),
-                        "set_by.ratio": MappingSource.constant("1:1"),
-                    },
-                    outputs={"result_kind.result": "IMAGE"},
-                    slot_variants={
-                        "input": "image",
-                        "set_by": "mask",
-                        "set_by.box": "steady",
-                        "set_by.if_sizes_differ": "stop",
-                        "result_kind": "batch",
-                    },
-                ),
-            ),
-            migration=ReplacementMigration(
-                ("images", "masks", "width", "height", "pad_factor", "grow_mask", "background")
-            ),
-        ),
-        ReplacementRule(
             from_type="ImageCropByMask",
             source_body=(Input("image", _IMAGE), Input("mask", _MASK), Output("image", _IMAGE)),
             migration=ReplacementMigration(("image", "mask")),
@@ -1168,6 +1180,9 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.mask": MappingSource.copy("masks"),
                         "set_by.grow": MappingSource.copy("crop_size_mult"),
                         "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
+                        "set_by.if_sizes_differ.method": MappingSource.constant("bilinear"),
+                        "set_by.if_sizes_differ.antialias": MappingSource.constant(False),
+                        "set_by.if_sizes_differ.fit": MappingSource.constant("stretch"),
                     },
                     links=(
                         ReplacementLink("original:image", "input"),
@@ -1184,7 +1199,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "input": "image",
                         "set_by": "mask",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
+                        "set_by.if_sizes_differ": "resize to the first",
                         "result_kind": "batch",
                     },
                     warning="With several frames, the crop box moves and sizes differently.",
@@ -1248,6 +1263,9 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.grow": MappingSource.copy("crop_size_mult"),
                         "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
                         "set_by.ratio": MappingSource.constant("1:1"),
+                        "set_by.if_sizes_differ.method": MappingSource.constant("bilinear"),
+                        "set_by.if_sizes_differ.antialias": MappingSource.constant(False),
+                        "set_by.if_sizes_differ.fit": MappingSource.constant("stretch"),
                     },
                     links=(
                         ReplacementLink("original:image", "input"),
@@ -1265,7 +1283,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "input": "image",
                         "set_by": "mask",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
+                        "set_by.if_sizes_differ": "resize to the first",
                         "result_kind": "batch",
                     },
                     warning="With several frames, the crop box moves and sizes differently. "
