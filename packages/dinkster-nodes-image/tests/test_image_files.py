@@ -29,6 +29,7 @@ from dinkster_engine import Engine, ExecutionRuntime
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_image import register_types
 from dinkster_image.image_files import LoadImage, LoadImages, SaveImage
+from dinkster_image.paste import CompositeImages
 from dinkster_image.ported.compositing import JoinImageWithAlpha
 from dinkster_image.size import ImageInfo
 from dinkster_memory import GovernorReservationService, MemoryGovernor
@@ -166,6 +167,99 @@ def test_storage_load_save_keeps_eight_bit_levels_and_protects_high_bit_sources(
                 np.testing.assert_array_equal(
                     np.asarray(saved), full_saved if high_bit else expected_saved
                 )
+
+    asyncio.run(scenario())
+
+
+def test_repeated_small_blends_keep_the_measured_storage_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mount(tmp_path, monkeypatch)
+    levels = np.arange(256, dtype=np.float32) / 255
+    pixels = np.broadcast_to(
+        np.stack((levels, levels[::-1], np.roll(levels, 73)), axis=-1), (1, 64, 256, 3)
+    ).copy()
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.blend-source",
+                body=(
+                    Output("image", TypeExpr.concrete("IMAGE"), preserve_precision=False),
+                    Output("white", TypeExpr.concrete("IMAGE"), preserve_precision=False),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(image=pixels.copy(), white=np.ones_like(pixels))
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        classes = (Source, CompositeImages, SaveImage)
+        worker = InProcessWorker(
+            build_node_types(classes),
+            registry,
+            reservations=GovernorReservationService(MemoryGovernor({"ram": 128 * 1024**2})),
+        )
+
+        async def validate_saved(node_id, claims, started_at_ns):
+            return SavedArtifactAuthority(tmp_path / "mounts.json").capture_mounted(
+                claims, node_id, started_at_ns
+            )
+
+        engine = Engine(
+            schemas=build_schemas(classes),
+            registry=registry,
+            worker=worker,
+            cache=MemoryLRUCache(),
+            pin_execution=lambda: ExecutionRuntime(
+                worker=worker, validate_saved_artifacts=validate_saved
+            ),
+        )
+        nodes = {"source": GraphNode("test.blend-source")}
+        previous = Link("source", "image")
+        for index in range(128):
+            key = f"blend-{index}"
+            nodes[key] = GraphNode(
+                "dinkster.image.composite_images",
+                {
+                    "background": previous,
+                    "foreground": Link("source", "white"),
+                    "opacity": 0.0002,
+                    "blend_mode": "normal",
+                },
+                slot_variants={"at": "position"},
+            )
+            previous = Link(key, "image")
+        saved_pixels = []
+        for compact in (False, True):
+            graph = Graph(
+                {
+                    **nodes,
+                    "save": GraphNode(
+                        "dinkster.image.save_image",
+                        {"images": previous, "filename_prefix": f"blends-{compact}"},
+                        slot_variants={"format": "png", "images": "one"},
+                    ),
+                }
+            )
+            result = await engine.run(graph, [key, "save"], image_storage_float16=compact)
+            assert not result.diagnostics, result.diagnostics
+            assert result.outputs[key]["image"].meta.get("storage_dtype") == (
+                "fp16" if compact else "fp32"
+            )
+            with Image.open(tmp_path / f"blends-{compact}_00001.png") as saved:
+                saved_pixels.append(np.asarray(saved).astype(np.int16))
+        full, reduced = saved_pixels
+        expected = np.rint((1 - (1 - pixels.astype(np.float64)) * 0.9998**128) * 255)
+        np.testing.assert_array_equal(full, expected[0])
+        assert full[0, 128, 0] == 131
+        assert reduced[0, 128, 0] == 128
+        assert np.abs(full - reduced).max() == 4
 
     asyncio.run(scenario())
 
