@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
@@ -317,11 +318,8 @@ class WanSCAILToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        output = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, output["samples"])
         positive = conditioning_set_values(positive, {"ref_mask_flag": not replacement_mode})
         negative = conditioning_set_values(negative, {"ref_mask_flag": not replacement_mode})
         previous: Any = None
@@ -418,7 +416,6 @@ class WanSCAILToVideo(Node):
                 conditioning_set_values(positive, values),
                 conditioning_set_values(negative, values),
             )
-        output: dict[str, Any] = {"samples": latent}
         if previous is not None:
             previous_latent = vae.encode(_upscale(previous, width, height, "bicubic")[:, :, :, :3])
             frames = min(previous_latent.shape[2], latent.shape[2])
