@@ -638,6 +638,8 @@ class CompositeImages(Node):
                                 ReplacementLink("scaled:image", "foreground"),
                             ),
                             outputs={"image": "IMAGE"},
+                            warning="See-through parts of the top picture "
+                            "now show what is behind them.",
                         ),
                         ReplacementCase.build(
                             schema.node_type,
