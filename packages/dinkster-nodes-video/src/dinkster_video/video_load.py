@@ -57,10 +57,11 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
         ffmpeg = "FFmpeg" in source
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for trim, every, model in product(
+        for trim, every, model, vae in product(
             (False, True) if ffmpeg else (False,),
             (True,) if ffmpeg else (True, False),
             ("None", "AnimateDiff", "Mochi", "LTXV", "Hunyuan", "Cosmos", "Wan", "H3"),
+            (False, True),
         ):
             nodes: dict[str, ReplacementNode] = {}
             links: list[ReplacementLink] = []
@@ -72,6 +73,9 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
             )
             variants[window + "fit_to"] = {"None": "nothing", "H3": "MiniMax H3"}.get(model, model)
             variants[window + "pick"] = "every-frame" if every else "every-nth"
+            variants[window + "load_as"] = "latent" if vae else "images"
+            if vae:
+                inputs[window + "load_as.vae"] = MappingSource.copy("vae")
             if not path:
                 inputs["file"] = MappingSource.copy("video")
             if trim:
@@ -97,7 +101,9 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                 if not every:
                     inputs["frames.pick.nth"] = MappingSource.copy("select_every_nth")
             conditions = [
-                ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae")),
+                ReplacementPredicate.input_connected("vae")
+                if vae
+                else ReplacementPredicate.not_(ReplacementPredicate.input_connected("vae")),
                 ReplacementPredicate.not_(ReplacementPredicate.input_connected("format")),
                 ReplacementPredicate.not_(
                     ReplacementPredicate.input_controlled(
@@ -148,7 +154,7 @@ def _vhs_load_rules() -> tuple[ReplacementRule, ...]:
                     inputs=inputs,
                     links=links,
                     outputs={
-                        window + "images": "IMAGE",
+                        window + ("load_as.latent" if vae else "images"): "IMAGE",
                         window + "audio": "audio",
                         ("window:video" if trim else "video"): "video_info",
                         **({"frames.frame_count": "frame_count"} if not ffmpeg else {}),
@@ -309,6 +315,7 @@ class LoadVideo(Node):
             height=cast(int, frames.get("height", 0)),
             fit_to=cast(Record | None, frames.get("fit_to")),
             method=cast(str, frames.get("method", "lanczos")),
+            load_as=cast(Record | None, frames.get("load_as")),
             output_prefix="frames.",
         )
         video = outputs.pop("video", None)

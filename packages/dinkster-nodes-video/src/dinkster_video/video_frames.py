@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ABSENT,
@@ -12,6 +12,8 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     IMAGE_TYPE,
+    LATENT_TYPE,
+    VAE_TYPE,
     VIDEO_TYPE,
     Choice,
     ComboWidget,
@@ -43,11 +45,13 @@ from dinkster_api.v1 import (
     disassemble_video,
     edit_video,
     effective_video_facts,
+    materialize_image,
     needed_outputs,
     report_log,
     resolver_from_env,
 )
 from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.latent_scale import encoded_latent
 
 _INT = TypeExpr.concrete(CORE_INT)
 _FLOAT = TypeExpr.concrete(CORE_FLOAT)
@@ -313,11 +317,32 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
     }
 
 
-def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
+def frame_outputs() -> tuple[Choice | Output, ...]:
     return (
-        Output("images", TypeExpr.concrete(IMAGE_TYPE), visible=visible),
-        Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True, visible=visible),
-        Output("fps", _FLOAT, visible=visible, mirror=Formula("selected_fps")),
+        Choice(
+            "load_as",
+            label="as",
+            default="images",
+            options=(
+                Option("images"),
+                Option(
+                    "latent",
+                    rows=(
+                        Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                        Output("latent", TypeExpr.concrete(LATENT_TYPE)),
+                    ),
+                    info="Encode the selected pictures together, then release the pictures.",
+                ),
+            ),
+        ),
+        Output(
+            "images",
+            TypeExpr.concrete(IMAGE_TYPE),
+            optional=True,
+            visible=Formula("load_as == 'images'"),
+        ),
+        Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True),
+        Output("fps", _FLOAT, mirror=Formula("selected_fps")),
         Output(
             "frame_count",
             _INT,
@@ -325,7 +350,6 @@ def frame_outputs(*, visible: bool | Formula = True) -> tuple[Output, ...]:
                 "'frame count: ' + str(fitted_frame_count) "
                 "if known(fitted_frame_count) and fitted_frame_count > 0 else 'frame count'"
             ),
-            visible=visible,
             mirror=Formula("fitted_frame_count"),
         ),
     )
@@ -342,6 +366,7 @@ def window_outputs(
     height: int = 0,
     fit_to: Record | None = None,
     method: str = "lanczos",
+    load_as: Record | None = None,
     output_prefix: str = "",
 ) -> dict[str, object]:
     value = coerce_video(video)
@@ -412,25 +437,37 @@ def window_outputs(
             value = edit_video(value, {"frames": {"frame_count": kept}})
     facts = effective_video_facts(value)
     needed = needed_outputs()
+    latent = load_as is not None and load_as.key == "latent"
     requested = (
-        {"video", "images", "audio", "fps", "frame_count"}
+        {"video", "load_as.latent" if latent else "images", "audio", "fps", "frame_count"}
         if needed is None
         else {name.removeprefix(output_prefix) for name in needed}
     )
+    want_latent = latent and "load_as.latent" in requested
+    want_images = not latent and "images" in requested
     result: dict[str, object] = {}
+    if latent and (needed is None or "images" in requested):
+        result["images"] = ABSENT
     if "video" in requested:
         result["video"] = value
-    if requested & {"images", "audio"}:
+    if want_images or want_latent or "audio" in requested:
         bound = bind_video_value(
             value, resolver_from_env(), for_audio_extraction="audio" in requested
         )
-        components = disassemble_video(bound, images="images" in requested, deferred=True)
-        if "images" in requested:
+        components = disassemble_video(bound, images=want_images or want_latent, deferred=True)
+        if want_latent:
+            assert load_as is not None
+            vae: Any = load_as["vae"]
+            pictures = materialize_image(components.pop("images"))
+            samples = vae.encode(pictures)
+            result["load_as"] = {"latent": encoded_latent(samples, vae)}
+            del pictures
+        elif want_images:
             result["images"] = components["images"]
         if "audio" in requested:
             result["audio"] = components["audio"] if components["audio"] is not None else ABSENT
         facts = {**facts, "fps": components["fps"], "frame_count": components["frame_count"]}
-    if "images" not in requested:
+    if not (want_images or want_latent):
         warn_estimated_timing(facts)
     if "fps" in requested:
         if facts["fps"] is None:
@@ -637,6 +674,7 @@ class GetVideoFrames(Node):
         height: int = 0,
         fit_to: Record | None = None,
         method: str = "lanczos",
+        load_as: Record | None = None,
     ) -> Mapping[str, object]:
         return cls.outputs(
             **window_outputs(
@@ -649,5 +687,6 @@ class GetVideoFrames(Node):
                 height=height,
                 fit_to=fit_to,
                 method=method,
+                load_as=load_as,
             )
         )
