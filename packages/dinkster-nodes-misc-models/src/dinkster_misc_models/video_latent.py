@@ -43,7 +43,7 @@ def _schema(
     batch_maximum: int = 4096,
     spatial_minimum: int = 16,
     spatial_step: int = 16,
-    temporal_step: int = 4,
+    temporal_step: int = 1,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,

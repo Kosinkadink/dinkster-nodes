@@ -112,7 +112,7 @@ class LTXVImgToVideo(Node):
                 Input("image", _IMAGE),
                 _integer("width", 768, 64, 16384, 32),
                 _integer("height", 512, 64, 16384, 32),
-                _integer("length", 97, 9, 16384, 8),
+                _integer("length", 97, 9, 16384, 1),
                 video_length_note(8),
                 _integer("batch_size", 1, 1, 4096),
                 Input("strength", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0)),

@@ -64,7 +64,6 @@ class _CosmosImageToVideoLatent(Node):
     width_default = 1280
     height_default = 704
     length_default = 121
-    length_step = 8
     temporal_ratio = 8
 
     @classmethod
@@ -80,7 +79,7 @@ class _CosmosImageToVideoLatent(Node):
                 Input("vae", _VAE),
                 _integer("width", cls.width_default, 16),
                 _integer("height", cls.height_default, 16),
-                _integer("length", cls.length_default, cls.length_step),
+                _integer("length", cls.length_default, 1),
                 video_length_note(cls.temporal_ratio),
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Input("start_image", _IMAGE, required=False),
@@ -146,7 +145,6 @@ class CosmosPredict2ImageToVideoLatent(_CosmosImageToVideoLatent):
     width_default = 848
     height_default = 480
     length_default = 93
-    length_step = 4
     temporal_ratio = 4
 
     @classmethod

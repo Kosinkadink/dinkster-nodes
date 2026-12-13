@@ -76,7 +76,7 @@ class ARVideoI2V(Node):
                 Input(
                     "height", integer, default=480, widget=NumberWidget(min=16, max=8192, step=16)
                 ),
-                Input("length", integer, default=81, widget=NumberWidget(min=1, max=1024, step=4)),
+                Input("length", integer, default=81, widget=NumberWidget(min=1, max=1024, step=1)),
                 video_length_note(4),
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
                 Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
