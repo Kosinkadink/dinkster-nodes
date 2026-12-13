@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-wan"
-version = "0.0.14"
+version = "0.0.17"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.wan"]

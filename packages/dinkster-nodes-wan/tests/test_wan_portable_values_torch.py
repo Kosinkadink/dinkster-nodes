@@ -19,6 +19,8 @@ from dinkster_wan.wan22_latent import Wan22ImageToVideoLatent
 from dinkster_wan.wan_camera_conditioning import WanCameraImageToVideo
 from dinkster_wan.wan_control_conditioning import WanFunControlToVideo
 from dinkster_wan.wan_image_conditioning import WanImageToVideo
+from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
+from dinkster_wan.wandancer_video import WanDancerVideo
 
 _CAMERA = TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE)
 _AUDIO_ENCODER_OUTPUT = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
@@ -42,6 +44,22 @@ def test_wan_video_latents_report_representable_frames_without_a_vae() -> None:
                 "kind": "video",
                 "temporal": {"axis": 2, "first": 1, "stride": 4},
             }
+
+
+def test_wan_motion_producers_report_output_pictures_without_start_images() -> None:
+    for node, inputs in (
+        (WanMoveTrackToVideo, {"batch_size": 2, "strength": 0.7}),
+        (WanDancerVideo, {}),
+    ):
+        for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+            result = node.execute(
+                positive=[], negative=[], vae=None, width=80, height=48, length=requested, **inputs
+            )
+            info = GetLatentSize.execute(latent=result["latent"])
+            assert info["picture_frames"] == represented
+            assert info["frames"] == (represented - 1) // 4 + 1
+            assert info["batch_size"] == (2 if node is WanMoveTrackToVideo else 1)
+            assert (info["pixel_width"], info["pixel_height"]) == (80, 48)
 
 
 def _tensor_bytes(value: torch.Tensor) -> bytes:
