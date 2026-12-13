@@ -67,6 +67,7 @@ class GetLatentSize(Node):
                     ),
                 ),
                 description=(
+                    "Reads a latent's size, frame count and channels. "
                     "Unknown pixel dimensions and picture frames are not returned. "
                     "Connect a VAE to resolve them."
                 ),
