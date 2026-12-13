@@ -282,6 +282,7 @@ class LatentConcat(Node):
                         raise ValueError("The noise mask dimensions must match its latent.")
                     if value.ndim == 5 and mask.shape[2] not in (1, value.shape[2]):
                         raise ValueError("The noise mask frame count must match its latent.")
+                    mask = mask.to(device=first.device)
                     mask = resize_spatial(
                         mask,
                         value.shape[-2:],
