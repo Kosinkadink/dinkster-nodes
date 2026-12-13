@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     MODEL_TYPE,
     SPLAT_TYPE,
     VAE_TYPE,
+    Formula,
     Input,
     MultiStreamLatent,
     Node,
@@ -159,7 +160,8 @@ class TripoSplatConditioning(Node):
                 Output(
                     "latent",
                     TypeExpr.concrete(LATENT_TYPE),
-                    tooltip="The fixed size noise target (latent +camera).",
+                    tooltip="A 3D shape latent with accompanying camera data.",
+                    declared_facts={"latent_kind": Formula('"volume"')},
                 ),
             ),
         )
@@ -195,7 +197,15 @@ class TripoSplatConditioning(Node):
                 ("camera", torch.zeros([batch, 1, 5], device=device)),
             )
         )
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": samples})
+        return cls.outputs(
+            positive=positive,
+            negative=negative,
+            latent={
+                "samples": samples,
+                "description": {"kind": "volume"},
+                "stream_metadata": {"shape": {"description": {"kind": "volume"}}},
+            },
+        )
 
 
 class VAEDecodeTripoSplat(Node):
