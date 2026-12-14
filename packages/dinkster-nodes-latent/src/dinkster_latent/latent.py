@@ -923,19 +923,48 @@ class RepeatLatentBatch(Node):
         samples = materialize_latent(samples)
         result = samples.copy()
         source = samples["samples"]
-        result["samples"] = source.repeat((amount,) + (1,) * (source.ndim - 1))
-        if "noise_mask" in samples and samples["noise_mask"].shape[0] > 1:
-            mask = samples["noise_mask"]
-            result["noise_mask"] = mask.repeat((amount,) + (1,) * (mask.ndim - 1))
+        if isinstance(source, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], source)
+            masks = samples.get("noise_mask")
+            metadata = samples.get("stream_metadata", {})
+            repeated: dict[str, Any] = {}
+            for stream in streams.streams:
+                latent = {**metadata.get(stream.role, {}), "samples": stream.payload}
+                if masks is not None:
+                    latent["noise_mask"] = masks.by_role(stream.role)
+                repeated[stream.role] = cls.execute(samples=latent, amount=amount)["LATENT"]
+            result["samples"] = MultiStreamLatent[Any].from_pairs(
+                (role, repeated[role]["samples"]) for role in streams.roles
+            )
+            if masks is not None:
+                result["noise_mask"] = MultiStreamLatent[Any].from_pairs(
+                    (role, repeated[role]["noise_mask"]) for role in masks.roles
+                )
+            if "stream_metadata" in samples:
+                result["stream_metadata"] = {
+                    **metadata,
+                    **{
+                        role: {**metadata.get(role, {}), **latent_metadata(latent)}
+                        for role, latent in repeated.items()
+                    },
+                }
+        else:
+            result["samples"] = source.repeat((amount,) + (1,) * (source.ndim - 1))
+            if "noise_mask" in samples and samples["noise_mask"].shape[0] > 1:
+                mask = samples["noise_mask"]
+                result["noise_mask"] = mask.repeat((amount,) + (1,) * (mask.ndim - 1))
+            select_temporal_description(
+                samples,
+                result,
+                0,
+                (index for _ in range(amount) for index in range(source.shape[0])),
+            )
         if "batch_index" in samples:
             indices = samples["batch_index"]
             offset = max(indices) - min(indices) + 1
             result["batch_index"] = indices + [
                 value + repetition * offset for repetition in range(1, amount) for value in indices
             ]
-        select_temporal_description(
-            samples, result, 0, (index for _ in range(amount) for index in range(source.shape[0]))
-        )
         return cls.outputs(LATENT=result)
 
 

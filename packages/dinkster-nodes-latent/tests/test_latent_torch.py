@@ -23,6 +23,7 @@ from dinkster_latent.latent import (
     LatentComposite,
     LatentCrop,
     PickFromLatentBatch,
+    RepeatLatentBatch,
     ResizeLatent,
     SetLatentNoiseMask,
     SplitLatentBatch,
@@ -91,6 +92,54 @@ def test_multiply_scales_each_named_stream_without_changing_attachments() -> Non
             multiplier=multiplier,
         )
         torch.testing.assert_close(plain["samples"].flatten(), torch.tensor(expected["video"]))
+
+
+def test_repeat_duplicates_whole_joint_clips_and_their_masks() -> None:
+    video = torch.arange(24.0).reshape(2, 2, 3, 1, 2)
+    audio = torch.tensor([2.0, 7.0, 11.0, 19.0, 23.0, 31.0]).reshape(2, 1, 3)
+    metadata = {
+        "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4, 4]}}},
+        "audio": {"description": {"kind": "audio"}, "sample_rate": 44100},
+    }
+    for roles in (("video", "audio"), ("audio", "video")):
+        values = {"video": video, "audio": audio}
+        streams = MultiStreamLatent.from_pairs((role, values[role]) for role in roles)
+        for amount, indices in ((1, [0, 1]), (3, [0, 1, 0, 1, 0, 1])):
+            for mask_count in (0, 1, 2):
+                source = {
+                    "samples": streams,
+                    "stream_metadata": metadata,
+                    "batch_index": [4, 9],
+                }
+                masks = {
+                    "video": torch.tensor([0.25, 0.75]).reshape(2, 1, 1, 1, 1),
+                    "audio": torch.tensor([0.2, 0.8]).reshape(2, 1, 1),
+                }
+                if mask_count:
+                    source["noise_mask"] = MultiStreamLatent.from_pairs(
+                        (role, masks[role][:mask_count]) for role in roles[::-1]
+                    )
+                result = _core(
+                    RepeatLatentBatch, "RepeatLatentBatch", samples=source, amount=amount
+                )
+                assert result["samples"].roles == roles
+                for role in roles:
+                    torch.testing.assert_close(
+                        result["samples"].by_role(role), values[role][indices]
+                    )
+                    if mask_count:
+                        expected = masks[role][indices] if mask_count == 2 else masks[role][:1]
+                        torch.testing.assert_close(result["noise_mask"].by_role(role), expected)
+                        torch.testing.assert_close(
+                            source["noise_mask"].by_role(role), masks[role][:mask_count]
+                        )
+                    torch.testing.assert_close(streams.by_role(role), values[role])
+                assert result["stream_metadata"] == metadata
+                assert source["batch_index"] == [4, 9]
+                assert result["batch_index"] == ([4, 9] if amount == 1 else [4, 9, 10, 15, 16, 21])
+                assert ("noise_mask" in result) == bool(mask_count)
+                if mask_count:
+                    assert result["noise_mask"].roles == roles[::-1]
 
 
 def test_resize_uses_pixels_only_when_known_and_imports_both_upscalers() -> None:
