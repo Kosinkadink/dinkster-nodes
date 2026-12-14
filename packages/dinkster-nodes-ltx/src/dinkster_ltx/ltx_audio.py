@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     Formula,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -135,7 +136,12 @@ class LTXVAudioVAEDecode(Node):
     def execute(cls, *, samples: object, audio_vae: Any) -> Mapping[str, object]:
         initialize_inference_process()
         latent = cast("Mapping[str, Any]", materialize_latent(samples))["samples"]
-        if latent.is_nested:
+        if isinstance(latent, MultiStreamLatent):
+            streams = cast("MultiStreamLatent[Any]", latent)
+            if "audio" not in streams.roles:
+                raise ValueError("LTXV Audio VAE Decode needs an audio stream.")
+            latent = streams.by_role("audio")
+        elif latent.is_nested:
             latent = latent.unbind()[-1]
         audio = audio_vae.decode(latent).movedim(-1, 1).to(latent.device)
         return cls.outputs(

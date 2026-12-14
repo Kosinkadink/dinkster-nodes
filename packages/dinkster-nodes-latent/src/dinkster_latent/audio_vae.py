@@ -13,6 +13,7 @@ from dinkster_api.v1 import (
     VAE_TYPE,
     Formula,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -43,7 +44,14 @@ def _decode_audio(
     initialize_inference_process()
     samples = cast("Mapping[str, Any]", materialize_latent(samples))
     latent = samples["samples"]
-    if latent.is_nested:
+    if isinstance(latent, MultiStreamLatent):
+        streams = cast("MultiStreamLatent[Any]", latent)
+        if "audio" not in streams.roles:
+            raise ValueError("Audio VAE decoding needs an audio stream.")
+        latent = streams.by_role("audio")
+        if "stream_metadata" in samples:
+            samples = cast("Mapping[str, Any]", samples["stream_metadata"].get("audio", {}))
+    elif latent.is_nested:
         latent = latent.unbind()[-1]
 
     if tile is None:
