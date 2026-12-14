@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import torch
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
@@ -11,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -58,6 +60,100 @@ def test_rebatch_preserves_frame_order_and_latent_indices() -> None:
     torch.testing.assert_close(masked[0]["noise_mask"], unequal_masks)
     torch.testing.assert_close(masked[1]["noise_mask"], unequal_masks[1:])
     assert [item["batch_index"] for item in masked] == [[8, 3], [11]]
+
+
+def test_rebatch_keeps_joint_clips_and_masks_aligned_across_inputs() -> None:
+    values = {
+        "video": torch.arange(120.0).reshape(5, 2, 3, 2, 2),
+        "audio": torch.arange(50.0).reshape(5, 2, 5) + 200,
+    }
+    originals = {role: value.clone() for role, value in values.items()}
+    metadata = {
+        "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4, 4]}}},
+        "audio": {"sample_rate": 44100},
+    }
+    for roles in (("video", "audio"), ("audio", "video")):
+        for masked in (False, True):
+            first = {
+                "samples": MultiStreamLatent.from_pairs((role, values[role][:2]) for role in roles),
+                "stream_metadata": metadata,
+                "batch_index": [8, 3],
+            }
+            second = {
+                "samples": MultiStreamLatent.from_pairs(
+                    (role, values[role][2:]) for role in roles[::-1]
+                ),
+                "stream_metadata": metadata,
+            }
+            masks = {
+                role: torch.full_like(value[2:3, :1], 0.25 if role == "video" else 0.75)
+                for role, value in values.items()
+            }
+            if masked:
+                second["noise_mask"] = MultiStreamLatent.from_pairs(masks.items())
+            for size in (1, 3, 8):
+                outputs = RebatchLatents.execute(latents=[first, second], batch_size=size)["LATENT"]
+                assert [len(item["batch_index"]) for item in outputs] == (
+                    [1] * 5 if size == 1 else [3, 2] if size == 3 else [5]
+                )
+                assert [index for item in outputs for index in item["batch_index"]] == [
+                    8,
+                    3,
+                    2,
+                    3,
+                    4,
+                ]
+                for role in roles:
+                    torch.testing.assert_close(
+                        torch.cat([item["samples"].by_role(role) for item in outputs]), values[role]
+                    )
+                    if masked:
+                        expected = torch.cat(
+                            [
+                                torch.ones_like(values[role][:2, :1]),
+                                masks[role].expand(3, *masks[role].shape[1:]),
+                            ]
+                        )
+                        actual = torch.cat(
+                            [
+                                item["noise_mask"].by_role(role)
+                                if "noise_mask" in item
+                                else torch.ones_like(item["samples"].by_role(role)[:, :1])
+                                for item in outputs
+                            ]
+                        )
+                        torch.testing.assert_close(actual, expected)
+                    torch.testing.assert_close(values[role], originals[role], atol=0, rtol=0)
+                assert all(item["stream_metadata"] == metadata for item in outputs)
+                if not masked:
+                    assert all("noise_mask" not in item for item in outputs)
+            changed = {**second, "stream_metadata": {**metadata, "audio": {"sample_rate": 48000}}}
+            outputs = RebatchLatents.execute(latents=[first, changed], batch_size=8)["LATENT"]
+            assert [len(item["batch_index"]) for item in outputs] == [2, 3]
+            assert outputs[0]["stream_metadata"]["audio"]["sample_rate"] == 44100
+            assert outputs[1]["stream_metadata"]["audio"]["sample_rate"] == 48000
+            changed = {
+                **second,
+                "samples": second["samples"].replace("audio", values["audio"][2:, :, :4]),
+            }
+            if masked:
+                changed["noise_mask"] = second["noise_mask"].replace(
+                    "audio", masks["audio"][..., :4]
+                )
+            outputs = RebatchLatents.execute(latents=[first, changed], batch_size=8)["LATENT"]
+            assert [len(item["batch_index"]) for item in outputs] == [2, 3]
+            assert outputs[1]["samples"].by_role("audio").shape[-1] == 4
+            temporal = {
+                **metadata,
+                "video": {
+                    "description": {"kind": "video", "temporal": {"axis": 0, "sizes": [1, 4]}}
+                },
+            }
+            with pytest.raises(ValueError, match="stores time in its batch axis"):
+                RebatchLatents.execute(
+                    latents=[{**first, "stream_metadata": temporal}], batch_size=1
+                )
+            assert first["batch_index"] == [8, 3]
 
 
 class DimensionSource(Node):

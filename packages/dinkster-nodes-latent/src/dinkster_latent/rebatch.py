@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
     IMAGE_TYPE,
     LATENT_TYPE,
     Input,
+    Item,
+    Members,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -27,6 +30,9 @@ from dinkster_pack_helpers.batch_resize import (
     resize_spatial,
 )
 from dinkster_pack_helpers.latent_description import latent_metadata
+
+from .latent import PickFromLatentBatch
+from .post_processing import BatchLatentsNode
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
@@ -140,6 +146,78 @@ class RebatchLatents(Node):
         size = batch_size
         torch = importlib.import_module("torch")
         latents = [materialize_latent(latent) for latent in latents]
+        if any(isinstance(latent["samples"], MultiStreamLatent) for latent in latents):
+            if not all(isinstance(latent["samples"], MultiStreamLatent) for latent in latents):
+                raise ValueError("Cannot rebatch joint latents with single-stream latents.")
+            outputs: list[dict[str, Any]] = []
+            pending: dict[str, Any] | None = None
+            pending_count = 0
+            previous_layout: Any = None
+            previous_metadata: dict[str, Any] = {}
+            offset = 0
+            for latent in latents:
+                streams = cast(MultiStreamLatent[Any], latent["samples"])
+                count = streams.streams[0].payload.shape[0]
+                metadata = latent_metadata(latent)
+                metadata.pop("batch_index", None)
+                layout = {
+                    stream.role: tuple(stream.payload.shape[1:]) for stream in streams.streams
+                }
+                if pending is not None and (
+                    layout != previous_layout or metadata != previous_metadata
+                ):
+                    outputs.append(pending)
+                    pending = None
+                    pending_count = 0
+                source = {
+                    **latent,
+                    "batch_index": latent.get("batch_index", list(range(offset, offset + count))),
+                }
+                offset += count
+                start = 0
+                while start < count:
+                    length = min(size - pending_count, count - start)
+                    part = cast(
+                        dict[str, Any],
+                        PickFromLatentBatch.execute(
+                            samples=source, pick=Record("range", {"start": start, "count": length})
+                        )["LATENT"],
+                    )
+                    if pending is None:
+                        pending = part
+                    else:
+                        roles = pending["samples"].roles
+                        part["samples"] = MultiStreamLatent[Any].from_pairs(
+                            (role, part["samples"].by_role(role)) for role in roles
+                        )
+                        for item in (pending, part):
+                            if "noise_mask" in item:
+                                item["noise_mask"] = MultiStreamLatent[Any].from_pairs(
+                                    (role, item["noise_mask"].by_role(role)) for role in roles
+                                )
+                        pending = cast(
+                            dict[str, Any],
+                            BatchLatentsNode.execute(
+                                latents=Members((Item("first", pending), Item("second", part))),
+                                if_sizes_differ=Record("stop", {}),
+                            )["LATENT"],
+                        )
+                    pending_count += length
+                    start += length
+                    if pending_count == size:
+                        outputs.append(pending)
+                        pending = None
+                        pending_count = 0
+                previous_layout, previous_metadata = layout, metadata
+            if pending is not None:
+                outputs.append(pending)
+            for output in outputs:
+                masks = output.get("noise_mask")
+                if masks is not None and all(
+                    stream.payload.mean() == 1.0 for stream in masks.streams
+                ):
+                    del output["noise_mask"]
+            return cls.outputs(LATENT=outputs)
         # One producer's description cannot establish an undescribed input's meaning.
         described = all("description" in latent for latent in latents)
         output_list: list[dict[str, Any]] = []
