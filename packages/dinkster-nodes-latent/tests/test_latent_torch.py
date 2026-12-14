@@ -838,6 +838,7 @@ def test_reinhard_maps_each_av_stream_without_changing_attachments() -> None:
     video = torch.tensor([3.0, 0.0, 4.0, 10.0]).reshape(1, 2, 2, 1, 1)
     audio = torch.tensor([0.0, 6.0, 5.0, 2.0, 8.0, 12.0]).reshape(1, 2, 3)
     values = {"video": video, "audio": audio}
+    original = {role: value.clone() for role, value in values.items()}
     magnitudes = {"video": [5.0, 10.0], "audio": [2.0, 10.0, 13.0]}
     metadata = {
         "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4]}}},
@@ -872,7 +873,7 @@ def test_reinhard_maps_each_av_stream_without_changing_attachments() -> None:
             for role in roles:
                 torch.testing.assert_close(result["samples"].by_role(role), expected[role])
                 torch.testing.assert_close(runtime_result.by_role(role), expected[role])
-                torch.testing.assert_close(streams.by_role(role), values[role], atol=0, rtol=0)
+                torch.testing.assert_close(streams.by_role(role), original[role], atol=0, rtol=0)
             assert result["noise_mask"] is masks
             assert result["stream_metadata"] is metadata
             assert result["batch_index"] == [7]
