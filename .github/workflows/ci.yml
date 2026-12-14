@@ -16,10 +16,47 @@ jobs:
     name: format, lint, types
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      publication_inputs_changed: ${{ steps.changes.outputs.publication_inputs_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Detect packaging and publication input changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          python3 - <<'PY'
+          import fnmatch, os, subprocess
+          event = os.environ.get("EVENT", "")
+          base_sha = os.environ.get("BASE_SHA", "").strip()
+          changed = True
+          if event == "pull_request" and base_sha:
+              paths = [
+                  p for p in subprocess.check_output(
+                      ["git", "diff", "--name-only", "--no-renames", base_sha, "HEAD"],
+                      text=True,
+                  ).splitlines()
+                  if p
+              ]
+              patterns = (
+                  "pyproject.toml",
+                  "uv.lock",
+                  "packages/*/pyproject.toml",
+                  "packages/*/dinkster-pack.toml",
+                  "scripts/*",
+                  ".github/workflows/ci.yml",
+              )
+              changed = any(
+                  p.startswith("scripts/") or any(fnmatch.fnmatch(p, pat) for pat in patterns)
+                  for p in paths
+              )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"publication_inputs_changed={'true' if changed else 'false'}\n")
+          PY
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
@@ -36,26 +73,17 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pyright
       - run: uv run --no-sync pyright --pythonplatform Windows
-      - name: Check English node names against declarations
-        env:
-          CUDA_VISIBLE_DEVICES: ""
-          DINKSTER_ACCELERATOR: cpu
-        run: >-
-          uv run --no-sync pytest -q tests/test_first_party_node_ids.py
-          -k english_names_match_declarations --timeout=180
-      - name: Prepare every pack runtime catalog
-        env:
-          CUDA_VISIBLE_DEVICES: ""
-          DINKSTER_ACCELERATOR: cpu
-        run: >-
-          uv run --no-sync pytest -q tests/test_first_party_node_ids.py
-          -k catalogs_prepare_for_runtime --timeout=180
 
   published-inputs:
     name: Verified published sources (unpublished declaration refs skip)
+    needs: checks
     if: >-
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
+      (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'merge_group') ||
+        (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.checks.outputs.publication_inputs_changed == 'true')
+      ) &&
       github.base_ref != 'feature/node-declaration' && github.ref_name != 'feature/node-declaration' &&
       github.event.merge_group.base_ref != 'refs/heads/feature/node-declaration'
     runs-on: ubuntu-latest
@@ -280,7 +308,9 @@ jobs:
       - name: Configure the full Linux registry admission jail
         run: bash scripts/setup_probe_jail.sh
       - name: Install the CPU software shader renderer
+        if: contains(matrix.packs, '"dinkster-image"')
         run: |
+          sudo apt-get update
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
             -o Acquire::https::Timeout=30 install -y --no-install-recommends \
             libegl1 libgles2 libvulkan1 mesa-vulkan-drivers
@@ -556,6 +586,12 @@ jobs:
 
   native-publication-contracts:
     name: Publication runtime contracts (${{ matrix.os }})
+    needs: checks
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.checks.outputs.publication_inputs_changed == 'true')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -589,26 +625,26 @@ jobs:
           tests/test_default_pack_admission.py tests/test_admission_libraries.py --timeout=180
 
   tests:
-    name: CPU ${{ matrix.suite }} tests (${{ matrix.shard }}/${{ matrix.suite == 'root' && 8 || 4 }})${{ matrix.suite == 'packages' && format(' group {0}/2', matrix.package-group) || '' }}
+    name: CPU ${{ matrix.suite }} tests (${{ matrix.shard }}/2)
+    needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        suite: [root, packages]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-        package-group: [1, 2]
-        exclude:
+        include:
           - suite: root
-            package-group: 2
+            shard: 1
+            renderer: true
+          - suite: root
+            shard: 2
+            renderer: false
           - suite: packages
-            shard: 5
+            shard: 1
+            renderer: false
           - suite: packages
-            shard: 6
-          - suite: packages
-            shard: 7
-          - suite: packages
-            shard: 8
+            shard: 2
+            renderer: false
     env:
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
@@ -632,55 +668,14 @@ jobs:
           github.base_ref == 'feature/node-declaration' || github.ref_name == 'feature/node-declaration' ||
           github.event.merge_group.base_ref == 'refs/heads/feature/node-declaration'
         run: uv pip install -r scripts/declaration-development-requirements.txt
-      - name: Resolve CPU software shader renderer packages
-        id: renderer-metadata
-        run: |
-          cat /etc/os-release
-          apt-config dump Dir::Etc
-          ls -l /etc/apt/sources.list /etc/apt/sources.list.d/ || true
-          for source in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt; do
-            if [ -f "$source" ]; then
-              echo "--- $source"
-              cat "$source"
-            fi
-          done
-          if [ ! -s /etc/apt/sources.list.d/ubuntu.sources ]; then
-            . /etc/os-release
-            test "$ID" = ubuntu
-            sudo tee /etc/apt/sources.list.d/ubuntu.sources > /dev/null <<EOF
-          Types: deb
-          URIs: mirror+file:/etc/apt/apt-mirrors.txt
-          Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-backports $VERSION_CODENAME-security
-          Components: main restricted universe multiverse
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          fi
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get --print-uris --download-only --yes --no-install-recommends install \
-            libegl1 libgles2 libvulkan1 mesa-vulkan-drivers > "$RUNNER_TEMP/renderer-packages.txt"
-          cat "$RUNNER_TEMP/renderer-packages.txt"
-          digest=$(sha256sum "$RUNNER_TEMP/renderer-packages.txt" | cut -d ' ' -f 1)
-          echo "cache-key=$ImageOS-$ImageVersion-$RUNNER_ARCH-renderer-apt-v2-$digest" >> "$GITHUB_OUTPUT"
-      - name: Restore CPU software shader renderer packages
-        id: renderer-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ${{ runner.temp }}/renderer-apt-cache/archives
-          key: ${{ steps.renderer-metadata.outputs.cache-key }}
       - name: Install the CPU software shader renderer
-        env:
-          RENDERER_APT_CACHE: ${{ runner.temp }}/renderer-apt-cache
+        if: matrix.renderer
         run: |
-          mkdir -p "$RENDERER_APT_CACHE/archives/partial"
-          sudo install -d -o _apt -g root -m 700 "$RENDERER_APT_CACHE/archives/partial"
-          apt_options=(
-            -o "Dir::Cache::archives=$RENDERER_APT_CACHE/archives"
-            -o APT::Keep-Downloaded-Packages=true
-            -o Acquire::http::Timeout=30
-            -o Acquire::https::Timeout=30
-          )
-          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends libegl1 libgles2 libvulkan1 mesa-vulkan-drivers
-          sudo chown -R "$(id -u):$(id -g)" "$RENDERER_APT_CACHE"
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 install -y --no-install-recommends \
+            libegl1 libgles2 libvulkan1 mesa-vulkan-drivers
           lvp=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$lvp"
           echo "VK_ICD_FILENAMES=$lvp" >> "$GITHUB_ENV"
@@ -688,20 +683,9 @@ jobs:
         if: matrix.suite == 'root'
         run: >-
           uv run --no-sync pytest -q tests --timeout=180
-          -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/8
-      - name: Run each package in a separate process
+          -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/2
+      - name: Run package tests in a single pytest process
         if: matrix.suite == 'packages'
-        run: |
-          status=0
-          package_index=0
-          for package in packages/dinkster-nodes-*; do
-            if [ -d "$package/tests" ]; then
-              package_index=$((package_index + 1))
-              if [ "$(((package_index - 1) % 2 + 1))" -ne '${{ matrix.package-group }}' ]; then
-                continue
-              fi
-              uv run --no-sync pytest -q "$package/tests" --timeout=180 \
-                -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/4 || status=$?
-            fi
-          done
-          exit "$status"
+        run: >-
+          uv run --no-sync pytest -q packages/dinkster-nodes-*/tests --timeout=180
+          -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/2

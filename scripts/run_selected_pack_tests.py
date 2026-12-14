@@ -54,22 +54,10 @@ _SUITES = {
         pack: (f"packages/{directory}/tests/test_*.py",)
         for pack, directory in _PACK_DIRECTORIES.items()
     },
-    "dinkster-utilities": (
-        "packages/dinkster-nodes-utilities/tests/test_*.py",
-        "tests/test_comfy_loops.py",
-    ),
     "dinkster-image": (
         "packages/dinkster-nodes-image/tests/test_*.py",
         "tests/test_image_*.py",
-        "tests/test_mask_operations.py",
-        "tests/test_detection_nodes.py",
-        "tests/test_detection_value.py",
-        "tests/test_pose_nodes.py",
         "tests/test_glsl_shader.py",
-        "tests/test_box_codec.py",
-        "tests/test_tracked_crop.py",
-        "tests/test_storage_inputs.py",
-        "tests/test_vision_line_edge_schema.py",
     ),
     "dinkster-audio": (
         "packages/dinkster-nodes-audio/tests/test_*.py",
@@ -80,7 +68,6 @@ _SUITES = {
         "packages/dinkster-nodes-video/tests/test_*.py",
         "tests/test_video_*.py",
         "tests/test_media_*.py",
-        "tests/test_capture_io.py",
         "tests/test_workflow_library.py",
     ),
     "dinkster-3d": (
@@ -88,10 +75,6 @@ _SUITES = {
         "tests/test_model3d_*.py",
         "tests/test_splat_*.py",
         "tests/test_layer_documents.py",
-    ),
-    "dinkster-latent": (
-        "packages/dinkster-nodes-latent/tests/test_*.py",
-        "tests/test_latent_codec.py",
     ),
     "dinkster-text": (
         "tests/test_comfy_text_nodes.py",

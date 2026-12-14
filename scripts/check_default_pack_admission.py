@@ -412,7 +412,7 @@ def check_defaults(
             heavy = ("dinkster-3d", "dinkster-image", "dinkster-video", "dinkster-audio")
             groups = [[name] for name in heavy if name in names]
             remaining = [name for name in names if name not in heavy]
-            groups.extend(remaining[index::9] for index in range(9) if remaining[index::9])
+            groups.extend(remaining[index::3] for index in range(3) if remaining[index::3])
             return {"engineVersion": engine_version, "groups": groups}
         if missing := set(test_packs) - {pack.pack for pack in catalog.packs}:
             raise ValueError(f"requested admission packs are not in the catalog: {sorted(missing)}")
