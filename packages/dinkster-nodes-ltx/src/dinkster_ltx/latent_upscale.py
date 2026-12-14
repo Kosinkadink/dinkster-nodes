@@ -3,13 +3,14 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     LATENT_TYPE,
     LATENT_UPSCALE_MODEL_TYPE,
     VAE_TYPE,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -45,7 +46,15 @@ class LTXVLatentUpsampler(Node):
     @classmethod
     def execute(cls, *, samples: object, upscale_model: Any, vae: Any) -> Mapping[str, object]:
         source = materialize_latent(samples)
-        latents = source["samples"]
+        payload = source["samples"]
+        streams = (
+            cast(MultiStreamLatent[Any], payload)
+            if isinstance(payload, MultiStreamLatent)
+            else None
+        )
+        if streams is not None and "video" not in streams.roles:
+            raise ValueError("Latent upscaling needs a video stream.")
+        latents: Any = streams.by_role("video") if streams is not None else cast(Any, payload)
         input_dtype = latents.dtype
         initialize_inference_process()
         management = importlib.import_module("dinkster_inference.model_management")
@@ -56,6 +65,9 @@ class LTXVLatentUpsampler(Node):
         statistics = vae.first_stage_model.per_channel_statistics
         upsampled = statistics.normalize(upscale_model.model(statistics.un_normalize(latents)))
         result = source.copy()
-        result["samples"] = upsampled.to(dtype=input_dtype, device=management.intermediate_device())
+        upsampled = upsampled.to(dtype=input_dtype, device=management.intermediate_device())
+        result["samples"] = (
+            streams.replace("video", upsampled) if streams is not None else upsampled
+        )
         result.pop("noise_mask", None)
         return cls.outputs(LATENT=result)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -76,7 +77,15 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
         if width == 0 and height == 0:
             return cls.outputs(LATENT=samples)
         source = materialize_latent(samples)
-        latent = source["samples"]
+        payload = source["samples"]
+        streams = (
+            cast(MultiStreamLatent[Any], payload)
+            if isinstance(payload, MultiStreamLatent)
+            else None
+        )
+        if streams is not None and "video" not in streams.roles:
+            raise ValueError("Latent upscaling needs a video stream.")
+        latent: Any = streams.by_role("video") if streams is not None else cast(Any, payload)
         if width == 0:
             height = max(64, height)
             width = max(64, round(latent.shape[-1] * height / latent.shape[-2]))
@@ -88,6 +97,10 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
         initialize_inference_process()
         utils = importlib.import_module("dinkster_inference.utils")
         upscaled = utils.common_upscale(latent, width // 16, height // 16, upscale_method, crop)
+        upscaled = model.resample_latent(upscaled).cpu().float()
         return cls.outputs(
-            LATENT={**source, "samples": model.resample_latent(upscaled).cpu().float()}
+            LATENT={
+                **source,
+                "samples": streams.replace("video", upscaled) if streams is not None else upscaled,
+            }
         )
