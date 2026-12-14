@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     Formula,
     Input,
     MappingSource,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -161,8 +162,15 @@ def _schema(*, encode: bool) -> NodeSchema:
 
 
 def _samples(samples: object) -> Any:
-    latent = materialize_image(materialize_latent(samples)["samples"])
-    return latent.unbind()[0] if latent.is_nested else latent
+    latent = materialize_latent(samples)["samples"]
+    if isinstance(latent, MultiStreamLatent):
+        streams = cast(MultiStreamLatent[Any], latent)
+        if "video" not in streams.roles:
+            raise ValueError("VAE Decode needs a video stream.")
+        latent = streams.by_role("video")
+    elif getattr(latent, "is_nested", False):
+        latent = latent.unbind()[0]
+    return materialize_image(latent)
 
 
 class VAEDecode(Node):
