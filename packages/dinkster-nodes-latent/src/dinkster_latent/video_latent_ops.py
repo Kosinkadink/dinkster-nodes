@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -107,9 +108,16 @@ class NormalizeVideoLatentStart(Node):
     ) -> Mapping[str, object]:
         latent = materialize_latent(latent)
         samples = latent["samples"]
+        streams: MultiStreamLatent[Any] | None = None
+        description = latent.get("description", {})
+        if isinstance(samples, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], samples)
+            if "video" not in streams.roles:
+                return cls.outputs(latent=latent)
+            samples = streams.by_role("video")
+            description = latent.get("stream_metadata", {}).get("video", {}).get("description", {})
         axis = 2
         reduction: tuple[int, ...] = (1, 3, 4)
-        description = latent.get("description", {})
         temporal = description.get("temporal")
         if description.get("kind") == "video" and temporal is not None:
             axis = temporal["axis"]
@@ -138,5 +146,9 @@ class NormalizeVideoLatentStart(Node):
         normalized_samples[selection] = (source - source_mean) / (
             source_std + 1e-8
         ) * reference_std + reference_mean
-        result["samples"] = normalized_samples
+        result["samples"] = (
+            streams.replace("video", normalized_samples)
+            if streams is not None
+            else normalized_samples
+        )
         return cls.outputs(latent=result)

@@ -977,6 +977,56 @@ def test_normalize_video_start_uses_declared_time_without_changing_attachments()
         torch.testing.assert_close(result["samples"], single["samples"], atol=0, rtol=0)
 
 
+def test_av_normalize_changes_only_the_video_start() -> None:
+    first = torch.arange(48).reshape(4, 2, 2, 3).float().movedim(0, 1).unsqueeze(0)
+    video = torch.cat((first, first + 100))
+    expected = video.clone()
+    for clip in range(2):
+        for frame in range(2):
+            offset = clip * 100 + frame * 12
+            expected[clip, :, frame] = torch.tensor(
+                [
+                    offset
+                    + (5.85 if clip == 0 else 5.2)
+                    + (value - 5.5) * (13**0.5 + 0.5) / (13**0.5 + 1e-8)
+                    for value in range(12)
+                ]
+            ).reshape(2, 2, 3)
+    audio = torch.arange(140).reshape(2, 2, 35).float()
+    metadata = {
+        "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4, 4, 4]}}},
+        "audio": {"description": {"kind": "audio"}, "sample_rate": 44100},
+    }
+    for roles in (("audio", "video"), ("video", "audio")):
+        samples = MultiStreamLatent.from_pairs(
+            (role, {"audio": audio, "video": video}[role]) for role in roles
+        )
+        masks = samples.map(lambda value: value[:, :1] / 200)
+        for attached in ({}, {"noise_mask": masks}):
+            source = {
+                "samples": samples,
+                "stream_metadata": metadata,
+                "batch_index": [9, 3],
+                **attached,
+            }
+            result = NormalizeVideoLatentStart.execute(
+                latent=source, start_frame_count=2, reference_frame_count=2
+            )["latent"]
+            assert result["samples"].roles == roles
+            torch.testing.assert_close(result["samples"].by_role("video"), expected)
+            torch.testing.assert_close(result["samples"].by_role("audio"), audio, atol=0, rtol=0)
+            if attached:
+                for role in roles:
+                    torch.testing.assert_close(
+                        result["noise_mask"].by_role(role), masks.by_role(role), atol=0, rtol=0
+                    )
+            else:
+                assert "noise_mask" not in result
+            assert result["stream_metadata"] == metadata
+            assert result["batch_index"] == [9, 3]
+            torch.testing.assert_close(samples.by_role("video"), video, atol=0, rtol=0)
+
+
 def test_trim_keeps_described_video_spans_masks_and_indexes_aligned() -> None:
     for axis, packing, spans in (
         (2, {"first": 1, "stride": 4}, [1, 4, 4]),
