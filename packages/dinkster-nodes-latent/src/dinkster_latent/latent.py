@@ -702,6 +702,41 @@ class PickFromLatentBatch(Node):
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
+        if isinstance(source, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], source)
+            metadata = latent.get("stream_metadata", {})
+            masks = latent.get("noise_mask")
+            size = streams.streams[0].payload.shape[0]
+            selected: dict[str, Any] = {}
+            for stream in streams.streams:
+                if stream.payload.shape[0] != size:
+                    raise ValueError(
+                        "Latent streams must have matching clip counts to select them."
+                    )
+                description = metadata.get(stream.role, {}).get("description", {})
+                if (
+                    description.get("kind") == "video"
+                    and description.get("temporal", {}).get("axis") == 0
+                ):
+                    raise ValueError("This latent stores time in its batch axis, not whole clips.")
+                part = {**metadata.get(stream.role, {}), "samples": stream.payload}
+                if masks is not None:
+                    part["noise_mask"] = masks.by_role(stream.role)
+                if "batch_index" in latent:
+                    part["batch_index"] = latent["batch_index"]
+                selected[stream.role] = cls.execute(
+                    samples=part, pick=pick, skip_missing=skip_missing
+                )["LATENT"]
+            result = latent.copy()
+            result["samples"] = MultiStreamLatent[Any].from_pairs(
+                (role, selected[role]["samples"]) for role in streams.roles
+            )
+            if masks is not None:
+                result["noise_mask"] = MultiStreamLatent[Any].from_pairs(
+                    (role, selected[role]["noise_mask"]) for role in masks.roles
+                )
+            result["batch_index"] = selected[streams.roles[0]]["batch_index"]
+            return cls.outputs(LATENT=result)
         size = source.shape[0]
         values = cast(Mapping[str, Any], pick)
         if pick.key == "range":

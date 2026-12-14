@@ -325,6 +325,69 @@ def test_split_preserves_matching_tensors_and_leaves_other_metadata_unchanged() 
             assert half["scale"] == 8
 
 
+def test_pick_keeps_joint_clips_masks_and_indexes_together() -> None:
+    values = {
+        "video": torch.arange(48.0).reshape(4, 2, 3, 1, 2),
+        "audio": torch.arange(28.0).reshape(4, 1, 7) + 100,
+    }
+    originals = {role: value.clone() for role, value in values.items()}
+    metadata = {
+        "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4, 4]}}},
+        "audio": {"sample_rate": 44100},
+    }
+    for roles in (("video", "audio"), ("audio", "video")):
+        for mask_count in (0, 1, 2, 4):
+            masks = {role: (value[:, :1] / 1000)[:mask_count] for role, value in values.items()}
+            latent = {
+                "samples": MultiStreamLatent.from_pairs((role, values[role]) for role in roles),
+                "stream_metadata": metadata,
+                "batch_index": [9, 3, 12, 5],
+            }
+            if mask_count:
+                latent["noise_mask"] = MultiStreamLatent.from_pairs(
+                    (role, masks[role]) for role in roles[::-1]
+                )
+            for pick, skip_missing, indices in (
+                (Record("range", {"start": -2, "count": 2}), False, [2, 3]),
+                (Record("every_nth", {"nth": 2, "offset": 1}), False, [1, 3]),
+                (Record("indexes", {"indexes": "-1, 0, 1, 1"}), False, [3, 0, 1, 1]),
+                (Record("indexes", {"indexes": "99"}), True, []),
+            ):
+                result = PickFromLatentBatch.execute(
+                    samples=latent, pick=pick, skip_missing=skip_missing
+                )["LATENT"]
+                assert result["samples"].roles == roles
+                for role in roles:
+                    torch.testing.assert_close(
+                        result["samples"].by_role(role), values[role][indices]
+                    )
+                    torch.testing.assert_close(values[role], originals[role], atol=0, rtol=0)
+                    if mask_count:
+                        torch.testing.assert_close(
+                            result["noise_mask"].by_role(role),
+                            masks[role][[min(i, mask_count - 1) for i in indices]],
+                        )
+                assert result["batch_index"] == [latent["batch_index"][i] for i in indices]
+                assert result["stream_metadata"] is metadata
+                assert ("noise_mask" in result) == bool(mask_count)
+                assert latent["batch_index"] == [9, 3, 12, 5]
+            with pytest.raises(ValueError, match="outside the batch"):
+                PickFromLatentBatch.execute(
+                    samples=latent, pick=Record("indexes", {"indexes": "9"})
+                )
+        temporal = {
+            **metadata,
+            "video": {
+                "description": {"kind": "video", "temporal": {"axis": 0, "sizes": [1, 4, 4, 4]}}
+            },
+        }
+        with pytest.raises(ValueError, match="stores time in its batch axis"):
+            PickFromLatentBatch.execute(
+                samples={**latent, "stream_metadata": temporal},
+                pick=Record("range", {"start": 1, "count": 1}),
+            )
+
+
 def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     latent = {
         "samples": torch.tensor([10.0, 20.0, 30.0, 40.0]).reshape(4, 1, 1, 1),
