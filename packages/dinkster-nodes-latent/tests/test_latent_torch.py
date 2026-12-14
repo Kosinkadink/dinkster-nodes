@@ -28,7 +28,7 @@ from dinkster_latent.latent import (
     SplitLatentBatch,
     TransformLatent,
 )
-from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
+from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut, LatentMultiply
 from dinkster_latent.latent_operations import (
     LatentApplyOperation,
     LatentApplyOperationCFG,
@@ -52,6 +52,45 @@ def _core(node: Any, source: str, /, **inputs: Any) -> Any:
     return node.execute(
         **nest_inputs(schema.body, migrated.inputs, migrated.output_members, migrated.slot_variants)
     )["LATENT"]
+
+
+def test_multiply_scales_each_named_stream_without_changing_attachments() -> None:
+    values = {
+        "video": torch.tensor([-2.0, 4.0, 8.0, -12.0]).reshape(1, 1, 2, 1, 2),
+        "audio": torch.tensor([3.0, -6.0, 9.0]).reshape(1, 1, 3),
+    }
+    originals = {role: value.clone() for role, value in values.items()}
+    metadata = {"video": {"description": {"kind": "video"}}, "audio": {"sample_rate": 44100}}
+    mask = MultiStreamLatent.from_pairs((role, value.abs()) for role, value in values.items())
+    for multiplier, expected in (
+        (-0.5, {"video": [1.0, -2.0, -4.0, 6.0], "audio": [-1.5, 3.0, -4.5]}),
+        (0.0, {"video": [0.0, 0.0, 0.0, 0.0], "audio": [0.0, 0.0, 0.0]}),
+    ):
+        for roles in (("video", "audio"), ("audio", "video"), ("video",)):
+            streams = MultiStreamLatent.from_pairs((role, values[role]) for role in roles)
+            source = {
+                "samples": streams,
+                "noise_mask": mask,
+                "stream_metadata": metadata,
+                "batch_index": [7],
+            }
+            result = _core(LatentMultiply, "LatentMultiply", samples=source, multiplier=multiplier)
+            assert result["samples"].roles == roles
+            for role in roles:
+                torch.testing.assert_close(
+                    result["samples"].by_role(role).flatten(), torch.tensor(expected[role])
+                )
+                torch.testing.assert_close(values[role], originals[role], atol=0, rtol=0)
+            assert result["noise_mask"] is mask
+            assert result["stream_metadata"] is metadata
+            assert result["batch_index"] == [7]
+        plain = _core(
+            LatentMultiply,
+            "LatentMultiply",
+            samples={"samples": values["video"]},
+            multiplier=multiplier,
+        )
+        torch.testing.assert_close(plain["samples"].flatten(), torch.tensor(expected["video"]))
 
 
 def test_resize_uses_pixels_only_when_known_and_imports_both_upscalers() -> None:

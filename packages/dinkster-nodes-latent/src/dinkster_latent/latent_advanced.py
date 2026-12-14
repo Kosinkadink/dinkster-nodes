@@ -111,7 +111,12 @@ class LatentMultiply(Node):
     def execute(cls, *, samples: dict[str, Any], multiplier: float) -> Mapping[str, object]:
         samples = materialize_latent(samples)
         result = samples.copy()
-        result["samples"] = samples["samples"] * multiplier
+        values = samples["samples"]
+        result["samples"] = (
+            cast(MultiStreamLatent[Any], values).map(lambda value: value * multiplier)
+            if isinstance(values, MultiStreamLatent)
+            else values * multiplier
+        )
         return cls.outputs(LATENT=result)
 
 
