@@ -24,6 +24,7 @@ from dinkster_latent.latent import (
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
 from dinkster_latent.latent_operations import (
     LatentApplyOperation,
+    LatentOperationBlend,
     LatentOperationSharpen,
     LatentOperationTonemapReinhard,
 )
@@ -832,6 +833,52 @@ def test_sharpen_refuses_video_latents_and_keeps_picture_values() -> None:
     torch.testing.assert_close(described_picture["LATENT"]["samples"], picture)
     result = LatentApplyOperation.execute(samples={"samples": picture}, operation=operation)
     torch.testing.assert_close(result["LATENT"]["samples"], picture)
+
+
+def test_blend_matches_joint_reference_by_role_and_preserves_attachments() -> None:
+    video = torch.arange(16).reshape(2, 2, 2, 1, 2).float()
+    audio = torch.arange(12).reshape(2, 2, 3).float() + 30
+    values = {"video": video, "audio": audio}
+    references = {
+        "video": torch.tensor([10.0, 20.0]).reshape(1, 2, 1, 1, 1),
+        "audio": torch.tensor([100.0, 200.0]).reshape(1, 2, 1),
+    }
+    original = {role: value.clone() for role, value in values.items()}
+    metadata = {"video": {"description": {"kind": "video"}}, "audio": {"sample_rate": 44100}}
+    for roles in (("video", "audio"), ("audio", "video")):
+        streams = MultiStreamLatent.from_pairs((role, values[role]) for role in roles)
+        masks = streams.map(lambda value: value[:, :1] / 200)
+        source = {
+            "samples": streams,
+            "noise_mask": masks,
+            "stream_metadata": metadata,
+            "batch_index": [8, 3],
+        }
+        for reference_roles in (("video", "audio"), ("audio", "video")):
+            reference = MultiStreamLatent.from_pairs(
+                (role, references[role]) for role in reference_roles
+            )
+            for strength in (0.0, 0.25, 1.0):
+                operation = LatentOperationBlend.execute(
+                    reference={"samples": reference}, strength=strength
+                )["LATENT_OPERATION"]
+                result = LatentApplyOperation.execute(samples=source, operation=operation)["LATENT"]
+                assert result["samples"].roles == roles
+                for role in roles:
+                    expected = values[role] * (1 - strength) + references[role] * strength
+                    torch.testing.assert_close(result["samples"].by_role(role), expected)
+                    torch.testing.assert_close(
+                        streams.by_role(role), original[role], rtol=0, atol=0
+                    )
+                assert result["noise_mask"] is masks
+                assert result["stream_metadata"] is metadata
+                assert result["batch_index"] == [8, 3]
+        for reference in (video, MultiStreamLatent.from_pairs((("video", video),))):
+            operation = LatentOperationBlend.execute(
+                reference={"samples": reference}, strength=0.25
+            )["LATENT_OPERATION"]
+            with pytest.raises(ValueError, match="Blend needs matching latent stream roles"):
+                LatentApplyOperation.execute(samples=source, operation=operation)
 
 
 def test_reinhard_maps_each_av_stream_without_changing_attachments() -> None:

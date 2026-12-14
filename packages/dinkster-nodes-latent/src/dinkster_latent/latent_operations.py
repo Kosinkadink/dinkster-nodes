@@ -160,17 +160,35 @@ class LatentOperationBlend(Node):
     def execute(cls, *, reference: dict[str, Any], strength: float) -> Mapping[str, object]:
         samples = materialize_latent(reference)["samples"]
 
-        def match_reference(latent: Any, **kwargs: Any) -> Any:
+        def blend(latent: Any, reference_samples: Any) -> Any:
             if strength == 0:
                 return latent
+            if isinstance(latent, MultiStreamLatent) or isinstance(
+                reference_samples, MultiStreamLatent
+            ):
+                if (
+                    not isinstance(latent, MultiStreamLatent)
+                    or not isinstance(reference_samples, MultiStreamLatent)
+                    or set(latent.roles) != set(reference_samples.roles)
+                ):
+                    raise ValueError("Blend needs matching latent stream roles.")
+                streams = cast(MultiStreamLatent[Any], latent)
+                targets = cast(MultiStreamLatent[Any], reference_samples)
+                return MultiStreamLatent[Any].from_pairs(
+                    (stream.role, blend(stream.payload, targets.by_role(stream.role)))
+                    for stream in streams.streams
+                )
             torch = importlib.import_module("torch")
-            target = samples.to(latent)
+            target = reference_samples.to(latent)
             if target.shape[2:] != latent.shape[2:]:
                 target = torch.nn.functional.interpolate(
                     target, size=latent.shape[2:], mode="nearest"
                 )
             target = match_batch_counts([target], count=latent.shape[0])[0]
             return torch.lerp(latent, target, strength)
+
+        def match_reference(latent: Any, **kwargs: Any) -> Any:
+            return blend(latent, samples)
 
         return cls.outputs(LATENT_OPERATION=match_reference)
 
