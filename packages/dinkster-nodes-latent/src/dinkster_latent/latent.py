@@ -82,7 +82,17 @@ def _edit_video_stream(
     }
     if "noise_mask" in edited:
         if masks is None:
-            masks = streams.map(lambda value: value.new_ones((1,) * value.ndim))
+            masks = MultiStreamLatent[Any].from_pairs(
+                (
+                    stream.role,
+                    edited["noise_mask"]
+                    if stream.role == "video"
+                    else stream.payload.new_ones(
+                        (stream.payload.shape[0], 1, *stream.payload.shape[2:])
+                    ),
+                )
+                for stream in streams.streams
+            )
         result["noise_mask"] = masks.replace("video", edited["noise_mask"])
     return result
 

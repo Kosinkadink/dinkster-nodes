@@ -326,7 +326,7 @@ def test_set_av_mask_changes_video_without_changing_sound_mask() -> None:
     from dinkster_inference.utils import reshape_mask
 
     video = torch.arange(72).reshape(2, 2, 3, 2, 3).float()
-    audio = torch.arange(140).reshape(2, 2, 35).float()
+    audio = torch.arange(140).reshape(2, 2, 7, 5).float()
     metadata = {
         "video": {
             "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 4}}
@@ -338,7 +338,7 @@ def test_set_av_mask_changes_video_without_changing_sound_mask() -> None:
         streams = MultiStreamLatent.from_pairs(
             (role, {"audio": audio, "video": video}[role]) for role in roles
         )
-        masks = streams.map(lambda value: value / 200)
+        masks = streams.map(lambda value: value[:, :1] / 200)
         for attached in ({}, {"noise_mask": masks}):
             source = {
                 "samples": streams,
@@ -360,7 +360,9 @@ def test_set_av_mask_changes_video_without_changing_sound_mask() -> None:
                 )
                 torch.testing.assert_close(
                     reshape_mask(result["noise_mask"].by_role("audio"), audio.shape),
-                    audio / 200 if attached else torch.ones_like(audio),
+                    (audio[:, :1] / 200).expand_as(audio) if attached else torch.ones_like(audio),
+                    atol=0,
+                    rtol=0,
                 )
                 torch.testing.assert_close(
                     result["samples"].by_role("video"), video, atol=0, rtol=0
