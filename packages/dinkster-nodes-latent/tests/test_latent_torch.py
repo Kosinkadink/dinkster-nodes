@@ -145,6 +145,65 @@ def test_resize_uses_pixels_only_when_known_and_imports_both_upscalers() -> None
     )
 
 
+def test_av_resize_and_crop_keep_sound_and_role_metadata() -> None:
+    video = torch.arange(16).reshape(1, 1, 2, 2, 4).float()
+    audio = torch.arange(70).reshape(1, 2, 35).float()
+    metadata = {
+        "video": {
+            "description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4]}},
+            "downscale_ratio_spacial": 8,
+            "batch_index": [3],
+            "note": "keep video metadata",
+        },
+        "audio": {"description": {"kind": "audio"}, "sample_rate": 44100, "batch_index": [7]},
+    }
+    for roles in (("audio", "video"), ("video", "audio")):
+        streams = MultiStreamLatent.from_pairs(
+            (role, {"audio": audio, "video": video}[role]) for role in roles
+        )
+        masks = MultiStreamLatent.from_pairs(
+            (role, {"audio": audio / 70, "video": video / 16}[role]) for role in roles
+        )
+        for attached in ({}, {"noise_mask": masks}):
+            source = {
+                "samples": streams,
+                "stream_metadata": metadata,
+                "batch_index": [9],
+                **attached,
+            }
+            for node, inputs, expected in (
+                (
+                    ResizeLatent,
+                    {"to": Record("size", {"width": 16, "height": 16}), "crop": "center"},
+                    torch.tensor([1.0, 2.0, 5.0, 6.0, 9.0, 10.0, 13.0, 14.0]).reshape(
+                        1, 1, 2, 2, 2
+                    ),
+                ),
+                (
+                    LatentCrop,
+                    {"width": 16, "height": 8, "x": 8, "y": 8},
+                    torch.tensor([5.0, 6.0, 13.0, 14.0]).reshape(1, 1, 2, 1, 2),
+                ),
+            ):
+                result = node.execute(samples=source, **inputs)["LATENT"]
+                assert result["samples"].roles == roles
+                torch.testing.assert_close(
+                    result["samples"].by_role("video"), expected, atol=0, rtol=0
+                )
+                torch.testing.assert_close(
+                    result["samples"].by_role("audio"), audio, atol=0, rtol=0
+                )
+                if attached:
+                    torch.testing.assert_close(result["noise_mask"].by_role("video"), expected / 16)
+                    torch.testing.assert_close(result["noise_mask"].by_role("audio"), audio / 70)
+                else:
+                    assert "noise_mask" not in result
+                assert result["stream_metadata"] == metadata
+                assert result["batch_index"] == [9]
+                assert GetLatentSize.execute(latent=result)["picture_frames"] == 5
+            torch.testing.assert_close(streams.by_role("video"), video, atol=0, rtol=0)
+
+
 def test_split_preserves_matching_tensors_and_leaves_other_metadata_unchanged() -> None:
     latent = {
         "samples": torch.arange(120, dtype=torch.float32).reshape(5, 4, 2, 3),

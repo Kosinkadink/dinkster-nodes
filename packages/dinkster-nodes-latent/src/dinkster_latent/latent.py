@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any, cast
 
@@ -49,13 +49,40 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
-from dinkster_pack_helpers.latent_description import latent_kind_facts, select_temporal_description
+from dinkster_pack_helpers.latent_description import (
+    latent_kind_facts,
+    latent_metadata,
+    select_temporal_description,
+)
 from dinkster_pack_helpers.latent_scale import latent_scale
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 _SAMPLES = Input("samples", _LATENT, label="latent")
 _VAE = Input("vae", TypeExpr.concrete(VAE_TYPE), required=False)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp")
+
+
+def _edit_video_stream(
+    latent: dict[str, Any], edit: Callable[..., Mapping[str, object]], **inputs: Any
+) -> dict[str, Any]:
+    streams = cast(MultiStreamLatent[Any], latent["samples"])
+    if "video" not in streams.roles:
+        return latent.copy()
+    metadata = latent.get("stream_metadata", {})
+    video = {**metadata.get("video", {}), "samples": streams.by_role("video")}
+    masks = latent.get("noise_mask")
+    if masks is not None:
+        video["noise_mask"] = masks.by_role("video")
+    edited = cast(Mapping[str, Any], edit(samples=video, **inputs)["LATENT"])
+    result = latent.copy()
+    result["samples"] = streams.replace("video", edited["samples"])
+    result["stream_metadata"] = {
+        **metadata,
+        "video": {**metadata.get("video", {}), **latent_metadata(edited)},
+    }
+    if masks is not None:
+        result["noise_mask"] = masks.replace("video", edited["noise_mask"])
+    return result
 
 
 def _integer(name: str, default: int, minimum: int, maximum: int, step: int = 1) -> Input:
@@ -358,6 +385,18 @@ class ResizeLatent(Node):
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
         source = latent["samples"]
+        if isinstance(source, MultiStreamLatent):
+            return cls.outputs(
+                LATENT=_edit_video_stream(
+                    latent,
+                    cls.execute,
+                    to=to,
+                    vae=vae,
+                    multiple_of=multiple_of,
+                    method=method,
+                    crop=crop,
+                )
+            )
         h, w = source.shape[-2:]
         values = cast(Mapping[str, Any], to)
         spatial, _ = latent_scale(latent, vae, pixels=to.key != "scale")
@@ -1021,6 +1060,12 @@ class LatentCrop(Node):
         cls, *, samples: Any, width: int, height: int, x: int, y: int, vae: Any = None
     ) -> Mapping[str, object]:
         latent = materialize_latent(samples)
+        if isinstance(latent["samples"], MultiStreamLatent):
+            return cls.outputs(
+                LATENT=_edit_video_stream(
+                    latent, cls.execute, width=width, height=height, x=x, y=y, vae=vae
+                )
+            )
         spatial, _ = latent_scale(latent, vae, pixels=True)
         assert spatial is not None
         source = latent["samples"]
