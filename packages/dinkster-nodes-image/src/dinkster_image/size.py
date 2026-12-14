@@ -38,6 +38,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -1425,50 +1426,40 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
                 )
             ),
         )
-        for enabled in product((True, False), repeat=len(route_losses)):
-            cases.append(
-                ReplacementCase.build(
-                    "dinkster.image.transform",
-                    when=None
-                    if route is None and not any(enabled)
-                    else predicate.all_of(
-                        *((route,) if route is not None else ()),
-                        *(
-                            condition if keep else predicate.not_(condition)
-                            for keep, (condition, _) in zip(enabled, route_losses, strict=True)
-                        ),
+        cases.append(
+            ReplacementCase.build(
+                "dinkster.image.transform",
+                when=route,
+                nodes={
+                    "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                    "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
+                },
+                inputs={
+                    "input": MappingSource.link("mask"),
+                    "angle:value": MappingSource.copy("angle"),
+                    "rotation:expression": MappingSource.constant("-max(0, a)"),
+                    **(
+                        {axis: MappingSource.copy(axis) for axis in ("x", "y")}
+                        if copy_offsets
+                        else {}
                     ),
-                    nodes={
-                        "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
-                        "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
-                    },
-                    inputs={
-                        "input": MappingSource.link("mask"),
-                        "angle:value": MappingSource.copy("angle"),
-                        "rotation:expression": MappingSource.constant("-max(0, a)"),
-                        **(
-                            {axis: MappingSource.copy(axis) for axis in ("x", "y")}
-                            if copy_offsets
-                            else {}
-                        ),
-                    },
-                    input_families={
-                        "rotation:values": InputFamilyMapping.from_members(
-                            InputFamilyMember.build("a", inputs={})
-                        )
-                    },
-                    links=(
-                        ReplacementLink("angle:INT", "rotation:values.a"),
-                        ReplacementLink("rotation:FLOAT", "rotate"),
-                    ),
-                    outputs={"output": "mask"},
-                    warning=" ".join(
-                        sentence
-                        for keep, (_, sentence) in zip(enabled, route_losses, strict=True)
-                        if keep
-                    ),
-                )
+                },
+                input_families={
+                    "rotation:values": InputFamilyMapping.from_members(
+                        InputFamilyMember.build("a", inputs={})
+                    )
+                },
+                links=(
+                    ReplacementLink("angle:INT", "rotation:values.a"),
+                    ReplacementLink("rotation:FLOAT", "rotate"),
+                ),
+                outputs={"output": "mask"},
+                notices=tuple(
+                    ReplacementNotice(when=condition, text=sentence)
+                    for condition, sentence in route_losses
+                ),
             )
+        )
     return tuple(cases)
 
 

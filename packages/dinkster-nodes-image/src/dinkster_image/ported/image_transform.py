@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
     BooleanWidget,
     ComboOption,
     ComboWidget,
+    DiscardInputRange,
     Formula,
     Group,
     Input,
@@ -35,6 +36,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -318,6 +320,16 @@ class ImageStitch(Node):
             ),
         ]
         multi_inputs = tuple(f"image_{index}" for index in range(1, 1001))
+        holes_notice = ReplacementNotice(
+            when=ReplacementPredicate.indexed_input_unconnected(
+                prefix="image_",
+                first=2,
+                count_input="inputcount",
+                max=1000,
+                default_count=2,
+            ),
+            text="Unwired inputs are skipped instead of filled with black.",
+        )
         multi_cases: list[ReplacementCase] = []
         for count in range(2, 51):
             count_guard = ReplacementPredicate.value_equals("inputcount", count)
@@ -326,45 +338,35 @@ class ImageStitch(Node):
                     ReplacementPredicate.value_equals("inputcount", 2),
                     ReplacementPredicate.not_(ReplacementPredicate.value_present("inputcount")),
                 )
-            holes = ReplacementPredicate.any_of(
-                *(
-                    ReplacementPredicate.not_(ReplacementPredicate.input_connected(name))
-                    for name in multi_inputs[1:count]
+            multi_cases.append(
+                ReplacementCase.build(
+                    schema.node_type,
+                    when=count_guard,
+                    inputs={
+                        "direction": MappingSource.copy("direction"),
+                        "match_image_size": MappingSource.copy("match_image_size"),
+                        "method": MappingSource.constant("bicubic"),
+                        "antialias": MappingSource.constant(True),
+                        "spacing_color": MappingSource.constant("black"),
+                    },
+                    input_families={
+                        "items": InputFamilyMapping.indexed(
+                            member_prefix="item",
+                            member_first=0,
+                            member_input="item",
+                            source_prefix="image_",
+                            source_first=1,
+                            count=count,
+                        )
+                    },
+                    outputs={"IMAGE": "output"},
+                    discard_inputs=("inputcount",),
+                    discard_input_ranges=(
+                        DiscardInputRange(prefix="image_", first=count + 1, last=1000),
+                    ),
+                    notices=(holes_notice,),
                 )
             )
-            for has_holes in (True, False):
-                guards = tuple(
-                    guard for guard in (count_guard, holes if has_holes else None) if guard
-                )
-                warning = (
-                    "Unwired inputs are skipped instead of filled with black." if has_holes else ""
-                )
-                multi_cases.append(
-                    ReplacementCase.build(
-                        schema.node_type,
-                        when=ReplacementPredicate.all_of(*guards) if guards else None,
-                        inputs={
-                            "direction": MappingSource.copy("direction"),
-                            "match_image_size": MappingSource.copy("match_image_size"),
-                            "method": MappingSource.constant("bicubic"),
-                            "antialias": MappingSource.constant(True),
-                            "spacing_color": MappingSource.constant("black"),
-                        },
-                        input_families={
-                            "items": InputFamilyMapping.from_members(
-                                *(
-                                    InputFamilyMember.build(
-                                        f"item{index}", inputs={"item": MappingSource.copy(name)}
-                                    )
-                                    for index, name in enumerate(multi_inputs[:count])
-                                )
-                            )
-                        },
-                        outputs={"IMAGE": "output"},
-                        discard_inputs=("inputcount", *multi_inputs[count:]),
-                        warning=warning,
-                    )
-                )
         rules.append(
             ReplacementRule(
                 "ImageConcatMulti",
