@@ -131,7 +131,10 @@ class GetAudioLatentSize(Node):
         initialize_inference_process()
         samples = cast("Mapping[str, Any]", materialize_latent(latent))["samples"]
         if isinstance(samples, MultiStreamLatent):
-            samples = cast("MultiStreamLatent[Any]", samples).streams[-1].payload
+            streams = cast("MultiStreamLatent[Any]", samples)
+            if "audio" not in streams.roles:
+                raise ValueError("Get Audio Latent Size needs an audio stream.")
+            samples = streams.by_role("audio")
         elif samples.is_nested:
             samples = samples.unbind()[-1]
         if samples.ndim == 4:

@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
+from dinkster_latent.audio_latent import GetAudioLatentSize
 from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.latent import (
     LatentComposite,
@@ -98,6 +99,36 @@ def test_multiply_scales_each_named_stream_without_changing_attachments() -> Non
             multiplier=multiplier,
         )
         torch.testing.assert_close(plain["samples"].flatten(), torch.tensor(expected["video"]))
+
+
+def test_audio_size_selects_named_audio_independently_of_stream_order() -> None:
+    video = torch.zeros(2, 16, 3, 8, 12)
+    for audio, channels in ((torch.zeros(2, 4, 7), 1), (torch.zeros(2, 4, 3, 11), 3)):
+        expected = {
+            "length": 7 if channels == 1 else 11,
+            "audio_channels": channels,
+            "batch_size": 2,
+        }
+        for roles in (("video", "audio"), ("audio", "video"), ("audio",)):
+            streams = MultiStreamLatent.from_pairs(
+                (role, {"video": video, "audio": audio}[role]) for role in roles
+            )
+            assert GetAudioLatentSize.execute(latent={"samples": streams}) == expected
+        assert GetAudioLatentSize.execute(latent={"samples": audio}) == expected
+        assert (
+            GetAudioLatentSize.execute(
+                latent={
+                    "samples": to_runtime(
+                        MultiStreamLatent.from_pairs((("video", video), ("audio", audio)))
+                    )
+                }
+            )
+            == expected
+        )
+    with pytest.raises(ValueError, match="needs an audio stream"):
+        GetAudioLatentSize.execute(
+            latent={"samples": MultiStreamLatent.from_pairs((("video", video),))}
+        )
 
 
 def test_seed_behavior_fixes_joint_clip_indexes_without_changing_streams() -> None:
