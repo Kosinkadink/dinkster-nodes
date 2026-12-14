@@ -155,6 +155,25 @@ def test_rebatch_keeps_joint_clips_and_masks_aligned_across_inputs() -> None:
                 )
             assert first["batch_index"] == [8, 3]
 
+    video_mask = torch.ones((1, 1, 1, 64, 128), dtype=torch.float16)
+    video_mask.flatten()[7] = 0
+    joint = {
+        "samples": MultiStreamLatent.from_pairs(
+            (
+                ("video", torch.zeros(1, 2, 1, 64, 128, dtype=torch.float16)),
+                ("audio", torch.zeros(1, 2, 3, dtype=torch.float16)),
+            )
+        ),
+        "noise_mask": MultiStreamLatent.from_pairs(
+            (
+                ("video", video_mask),
+                ("audio", torch.ones(1, 1, 3, dtype=torch.float16)),
+            )
+        ),
+    }
+    result = RebatchLatents.execute(latents=[joint], batch_size=1)["LATENT"][0]
+    torch.testing.assert_close(result["noise_mask"].by_role("video"), video_mask, atol=0, rtol=0)
+
 
 class DimensionSource(Node):
     @classmethod

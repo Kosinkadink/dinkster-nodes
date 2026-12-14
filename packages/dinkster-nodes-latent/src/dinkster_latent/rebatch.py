@@ -214,7 +214,7 @@ class RebatchLatents(Node):
             for output in outputs:
                 masks = output.get("noise_mask")
                 if masks is not None and all(
-                    stream.payload.mean() == 1.0 for stream in masks.streams
+                    (stream.payload == 1).all() for stream in masks.streams
                 ):
                     del output["noise_mask"]
             return cls.outputs(LATENT=outputs)
