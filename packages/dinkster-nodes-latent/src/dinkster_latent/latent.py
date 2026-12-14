@@ -62,7 +62,7 @@ _VAE = Input("vae", TypeExpr.concrete(VAE_TYPE), required=False)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp")
 
 
-def _edit_video_stream(
+def edit_video_stream(
     latent: dict[str, Any], edit: Callable[..., Mapping[str, object]], **inputs: Any
 ) -> dict[str, Any]:
     streams = cast(MultiStreamLatent[Any], latent["samples"])
@@ -399,7 +399,7 @@ class ResizeLatent(Node):
         source = latent["samples"]
         if isinstance(source, MultiStreamLatent):
             return cls.outputs(
-                LATENT=_edit_video_stream(
+                LATENT=edit_video_stream(
                     latent,
                     cls.execute,
                     to=to,
@@ -1093,7 +1093,7 @@ class SetLatentNoiseMask(Node):
         samples = materialize_latent(samples)
         if isinstance(samples["samples"], MultiStreamLatent):
             return cls.outputs(
-                LATENT=_edit_video_stream(
+                LATENT=edit_video_stream(
                     samples, cls.execute, mask=mask, if_counts_differ=if_counts_differ
                 )
             )
@@ -1144,7 +1144,7 @@ class LatentCrop(Node):
         latent = materialize_latent(samples)
         if isinstance(latent["samples"], MultiStreamLatent):
             return cls.outputs(
-                LATENT=_edit_video_stream(
+                LATENT=edit_video_stream(
                     latent, cls.execute, width=width, height=height, x=x, y=y, vae=vae
                 )
             )
@@ -1326,7 +1326,7 @@ class LatentComposite(Node):
                     if_counts_differ=if_counts_differ,
                 )
 
-            return cls.outputs(LATENT=_edit_video_stream(destination, composite_video))
+            return cls.outputs(LATENT=edit_video_stream(destination, composite_video))
         spatial, _ = latent_scale(destination, vae, pixels=True)
         assert spatial is not None
         target, tensor = destination["samples"], source["samples"]

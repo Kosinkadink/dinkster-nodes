@@ -32,7 +32,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
 from dinkster_pack_helpers.latent_description import latent_kind_facts, select_temporal_description
 
-from .latent import float_input, replacement
+from .latent import edit_video_stream, float_input, replacement
 
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
 
@@ -285,6 +285,30 @@ class LatentConcat(Node):
         cls, *, samples1: dict[str, Any], samples2: dict[str, Any], dim: str
     ) -> Mapping[str, object]:
         samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
+        if isinstance(samples1["samples"], MultiStreamLatent) or isinstance(
+            samples2["samples"], MultiStreamLatent
+        ):
+            if dim in ("t", "-t"):
+                raise ValueError(
+                    "This latent holds sound and video. Separate them before joining in time."
+                )
+            if isinstance(samples2["samples"], MultiStreamLatent):
+                streams = cast(MultiStreamLatent[Any], samples2["samples"])
+                if "video" not in streams.roles:
+                    raise ValueError("Latent Concat needs a video stream in its source.")
+                video = {
+                    **samples2.get("stream_metadata", {}).get("video", {}),
+                    "samples": streams.by_role("video"),
+                }
+                if "noise_mask" in samples2:
+                    video["noise_mask"] = samples2["noise_mask"].by_role("video")
+                samples2 = video
+            if isinstance(samples1["samples"], MultiStreamLatent):
+
+                def concat_video(*, samples: dict[str, Any]) -> Mapping[str, object]:
+                    return cls.execute(samples1=samples, samples2=samples2, dim=dim)
+
+                return cls.outputs(LATENT=edit_video_stream(samples1, concat_video))
         torch = importlib.import_module("torch")
         result = samples1.copy()
         first, second = samples1["samples"], samples2["samples"]

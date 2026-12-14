@@ -711,6 +711,100 @@ def test_combine_matches_joint_roles_and_keeps_first_attachments() -> None:
                     )
 
 
+def test_spatial_joint_concat_changes_only_video_and_joins_its_masks() -> None:
+    video = torch.arange(24.0).reshape(2, 1, 2, 2, 3)
+    audio = torch.arange(10.0).reshape(2, 1, 5) + 100
+    metadata = {
+        "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4]}}},
+        "audio": {"sample_rate": 44100},
+    }
+    for roles in (("video", "audio"), ("audio", "video")):
+        for dim, shape, axis in (
+            ("x", (1, 1, 2, 2, 2), -1),
+            ("-x", (1, 1, 2, 2, 2), -1),
+            ("y", (1, 1, 2, 1, 3), -2),
+            ("-y", (1, 1, 2, 1, 3), -2),
+        ):
+            other = torch.arange(prod(shape)).reshape(shape).float() + 20
+            for first_mask, second_mask in (
+                (False, False),
+                (True, False),
+                (False, True),
+                (True, True),
+            ):
+                first = {
+                    "samples": MultiStreamLatent.from_pairs(
+                        (role, {"video": video, "audio": audio}[role]) for role in roles
+                    ),
+                    "stream_metadata": metadata,
+                    "batch_index": [7, 3],
+                }
+                second = {
+                    "samples": MultiStreamLatent.from_pairs(
+                        (role, {"video": other, "audio": audio[:1] + 200}[role])
+                        for role in roles[::-1]
+                    ),
+                    "stream_metadata": metadata,
+                }
+                if first_mask:
+                    first["noise_mask"] = MultiStreamLatent.from_pairs(
+                        (
+                            ("audio", torch.full_like(audio, 0.6)),
+                            ("video", torch.full_like(video, 0.25)),
+                        )
+                    )
+                if second_mask:
+                    second["noise_mask"] = MultiStreamLatent.from_pairs(
+                        (
+                            ("video", torch.full_like(other, 0.75)),
+                            ("audio", torch.full_like(audio[:1], 0.8)),
+                        )
+                    )
+                result = LatentConcat.execute(samples1=first, samples2=second, dim=dim)["LATENT"]
+                pair = (video, other.expand(2, *shape[1:]))
+                if dim.startswith("-"):
+                    pair = pair[::-1]
+                torch.testing.assert_close(
+                    result["samples"].by_role("video"), torch.cat(pair, dim=axis), atol=0, rtol=0
+                )
+                assert result["samples"].by_role("audio") is audio
+                assert result["samples"].roles == roles
+                assert result["stream_metadata"] == metadata
+                assert result["batch_index"] is first["batch_index"]
+                if first_mask or second_mask:
+                    pair = (
+                        torch.full_like(video, 0.25 if first_mask else 1.0),
+                        torch.full_like(other.expand(2, *shape[1:]), 0.75 if second_mask else 1.0),
+                    )
+                    if dim.startswith("-"):
+                        pair = pair[::-1]
+                    torch.testing.assert_close(
+                        result["noise_mask"].by_role("video"),
+                        torch.cat(pair, dim=axis),
+                        atol=0,
+                        rtol=0,
+                    )
+                    if first_mask:
+                        assert result["noise_mask"].by_role("audio") is first["noise_mask"].by_role(
+                            "audio"
+                        )
+                    else:
+                        torch.testing.assert_close(
+                            result["noise_mask"].by_role("audio"), torch.ones_like(audio)
+                        )
+                else:
+                    assert "noise_mask" not in result
+                torch.testing.assert_close(
+                    video, torch.arange(24.0).reshape_as(video), atol=0, rtol=0
+                )
+                torch.testing.assert_close(
+                    other, torch.arange(prod(shape)).reshape(shape).float() + 20, atol=0, rtol=0
+                )
+        for dim in ("t", "-t"):
+            with pytest.raises(ValueError, match="before joining in time"):
+                LatentConcat.execute(samples1=first, samples2=second, dim=dim)
+
+
 def test_spatial_video_concat_keeps_each_mask_with_its_samples() -> None:
     for time_axis in (0, 2):
         description = {"kind": "video", "temporal": {"axis": time_axis, "sizes": [1, 4, 4]}}
