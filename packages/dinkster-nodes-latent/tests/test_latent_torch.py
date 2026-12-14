@@ -848,6 +848,77 @@ def test_crop_resolves_non_eight_pixel_scale() -> None:
             assert cropped["noise_mask"] is mask
 
 
+def test_composite_edits_only_joint_video_and_keeps_destination_attachments() -> None:
+    video = torch.arange(16.0).reshape(1, 1, 2, 2, 4)
+    audio = torch.tensor([2.0, 7.0, 13.0]).reshape(1, 1, 3)
+    replacement = torch.full((1, 1, 2, 2, 2), 20.0)
+    alpha = torch.tensor([[[0.25, 0.75], [1.0, 0.0]]])
+    metadata = {
+        "video": {
+            "description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4]}},
+            "downscale_ratio_spacial": 8,
+        },
+        "audio": {"sample_rate": 44100},
+    }
+    expected = torch.tensor(
+        [0, 5.75, 15.5, 3, 4, 20, 6, 7, 8, 11.75, 17.5, 11, 12, 20, 14, 15]
+    ).reshape_as(video)
+    for roles in (("video", "audio"), ("audio", "video")):
+        streams = MultiStreamLatent.from_pairs(
+            (role, {"video": video, "audio": audio}[role]) for role in roles
+        )
+        masks = MultiStreamLatent.from_pairs(
+            (role, torch.full_like({"video": video, "audio": audio}[role], 0.3))
+            for role in roles[::-1]
+        )
+        destination = {
+            "samples": streams,
+            "noise_mask": masks,
+            "stream_metadata": metadata,
+            "batch_index": [7],
+        }
+        for source_roles in (roles, roles[::-1]):
+            source = {
+                "samples": MultiStreamLatent.from_pairs(
+                    (role, {"video": replacement, "audio": audio + 100}[role])
+                    for role in source_roles
+                )
+            }
+            for reference in (source, {"samples": replacement}):
+                result = LatentComposite.execute(
+                    samples_to=destination, samples_from=reference, x=8, mask=alpha
+                )["LATENT"]
+                torch.testing.assert_close(
+                    result["samples"].by_role("video"), expected, atol=0, rtol=0
+                )
+                assert result["samples"].by_role("audio") is audio
+                assert result["samples"].roles == roles
+                assert result["noise_mask"].by_role("audio") is masks.by_role("audio")
+                torch.testing.assert_close(
+                    result["noise_mask"].by_role("video"), masks.by_role("video"), atol=0, rtol=0
+                )
+                assert result["stream_metadata"] == metadata
+                assert result["batch_index"] is destination["batch_index"]
+                torch.testing.assert_close(
+                    video, torch.arange(16.0).reshape_as(video), atol=0, rtol=0
+                )
+                torch.testing.assert_close(
+                    replacement, torch.full_like(replacement, 20.0), atol=0, rtol=0
+                )
+            plain = LatentComposite.execute(
+                samples_to={**metadata["video"], "samples": video},
+                samples_from=source,
+                x=8,
+                mask=alpha,
+            )["LATENT"]
+            torch.testing.assert_close(plain["samples"], expected, atol=0, rtol=0)
+        with pytest.raises(ValueError, match="needs a video stream"):
+            LatentComposite.execute(
+                samples_to=destination,
+                samples_from={"samples": MultiStreamLatent.from_pairs((("audio", audio),))},
+            )
+
+
 def test_composite_uses_optional_mask_at_pixel_offset() -> None:
     target = {"samples": torch.zeros(1, 1, 3, 4), "downscale_ratio_spacial": 16}
     source = {"samples": torch.full((1, 1, 1, 2), 4.0)}

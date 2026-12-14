@@ -1303,6 +1303,30 @@ class LatentComposite(Node):
     ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         destination, source = materialize_latent(samples_to), materialize_latent(samples_from)
+        if isinstance(source["samples"], MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], source["samples"])
+            if "video" not in streams.roles:
+                raise ValueError("Latent Composite needs a video stream in its source.")
+            source = {
+                **source.get("stream_metadata", {}).get("video", {}),
+                "samples": streams.by_role("video"),
+            }
+        if isinstance(destination["samples"], MultiStreamLatent):
+
+            def composite_video(*, samples: dict[str, Any]) -> Mapping[str, object]:
+                return cls.execute(
+                    samples_to=samples,
+                    samples_from=source,
+                    x=x,
+                    y=y,
+                    mask=mask,
+                    feather=feather,
+                    fit=fit,
+                    vae=vae,
+                    if_counts_differ=if_counts_differ,
+                )
+
+            return cls.outputs(LATENT=_edit_video_stream(destination, composite_video))
         spatial, _ = latent_scale(destination, vae, pixels=True)
         assert spatial is not None
         target, tensor = destination["samples"], source["samples"]
