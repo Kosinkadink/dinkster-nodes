@@ -489,7 +489,13 @@ class LatentBatchSeedBehavior(Node):
         if seed_behavior == "random":
             result.pop("batch_index", None)
         elif seed_behavior == "fixed":
-            result["batch_index"] = [result.get("batch_index", [0])[0]] * samples["samples"].shape[
-                0
-            ]
+            source = samples["samples"]
+            if isinstance(source, MultiStreamLatent):
+                streams = cast(MultiStreamLatent[Any], source)
+                size = streams.streams[0].payload.shape[0]
+                if any(stream.payload.shape[0] != size for stream in streams.streams):
+                    raise ValueError("Latent streams must have matching clip counts to fix seeds.")
+            else:
+                size = source.shape[0]
+            result["batch_index"] = [result.get("batch_index", [0])[0]] * size
         return cls.outputs(LATENT=result)

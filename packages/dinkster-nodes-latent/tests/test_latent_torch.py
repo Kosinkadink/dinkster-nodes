@@ -29,7 +29,13 @@ from dinkster_latent.latent import (
     SplitLatentBatch,
     TransformLatent,
 )
-from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut, LatentMultiply
+from dinkster_latent.latent_advanced import (
+    CombineLatents,
+    LatentBatchSeedBehavior,
+    LatentConcat,
+    LatentCut,
+    LatentMultiply,
+)
 from dinkster_latent.latent_operations import (
     LatentApplyOperation,
     LatentApplyOperationCFG,
@@ -92,6 +98,46 @@ def test_multiply_scales_each_named_stream_without_changing_attachments() -> Non
             multiplier=multiplier,
         )
         torch.testing.assert_close(plain["samples"].flatten(), torch.tensor(expected["video"]))
+
+
+def test_seed_behavior_fixes_joint_clip_indexes_without_changing_streams() -> None:
+    video = torch.arange(36.0).reshape(3, 1, 2, 2, 3)
+    audio = torch.arange(15.0).reshape(3, 1, 5)
+    values = {"video": video, "audio": audio}
+    for roles in (("video", "audio"), ("audio", "video"), ("audio",)):
+        streams = MultiStreamLatent.from_pairs((role, values[role]) for role in roles)
+        masks = streams.map(torch.ones_like)
+        metadata = {role: {"tag": role} for role in roles}
+        for indexes in (None, [7, 3, 11]):
+            source = {"samples": streams, "noise_mask": masks, "stream_metadata": metadata}
+            if indexes is not None:
+                source["batch_index"] = indexes
+            for behavior in ("fixed", "random"):
+                result = _core(
+                    LatentBatchSeedBehavior,
+                    "LatentBatchSeedBehavior",
+                    samples=source,
+                    seed_behavior=behavior,
+                )
+                if behavior == "fixed":
+                    assert result["batch_index"] == ([7, 7, 7] if indexes else [0, 0, 0])
+                else:
+                    assert "batch_index" not in result
+                assert result["samples"] is streams
+                assert result["noise_mask"] is masks
+                assert result["stream_metadata"] is metadata
+                assert source.get("batch_index") == indexes
+    plain = LatentBatchSeedBehavior.execute(
+        samples={"samples": video, "batch_index": [7, 3, 11]}, seed_behavior="fixed"
+    )["LATENT"]
+    assert plain["batch_index"] == [7, 7, 7]
+    with pytest.raises(ValueError, match="matching clip counts"):
+        LatentBatchSeedBehavior.execute(
+            samples={
+                "samples": MultiStreamLatent.from_pairs((("video", video), ("audio", audio[:1])))
+            },
+            seed_behavior="fixed",
+        )
 
 
 def test_repeat_duplicates_whole_joint_clips_and_their_masks() -> None:
