@@ -528,6 +528,77 @@ def test_combine_imports_arithmetic_and_blend_values() -> None:
     )
 
 
+def test_combine_matches_joint_roles_and_keeps_first_attachments() -> None:
+    for audio_rank in (3, 4):
+        shapes = {"video": (1, 2, 1, 1, 1), "audio": (1, 2, *((1,) * (audio_rank - 2)))}
+        first = {"video": [3.0, 0.0], "audio": [0.0, 5.0]}
+        second = {"video": [0.0, 4.0], "audio": [12.0, 0.0]}
+        a = {role: torch.tensor(value).reshape(shapes[role]) for role, value in first.items()}
+        b = {role: torch.tensor(value).reshape(shapes[role]) for role, value in second.items()}
+        mask = MultiStreamLatent.from_pairs(
+            (role, torch.ones_like(value)) for role, value in a.items()
+        )
+        metadata = {"video": {"description": {"kind": "video"}}, "audio": {"sample_rate": 44100}}
+        cases = [
+            (Record("add", {}), [3.0, 4.0], [12.0, 5.0]),
+            (Record("subtract", {}), [3.0, -4.0], [-12.0, 5.0]),
+            (
+                Record("interpolate", {"ratio": 0.25}),
+                [3.75 / 10**0.5, 11.25 / 10**0.5],
+                [30.75 / 10**0.5, 10.25 / 10**0.5],
+            ),
+        ]
+        for mode, video, audio in (
+            ("normal", [0.75, 3.0], [9.0, 1.25]),
+            ("multiply", [0.75, 0.0], [0.0, 1.25]),
+            ("screen", [3.0, 3.0], [9.0, 5.0]),
+            ("overlay", [4.5, 0.0], [0.0, 8.0]),
+            ("soft_light", [7.5, 0.0], [0.0, 20.0]),
+        ):
+            cases.append((Record("blend", {"factor": 0.25, "mode": mode}), video, audio))
+        for roles in (("video", "audio"), ("audio", "video")):
+            for target_roles in (roles, roles[::-1]):
+                source = {
+                    "samples": MultiStreamLatent.from_pairs((role, a[role]) for role in roles),
+                    "noise_mask": mask,
+                    "stream_metadata": metadata,
+                    "batch_index": [7],
+                }
+                target = {
+                    "samples": MultiStreamLatent.from_pairs(
+                        (role, b[role]) for role in target_roles
+                    )
+                }
+                for how, video, audio in cases:
+                    result = CombineLatents.execute(samples1=source, samples2=target, how=how)[
+                        "LATENT"
+                    ]
+                    assert result["samples"].roles == roles
+                    for role, expected in (("video", video), ("audio", audio)):
+                        torch.testing.assert_close(
+                            result["samples"].by_role(role).flatten(), torch.tensor(expected)
+                        )
+                        torch.testing.assert_close(a[role].flatten(), torch.tensor(first[role]))
+                        torch.testing.assert_close(b[role].flatten(), torch.tensor(second[role]))
+                    for key in ("noise_mask", "stream_metadata", "batch_index"):
+                        assert result[key] is source[key]
+                for incompatible in (
+                    {"samples": b["video"]},
+                    {"samples": MultiStreamLatent.from_pairs((("video", b["video"]),))},
+                ):
+                    with pytest.raises(ValueError, match="matching latent stream roles"):
+                        CombineLatents.execute(
+                            samples1=source, samples2=incompatible, how=Record("add", {})
+                        )
+                changed = {**b, "audio": b["audio"].repeat_interleave(2, dim=-1)}
+                with pytest.raises(ValueError, match="Latent stream layouts must match"):
+                    CombineLatents.execute(
+                        samples1=source,
+                        samples2={"samples": MultiStreamLatent.from_pairs(changed.items())},
+                        how=Record("add", {}),
+                    )
+
+
 def test_spatial_video_concat_keeps_each_mask_with_its_samples() -> None:
     for time_axis in (0, 2):
         description = {"kind": "video", "temporal": {"axis": time_axis, "sizes": [1, 4, 4]}}

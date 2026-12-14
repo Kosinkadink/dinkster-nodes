@@ -189,39 +189,24 @@ class CombineLatents(Node):
         samples1, samples2 = materialize_latent(samples1), materialize_latent(samples2)
         torch = importlib.import_module("torch")
         result = samples1.copy()
-        first = samples1["samples"]
-        if first.shape[1:-2] != samples2["samples"].shape[1:-2]:
-            raise ValueError("Latent channels and frame counts must match to combine them.")
-        second = resize_spatial(
-            samples2["samples"],
-            first.shape[-2:],
-            Record(
-                "resize to the first",
-                {
-                    "method": "bicubic" if how.key == "blend" else "bilinear",
-                    "fit": "fill and crop",
-                    "antialias": False,
-                },
-            ),
-        )
-        second = match_batch_counts([second], if_counts_differ, count=first.shape[0])[0]
         values = cast(Mapping[str, Any], how)
-        if how.key == "add":
-            combined = first + second
-        elif how.key == "subtract":
-            combined = first - second
-        elif how.key == "interpolate":
-            ratio = float(values["ratio"])
-            first_magnitude = torch.linalg.vector_norm(first, dim=1, keepdim=True)
-            second_magnitude = torch.linalg.vector_norm(second, dim=1, keepdim=True)
-            a = torch.nan_to_num(first / first_magnitude)
-            b = torch.nan_to_num(second / second_magnitude)
-            blended = a * ratio + b * (1 - ratio)
-            normalized = torch.nan_to_num(
-                blended / torch.linalg.vector_norm(blended, dim=1, keepdim=True)
-            )
-            combined = normalized * (first_magnitude * ratio + second_magnitude * (1 - ratio))
-        else:
+
+        def combine(first: Any, second: Any) -> Any:
+            if how.key == "add":
+                return first + second
+            if how.key == "subtract":
+                return first - second
+            if how.key == "interpolate":
+                ratio = float(values["ratio"])
+                first_magnitude = torch.linalg.vector_norm(first, dim=1, keepdim=True)
+                second_magnitude = torch.linalg.vector_norm(second, dim=1, keepdim=True)
+                a = torch.nan_to_num(first / first_magnitude)
+                b = torch.nan_to_num(second / second_magnitude)
+                blended = a * ratio + b * (1 - ratio)
+                normalized = torch.nan_to_num(
+                    blended / torch.linalg.vector_norm(blended, dim=1, keepdim=True)
+                )
+                return normalized * (first_magnitude * ratio + second_magnitude * (1 - ratio))
             factor, mode = float(values["factor"]), str(values["mode"])
             if mode == "multiply":
                 blended = first * second
@@ -235,8 +220,45 @@ class CombineLatents(Node):
                 blended = (1 - 2 * second) * first.square() + 2 * second * first
             else:
                 blended = second
-            combined = first * factor + blended * (1 - factor)
-        result["samples"] = combined
+            return first * factor + blended * (1 - factor)
+
+        first, second = samples1["samples"], samples2["samples"]
+        if isinstance(first, MultiStreamLatent) or isinstance(second, MultiStreamLatent):
+            if (
+                not isinstance(first, MultiStreamLatent)
+                or not isinstance(second, MultiStreamLatent)
+                or set(first.roles) != set(second.roles)
+            ):
+                raise ValueError("Combine Latents needs matching latent stream roles.")
+            streams = cast(MultiStreamLatent[Any], first)
+            targets = cast(MultiStreamLatent[Any], second)
+            combined: list[tuple[str, Any]] = []
+            for stream in streams.streams:
+                target = targets.by_role(stream.role)
+                if stream.payload.shape[1:] != target.shape[1:]:
+                    raise ValueError("Latent stream layouts must match to combine them.")
+                target = match_batch_counts(
+                    [target], if_counts_differ, count=stream.payload.shape[0]
+                )[0]
+                combined.append((stream.role, combine(stream.payload, target)))
+            result["samples"] = MultiStreamLatent[Any].from_pairs(combined)
+        else:
+            if first.shape[1:-2] != second.shape[1:-2]:
+                raise ValueError("Latent channels and frame counts must match to combine them.")
+            second = resize_spatial(
+                second,
+                first.shape[-2:],
+                Record(
+                    "resize to the first",
+                    {
+                        "method": "bicubic" if how.key == "blend" else "bilinear",
+                        "fit": "fill and crop",
+                        "antialias": False,
+                    },
+                ),
+            )
+            second = match_batch_counts([second], if_counts_differ, count=first.shape[0])[0]
+            result["samples"] = combine(first, second)
         return cls.outputs(LATENT=result)
 
 
