@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     MODEL_TYPE,
     Formula,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -196,6 +197,11 @@ class LatentOperationTonemapReinhard(Node):
     @classmethod
     def execute(cls, *, multiplier: float) -> Mapping[str, object]:
         def tonemap(latent: Any, **kwargs: Any) -> Any:
+            if isinstance(latent, MultiStreamLatent):
+                return cast(MultiStreamLatent[Any], latent).map(tonemap)
+            if getattr(latent, "is_nested", False):
+                nested_tensor = importlib.import_module("dinkster_inference.nested_tensor")
+                return nested_tensor.NestedTensor(tonemap(value) for value in latent.unbind())
             torch = importlib.import_module("torch")
             magnitude = (torch.linalg.vector_norm(latent, dim=1) + 0.0000000001)[:, None]
             normalized = latent / magnitude

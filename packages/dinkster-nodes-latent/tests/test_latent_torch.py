@@ -22,9 +22,14 @@ from dinkster_latent.latent import (
     TransformLatent,
 )
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
-from dinkster_latent.latent_operations import LatentApplyOperation, LatentOperationSharpen
+from dinkster_latent.latent_operations import (
+    LatentApplyOperation,
+    LatentOperationSharpen,
+    LatentOperationTonemapReinhard,
+)
 from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_latent.video_latent_ops import NormalizeVideoLatentStart, TrimVideoLatent
+from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
 from dinkster_schema.nest import nest_inputs
 from safetensors.torch import load_file
 
@@ -827,6 +832,51 @@ def test_sharpen_refuses_video_latents_and_keeps_picture_values() -> None:
     torch.testing.assert_close(described_picture["LATENT"]["samples"], picture)
     result = LatentApplyOperation.execute(samples={"samples": picture}, operation=operation)
     torch.testing.assert_close(result["LATENT"]["samples"], picture)
+
+
+def test_reinhard_maps_each_av_stream_without_changing_attachments() -> None:
+    video = torch.tensor([3.0, 0.0, 4.0, 10.0]).reshape(1, 2, 2, 1, 1)
+    audio = torch.tensor([0.0, 6.0, 5.0, 2.0, 8.0, 12.0]).reshape(1, 2, 3)
+    values = {"video": video, "audio": audio}
+    magnitudes = {"video": [5.0, 10.0], "audio": [2.0, 10.0, 13.0]}
+    metadata = {
+        "video": {"description": {"kind": "video", "temporal": {"axis": 2, "sizes": [1, 4]}}},
+        "audio": {"description": {"kind": "audio"}, "sample_rate": 44100},
+    }
+    for multiplier in (0.5, 2.0):
+        operation = LatentOperationTonemapReinhard.execute(multiplier=multiplier)[
+            "LATENT_OPERATION"
+        ]
+        expected = {}
+        for role, norms in magnitudes.items():
+            mean = sum(norms) / len(norms)
+            std = (sum((norm - mean) ** 2 for norm in norms) / (len(norms) - 1)) ** 0.5
+            top = (mean + 5 * std) * multiplier
+            scales = torch.tensor([top / (top + norm) for norm in norms])
+            expected[role] = values[role] * scales.reshape(
+                1, 1, -1, *([1, 1] if role == "video" else [])
+            )
+        for roles in (("video", "audio"), ("audio", "video")):
+            streams = MultiStreamLatent.from_pairs((role, values[role]) for role in roles)
+            masks = streams.map(lambda value: value[:, :1] / 20)
+            source = {
+                "samples": streams,
+                "noise_mask": masks,
+                "stream_metadata": metadata,
+                "batch_index": [7],
+            }
+            result = LatentApplyOperation.execute(samples=source, operation=operation)["LATENT"]
+            runtime_result = to_public(operation(latent=to_runtime(streams)), streams)
+            assert result["samples"].roles == roles
+            assert runtime_result.roles == roles
+            for role in roles:
+                torch.testing.assert_close(result["samples"].by_role(role), expected[role])
+                torch.testing.assert_close(runtime_result.by_role(role), expected[role])
+                torch.testing.assert_close(streams.by_role(role), values[role], atol=0, rtol=0)
+            assert result["noise_mask"] is masks
+            assert result["stream_metadata"] is metadata
+            assert result["batch_index"] == [7]
+        torch.testing.assert_close(operation(latent=video), expected["video"])
 
 
 def test_container_info_and_spatial_cut_preserve_audio_and_refuse_time() -> None:
