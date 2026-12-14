@@ -80,7 +80,9 @@ def _edit_video_stream(
         **metadata,
         "video": {**metadata.get("video", {}), **latent_metadata(edited)},
     }
-    if masks is not None:
+    if "noise_mask" in edited:
+        if masks is None:
+            masks = streams.map(lambda value: value.new_ones((1,) * value.ndim))
         result["noise_mask"] = masks.replace("video", edited["noise_mask"])
     return result
 
@@ -1015,6 +1017,12 @@ class SetLatentNoiseMask(Node):
         cls, *, samples: dict[str, Any], mask: Any, if_counts_differ: str = "repeat the last"
     ) -> Mapping[str, object]:
         samples = materialize_latent(samples)
+        if isinstance(samples["samples"], MultiStreamLatent):
+            return cls.outputs(
+                LATENT=_edit_video_stream(
+                    samples, cls.execute, mask=mask, if_counts_differ=if_counts_differ
+                )
+            )
         mask = materialize_image(mask)
         result = samples.copy()
         description = samples.get("description", {})

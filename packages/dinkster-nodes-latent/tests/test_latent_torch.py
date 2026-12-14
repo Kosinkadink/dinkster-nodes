@@ -322,6 +322,57 @@ def test_set_mask_keeps_video_frames_instead_of_matching_clip_count() -> None:
         torch.testing.assert_close(result["noise_mask"], mask.unsqueeze(1))
 
 
+def test_set_av_mask_changes_video_without_changing_sound_mask() -> None:
+    from dinkster_inference.utils import reshape_mask
+
+    video = torch.arange(72).reshape(2, 2, 3, 2, 3).float()
+    audio = torch.arange(140).reshape(2, 2, 35).float()
+    metadata = {
+        "video": {
+            "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 4}}
+        },
+        "audio": {"description": {"kind": "audio"}, "sample_rate": 44100},
+    }
+    mask = torch.tensor([0.1, 0.2, 0.3, 0.4]).reshape(4, 1, 1)
+    for roles in (("audio", "video"), ("video", "audio")):
+        streams = MultiStreamLatent.from_pairs(
+            (role, {"audio": audio, "video": video}[role]) for role in roles
+        )
+        masks = streams.map(lambda value: value / 200)
+        for attached in ({}, {"noise_mask": masks}):
+            source = {
+                "samples": streams,
+                "stream_metadata": metadata,
+                "batch_index": [9, 3],
+                **attached,
+            }
+            for policy, expected in (
+                ("repeat the last", [0.2, 0.4, 0.4]),
+                ("cycle", [0.2, 0.1, 0.4]),
+            ):
+                result = SetLatentNoiseMask.execute(
+                    samples=source, mask=mask, if_counts_differ=policy
+                )["LATENT"]
+                assert result["noise_mask"].roles == roles
+                torch.testing.assert_close(
+                    reshape_mask(result["noise_mask"].by_role("video"), video.shape),
+                    torch.tensor(expected).reshape(1, 1, 3, 1, 1).expand_as(video),
+                )
+                torch.testing.assert_close(
+                    reshape_mask(result["noise_mask"].by_role("audio"), audio.shape),
+                    audio / 200 if attached else torch.ones_like(audio),
+                )
+                torch.testing.assert_close(
+                    result["samples"].by_role("video"), video, atol=0, rtol=0
+                )
+                torch.testing.assert_close(
+                    result["samples"].by_role("audio"), audio, atol=0, rtol=0
+                )
+                assert result["stream_metadata"] == metadata
+                assert result["batch_index"] == [9, 3]
+            torch.testing.assert_close(mask.flatten(), torch.tensor([0.1, 0.2, 0.3, 0.4]))
+
+
 def test_transform_rotates_and_flips_samples_and_masks_together() -> None:
     values = torch.tensor([[[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]]])
     latent = {"samples": values, "noise_mask": values / 6}
