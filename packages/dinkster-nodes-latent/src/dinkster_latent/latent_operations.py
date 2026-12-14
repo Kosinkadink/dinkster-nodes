@@ -120,14 +120,29 @@ class LatentApplyOperationCFG(Node):
         sigma_end = sampling.percent_to_sigma(end_percent)
 
         def pre_cfg(args: dict[str, Any]) -> Any:
+            def apply_operation(latent: Any) -> Any:
+                roles = args.get("model_options", {}).get("latent_stream_roles", ())
+                if not roles:
+                    return operation(latent=latent)
+                utils = importlib.import_module("dinkster_inference.utils")
+                shapes = args["model"].latent_shapes
+                payloads = (
+                    [latent.reshape(latent.shape[0], *shapes[0][1:])]
+                    if len(roles) == 1
+                    else utils.unpack_latents(latent, shapes)
+                )
+                public = MultiStreamLatent[Any].from_pairs(zip(roles, payloads, strict=True))
+                edited = operation(latent=public)
+                return utils.pack_latents([edited.by_role(role) for role in roles])[0]
+
             outputs = args["conds_out"]
             sigma = args["sigma"][0].item()
             if sigma > sigma_start or sigma < sigma_end:
                 return outputs
             if len(outputs) == 2:
-                outputs[0] = operation(latent=outputs[0] - outputs[1]) + outputs[1]
+                outputs[0] = apply_operation(outputs[0] - outputs[1]) + outputs[1]
             else:
-                outputs[0] = operation(latent=outputs[0])
+                outputs[0] = apply_operation(outputs[0])
             return outputs
 
         cast(Any, pre_cfg).picture_only_error = getattr(operation, "picture_only_error", None)

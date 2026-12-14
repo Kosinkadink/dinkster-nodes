@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 from collections.abc import Mapping
 from typing import Any, cast
@@ -19,6 +20,7 @@ from dinkster_api.v1 import (
     SIGMAS_TYPE,
     BooleanWidget,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -32,6 +34,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.latent_description import latent_kind_facts, latent_operation_rule
 from dinkster_pack_helpers.sampling_boundary import (
     sampled_scale,
+    sampling_model_options,
     to_public,
     to_runtime,
     validate_sampling_latent,
@@ -209,6 +212,10 @@ class SamplerCustom(Node):
     ) -> Mapping[str, object]:
         sample = _runtime()
         latent, public_samples, samples, noise_mask = _prepare_latent(model, latent_image)
+        if isinstance(public_samples, MultiStreamLatent):
+            public_samples = cast(MultiStreamLatent[Any], public_samples)
+            model = model.clone()
+            model.model_options = sampling_model_options(model.model_options, public_samples)
         noise = (
             sample.prepare_noise(samples, noise_seed, latent.get("batch_index"))
             if add_noise
@@ -260,6 +267,10 @@ class SamplerCustomAdvanced(Node):
             latent_image,
             model_negative=getattr(guider, "uncond_model_patcher", None),
         )
+        if isinstance(public_samples, MultiStreamLatent):
+            public_samples = cast(MultiStreamLatent[Any], public_samples)
+            guider = copy.copy(guider)
+            guider.model_options = sampling_model_options(guider.model_options, public_samples)
         x0_output: dict[str, object] = {}
         callback = _capture_x0(x0_output)
         sampled = guider.sample(

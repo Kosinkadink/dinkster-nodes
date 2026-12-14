@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -30,6 +31,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.latent_description import latent_kind_facts, latent_operation_rule
 from dinkster_pack_helpers.sampling_boundary import (
     sampled_scale,
+    sampling_model_options,
     to_public,
     to_runtime,
     validate_sampling_latent,
@@ -104,6 +106,10 @@ def _sample(
     initialize_inference_process()
     model = prepare_sampling_model(model)
     validate_sampling_latent(source, model)
+    if isinstance(public_latent, MultiStreamLatent):
+        public_latent = cast(MultiStreamLatent[Any], public_latent)
+        model = model.clone()
+        model.model_options = sampling_model_options(model.model_options, public_latent)
     sampling = importlib.import_module("dinkster_inference.sample")
     latent = sampling.fix_empty_latent_channels(
         model,

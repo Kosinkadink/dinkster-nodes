@@ -16,6 +16,13 @@ def validate_sampling_latent(latent: Mapping[str, Any], model: Any) -> None:
         validate_latent_operation(latent, operation)
 
 
+def sampling_model_options(options: Mapping[str, Any], samples: object) -> dict[str, Any]:
+    return {
+        **options,
+        "latent_stream_roles": samples.roles if isinstance(samples, MultiStreamLatent) else (),
+    }
+
+
 def sampled_scale(latent: dict[str, Any], model: Any) -> None:
     """Empty-latent preparation may have changed the model's spatial scale."""
     latent_format = model.get_model_object("latent_format")

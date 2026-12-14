@@ -8,7 +8,14 @@ from typing import Any
 
 import pytest
 import torch
-from dinkster_api.v1 import ABSENT, Item, Members, MultiStreamLatent, Record
+from dinkster_api.v1 import (
+    ABSENT,
+    Item,
+    Members,
+    MultiStreamLatent,
+    Record,
+    initialize_inference_process,
+)
 from dinkster_graph import Graph, GraphNode
 from dinkster_graph.migrate import migrate_node_replacements
 from dinkster_latent.image_dimensions import GetLatentSize
@@ -24,13 +31,14 @@ from dinkster_latent.latent import (
 from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
 from dinkster_latent.latent_operations import (
     LatentApplyOperation,
+    LatentApplyOperationCFG,
     LatentOperationBlend,
     LatentOperationSharpen,
     LatentOperationTonemapReinhard,
 )
 from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_latent.video_latent_ops import NormalizeVideoLatentStart, TrimVideoLatent
-from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
+from dinkster_pack_helpers.sampling_boundary import sampling_model_options, to_public, to_runtime
 from dinkster_schema.nest import nest_inputs
 from safetensors.torch import load_file
 
@@ -879,6 +887,58 @@ def test_blend_matches_joint_reference_by_role_and_preserves_attachments() -> No
             )["LATENT_OPERATION"]
             with pytest.raises(ValueError, match="Blend needs matching latent stream roles"):
                 LatentApplyOperation.execute(samples=source, operation=operation)
+
+
+def test_cfg_blend_matches_packed_streams_by_role_without_changing_model_options() -> None:
+    initialize_inference_process()
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_inference.model_sampling import ModelSamplingDiscrete
+    from dinkster_inference.utils import pack_latents, unpack_latents
+
+    values = {
+        "video": torch.tensor([2.0, 6.0, 10.0, 14.0]).reshape(1, 1, 2, 1, 2),
+        "audio": torch.tensor([-8.0, 4.0, 20.0]).reshape(1, 1, 3),
+    }
+    references = {"video": torch.full((1, 1, 1, 1, 1), 30.0), "audio": torch.full((1, 1, 1), -12.0)}
+    base = torch.nn.Module()
+    base.model_sampling = ModelSamplingDiscrete()
+    model = ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
+    for roles in (("video", "audio"), ("audio", "video")):
+        streams = MultiStreamLatent.from_pairs((role, values[role]) for role in roles)
+        packed, shapes = pack_latents([values[role] for role in roles])
+        base.latent_shapes = shapes
+        for reference_roles in (("video", "audio"), ("audio", "video")):
+            reference = MultiStreamLatent.from_pairs(
+                (role, references[role]) for role in reference_roles
+            )
+            operation = LatentOperationBlend.execute(
+                reference={"samples": reference}, strength=0.25
+            )["LATENT_OPERATION"]
+            patched = LatentApplyOperationCFG.execute(
+                model=model, operation=operation, start_percent=0.2, end_percent=0.8
+            )["MODEL"]
+            options = sampling_model_options(patched.model_options, streams)
+            for count in (1, 2):
+                for percent in (0.1, 0.5, 0.9):
+                    predictions = [packed.clone()] + ([packed * 0.2] if count == 2 else [])
+                    result = options["sampler_pre_cfg_function"][-1](
+                        {
+                            "conds_out": predictions,
+                            "sigma": torch.tensor([base.model_sampling.percent_to_sigma(percent)]),
+                            "model": base,
+                            "model_options": options,
+                        }
+                    )
+                    for role, actual in zip(roles, unpack_latents(result[0], shapes), strict=True):
+                        expected = values[role]
+                        if percent == 0.5:
+                            expected = (
+                                values[role] * (0.8 if count == 2 else 0.75)
+                                + references[role] * 0.25
+                            )
+                        torch.testing.assert_close(actual, expected)
+            assert "latent_stream_roles" not in patched.model_options
+    assert "sampler_pre_cfg_function" not in model.model_options
 
 
 def test_reinhard_maps_each_av_stream_without_changing_attachments() -> None:
