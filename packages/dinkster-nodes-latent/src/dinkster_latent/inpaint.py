@@ -16,44 +16,12 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import MASK as _MASK
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
-
-
-def _mask_for_pixels(mask: Any, pixels: Any) -> Any:
-    torch = importlib.import_module("torch")
-    return torch.nn.functional.interpolate(
-        mask.reshape((-1, 1, mask.shape[-2], mask.shape[-1])),
-        size=(pixels.shape[1], pixels.shape[2]),
-        mode="bilinear",
-    )
-
-
-def _crop(pixels: Any, mask: Any, ratio: int) -> tuple[Any, Any]:
-    width = (pixels.shape[1] // ratio) * ratio
-    height = (pixels.shape[2] // ratio) * ratio
-    if pixels.shape[1] == width and pixels.shape[2] == height:
-        return pixels, mask
-    x_offset = (pixels.shape[1] % ratio) // 2
-    y_offset = (pixels.shape[2] % ratio) // 2
-    return (
-        pixels[:, x_offset : width + x_offset, y_offset : height + y_offset, :],
-        mask[:, :, x_offset : width + x_offset, y_offset : height + y_offset],
-    )
-
-
-def _masked_pixels(pixels: Any, mask: Any) -> Any:
-    result = pixels.clone()
-    inverse_mask = (1.0 - mask.round()).squeeze(1)
-    for channel in range(3):
-        result[:, :, :, channel] -= 0.5
-        result[:, :, :, channel] *= inverse_mask
-        result[:, :, :, channel] += 0.5
-    return result
+from dinkster_pack_helpers.inpaint import gray_masked_pixels, inpaint_pixels_and_mask
 
 
 class VAEEncodeForInpaint(Node):
@@ -87,10 +55,9 @@ class VAEEncodeForInpaint(Node):
     ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         image_value: Any = materialize_image(pixels)
-        mask_value: Any = materialize_image(mask)
-        mask_value = match_batch_counts([mask_value], count=len(image_value))[0]
-        mask_value = _mask_for_pixels(mask_value, image_value)
-        image_value, mask_value = _crop(image_value, mask_value, vae.spacial_compression_encode())
+        image_value, mask_value = inpaint_pixels_and_mask(
+            image_value, materialize_image(mask), vae.spacial_compression_encode()
+        )
         if grow_mask_by == 0:
             mask_erosion = mask_value
         else:
@@ -99,7 +66,7 @@ class VAEEncodeForInpaint(Node):
             mask_erosion = torch.clamp(
                 torch.nn.functional.conv2d(mask_value.round(), kernel, padding=padding), 0, 1
             )
-        samples = vae.encode(_masked_pixels(image_value, mask_value))
+        samples = vae.encode(gray_masked_pixels(image_value, mask_value))
         return cls.outputs(
             LATENT={
                 "samples": samples,

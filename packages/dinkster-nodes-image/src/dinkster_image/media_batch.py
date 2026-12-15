@@ -61,6 +61,7 @@ from dinkster_pack_helpers.batch_resize import (
 )
 from dinkster_pack_helpers.declaration_types import MASK as _MASK
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.input_values import parse_batch_indexes
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
@@ -84,42 +85,6 @@ def _indexes(*, ranges: bool = False) -> Input:
             else "Comma-separated indexes, starting at 0. Negative indexes count from the end."
         ),
     )
-
-
-def _parse_indexes(
-    value: str | list[int], *, size: int | None = None, skip_missing: bool = False
-) -> list[int]:
-    indexes: list[int] = []
-    try:
-        for token in value.split(",") if isinstance(value, str) else map(str, value):
-            token = token.strip()
-            if not token:
-                continue
-            if size is None or ":" not in token:
-                index = int(token)
-                if size is not None:
-                    index = index + size if index < 0 else index
-                    if not 0 <= index < size:
-                        if skip_missing:
-                            continue
-                        raise IndexError("an index is outside the batch")
-                indexes.append(index)
-                continue
-            parts = token.split(":")
-            if len(parts) not in (2, 3):
-                raise ValueError("a range needs start:end:step")
-            bounds = [int(part) if part.strip() else None for part in parts]
-            start, end = bounds[:2]
-            step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
-            if step == 0:
-                raise ValueError("a range step cannot be zero")
-            # Select the clipped range before applying its step, as VHS does.
-            indexes.extend(range(size)[start:end][::step])
-    except ValueError as exc:
-        raise ValueError(
-            "indexes must be whole numbers or start:end:step ranges with a nonzero step"
-        ) from exc
-    return indexes
 
 
 class Batch(Node):
@@ -901,7 +866,7 @@ class PickFromBatch(Node):
             result = value[indexes] if size else value[:0]
         elif pick.key == "indexes":
             try:
-                indexes = _parse_indexes(
+                indexes = parse_batch_indexes(
                     cast(str | list[int], pick["indexes"]),
                     size=size,
                     skip_missing=skip_missing,
@@ -1510,7 +1475,7 @@ class EditBatch(Node):
                 value, insert = match_image_channels(
                     [value, insert], kind="join", node="Edit Batch"
                 )
-            indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
+            indexes = parse_batch_indexes(cast(str | list[int], do["indexes"]))
             count = size + len(indexes)
             indexes = [index + count if index < 0 else index for index in indexes]
             if indexes != sorted(set(indexes)) or any(
@@ -1535,7 +1500,7 @@ class EditBatch(Node):
                     [value, replacement], kind="join", node="Edit Batch"
                 )
             try:
-                indexes = _parse_indexes(cast(str | list[int], do["indexes"]))
+                indexes = parse_batch_indexes(cast(str | list[int], do["indexes"]))
                 indexes = [index + size if index < 0 else index for index in indexes]
                 if any(not 0 <= index < size for index in indexes):
                     raise IndexError("an index is outside the batch")

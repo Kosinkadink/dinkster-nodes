@@ -48,6 +48,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.input_values import parse_batch_indexes
 from dinkster_pack_helpers.latent_scale import latent_scale
 
 _SAMPLES = Input("samples", _LATENT, label="latent")
@@ -373,39 +374,6 @@ class ResizeLatent(Node):
         return cls.outputs(LATENT=result)
 
 
-def _parse_indexes(text: str, *, size: int, skip_missing: bool) -> list[int]:
-    indexes: list[int] = []
-    try:
-        for token in text.split(","):
-            token = token.strip()
-            if not token:
-                continue
-            if ":" not in token:
-                index = int(token)
-                index = index + size if index < 0 else index
-                if not 0 <= index < size:
-                    if skip_missing:
-                        continue
-                    raise IndexError("an index is outside the batch")
-                indexes.append(index)
-                continue
-            parts = token.split(":")
-            if len(parts) not in (2, 3):
-                raise ValueError("a range needs start:end:step")
-            bounds = [int(part) if part.strip() else None for part in parts]
-            start, end = bounds[:2]
-            step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
-            if step == 0:
-                raise ValueError("a range step cannot be zero")
-            # Select the clipped range before applying its step, as VHS does.
-            indexes.extend(range(size)[start:end][::step])
-    except ValueError as exc:
-        raise ValueError(
-            "indexes must be whole numbers or start:end:step ranges with a nonzero step"
-        ) from exc
-    return indexes
-
-
 class PickFromLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -626,7 +594,7 @@ class PickFromLatentBatch(Node):
             indices = list(range(int(values["offset"]), size, int(values["nth"])))
         else:
             try:
-                indices = _parse_indexes(
+                indices = parse_batch_indexes(
                     str(values["indexes"]), size=size, skip_missing=skip_missing
                 )
             except (ValueError, IndexError) as exc:

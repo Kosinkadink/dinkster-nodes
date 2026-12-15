@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
 from dinkster_api.v1 import POSE_TYPE, TypeRegistry
+
+from .input_values import finite_number
 
 MAX_POSE_DIMENSION = 16_384
 MAX_POSE_SKELETONS = 1_024
@@ -86,18 +87,6 @@ def ordered_rings(edges: Sequence[tuple[int, int]]) -> list[list[int]]:
     return rings
 
 
-def _finite_number(value: object, subject: str) -> float:
-    if type(value) not in (int, float):
-        raise TypeError(f"{subject} must be a number")
-    try:
-        result = float(cast("int | float", value))
-    except OverflowError as exc:
-        raise ValueError(f"{subject} must be finite") from exc
-    if not math.isfinite(result):
-        raise ValueError(f"{subject} must be finite")
-    return result
-
-
 def validate_pose_json_nesting(value: object) -> None:
     pending: list[tuple[object, int]] = [(value, 0)]
     while pending:
@@ -122,9 +111,9 @@ class PoseKeypoint:
     confidence: float = 1.0
 
     def __post_init__(self) -> None:
-        x = _finite_number(self.x, "keypoint x")
-        y = _finite_number(self.y, "keypoint y")
-        confidence = _finite_number(self.confidence, "keypoint confidence")
+        x = finite_number(self.x, "keypoint x")
+        y = finite_number(self.y, "keypoint y")
+        confidence = finite_number(self.confidence, "keypoint confidence")
         if abs(x) > MAX_KEYPOINT_COORDINATE or abs(y) > MAX_KEYPOINT_COORDINATE:
             raise ValueError(
                 f"keypoint coordinates cannot exceed {MAX_KEYPOINT_COORDINATE:g} in absolute value"
