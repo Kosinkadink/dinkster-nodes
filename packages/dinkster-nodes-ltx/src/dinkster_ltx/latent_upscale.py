@@ -38,6 +38,7 @@ class LTXVLatentUpsampler(Node):
                 Input("vae", _VAE),
                 Output("LATENT", _LATENT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LTXVLatentUpsampler")
 

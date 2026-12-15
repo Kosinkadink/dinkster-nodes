@@ -58,6 +58,7 @@ class Kandinsky5ImageToVideo(Node):
                     ),
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Kandinsky5ImageToVideo")
 

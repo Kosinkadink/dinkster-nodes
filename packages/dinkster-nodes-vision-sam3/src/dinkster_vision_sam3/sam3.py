@@ -127,6 +127,7 @@ class SAM3_VideoTrack(Node):
                 ),
                 Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "SAM3_VideoTrack")
         rule = declared.replacements[0]

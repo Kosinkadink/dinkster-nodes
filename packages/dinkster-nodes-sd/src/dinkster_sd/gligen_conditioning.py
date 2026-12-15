@@ -54,6 +54,7 @@ class GLIGENTextBoxApply(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "GLIGENTextBoxApply")
 

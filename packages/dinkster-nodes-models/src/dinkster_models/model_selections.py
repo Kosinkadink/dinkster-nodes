@@ -47,6 +47,7 @@ class VAELoader(Node):
                     Output("VAE", TypeExpr.concrete(VAE_TYPE)),
                 ),
                 idempotent=False,
+                occupies=("gpu",),
             ),
             "VAELoader",
         )

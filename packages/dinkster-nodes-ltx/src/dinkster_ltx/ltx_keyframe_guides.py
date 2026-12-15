@@ -445,6 +445,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 Output("negative", conditioning),
                 Output("latent", latent),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LTXVGeneratedKeyframesToGuides")
 

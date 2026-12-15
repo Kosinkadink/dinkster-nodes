@@ -117,6 +117,7 @@ class LTXVImgToVideo(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LTXVImgToVideo")
 
@@ -174,6 +175,7 @@ class LTXVImgToVideoInplace(Node):
                 ),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LTXVImgToVideoInplace")
 

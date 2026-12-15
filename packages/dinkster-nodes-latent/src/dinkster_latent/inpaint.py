@@ -91,6 +91,7 @@ class VAEEncodeForInpaint(Node):
                     ),
                     Output("LATENT", _LATENT),
                 ),
+                occupies=("gpu",),
             ),
             "VAEEncodeForInpaint",
         )

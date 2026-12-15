@@ -87,6 +87,7 @@ class LatentUpscaleModelLoader(Node):
                     ),
                     Output("LATENT_UPSCALE_MODEL", _LATENT_UPSCALE_MODEL),
                 ),
+                occupies=("gpu",),
             ),
             "LatentUpscaleModelLoader",
         )

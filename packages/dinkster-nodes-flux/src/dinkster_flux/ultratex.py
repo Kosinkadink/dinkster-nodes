@@ -64,6 +64,7 @@ class UltraTexConditioning(Node):
                     ),
                     Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
                 ),
+                occupies=("gpu",),
             ),
             "UltraTexConditioning",
         )

@@ -99,6 +99,7 @@ class InpaintModelConditioning(Node):
                     Output("negative", _CONDITIONING),
                     Output("latent", _LATENT),
                 ),
+                occupies=("gpu",),
             ),
             "InpaintModelConditioning",
         )

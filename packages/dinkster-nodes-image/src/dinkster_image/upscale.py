@@ -66,6 +66,7 @@ class UpscaleWithModel(Node):
                 Output("image", IMAGE, preview=True),
             ),
             search_terms=("upscale model", "ESRGAN", "super resolution", "upscaler"),
+            occupies=("gpu",),
         )
 
     @classmethod

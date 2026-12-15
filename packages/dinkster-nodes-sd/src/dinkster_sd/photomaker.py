@@ -151,6 +151,7 @@ class PhotoMakerLoader(Node):
                 ),
                 Output("PHOTOMAKER", TypeExpr.concrete(PHOTOMAKER_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "PhotoMakerLoader")
 
@@ -188,6 +189,7 @@ class PhotoMakerEncode(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "PhotoMakerEncode")
 

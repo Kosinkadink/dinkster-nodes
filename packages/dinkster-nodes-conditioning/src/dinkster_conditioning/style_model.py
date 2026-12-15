@@ -56,6 +56,7 @@ class StyleModelApply(Node):
                     ),
                     Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
                 ),
+                occupies=("gpu",),
             ),
             "StyleModelApply",
         )

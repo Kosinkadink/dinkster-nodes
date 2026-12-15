@@ -99,6 +99,7 @@ class GLIGENLoader(Node):
                 _asset("gligen_name", "model/gligen"),
                 Output("GLIGEN", _GLIGEN),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "GLIGENLoader")
 
@@ -123,6 +124,7 @@ class ImageOnlyCheckpointLoader(Node):
                 Output("CLIP_VISION", _CLIP_VISION),
                 Output("VAE", _VAE),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "ImageOnlyCheckpointLoader")
 

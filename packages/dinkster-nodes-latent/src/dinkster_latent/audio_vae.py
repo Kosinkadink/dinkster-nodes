@@ -74,6 +74,7 @@ class VAEEncodeAudio(Node):
                     Input("vae", _VAE),
                     Output("LATENT", _LATENT),
                 ),
+                occupies=("gpu",),
             ),
             "VAEEncodeAudio",
         )
@@ -118,6 +119,7 @@ class VAEDecodeAudio(Node):
                     Input("vae", _VAE),
                     Output("AUDIO", _AUDIO),
                 ),
+                occupies=("gpu",),
             ),
             "VAEDecodeAudio",
         )
@@ -150,6 +152,7 @@ class VAEDecodeAudioTiled(Node):
                     ),
                     Output("AUDIO", _AUDIO),
                 ),
+                occupies=("gpu",),
             ),
             "VAEDecodeAudioTiled",
         )

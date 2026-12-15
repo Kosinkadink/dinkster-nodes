@@ -42,6 +42,7 @@ class LoadMoGeModel(Node):
                 ),
                 Output("MOGE_MODEL", TypeExpr.concrete(MOGE_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return replace(
             schema,

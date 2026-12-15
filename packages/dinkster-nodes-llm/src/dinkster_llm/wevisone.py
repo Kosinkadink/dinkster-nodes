@@ -195,6 +195,7 @@ class WeVisOneDetect(Node):
                 ),
                 Output("text", TypeExpr.concrete(CORE_STRING)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "WeVisOneDetect")
         rule = declared.replacements[0]

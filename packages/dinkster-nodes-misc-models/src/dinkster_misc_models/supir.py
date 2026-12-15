@@ -80,6 +80,7 @@ class SUPIRApply(Node):
                 ),
                 Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SUPIRApply")
 

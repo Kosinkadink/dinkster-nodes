@@ -43,6 +43,7 @@ class FrameInterpolationModelLoader(Node):
                 ),
                 Output("INTERP_MODEL", TypeExpr.concrete(INTERP_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "FrameInterpolationModelLoader")
 

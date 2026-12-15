@@ -207,6 +207,7 @@ class ModelPatchLoader(Node):
                     Input("name", _ASSET, widget=AssetWidget(kind="model/patch")),
                     Output("MODEL_PATCH", _MODEL_PATCH),
                 ),
+                occupies=("gpu",),
             ),
             "ModelPatchLoader",
         )

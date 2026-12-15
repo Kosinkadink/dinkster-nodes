@@ -82,6 +82,7 @@ class BakeAmbientOcclusion(Node):
                 ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="occlusion"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "BakeAmbientOcclusion")
 
@@ -208,6 +209,7 @@ class BakeNormalMapFromMesh(Node):
                 ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="normal map"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "BakeNormalMapFromMesh")
 

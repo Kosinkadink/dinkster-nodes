@@ -258,6 +258,7 @@ class WanTrackToVideo(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanTrackToVideo")
 

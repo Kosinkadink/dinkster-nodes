@@ -58,6 +58,7 @@ class LTXVDurationPredictor(Node):
                 Output("num_frames", TypeExpr.concrete(CORE_INT)),
                 Output("seconds", floating, tooltip="Raw (unclamped) predicted duration."),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LTXVDurationPredictor")
 

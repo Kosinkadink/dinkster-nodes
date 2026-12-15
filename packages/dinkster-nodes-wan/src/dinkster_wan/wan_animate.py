@@ -116,6 +116,7 @@ class WanAnimateToVideo(Node):
                 Output("trim_image", _INT),
                 Output("video_frame_offset", _INT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanAnimateToVideo")
 
@@ -412,6 +413,7 @@ class WanAnimate2ToVideo(Node):
                     tooltip="Frames to seek into the pose video.",
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanAnimate2ToVideo")
 
@@ -601,6 +603,7 @@ class WanAnimate2Cache(Node):
                 ),
                 Output("MODEL", _MODEL),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanAnimate2Cache")
 

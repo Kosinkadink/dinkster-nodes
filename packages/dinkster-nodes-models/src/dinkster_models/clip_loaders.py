@@ -42,6 +42,7 @@ def _schema(node_type: str, display_name: str, recipe: str, count: int) -> NodeS
             ),
             Output("CLIP", TypeExpr.concrete(CLIP_TYPE)),
         ),
+        occupies=("gpu",),
     )
 
 

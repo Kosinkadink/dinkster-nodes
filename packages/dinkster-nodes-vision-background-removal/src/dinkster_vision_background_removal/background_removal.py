@@ -43,6 +43,7 @@ class LoadBackgroundRemovalModel(Node):
                 ),
                 Output("bg_model", TypeExpr.concrete(BACKGROUND_REMOVAL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LoadBackgroundRemovalModel")
 
@@ -97,6 +98,7 @@ class RemoveBackground(Node):
                 ),
                 Output("mask", TypeExpr.concrete(MASK_TYPE), tooltip="Generated foreground mask"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "RemoveBackground")
 

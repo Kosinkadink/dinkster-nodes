@@ -50,6 +50,7 @@ class MiniMaxH3LatentUpscaleWithModel(Node):
                     ),
                     Output("LATENT", latent),
                 ),
+                occupies=("gpu",),
             ),
             "MiniMaxH3LatentUpscaleWithModel",
         )

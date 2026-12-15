@@ -100,6 +100,7 @@ class VSRDecode(Node):
                     ),
                     Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
                 ),
+                occupies=("gpu",),
             ),
             "VSRDecode",
         )

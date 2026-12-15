@@ -184,6 +184,7 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
                 _strength("strength_model"),
                 Output("MODEL", _MODEL),
             ),
+            occupies=("gpu",),
         )
     return NodeSchema(
         node_type=node_type,
@@ -212,6 +213,7 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
             Output("MODEL", _MODEL, tooltip="The modified diffusion model."),
             Output("CLIP", _CLIP, tooltip="The modified CLIP model."),
         ),
+        occupies=("gpu",),
     )
 
 
@@ -351,6 +353,7 @@ class LoadLoraModel(Node):
                     _stack_family("Each row applies one LoRA to the model."),
                     Output("MODEL", _MODEL, tooltip="The modified diffusion model."),
                 ),
+                occupies=("gpu",),
             ),
             "LoadLoraModel",
         )
@@ -514,6 +517,7 @@ class LoadLoraTextEncoder(Node):
                     _stack_family("Each row applies one LoRA to the text encoder."),
                     Output("CLIP", _CLIP, tooltip="The modified CLIP text encoder."),
                 ),
+                occupies=("gpu",),
             ),
             "LoadLoraTextEncoder",
         )

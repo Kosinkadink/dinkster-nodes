@@ -121,6 +121,7 @@ class VAEDecodeHunyuan3D(Node):
                 ),
                 Output("VOXEL", TypeExpr.concrete(VOXEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VAEDecodeHunyuan3D")
 

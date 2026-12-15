@@ -174,6 +174,7 @@ class RTXVideoSuperResolution(Node):
                     "upscaled_images",
                 ),
             ),
+            occupies=("gpu",),
         )
 
     @classmethod
@@ -258,6 +259,7 @@ class RTXTrueHDR(Node):
                     ),
                 ),
             ),
+            occupies=("gpu",),
         )
 
     @classmethod
@@ -371,6 +373,7 @@ class RTXVideoFrameGeneration(Node):
                     "interpolated_images",
                 ),
             ),
+            occupies=("gpu",),
         )
 
     @classmethod

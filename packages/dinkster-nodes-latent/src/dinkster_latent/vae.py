@@ -110,6 +110,7 @@ def _schema(*, encode: bool) -> NodeSchema:
                     preserve_precision=encode,
                 ),
             ),
+            occupies=("gpu",),
         ),
         name,
     )

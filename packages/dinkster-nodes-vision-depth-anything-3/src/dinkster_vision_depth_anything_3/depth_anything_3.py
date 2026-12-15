@@ -55,6 +55,7 @@ class LoadDA3Model(Node):
                 ),
                 Output("DA3_MODEL", TypeExpr.concrete(DA3_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LoadDA3Model")
 
@@ -142,6 +143,7 @@ class DA3Inference(Node):
                 ),
                 Output("da3_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "DA3Inference")
 

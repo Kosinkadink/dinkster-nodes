@@ -151,6 +151,7 @@ class RTDETR_detect(Node):
                 ),
                 Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "RTDETR_detect")
         rule = declared.replacements[0]

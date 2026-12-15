@@ -95,6 +95,7 @@ class SeedVR2TemporalChunk(Node):
                 Output("latents", _LATENT_LIST, tooltip="Temporal chunks in sequence order."),
                 Output("temporal_overlap", _INT, tooltip="Effective latent-frame overlap."),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SeedVR2TemporalChunk")
 

@@ -37,6 +37,7 @@ class UpscaleModelLoader(Node):
                 ),
                 Output("UPSCALE_MODEL", TypeExpr.concrete(UPSCALE_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "UpscaleModelLoader")
 

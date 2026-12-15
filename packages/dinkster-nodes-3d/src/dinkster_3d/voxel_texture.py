@@ -194,6 +194,7 @@ class BakeTextureFromVoxel(Node):
                     for name in ("base_color", "metallic", "roughness")
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "BakeTextureFromVoxel")
 

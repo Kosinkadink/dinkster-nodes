@@ -121,6 +121,7 @@ class WanInfiniteTalkToVideo(Node):
                 Output("latent", TypeExpr.concrete(LATENT_TYPE)),
                 Output("trim_image", _INT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanInfiniteTalkToVideo")
 

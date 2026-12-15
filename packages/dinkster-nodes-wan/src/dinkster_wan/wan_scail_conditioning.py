@@ -289,6 +289,7 @@ class WanSCAILToVideo(Node):
                     tooltip="Adjusted offset + length. Wire into the next chunk.",
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanSCAILToVideo")
 

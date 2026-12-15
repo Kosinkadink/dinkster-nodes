@@ -50,6 +50,7 @@ class Trellis2ShapeStage(Node):
                 Output("negative", conditioning),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Trellis2ShapeStage")
 
@@ -131,6 +132,7 @@ class VaeDecodeShapeTrellis(Node):
                 Output("mesh", TypeExpr.concrete(MESH_TYPE)),
                 Output("shape_subdivides", TypeExpr.concrete(SHAPE_SUBDIVIDES_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VaeDecodeShapeTrellis")
 

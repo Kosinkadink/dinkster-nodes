@@ -162,6 +162,7 @@ class TripoSplatConditioning(Node):
                     tooltip="The fixed size noise target (latent +camera).",
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TripoSplatConditioning")
 
@@ -235,6 +236,7 @@ class VAEDecodeTripoSplat(Node):
                 ),
                 Output("splat", TypeExpr.concrete(SPLAT_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VAEDecodeTripoSplat")
 
@@ -343,6 +345,7 @@ class TripoSplatSamplingPreview(Node):
                 ),
                 Output("model", TypeExpr.concrete(MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TripoSplatSamplingPreview")
 

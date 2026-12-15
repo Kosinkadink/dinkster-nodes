@@ -306,6 +306,7 @@ class WanHuMoImageToVideo(Node):
                 Input("ref_image", _IMAGE, required=False),
                 *_OUTPUTS,
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanHuMoImageToVideo")
 

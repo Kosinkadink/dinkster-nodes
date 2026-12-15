@@ -94,6 +94,7 @@ class TextEncodeQwenImageEdit(Node):
                 Input("image", _IMAGE, required=False),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeQwenImageEdit")
 
@@ -138,6 +139,7 @@ class TextEncodeQwenImageEditPlus(Node):
                 *(Input(f"image{i}", _IMAGE, required=False) for i in range(1, 4)),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeQwenImageEditPlus")
 
@@ -198,6 +200,7 @@ class TextEncodeQwenImage21(Node):
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeQwenImage21")
 

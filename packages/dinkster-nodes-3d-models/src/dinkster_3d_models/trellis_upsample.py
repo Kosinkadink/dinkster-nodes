@@ -55,6 +55,7 @@ class Trellis2UpsampleStage(Node):
                 Output("negative", conditioning),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Trellis2UpsampleStage")
 

@@ -51,6 +51,7 @@ class SheetSage2AudioToABC(Node):
                 ),
                 Output("abc", TypeExpr.list_of(TypeExpr.concrete(CORE_STRING))),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SheetSage2AudioToABC")
 

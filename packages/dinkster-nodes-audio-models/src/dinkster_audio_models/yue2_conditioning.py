@@ -118,6 +118,7 @@ class YuE2GenerateABC(Node):
                 ),
                 Output("abc", _STRING, label="abc"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "YuE2GenerateABC")
 
@@ -251,6 +252,7 @@ class YuE2GenerateMusic(Node):
                 Output("CONDITIONING", _CONDITIONING),
                 Output("seconds", _FLOAT, label="seconds"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "YuE2GenerateMusic")
 
