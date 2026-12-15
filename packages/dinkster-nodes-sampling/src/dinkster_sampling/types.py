@@ -11,26 +11,16 @@ from dinkster_api.v1 import (
     TypeRegistry,
     TypeSpec,
     comfy_resident_meta,
-    decode_latent,
     default_pool,
-    encode_latent,
-    latent_fingerprint,
+    register_media_types,
     register_resident_type,
-    validate_latent_encoded,
 )
 from dinkster_inference_wire.conditioning_wire import register_conditioning_type
 from dinkster_inference_wire.sampling_wire import register_sampling_type
 
 
 def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
-    if LATENT_TYPE not in registry:
-        registry.register(
-            LATENT_TYPE,
-            encode=encode_latent,
-            decode=decode_latent,
-            fingerprint=latent_fingerprint(LATENT_TYPE),
-            validate_encoded=validate_latent_encoded,
-        )
+    register_media_types(registry)
     return (
         registry.spec(LATENT_TYPE),
         registry.spec(CONDITIONING_TYPE)
