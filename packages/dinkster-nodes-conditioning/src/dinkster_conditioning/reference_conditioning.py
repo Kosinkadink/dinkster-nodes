@@ -8,10 +8,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
     VAE_TYPE,
     Choice,
     Group,
@@ -31,17 +27,10 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 class ReferenceLatent(Node):

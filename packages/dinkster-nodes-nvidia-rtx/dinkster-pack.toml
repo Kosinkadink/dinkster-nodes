@@ -1,10 +1,11 @@
 [pack]
 name = "dinkster-nvidia-rtx"
-version = "0.0.1"
+version = "0.0.2"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.nvidia.rtx"]
 requires = [
+    "dinkster-pack-helpers>=0.0.18,<1",
     "torch",
     "dinkster-inference",
     "nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8 ; sys_platform == 'linux' and platform_machine == 'x86_64'",

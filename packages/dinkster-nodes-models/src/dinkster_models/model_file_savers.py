@@ -15,7 +15,6 @@ from typing import Any, BinaryIO
 
 from dinkster_api.v1 import (
     CLIP_TYPE,
-    CORE_STRING,
     MODEL_TYPE,
     MOUNT_TYPE,
     VAE_TYPE,
@@ -41,9 +40,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _MOUNT = Input(
     "mount",

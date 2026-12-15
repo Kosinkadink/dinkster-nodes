@@ -6,20 +6,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
-    CORE_INT,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     materialize_audio,
     with_identity_replacement,
 )
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-_INT = TypeExpr.concrete(CORE_INT)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 
 class SplitAudioChannels(Node):

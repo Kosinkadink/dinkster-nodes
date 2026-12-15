@@ -9,13 +9,7 @@ from dataclasses import replace
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
-    MASK_TYPE,
-    REGION_TYPE,
     BooleanWidget,
     Input,
     InputFamilyMapping,
@@ -36,6 +30,12 @@ from dinkster_api.v1 import (
     StringWidget,
     TypeExpr,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import REGION as REGIONS
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from scipy import ndimage
 
 from .drawing import draw_region_masks
@@ -45,12 +45,6 @@ from .support import mask_array as _mask_array
 from .support import number_input as _number
 from .support import validate_canvas as _validate_canvas
 
-MASK = TypeExpr.concrete(MASK_TYPE)
-REGIONS = TypeExpr.concrete(REGION_TYPE)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-STRING = TypeExpr.concrete(CORE_STRING)
 _SEARCH = ("box", "bbox", "bounding box", "detection", "region", "segs")
 _SORT_KEYS = ("score", "area", "left", "top", "label")
 

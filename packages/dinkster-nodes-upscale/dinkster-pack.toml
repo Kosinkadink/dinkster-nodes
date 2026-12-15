@@ -1,11 +1,11 @@
 [pack]
 name = "dinkster-upscale"
-version = "0.0.8"
+version = "0.0.9"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.upscale"]
 type-namespaces = ["UPSCALE_MODEL"]
-requires = ["torch", "spandrel", "dinkster-inference"]
+requires = ["dinkster-pack-helpers>=0.0.18,<1", "torch", "spandrel", "dinkster-inference"]
 
 [pack.sandbox]
 gpu = true

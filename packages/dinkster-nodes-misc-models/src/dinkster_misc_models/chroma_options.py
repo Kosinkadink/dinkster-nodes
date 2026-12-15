@@ -6,10 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    MODEL_TYPE,
     BooleanWidget,
     Input,
     Node,
@@ -17,17 +13,12 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 class ChromaRadianceOptions(Node):

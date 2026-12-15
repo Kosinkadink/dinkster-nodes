@@ -9,9 +9,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    CORE_STRING,
-    LATENT_TYPE,
     MOUNT_TYPE,
     AssetError,
     AssetRef,
@@ -36,15 +33,10 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.latent_description import latent_metadata
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 
 class LoadLatent(Node):

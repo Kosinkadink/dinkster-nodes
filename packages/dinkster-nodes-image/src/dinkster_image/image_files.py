@@ -16,15 +16,9 @@ from typing import Any, Literal, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
     IMAGE_WORKING_SET_LIMIT_BYTES,
-    MASK_TYPE,
     MOUNT_TYPE,
     AssetRef,
     AssetWidget,
@@ -76,17 +70,18 @@ from dinkster_api.v1 import (
     open_media_window,
     pack_logger,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOL
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 from .ported import advanced_image_encoding as encoders
 from .ported.image_file_tools import image_batch, image_writer, load_image, load_image_batch
 
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_STRING = TypeExpr.concrete(CORE_STRING)
-_INT = TypeExpr.concrete(CORE_INT)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_BOOL = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 _IMAGE_TYPES = (
     "image/png",
     "image/jpeg",
@@ -102,10 +97,6 @@ _IMAGE_TYPES = (
 
 def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> Input:
     return Input(name, _COMBO, default=default or options[0], widget=ComboWidget(options=options))
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
 
 
 _BIT_DEPTHS = {

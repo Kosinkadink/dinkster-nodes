@@ -9,9 +9,6 @@ from enum import Enum
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    IMAGE_TYPE,
-    MASK_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -22,7 +19,6 @@ from dinkster_api.v1 import (
     Record,
     ReplacementCase,
     ReplacementRule,
-    TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
@@ -32,10 +28,9 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
 
 
 class PorterDuffMode(Enum):

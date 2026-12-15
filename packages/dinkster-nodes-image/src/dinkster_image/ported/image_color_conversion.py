@@ -9,9 +9,6 @@ from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_FLOAT,
-    IMAGE_TYPE,
     Choice,
     ComboOption,
     ComboWidget,
@@ -29,15 +26,14 @@ from dinkster_api.v1 import (
     ReplacementNode,
     ReplacementPredicate,
     ReplacementRule,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _HLG_A = 0.17883277
 _HLG_B = 0.28466892
 _HLG_C = 0.55991072928

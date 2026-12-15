@@ -7,12 +7,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    LATENT_TYPE,
-    MODEL_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -21,33 +15,22 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_latent,
     prepare_sampling_model,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
 
 
 def _combo(name: str, options: tuple[str, ...]) -> Input:
@@ -55,20 +38,6 @@ def _combo(name: str, options: tuple[str, ...]) -> Input:
         name,
         _COMBO,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
-    )
-
-
-def _integer(
-    name: str,
-    default: int,
-    minimum: int,
-    maximum: int,
-) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum),
     )
 
 

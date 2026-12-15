@@ -9,11 +9,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    GUIDER_TYPE,
-    MODEL_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -26,25 +21,15 @@ from dinkster_api.v1 import (
     ReplacementMigration,
     ReplacementPredicate,
     ReplacementRule,
-    TypeExpr,
     initialize_inference_process,
     prepare_sampling_model,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_GUIDER = TypeExpr.concrete(GUIDER_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import GUIDER as _GUIDER
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 def _inference_modules() -> tuple[Any, Any, Any, Any]:

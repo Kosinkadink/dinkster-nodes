@@ -13,8 +13,6 @@ from dinkster_api.v1 import (
     COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     BooleanWidget,
@@ -56,13 +54,13 @@ from dinkster_api.v1 import (
     rotate_90_edit,
 )
 from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
 MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
-MASK = TypeExpr.concrete(MASK_TYPE)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
 
 
 def number(

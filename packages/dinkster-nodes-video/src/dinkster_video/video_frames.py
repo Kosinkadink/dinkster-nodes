@@ -9,12 +9,9 @@ from dinkster_api.v1 import (
     ABSENT,
     AUDIO_TYPE,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
-    VIDEO_TYPE,
     Choice,
     ComboWidget,
     CustomWidgetDescriptor,
@@ -50,12 +47,11 @@ from dinkster_api.v1 import (
     resolver_from_env,
 )
 from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 from dinkster_pack_helpers.latent_scale import encoded_latent
 from dinkster_pack_helpers.vae_encode import encode_images
-
-_INT = TypeExpr.concrete(CORE_INT)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
 
 # Size multiple, frame step and frame extra; also sent to the before-run picture.
 FIT_RULES = {

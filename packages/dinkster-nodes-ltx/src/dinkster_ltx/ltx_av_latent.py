@@ -5,21 +5,18 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    LATENT_TYPE,
     Input,
     LatentStream,
     MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.latent_description import latent_metadata
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
 
 
 def _streams(value: object) -> tuple[object, object]:

@@ -9,9 +9,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
-    CORE_STRING,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -19,18 +16,12 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 
 def _inference_modules() -> tuple[Any, Any, Any, Any]:

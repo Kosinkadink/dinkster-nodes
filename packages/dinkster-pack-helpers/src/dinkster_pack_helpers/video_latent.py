@@ -5,29 +5,15 @@ from __future__ import annotations
 import importlib
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    Input,
     NodeSchema,
-    NumberWidget,
     Output,
-    TypeExpr,
 )
 
+from .declaration_types import LATENT as _LATENT
+from .declarations import integer_input as _integer
 from .latent_description import LatentDescription
 
 __all__ = ["video_latent_schema", "empty_video_latent"]
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def _schema(

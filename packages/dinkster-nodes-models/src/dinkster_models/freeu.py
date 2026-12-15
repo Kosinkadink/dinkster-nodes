@@ -9,7 +9,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_FLOAT,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -19,9 +18,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _CATEGORY = "model/patch/unet"
 

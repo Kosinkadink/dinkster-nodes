@@ -9,21 +9,18 @@ from collections.abc import Iterable
 from typing import Any
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
     BLOCKED,
-    CORE_COMBO,
     AssetRef,
     AssetWidget,
     ComboOption,
     ComboWidget,
     Input,
     LocalAssetRef,
-    TypeExpr,
     mount_roots_for_kind,
 )
 
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from .declaration_types import ASSET as _ASSET
+from .declaration_types import COMBO as _COMBO
 
 
 def asset_input(name: str, kind: str, *, doc: str = "") -> Input:

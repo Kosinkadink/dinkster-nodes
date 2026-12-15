@@ -17,7 +17,6 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
     BooleanWidget,
     Choice,
@@ -42,10 +41,9 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 from .model_state import MODEL_STATE_TYPE
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 
 class TextGenerate(Node):

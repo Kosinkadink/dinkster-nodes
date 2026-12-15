@@ -8,35 +8,20 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
 def _mask_for_pixels(mask: Any, pixels: Any) -> Any:

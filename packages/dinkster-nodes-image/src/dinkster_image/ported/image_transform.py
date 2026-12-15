@@ -8,10 +8,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     BooleanWidget,
@@ -51,28 +47,14 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     resize_spatial,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_INT = TypeExpr.concrete(CORE_INT)
 _MAX_RESOLUTION = 16384
-
-
-def _integer(
-    name: str,
-    default: int,
-    minimum: int,
-    maximum: int,
-    step: int | None = None,
-) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def _combo(

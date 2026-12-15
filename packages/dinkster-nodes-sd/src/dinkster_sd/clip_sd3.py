@@ -6,10 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_STRING,
     ComboWidget,
     Input,
     Node,
@@ -17,17 +13,12 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     with_identity_replacement,
 )
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 
 class CLIPTextEncodeSD3(Node):

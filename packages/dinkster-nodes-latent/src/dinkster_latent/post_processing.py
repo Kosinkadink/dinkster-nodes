@@ -11,7 +11,6 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_INT,
     CORE_STRING,
-    LATENT_TYPE,
     ComboOption,
     ComboWidget,
     Group,
@@ -46,8 +45,7 @@ from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     resize_spatial,
 )
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 def _sample_parts(value: Any) -> list[Any]:

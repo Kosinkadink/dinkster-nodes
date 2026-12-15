@@ -7,40 +7,22 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_BOOLEAN,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
-    VAE_TYPE,
     BooleanWidget,
     Input,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
 def _mask_for_pixels(mask: Any, pixels: Any) -> Any:

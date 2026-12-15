@@ -8,10 +8,8 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     AUDIO_TYPE,
-    CONDITIONING_TYPE,
     CORE_FLOAT,
     CORE_STRING,
-    MODEL_TYPE,
     VAE_TYPE,
     Input,
     Node,
@@ -26,10 +24,8 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _WINDOW = (
     Input(

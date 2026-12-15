@@ -7,11 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    MODEL_TYPE,
-    SIGMAS_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -20,25 +15,14 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
-
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 _CATEGORY = "model/sampling/schedulers"
 
@@ -54,15 +38,6 @@ SCHEDULER_NAMES = (
     "linear_quadratic",
     "kl_optimal",
 )
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum),
-    )
 
 
 def _float(

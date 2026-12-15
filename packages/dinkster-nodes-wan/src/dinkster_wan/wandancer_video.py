@@ -6,9 +6,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     AUDIO_ENCODER_OUTPUT_TYPE,
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_INT,
     IMAGE_TYPE,
     LATENT_TYPE,
     MASK_TYPE,
@@ -26,13 +23,10 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _VISION
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.video_latent import empty_video_latent
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_VISION = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
 
 
 class WanDancerVideo(Node):

@@ -10,9 +10,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
     CORE_STRING,
-    MESH_TYPE,
     Choice,
     Group,
     Input,
@@ -31,9 +29,8 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
-
-_MESH = TypeExpr.concrete(MESH_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MESH as _MESH
 
 
 class RotateMesh(Node):

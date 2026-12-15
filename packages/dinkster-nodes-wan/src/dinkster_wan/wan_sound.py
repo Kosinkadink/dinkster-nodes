@@ -6,11 +6,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    AUDIO_ENCODER_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
     VAE_TYPE,
     Input,
     Node,
@@ -24,17 +19,12 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import AUDIO_ENCODER_OUTPUT as _AUDIO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.video_latent import empty_video_latent
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_AUDIO = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
 
 _OUTPUTS = (
     Output("positive", _CONDITIONING),

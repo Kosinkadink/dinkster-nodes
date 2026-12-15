@@ -10,11 +10,6 @@ from fractions import Fraction
 from typing import cast
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    VIDEO_TYPE,
     BooleanWidget,
     Choice,
     ComboWidget,
@@ -36,7 +31,6 @@ from dinkster_api.v1 import (
     Row,
     Set,
     State,
-    TypeExpr,
     ValueTransform,
     bind_video_value,
     edit_video,
@@ -45,12 +39,11 @@ from dinkster_api.v1 import (
     save_video_stream,
     video_from_source,
 )
-
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_INT = TypeExpr.concrete(CORE_INT)
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 
 _ROTATE_TURNS = {"0": 0, "90": 1, "180": 2, "270": 3}
 _FLIP_AXES = {

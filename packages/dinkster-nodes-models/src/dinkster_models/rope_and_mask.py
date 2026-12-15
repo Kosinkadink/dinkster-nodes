@@ -11,7 +11,6 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     LATENT_TYPE,
     MASK_TYPE,
-    MODEL_TYPE,
     Input,
     MappingSource,
     Node,
@@ -26,8 +25,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 class ScaleROPE(Node):

@@ -10,7 +10,6 @@ from collections.abc import Mapping
 
 from dinkster_api.v1 import (
     ABSENT,
-    CORE_BOOLEAN,
     CORE_INT,
     AbsentOutput,
     Ask,
@@ -37,9 +36,9 @@ from dinkster_api.v1 import (
     member_id,
     report_log,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
 
 T = TypeExpr.variable("T")
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
 
 _ABSENT_TYPE = "core.absent"

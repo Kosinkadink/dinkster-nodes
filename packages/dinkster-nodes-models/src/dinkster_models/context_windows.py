@@ -8,11 +8,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_INT,
-    CORE_STRING,
-    MODEL_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -30,26 +25,15 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     StringWidget,
-    TypeExpr,
     ValueTransform,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _SCHEDULES = ("standard_static", "standard_uniform", "looped_uniform", "batched")
 

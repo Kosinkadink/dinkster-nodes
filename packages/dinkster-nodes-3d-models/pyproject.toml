@@ -1,11 +1,11 @@
 [project]
 name = "dinkster-3d-models"
-version = "0.0.9"
+version = "0.0.10"
 description = "ComfyUI-origin 3d-models nodes"
 requires-python = ">=3.12"
 dependencies = [
     "dinkster-api",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.18,<1",
     "torch",
     "dinkster-inference",
     "pillow>=10",

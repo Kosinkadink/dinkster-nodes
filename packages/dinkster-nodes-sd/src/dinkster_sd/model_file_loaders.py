@@ -6,12 +6,6 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    CLIP_TYPE,
-    CLIP_VISION_TYPE,
-    GLIGEN_TYPE,
-    MODEL_TYPE,
-    VAE_TYPE,
     AssetRef,
     AssetWidget,
     Input,
@@ -19,24 +13,17 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     mount_roots_for_kind,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import GLIGEN as _GLIGEN
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.model_file_loaders import load_checkpoint_components
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-_GLIGEN = TypeExpr.concrete(GLIGEN_TYPE)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
 
 
 def _asset(name: str, kind: str, *, doc: str = "") -> Input:

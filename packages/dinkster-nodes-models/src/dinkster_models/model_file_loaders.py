@@ -7,15 +7,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CLIP_VISION_TYPE,
-    CONTROL_NET_TYPE,
     CORE_BOOLEAN,
-    CORE_COMBO,
     CORE_STRING,
-    MODEL_TYPE,
-    STYLE_MODEL_TYPE,
-    VAE_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
@@ -35,6 +28,13 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONTROL_NET as _CONTROL_NET
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STYLE_MODEL as _STYLE_MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.model_file_loaders import (
     asset_input as _asset,
 )
@@ -64,26 +64,6 @@ __all__ = [
     "CLIPVisionLoader",
     "StyleModelLoader",
 ]
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_CONTROL_NET = TypeExpr.concrete(CONTROL_NET_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_STYLE_MODEL = TypeExpr.concrete(STYLE_MODEL_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
 
 
 _CLIP_TYPES = (

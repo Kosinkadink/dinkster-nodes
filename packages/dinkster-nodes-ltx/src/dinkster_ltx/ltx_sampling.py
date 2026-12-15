@@ -9,8 +9,6 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_FLOAT,
     CORE_INT,
-    LATENT_TYPE,
-    MODEL_TYPE,
     SIGMAS_TYPE,
     BooleanWidget,
     Input,
@@ -24,10 +22,8 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _SHIFT_INPUTS = (
     Input(

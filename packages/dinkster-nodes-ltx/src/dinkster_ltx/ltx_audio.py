@@ -6,11 +6,8 @@ from fractions import Fraction
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
     CORE_FLOAT,
     CORE_INT,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -22,13 +19,10 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_latent.audio_vae import VAEEncodeAudio
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.latent_description import LatentDescription, TemporalPacking
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
 
 
 def _describe_audio_latent(latent: Mapping[str, Any], audio_vae: Any) -> dict[str, Any]:

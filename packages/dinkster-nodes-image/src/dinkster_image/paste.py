@@ -42,8 +42,9 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOL
 
-from .mask_tools import BOOL, IMAGE, MASK, array, combo, feather_mask, number, replacement
+from .mask_tools import IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
 
 cv2: Any = importlib.import_module("cv2")

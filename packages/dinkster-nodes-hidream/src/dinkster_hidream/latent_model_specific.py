@@ -2,59 +2,16 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
-from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    Input,
     Node,
     NodeSchema,
-    NumberWidget,
-    Output,
-    TypeExpr,
-    initialize_inference_process,
     with_identity_replacement,
 )
-
-
-def _integer(
-    name: str, default: int, maximum: int, minimum: int = 1, step: int | None = None
-) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
-
-
-def _schema(
-    name: str,
-    category: str,
-    inputs: tuple[Input, ...],
-    display: str | None = None,
-    description: str = "",
-) -> NodeSchema:
-    return NodeSchema(
-        node_type=name,
-        display_name=display or name,
-        category=category,
-        description=description,
-        body=(
-            *inputs,
-            Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
-        ),
-    )
-
-
-def _runtime() -> tuple[Any, Any]:
-    initialize_inference_process()
-    return importlib.import_module("torch"), importlib.import_module(
-        "dinkster_inference.model_management"
-    )
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.declarations import latent_runtime as _runtime
+from dinkster_pack_helpers.declarations import latent_schema as _schema
 
 
 class EmptyHiDreamO1LatentImage(Node):
@@ -64,9 +21,9 @@ class EmptyHiDreamO1LatentImage(Node):
             "dinkster.hidream.empty_hi_dream_o1_latent_image",
             "model/latent/hidream",
             (
-                _integer("width", 2048, 4096, 64, 32),
-                _integer("height", 2048, 4096, 64, 32),
-                _integer("batch_size", 1, 64),
+                _integer("width", 2048, 64, 4096, step=32),
+                _integer("height", 2048, 64, 4096, step=32),
+                _integer("batch_size", 1, 1, 64, step=None),
             ),
             "Empty HiDream-O1 Latent Image",
             "Empty pixel-space latent for HiDream-O1-Image. The model was "

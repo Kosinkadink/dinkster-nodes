@@ -7,8 +7,6 @@ import json
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CORE_STRING,
-    IMAGE_TYPE,
     REGION_TYPE,
     Input,
     Node,
@@ -21,11 +19,9 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 _PREFERRED_KONTEXT_RESOLUTIONS = (
     (672, 1568),

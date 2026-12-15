@@ -9,13 +9,9 @@ from dataclasses import replace
 from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    CLIP_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
     CORE_STRING,
-    MODEL_TYPE,
     AssetRef,
     AssetWidget,
     ComboWidget,
@@ -41,18 +37,10 @@ from dinkster_api.v1 import (
     obtain_resident,
     with_identity_replacement,
 )
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
+from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _MODEL_TOOLTIP = "The diffusion model the LoRA will be applied to."
 

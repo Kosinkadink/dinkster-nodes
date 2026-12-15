@@ -6,10 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
-    CORE_INT,
-    IMAGE_TYPE,
-    MASK_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -21,14 +17,10 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
 
 
 def _pad_keyframes(
