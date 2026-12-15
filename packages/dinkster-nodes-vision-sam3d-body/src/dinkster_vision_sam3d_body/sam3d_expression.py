@@ -145,6 +145,7 @@ class SAM3DBody_FaceExpression(Node):
                 ),
                 Output("mhr_pose_data", TypeExpr.concrete(MHR_POSE_DATA_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SAM3DBody_FaceExpression")
 

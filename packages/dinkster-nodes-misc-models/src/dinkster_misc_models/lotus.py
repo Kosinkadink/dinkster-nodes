@@ -24,6 +24,7 @@ class LotusConditioning(Node):
             node_type="dinkster.misc.models.lotus_conditioning",
             category="model/conditioning/lotus",
             body=(Output("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LotusConditioning")
 

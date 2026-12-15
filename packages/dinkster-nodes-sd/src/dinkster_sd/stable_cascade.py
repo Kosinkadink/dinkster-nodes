@@ -102,6 +102,7 @@ class StableCascade_StageC_VAEEncode(Node):
                 Section("advanced", label="Advanced", collapsed=True, rows=(_COMPRESSION,)),
                 *_STAGES,
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "StableCascade_StageC_VAEEncode")
 
@@ -167,6 +168,7 @@ class StableCascade_SuperResolutionControlnet(Node):
                 Output("controlnet_input", _IMAGE),
                 *_STAGES,
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "StableCascade_SuperResolutionControlnet")
 

@@ -60,6 +60,7 @@ class ImageUpscaleWithModel(Node):
                 Input("image", _IMAGE),
                 Output("IMAGE", _IMAGE),
             ),
+            occupies=("gpu",),
         )
         schema = with_identity_replacement(schema, "ImageUpscaleWithModel")
         return replace(

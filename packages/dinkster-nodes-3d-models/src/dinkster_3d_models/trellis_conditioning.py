@@ -40,6 +40,7 @@ class Trellis2Conditioning(Node):
                 Output("positive", conditioning),
                 Output("negative", conditioning),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Trellis2Conditioning")
 

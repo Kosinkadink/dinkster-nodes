@@ -48,6 +48,7 @@ class AudioEncoderLoader(Node):
                     ),
                     Output("AUDIO_ENCODER", _AUDIO_ENCODER),
                 ),
+                occupies=("gpu",),
             ),
             "AudioEncoderLoader",
         )
@@ -82,6 +83,7 @@ class AudioEncoderEncode(Node):
                     Input("audio", _AUDIO),
                     Output("AUDIO_ENCODER_OUTPUT", TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)),
                 ),
+                occupies=("gpu",),
             ),
             "AudioEncoderEncode",
         )

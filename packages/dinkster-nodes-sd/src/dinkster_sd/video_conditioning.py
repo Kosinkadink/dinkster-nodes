@@ -94,6 +94,7 @@ class SVD_img2vid_Conditioning(Node):
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SVD_img2vid_Conditioning")
 

@@ -65,6 +65,7 @@ class VOIDWarpedNoise(Node):
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE), label="warped noise"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VOIDWarpedNoise")
 

@@ -136,6 +136,7 @@ class ReferenceMultiLatent(Node):
                     Output("negative", _CONDITIONING),
                     Output("empty_latent", _LATENT),
                 ),
+                occupies=("gpu",),
             ),
             "ReferenceMultiLatent",
         )

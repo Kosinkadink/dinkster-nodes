@@ -104,6 +104,7 @@ class HunyuanImageToVideo(Node):
                 Output("positive", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "HunyuanImageToVideo")
 
@@ -167,6 +168,7 @@ class HunyuanVideo15ImageToVideo(Node):
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "HunyuanVideo15ImageToVideo")
 
@@ -244,6 +246,7 @@ class HunyuanVideo15SuperResolution(Node):
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "HunyuanVideo15SuperResolution")
 

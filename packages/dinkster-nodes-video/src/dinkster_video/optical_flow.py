@@ -43,6 +43,7 @@ class OpticalFlowLoader(Node):
                 ),
                 Output("OPTICAL_FLOW", TypeExpr.concrete(OPTICAL_FLOW_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "OpticalFlowLoader")
 

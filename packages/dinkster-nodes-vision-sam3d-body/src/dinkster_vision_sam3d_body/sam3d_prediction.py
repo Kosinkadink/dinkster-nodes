@@ -85,6 +85,7 @@ class SAM3DBody_Predict(Node):
                 ),
                 Output("mhr_pose_data", TypeExpr.concrete(MHR_POSE_DATA_TYPE)),
             ),
+            occupies=("gpu",),
         )
         inputs = {
             spec.id: MappingSource.copy(spec.id) for spec in schema.inputs if spec.id != "regions"

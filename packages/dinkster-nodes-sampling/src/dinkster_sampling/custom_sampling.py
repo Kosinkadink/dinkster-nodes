@@ -127,6 +127,7 @@ def _schema(node_type: str, inputs: tuple[Input | Section, ...]) -> NodeSchema:
         node_type=node_type,
         category="model/sampling/custom",
         body=(*inputs, Output("output", _LATENT), Output("denoised_output", _LATENT)),
+        occupies=("gpu",),
     )
 
 

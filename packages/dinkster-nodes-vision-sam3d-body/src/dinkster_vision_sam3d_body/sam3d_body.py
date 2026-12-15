@@ -47,6 +47,7 @@ class SAM3DBody_Loader(Node):
                 ),
                 Output("sam3d_body_model", TypeExpr.concrete(SAM3D_BODY_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SAM3DBody_Loader")
 

@@ -265,6 +265,7 @@ class CheckpointLoaderSimple(Node):
                         ),
                     ),
                 ),
+                occupies=("gpu",),
             ),
             "CheckpointLoaderSimple",
         )
@@ -367,6 +368,7 @@ class ControlNetLoader(Node):
                     "load controlnet",
                     "controlnet loader",
                 ),
+                occupies=("gpu",),
             ),
             "ControlNetLoader",
         )
@@ -396,6 +398,7 @@ class DiffControlNetLoader(Node):
                     _asset("control_net_name", "model/controlnet"),
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
+                occupies=("gpu",),
             ),
             "DiffControlNetLoader",
         )
@@ -495,6 +498,7 @@ class UNETLoader(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                occupies=("gpu",),
             ),
             "UNETLoader",
         )
@@ -690,6 +694,7 @@ class CLIPLoader(Node):
                     ),
                     Output("CLIP", _CLIP),
                 ),
+                occupies=("gpu",),
             ),
             "CLIPLoader",
         )
@@ -740,6 +745,7 @@ class DualCLIPLoader(Node):
                     ),
                     Output("CLIP", _CLIP),
                 ),
+                occupies=("gpu",),
             ),
             "DualCLIPLoader",
         )
@@ -775,6 +781,7 @@ class CLIPVisionLoader(Node):
                     _asset("clip_name", "model/clip-vision"),
                     Output("CLIP_VISION", _CLIP_VISION),
                 ),
+                occupies=("gpu",),
             ),
             "CLIPVisionLoader",
         )
@@ -803,6 +810,7 @@ class StyleModelLoader(Node):
                     _asset("style_model_name", "model/style"),
                     Output("STYLE_MODEL", _STYLE_MODEL),
                 ),
+                occupies=("gpu",),
             ),
             "StyleModelLoader",
         )

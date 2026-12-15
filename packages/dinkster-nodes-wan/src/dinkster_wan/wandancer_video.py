@@ -95,6 +95,7 @@ class WanDancerVideo(Node):
                     tooltip="Empty latent.",
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanDancerVideo")
 

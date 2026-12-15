@@ -188,6 +188,7 @@ class RenderUVAtlas(Node):
                 ),
                 Output("image", TypeExpr.concrete(IMAGE_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "RenderUVAtlas")
 

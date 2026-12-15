@@ -143,6 +143,7 @@ class MiniMaxH3ImageToVideo(Node):
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "MiniMaxH3ImageToVideo")
 
@@ -241,6 +242,7 @@ class MiniMaxH3AddGuide(Node):
                 ),
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "MiniMaxH3AddGuide")
 

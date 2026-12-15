@@ -182,6 +182,7 @@ class SAM3_Detect(Node):
                 Output("masks", TypeExpr.concrete(MASK_TYPE)),
                 Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "SAM3_Detect")
         rule = declared.replacements[0]

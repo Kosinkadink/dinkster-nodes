@@ -93,6 +93,7 @@ class BakeTextureFromViews(Node):
                     Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="image"),
                     Output("MASK", TypeExpr.concrete(MASK_TYPE), label="confidence"),
                 ),
+                occupies=("gpu",),
             ),
             "BakeTextureFromViews",
         )

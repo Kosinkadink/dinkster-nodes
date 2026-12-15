@@ -182,6 +182,7 @@ class MOSSImageControl(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "MOSSImageControl")
 
@@ -281,6 +282,7 @@ class TextEncodeMOSSImageEdit(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeMOSSImageEdit")
 

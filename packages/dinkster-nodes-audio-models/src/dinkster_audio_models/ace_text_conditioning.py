@@ -143,6 +143,7 @@ class TextEncodeAceStepAudio(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeAceStepAudio")
 
@@ -247,6 +248,7 @@ class TextEncodeAceStepAudio15(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeAceStepAudio1.5")
 

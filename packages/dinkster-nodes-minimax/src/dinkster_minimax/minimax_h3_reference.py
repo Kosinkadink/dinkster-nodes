@@ -119,6 +119,7 @@ class MiniMaxH3ReferenceToVideo(Node):
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "MiniMaxH3ReferenceToVideo")
 

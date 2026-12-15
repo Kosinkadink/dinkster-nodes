@@ -91,6 +91,7 @@ class WanFunControlToVideo(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanFunControlToVideo")
 
@@ -155,6 +156,7 @@ class Wan22FunControlToVideo(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Wan22FunControlToVideo")
 
@@ -245,6 +247,7 @@ class WanVaceToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
                 Output("trim_latent", _INT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanVaceToVideo")
 
@@ -353,6 +356,7 @@ class WanPhantomSubjectToVideo(Node):
                 Output("negative_img_text", _CONDITIONING),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanPhantomSubjectToVideo")
 

@@ -203,6 +203,7 @@ class TextGenerate(Node):
                 Output("thinking", _STRING, label="thinking"),
                 Output("model_state", TypeExpr.concrete(MODEL_STATE_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextGenerate")
 

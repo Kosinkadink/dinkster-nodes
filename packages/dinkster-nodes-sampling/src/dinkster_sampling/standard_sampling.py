@@ -185,6 +185,7 @@ class KSampler(Node):
                     ),
                     Output("LATENT", _LATENT, tooltip="The denoised latent."),
                 ),
+                occupies=("gpu",),
             ),
             "KSampler",
         )
@@ -285,6 +286,7 @@ class KSamplerAdvanced(Node):
                     ),
                     Output("LATENT", _LATENT),
                 ),
+                occupies=("gpu",),
             ),
             "KSamplerAdvanced",
         )

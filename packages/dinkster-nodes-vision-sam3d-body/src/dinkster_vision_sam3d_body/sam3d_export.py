@@ -290,6 +290,7 @@ class BuildPoseFile(Node):
                 ),
                 Output("model_3d", TypeExpr.concrete(FILE_3D_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "BuildPoseFile")
 

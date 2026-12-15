@@ -75,6 +75,7 @@ class WanCameraImageToVideo(Node):
                 Output("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("latent", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanCameraImageToVideo")
 

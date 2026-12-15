@@ -126,6 +126,7 @@ class SDPoseKeypointExtractor(Node):
                     tooltip="Body, feet, face and hand skeletons in the source image coordinates.",
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SDPoseKeypointExtractor")
 

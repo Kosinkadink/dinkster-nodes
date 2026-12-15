@@ -75,6 +75,7 @@ class PiDConditioning(Node):
                     ),
                     Output("CONDITIONING", _CONDITIONING),
                 ),
+                occupies=("gpu",),
             ),
             "PiDConditioning",
         )
