@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import dataclass
 from typing import cast
 
@@ -20,20 +19,9 @@ from dinkster_api.v1 import (
     coerce_compositor_recipe,
 )
 from dinkster_api.v1 import IMAGE_DOCUMENT_TYPE as LAYERS_TYPE
+from dinkster_pack_helpers.input_values import finite_number
 
 from .support import check_output_size
-
-
-def _finite_number(value: object, subject: str) -> float:
-    if type(value) not in (int, float):
-        raise TypeError(f"{subject} must be a number")
-    try:
-        result = float(cast("int | float", value))
-    except OverflowError as exc:
-        raise ValueError(f"{subject} must be finite") from exc
-    if not math.isfinite(result):
-        raise ValueError(f"{subject} must be finite")
-    return result
 
 
 def _validate_name(value: object, subject: str) -> None:
@@ -96,7 +84,7 @@ class CompositorSourceLayer:
             "layer rotation": self.rotation,
             "layer opacity": self.opacity,
         }
-        normalized = {name: _finite_number(value, name) for name, value in values.items()}
+        normalized = {name: finite_number(value, name) for name, value in values.items()}
         if not 1.0 <= normalized["layer width"] <= MAX_COMPOSITOR_DIMENSION:
             raise ValueError(f"layer width must be between 1 and {MAX_COMPOSITOR_DIMENSION}")
         if not 1.0 <= normalized["layer height"] <= MAX_COMPOSITOR_DIMENSION:

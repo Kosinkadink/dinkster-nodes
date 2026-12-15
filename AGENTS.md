@@ -17,7 +17,8 @@ it is put somewhere else.
   missing helper or constant there; do not define a copy in a pack.
   `tests/test_shared_declaration_helpers.py` fails on a pack-local redefinition.
 - **Code two packs need:** `packages/dinkster-pack-helpers`, which registers no
-  nodes and owns no types.
+  nodes and owns no types. `tests/test_cross_file_copies.py` fails when two
+  source files carry the same 10 or more logical lines.
 - **A value type:** registered by the function the pack's manifest names as
   `[pack.entry] types`. Image, mask, latent, audio, video, and SVG types belong
   to the engine: call its registration helpers (`register_media_types` and the
