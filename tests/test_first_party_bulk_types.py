@@ -21,6 +21,8 @@ def test_first_party_bulk_types_declare_their_size(manifest_path: Path) -> None:
     manifest = load_manifest(manifest_path)
     if manifest.types_entry is None:
         return
+    register = resolve_entry(manifest.types_entry)
+    assert callable(register)
     registry = TypeRegistry()
     register_core_types(registry)
     with registry.registering_pack(
@@ -29,7 +31,7 @@ def test_first_party_bulk_types_declare_their_size(manifest_path: Path) -> None:
         allow_bare=manifest.publisher == "dinkster",
         uses=manifest.uses_types,
     ):
-        resolve_entry(manifest.types_entry)(registry)
+        register(registry)
     undeclared = [
         type_id
         for type_id in (IMAGE_TYPE, MASK_TYPE, LATENT_TYPE)
