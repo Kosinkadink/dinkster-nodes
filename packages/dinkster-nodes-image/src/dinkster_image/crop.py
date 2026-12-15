@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
+    MEDIA_DEFAULT_WINDOW_BYTES,
     REGION_TYPE,
     VIDEO_TYPE,
     Choice,
@@ -55,12 +56,15 @@ from dinkster_api.v1 import (
     assemble_video,
     bind_video_value,
     coerce_video,
+    copy_media_semantics,
     crop_edit,
     disassemble_video,
     edit_video,
     effective_video_facts,
+    is_edited_media,
     iter_video_pixels,
     materialize_image,
+    open_media_window,
     resolver_from_env,
 )
 from dinkster_pack_helpers.batch_resize import (
@@ -329,19 +333,10 @@ def _cut_media(value: Any, boxes: Sequence[Box], *, is_mask: bool) -> Any:
     return _cut(frames, boxes)
 
 
-def _sized_crop(value: Any, kind: str, size: Record) -> Any:
-    if size.key == "as_cropped":
-        return value
-    import torch
-
+def _resize_batch_tensor(pixels: Any, width: int, height: int, fit: str) -> Any:
     from .size import resize
 
-    parts = disassemble_video(coerce_video(value)) if kind == "video" else None
-    pixels = torch.as_tensor(parts["images"]) if parts else materialize_image(value)
-    if kind == "mask":
-        pixels = pixels.unsqueeze(-1)
-    width, height = int(cast(int, size["width"])), int(cast(int, size["height"]))
-    if str(size["fit"]) == "pad":
+    if fit == "pad":
         scale = min(width / pixels.shape[2], height / pixels.shape[1])
         kept_width = max(1, min(width, round_half_up(pixels.shape[2] * scale)))
         kept_height = max(1, min(height, round_half_up(pixels.shape[1] * scale)))
@@ -349,16 +344,58 @@ def _sized_crop(value: Any, kind: str, size: Record) -> Any:
         result = pixels.new_zeros((pixels.shape[0], height, width, pixels.shape[-1]))
         left, top = (width - kept_width) // 2, (height - kept_height) // 2
         result[:, top : top + kept_height, left : left + kept_width] = kept
-    else:
-        result = resize(pixels, width, height, "bilinear")
-    if parts:
+        return result
+    return resize(pixels, width, height, "bilinear")
+
+
+def _sized_crop(value: Any, kind: str, size: Record) -> Any:
+    if size.key == "as_cropped":
+        return value
+    import torch
+
+    width, height = int(cast(int, size["width"])), int(cast(int, size["height"]))
+    fit = str(size["fit"])
+    if kind == "video":
+        parts = disassemble_video(coerce_video(value), deferred=True)
+        images = parts["images"]
+        if is_edited_media(images):
+            edited = cast(Any, images)
+            total = int(edited.shape[0])
+            channels = int(edited.shape[3])
+            frame_bytes = max(1, int(edited.max_stage_frame_bytes))
+            window_bytes = max(MEDIA_DEFAULT_WINDOW_BYTES, frame_bytes)
+            chunk_size = max(1, MEDIA_DEFAULT_WINDOW_BYTES // frame_bytes)
+            out: np.ndarray | None = None
+            with open_media_window(edited, max_window_bytes=window_bytes) as reader:
+                for start in range(0, total, chunk_size):
+                    count = min(chunk_size, total - start)
+                    chunk = torch.as_tensor(reader.read(start, count, normalize=False))
+                    resized_chunk = _resize_batch_tensor(chunk, width, height, fit).cpu().numpy()
+                    if out is None:
+                        out = np.empty((total, height, width, channels), dtype=resized_chunk.dtype)
+                    out[start : start + count] = resized_chunk
+            resized_images: Any = copy_media_semantics(
+                images,
+                out
+                if out is not None
+                else np.empty((0, height, width, channels), dtype=np.float32),
+            )
+        else:
+            resized_images = copy_media_semantics(
+                images,
+                _resize_batch_tensor(torch.as_tensor(images), width, height, fit).cpu().numpy(),
+            )
         return assemble_video(
-            result.cpu().numpy(),
+            resized_images,
             audio=parts["audio"],
             fps=parts["fps"],
             bit_depth=str(parts["bit_depth"] or "auto"),
             color_space="sRGB",
         )
+    pixels = materialize_image(value)
+    if kind == "mask":
+        pixels = pixels.unsqueeze(-1)
+    result = _resize_batch_tensor(pixels, width, height, fit)
     return result[..., 0] if kind == "mask" else result
 
 
@@ -936,6 +973,37 @@ def _even_video_box(box: Box, width: int, height: int) -> Box:
     return (x, y, x + w, y + h) if w and h else (0, 0, width, height)
 
 
+def _cut_windowed_video_images(images: Any, boxes: Sequence[Box]) -> Any:
+    if not is_edited_media(images):
+        return _cut(images, boxes)
+    total = int(images.shape[0])
+    channels = int(images.shape[3])
+    first_left, first_top, first_right, first_bottom = boxes[0]
+    box_w = first_right - first_left
+    box_h = first_bottom - first_top
+    same_size = all((b[2] - b[0]) == box_w and (b[3] - b[1]) == box_h for b in boxes)
+    if not same_size:
+        return _cut(materialize_image(images).detach().cpu().numpy(), boxes)
+    frame_bytes = max(1, int(images.max_stage_frame_bytes))
+    window_bytes = max(MEDIA_DEFAULT_WINDOW_BYTES, frame_bytes)
+    chunk_size = max(1, MEDIA_DEFAULT_WINDOW_BYTES // frame_bytes)
+    out: np.ndarray | None = None
+    with open_media_window(images, max_window_bytes=window_bytes) as reader:
+        for start in range(0, total, chunk_size):
+            count = min(chunk_size, total - start)
+            chunk = reader.read(start, count, normalize=False)
+            if out is None:
+                out = np.empty((total, box_h, box_w, channels), dtype=chunk.dtype)
+            for local_idx in range(count):
+                idx = start + local_idx
+                left, top, right, bottom = boxes[min(idx, len(boxes) - 1)]
+                out[idx] = chunk[local_idx, top:bottom, left:right, ...]
+    return copy_media_semantics(
+        images,
+        out if out is not None else np.empty((0, box_h, box_w, channels), dtype=np.float32),
+    )
+
+
 def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
     """One box is recorded on the video and cut when it is saved or decoded;
     a box per frame needs the frames."""
@@ -949,21 +1017,30 @@ def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
         )
         if "components" not in value or value["edits"]:
             return edited
-        # Frames held in memory are cut now; the whole sound is kept.
+        # Record a lazy crop edit on EditedImage components or slice dense arrays in place.
         components = dict(cast("Mapping[str, object]", value["components"]))
-        pixels = coerce_video(
-            {"components": {**components, "audio": None}, "edits": edited["edits"]}
-        )
+        raw_images = components["images"]
+        if is_edited_media(raw_images):
+            cut_images: Any = record_media_edits(
+                raw_images,
+                (crop_edit(left, top, right - left, bottom - top),),
+                is_mask=False,
+            )
+        else:
+            cut_images = copy_media_semantics(
+                raw_images,
+                np.ascontiguousarray(cast(Any, raw_images)[:, top:bottom, left:right, ...]),
+            )
         return assemble_video(
-            disassemble_video(pixels)["images"],
+            cut_images,
             audio=components["audio"],
             fps=components["fps"],
             bit_depth=str(components["bit_depth"]),
             color_space="sRGB",
         )
-    parts = disassemble_video(coerce_video(value))
+    parts = disassemble_video(coerce_video(value), deferred=True)
     return assemble_video(
-        _cut(parts["images"], boxes),
+        _cut_windowed_video_images(parts["images"], boxes),
         audio=parts["audio"],
         fps=parts["fps"],
         bit_depth=str(parts["bit_depth"] or "auto"),

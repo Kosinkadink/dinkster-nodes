@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Mapping
 from fractions import Fraction
 from io import BytesIO
-from typing import BinaryIO, cast
+from typing import Any, BinaryIO, cast
 
 import numpy as np
 from dinkster_api.v1 import (
@@ -1231,34 +1231,53 @@ class SaveVideo(Node):
         )
         container = {"vp9": "webm", "av1": "webm", "prores": "mov", "ffv1": "mkv"}.get(name, "mp4")
         diagnostics: list[Mapping[str, object]] = []
-        with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
-            suffix, mime = save_video_stream(
+        bit_depth_arg = (
+            "16"
+            if name == "ffv1" and format.get("bit_depth", "16-bit") == "16-bit"
+            else "8"
+            if name == "ffv1"
+            else {"8-bit": "8", "10-bit": "10"}.get(str(format.get("bit_depth")), "auto")
+        )
+
+        def _encode_to(stream: BinaryIO) -> tuple[str, str]:
+            return save_video_stream(
                 value,
-                cast(BinaryIO, encoded),
+                stream,
                 container=container,
                 codec=name,
                 crf=cast(float | None, format.get("crf")),
                 profile=str(format.get("profile", "auto")),
-                bit_depth="16"
-                if name == "ffv1" and format.get("bit_depth", "16-bit") == "16-bit"
-                else "8"
-                if name == "ffv1"
-                else {"8-bit": "8", "10-bit": "10"}.get(str(format.get("bit_depth")), "auto"),
+                bit_depth=bit_depth_arg,
                 on_diagnostic=diagnostics.append,
                 metadata=embedded,
                 ping_pong=ping_pong,
                 loop_count=loop_count,
                 trim_to_audio=trim_to_audio and video.variant == "images",
             )
-            encoded.seek(0)
-            ref = writer.save_stream(
-                target,
-                cast(BinaryIO, encoded),
-                suffix=suffix,
-                media_type=mime,
-                limit=ENCODED_MEDIA_LIMIT_BYTES,
+
+        save_direct = getattr(writer, "save_direct", None)
+        if callable(save_direct):
+            ref = cast(
+                Any,
+                save_direct(
+                    target,
+                    _encode_to,
+                    limit=ENCODED_MEDIA_LIMIT_BYTES,
+                ),
             )
             attach_saved_artifact(ref.to_wire())
+        else:
+            with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
+                suffix, mime = _encode_to(cast(BinaryIO, encoded))
+                encoded.seek(0)
+                ref = writer.save_stream(
+                    target,
+                    cast(BinaryIO, encoded),
+                    suffix=suffix,
+                    media_type=mime,
+                    limit=ENCODED_MEDIA_LIMIT_BYTES,
+                )
+                attach_saved_artifact(ref.to_wire())
         for diagnostic in diagnostics:
             if diagnostic["code"] == "transparency_over_black":
                 report_log("info", str(diagnostic["message"]), data={"code": diagnostic["code"]})
