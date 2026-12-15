@@ -7,22 +7,18 @@ from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
-    CORE_COMBO,
     ComboOption,
     ComboWidget,
     Input,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_audio,
     with_identity_replacement,
 )
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 
 
 def _match_audio_sample_rates(

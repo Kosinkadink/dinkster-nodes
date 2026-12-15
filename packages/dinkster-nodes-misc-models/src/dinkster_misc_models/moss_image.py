@@ -11,11 +11,9 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_TYPE,
-    CONDITIONING_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
     REGION_TYPE,
     VAE_TYPE,
@@ -40,11 +38,9 @@ from dinkster_pack_helpers.conditioning import (
     conditioning_set_values,
     conditioning_set_values_with_timestep_range,
 )
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
 _EDIT_FORMATS = {
     "ai-toolkit": ("index_timestep_zero_isolated", True),

@@ -8,10 +8,6 @@ from typing import cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_INT,
-    CORE_STRING,
-    POINTS_TYPE,
     BooleanWidget,
     Input,
     Node,
@@ -21,14 +17,12 @@ from dinkster_api.v1 import (
     Point,
     Points,
     StringWidget,
-    TypeExpr,
     coerce_points,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_INT = TypeExpr.concrete(CORE_INT)
-_STRING = TypeExpr.concrete(CORE_STRING)
-_POINTS = TypeExpr.concrete(POINTS_TYPE)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 
 class TextToPoints(Node):

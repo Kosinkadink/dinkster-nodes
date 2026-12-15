@@ -1,10 +1,11 @@
 [project]
 name = "dinkster-nvidia-rtx"
-version = "0.0.1"
+version = "0.0.2"
 description = "NVIDIA RTX video enhancement, HDR and frame generation"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
+    "dinkster-pack-helpers>=0.0.18,<1",
     "dinkster-api>=0.0.20,<0.1",
     "dinkster-inference",
     "torch",
@@ -26,3 +27,6 @@ packages = ["src/dinkster_nvidia_rtx"]
 [tool.hatch.build.targets.wheel.force-include]
 "dinkster-pack.toml" = "dinkster_nvidia_rtx/dinkster-pack.toml"
 "locales" = "dinkster_nvidia_rtx/locales"
+
+[tool.uv.sources]
+dinkster-pack-helpers = { workspace = true }

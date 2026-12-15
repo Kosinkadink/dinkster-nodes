@@ -10,7 +10,6 @@ from dataclasses import replace
 from typing import Any, BinaryIO, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
     CORE_COMBO,
     CORE_STRING,
     MOUNT_TYPE,
@@ -40,8 +39,8 @@ from dinkster_api.v1 import (
     attach_saved_artifact,
     materialize_audio,
 )
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
 
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
 _MP3 = ("V0", "128k", "320k")
 _OPUS = ("64k", "96k", "128k", "192k", "320k")
 

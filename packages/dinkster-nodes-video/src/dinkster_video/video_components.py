@@ -9,11 +9,6 @@ from fractions import Fraction
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    IMAGE_TYPE,
-    VIDEO_TYPE,
     ComboOption,
     ComboWidget,
     Formula,
@@ -42,12 +37,11 @@ from dinkster_api.v1 import (
     video_from_source,
     with_identity_replacement,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 
 
 class CreateVideo(Node):

@@ -11,10 +11,8 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     ASSET_TYPE,
     COLOR_TYPE,
-    CORE_INT,
     IMAGE_TYPE,
     IMAGE_WORKING_SET_LIMIT_BYTES,
-    MASK_TYPE,
     AssetError,
     AssetRef,
     AssetWidget,
@@ -50,10 +48,10 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
 
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_INT = TypeExpr.concrete(CORE_INT)
 _IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff")
 _MAX_IMAGE_DIMENSION = 16_384
 _MAX_IMAGE_FRAMES = 4096

@@ -6,7 +6,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CLIP_TYPE,
-    CONDITIONING_TYPE,
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
@@ -23,8 +22,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
 
 
 class MiniMaxMusic3TextEncode(Node):

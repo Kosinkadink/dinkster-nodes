@@ -5,24 +5,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    LATENT_TYPE,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _SEEDVR2_LATENT_CHANNELS = 16
 

@@ -7,9 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -26,20 +23,14 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     resize_spatial,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 _IMAGES = TypeExpr.list_of(_IMAGE)
 
 
 _LATENTS = TypeExpr.list_of(_LATENT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
 
 
 def _batch_size() -> Input:

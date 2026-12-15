@@ -10,13 +10,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    MODEL_TYPE,
-    SIGMAS_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
@@ -32,31 +25,16 @@ from dinkster_api.v1 import (
     ReplacementNode,
     ReplacementRule,
     StringWidget,
-    TypeExpr,
     materialize_latent,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _CATEGORY = "model/sampling/sigmas"
 

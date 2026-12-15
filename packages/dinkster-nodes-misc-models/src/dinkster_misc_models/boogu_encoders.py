@@ -8,11 +8,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_STRING,
-    IMAGE_TYPE,
-    VAE_TYPE,
     Group,
     Input,
     Item,
@@ -23,22 +18,16 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
 class TextEncodeBooguEdit(Node):

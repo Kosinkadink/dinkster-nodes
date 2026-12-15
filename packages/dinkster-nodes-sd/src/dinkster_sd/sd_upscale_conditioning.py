@@ -7,30 +7,21 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 def _float(

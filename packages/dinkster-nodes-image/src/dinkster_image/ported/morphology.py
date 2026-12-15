@@ -9,7 +9,6 @@ from typing import Any
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_INT,
-    IMAGE_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -21,8 +20,8 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _OPERATIONS = ("erode", "dilate", "open", "close", "gradient", "bottom_hat", "top_hat")
 
 

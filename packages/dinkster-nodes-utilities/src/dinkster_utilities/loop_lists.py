@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CORE_INT,
     Formula,
     Group,
     Input,
@@ -16,8 +15,8 @@ from dinkster_api.v1 import (
     Value,
     list_children,
 )
+from dinkster_pack_helpers.declaration_types import INT as INT
 
-INT = TypeExpr.concrete(CORE_INT)
 T = TypeExpr.variable("T")
 LIST_T = TypeExpr.list_of(T)
 

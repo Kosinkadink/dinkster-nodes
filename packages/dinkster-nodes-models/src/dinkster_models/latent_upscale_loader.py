@@ -8,8 +8,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    LATENT_UPSCALE_MODEL_TYPE,
     AssetRef,
     AssetWidget,
     Input,
@@ -17,15 +15,11 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-
-_LATENT_UPSCALE_MODEL = TypeExpr.concrete(LATENT_UPSCALE_MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
+from dinkster_pack_helpers.declaration_types import LATENT_UPSCALE_MODEL as _LATENT_UPSCALE_MODEL
 
 
 def _asset_path(model_name: object) -> str:

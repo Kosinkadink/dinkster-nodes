@@ -59,21 +59,14 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
 _MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
-_MASK = TypeExpr.concrete(MASK_TYPE)
+
 _SEARCH = ("image", "mask", "video")
-
-
-def _integer(name: str, default: int, minimum: int = 0, maximum: int = 16384) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=1),
-    )
 
 
 def _indexes(*, ranges: bool = False) -> Input:
@@ -331,7 +324,7 @@ class Batch(Node):
                         ("inputcount", *(f"{name}_{index}" for index in range(1, 1001)))
                     ),
                     source_body=(
-                        _integer("inputcount", 2, 2, 1000),
+                        _integer("inputcount", 2, 2, 1000, step=1),
                         *(
                             Input(f"{name}_{index}", media, required=name == "mask" or index == 1)
                             for index in range(1, 1001)
@@ -390,7 +383,7 @@ class SplitBatch(Node):
             body=(
                 Input("batch", _MEDIA, accepts_edits=True),
                 Output("first", _MEDIA),
-                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1, step=1),
                 Output("second", _MEDIA, own_row=True),
             ),
             replacements=tuple(
@@ -444,7 +437,7 @@ class SplitBatch(Node):
                     migration=ReplacementMigration((name, "split_index")),
                     source_body=(
                         Input(name, TypeExpr.concrete(output)),
-                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
+                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1, step=1),
                         Output(f"{output}_A", TypeExpr.concrete(output)),
                         Output("A_count", TypeExpr.concrete(CORE_INT)),
                         Output(f"{output}_B", TypeExpr.concrete(output)),
@@ -485,16 +478,23 @@ class PickFromBatch(Node):
                     options=(
                         Option(
                             "range",
-                            rows=(_integer("start", 0, -16384), Use("count")),
+                            rows=(_integer("start", 0, -16384, 16384, step=1), Use("count")),
                         ),
-                        Option("every nth", rows=(_integer("nth", 2, 1), _integer("offset", 0))),
+                        Option(
+                            "every nth",
+                            rows=(
+                                _integer("nth", 2, 1, 16384, step=1),
+                                _integer("offset", 0, 0, 16384, step=1),
+                            ),
+                        ),
                         Option("evenly spaced", rows=(Use("count"),)),
                         Option("indexes", rows=(_indexes(ranges=True),)),
                         Option(
-                            "random", rows=(Use("count"), _integer("seed", 0, 0, (1 << 53) - 1))
+                            "random",
+                            rows=(Use("count"), _integer("seed", 0, 0, (1 << 53) - 1, step=1)),
                         ),
                     ),
-                    shared=(_integer("count", 1),),
+                    shared=(_integer("count", 1, 0, 16384, step=1),),
                     default="range",
                 ),
                 Section(
@@ -531,18 +531,18 @@ class PickFromBatch(Node):
                     ),
                     source_body=(
                         Input("input", _MEDIA),
-                        _integer("start_index", 0, -4096, 4096),
-                        _integer("end_index", -1, -4096, 4096),
-                        _integer("num_frames", 1, 1, 4096),
+                        _integer("start_index", 0, -4096, 4096, step=1),
+                        _integer("end_index", -1, -4096, 4096, step=1),
+                        _integer("num_frames", 1, 1, 4096, step=1),
                         Input(
                             "randomness",
                             TypeExpr.concrete(CORE_FLOAT),
                             default=1.0,
                             widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                         ),
-                        _integer("min_distance", 0, 0, 4096),
-                        _integer("max_distance", 0, 0, 4096),
-                        _integer("seed", 0, 0, (1 << 64) - 1),
+                        _integer("min_distance", 0, 0, 4096, step=1),
+                        _integer("max_distance", 0, 0, 4096, step=1),
+                        _integer("seed", 0, 0, (1 << 64) - 1, step=1),
                         Output("output", _MEDIA),
                     ),
                     cases=tuple(
@@ -705,8 +705,8 @@ class PickFromBatch(Node):
                         ("start_index", "num_frames", "images", "masks")
                     ),
                     source_body=(
-                        _integer("start_index", 0, -1, 4096),
-                        _integer("num_frames", 1, 1, 4096),
+                        _integer("start_index", 0, -1, 4096, step=1),
+                        _integer("num_frames", 1, 1, 4096, step=1),
                         Input("images", TypeExpr.concrete(IMAGE_TYPE), required=False),
                         Input("masks", _MASK, required=False),
                         Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
@@ -775,8 +775,8 @@ class PickFromBatch(Node):
                         migration=ReplacementMigration((name, "select_every_nth", skip)),
                         source_body=(
                             Input(name, TypeExpr.concrete(output)),
-                            _integer("select_every_nth", 1, 1, 2**53 - 1),
-                            _integer(skip, 0, 0, 2**53 - 1),
+                            _integer("select_every_nth", 1, 1, 2**53 - 1, step=1),
+                            _integer(skip, 0, 0, 2**53 - 1, step=1),
                             Output(output, TypeExpr.concrete(output)),
                             Output("count", TypeExpr.concrete(CORE_INT)),
                         ),
@@ -976,11 +976,11 @@ class EditBatch(Node):
                         Option("insert at indexes", rows=(Input("insert", _MEDIA), Use("indexes"))),
                         Option("replace", rows=(Input("replacement", _MEDIA), Use("indexes"))),
                         Option("reverse"),
-                        Option("shuffle", rows=(_integer("seed", 0, 0, (1 << 53) - 1),)),
+                        Option("shuffle", rows=(_integer("seed", 0, 0, (1 << 53) - 1, step=1),)),
                         Option(
                             "repeat",
                             rows=(
-                                _integer("times", 2, 1, 4096),
+                                _integer("times", 2, 1, 4096, step=1),
                                 Input(
                                     "order",
                                     TypeExpr.concrete(CORE_COMBO),
@@ -991,7 +991,7 @@ class EditBatch(Node):
                                 ),
                             ),
                         ),
-                        Option("spread", rows=(_integer("gap", 1, 0, 4096),)),
+                        Option("spread", rows=(_integer("gap", 1, 0, 4096, step=1),)),
                         Option(
                             "drop empty masks",
                             rows=(
@@ -1101,7 +1101,7 @@ class EditBatch(Node):
                     ),
                     source_body=(
                         Input("images", TypeExpr.concrete(IMAGE_TYPE)),
-                        _integer("empty_frames_per_image", 1, 0, 4096),
+                        _integer("empty_frames_per_image", 1, 0, 4096, step=1),
                         Input(
                             "pad_frame_value",
                             TypeExpr.concrete(CORE_FLOAT),
@@ -1275,7 +1275,7 @@ class EditBatch(Node):
                     migration=ReplacementMigration(("images", "repeats", "mask")),
                     source_body=(
                         Input("images", TypeExpr.concrete(IMAGE_TYPE)),
-                        _integer("repeats", 1, 1, 4096),
+                        _integer("repeats", 1, 1, 4096, step=1),
                         Input("mask", _MASK, required=False),
                         Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
                         Output("MASK", _MASK),
@@ -1374,7 +1374,7 @@ class EditBatch(Node):
                         migration=ReplacementMigration((name, "multiply_by")),
                         source_body=(
                             Input(name, TypeExpr.concrete(output)),
-                            _integer("multiply_by", 1, 1, 2**53 - 1),
+                            _integer("multiply_by", 1, 1, 2**53 - 1, step=1),
                             Output(output, TypeExpr.concrete(output)),
                             Output("count", TypeExpr.concrete(CORE_INT)),
                         ),

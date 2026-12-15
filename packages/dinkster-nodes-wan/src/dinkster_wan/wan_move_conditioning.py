@@ -6,13 +6,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    POINTS_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -25,23 +18,16 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.video_latent import empty_video_latent
 
 from .wan_move_tracks import points_tensors
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_POINTS = TypeExpr.concrete(POINTS_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
 
 
 def _positions(tracks: Any, visibility: Any, ratios: list[int], height: int, width: int) -> Any:

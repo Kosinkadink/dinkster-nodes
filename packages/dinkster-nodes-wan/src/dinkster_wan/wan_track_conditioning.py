@@ -7,14 +7,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -22,43 +14,26 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.video_latent import empty_video_latent
 
 from .wan_image_conditioning import WanImageToVideo
 
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
 _FIXED_LENGTH = 121
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def parse_json_tracks(tracks: str | Sequence[str]) -> list[Any]:

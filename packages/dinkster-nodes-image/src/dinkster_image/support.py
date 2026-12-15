@@ -10,7 +10,6 @@ from typing import Any, ParamSpec, TypeVar, cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_COMBO,
     IMAGE_WORKING_SET_LIMIT_BYTES,
     Choice,
     ComboWidget,
@@ -30,11 +29,11 @@ from dinkster_api.v1 import (
     is_edited_media,
     parse_color,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as COMBO
 
 MAX_IMAGE_BYTES = IMAGE_WORKING_SET_LIMIT_BYTES
 MAX_DIMENSION = 16_384
 
-COMBO = TypeExpr.concrete(CORE_COMBO)
 
 P = ParamSpec("P")
 R = TypeVar("R")

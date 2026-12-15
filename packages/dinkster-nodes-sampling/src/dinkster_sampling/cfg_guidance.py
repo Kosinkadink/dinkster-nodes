@@ -9,9 +9,7 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
-    CORE_FLOAT,
     CORE_INT,
-    MODEL_TYPE,
     BooleanWidget,
     Input,
     MappingSource,
@@ -27,11 +25,8 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 def optimized_scale(positive: Any, negative: Any) -> Any:

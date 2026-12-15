@@ -8,12 +8,6 @@ from dataclasses import replace
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    MASK_TYPE,
     REGION_TYPE,
     Choice,
     ColorWidget,
@@ -36,6 +30,12 @@ from dinkster_api.v1 import (
     Use,
     image_math,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from scipy import ndimage
 
 from .migration import with_v1_migration
@@ -73,13 +73,6 @@ from .support import (
 
 overlay_rgba = image_math.overlay_rgba
 text_coverage = image_math.text_coverage
-
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-MASK = TypeExpr.concrete(MASK_TYPE)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-STRING = TypeExpr.concrete(CORE_STRING)
 
 
 def _color_input(

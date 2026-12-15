@@ -34,8 +34,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
 
 
 def _sample_at_time(seconds: float, rate: int) -> int:

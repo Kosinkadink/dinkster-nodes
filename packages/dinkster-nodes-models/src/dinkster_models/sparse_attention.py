@@ -10,12 +10,6 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    MODEL_TYPE,
     BooleanWidget,
     Choice,
     ComboOption,
@@ -29,11 +23,16 @@ from dinkster_api.v1 import (
     Record,
     Section,
     StringWidget,
-    TypeExpr,
     Use,
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 HEAD_DIM = 128
 
@@ -48,24 +47,6 @@ VSA_CUBE = (4, 4, 4)
 
 
 VSA_PLAN_CACHE = 4
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
 
 def _runtime() -> tuple[Any, Any]:

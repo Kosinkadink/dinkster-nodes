@@ -8,8 +8,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    MODEL_PATCH_TYPE,
     AssetRef,
     AssetWidget,
     Input,
@@ -17,15 +15,11 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-
-_MODEL_PATCH = TypeExpr.concrete(MODEL_PATCH_TYPE)
+from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
+from dinkster_pack_helpers.declaration_types import MODEL_PATCH as _MODEL_PATCH
 
 
 def _z_image_convert(state_dict: dict[str, Any], torch: Any) -> dict[str, Any]:

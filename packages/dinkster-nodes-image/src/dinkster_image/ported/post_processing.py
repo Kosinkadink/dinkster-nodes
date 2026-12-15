@@ -9,10 +9,6 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
     BooleanWidget,
     Choice,
     ComboOption,
@@ -41,11 +37,10 @@ from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     match_image_channels,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_INT = TypeExpr.concrete(CORE_INT)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 
 def _number(

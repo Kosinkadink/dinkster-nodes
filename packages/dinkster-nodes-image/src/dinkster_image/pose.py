@@ -13,11 +13,7 @@ import cv2
 import numpy as np
 from dinkster_api.v1 import (
     COLOR_TYPE,
-    CORE_BOOLEAN,
-    CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
     MEBIBYTE,
     POINTS_TYPE,
     BooleanWidget,
@@ -41,13 +37,17 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_image,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import POSE as POSE
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from dinkster_pack_helpers.pose import (
     BODY_EDGES,
     FOOT_EDGES,
     HAND_EDGES,
     MAX_POSE_SKELETONS,
     MAX_SKELETON_KEYPOINTS,
-    POSE_TYPE,
     Pose,
     PoseKeypoint,
     PoseSkeleton,
@@ -58,11 +58,6 @@ from PIL import Image, ImageColor, ImageDraw
 
 from .support import check_output_size as _check_output_size
 
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-STRING = TypeExpr.concrete(CORE_STRING)
-POSE = TypeExpr.concrete(POSE_TYPE)
 POSE_LIST = TypeExpr.list_of(POSE)
 MAX_POSE_FRAMES = 1_024
 MAX_POSE_JSON_CHARACTERS = 16 * MEBIBYTE

@@ -7,8 +7,6 @@ from typing import Any
 from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
-    IMAGE_TYPE,
-    POINTS_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -21,12 +19,10 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
 
 from .wan_move_tracks import points_tensors
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_POINTS = TypeExpr.concrete(POINTS_TYPE)
 
 
 def _draw(

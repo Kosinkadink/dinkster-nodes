@@ -7,17 +7,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 class _ReferenceAttentionCache:

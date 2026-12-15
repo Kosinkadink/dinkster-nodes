@@ -4,16 +4,15 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    VAE_TYPE,
     Node,
     NodeSchema,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.model_file_loaders import (
     asset_input as _asset,
 )
@@ -29,10 +28,6 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     embedding_roots as _embedding_roots,
 )
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
 
 
 class LTXVAudioVAELoader(Node):

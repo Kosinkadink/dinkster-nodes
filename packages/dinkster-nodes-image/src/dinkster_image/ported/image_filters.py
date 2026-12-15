@@ -10,9 +10,6 @@ from typing import Any
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     Choice,
@@ -35,12 +32,12 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
 from PIL import Image
 
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_INT = TypeExpr.concrete(CORE_INT)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "lanczos")
 _DITHER_MODES = ("none", "floyd-steinberg", "bayer-2", "bayer-4", "bayer-8", "bayer-16")
 

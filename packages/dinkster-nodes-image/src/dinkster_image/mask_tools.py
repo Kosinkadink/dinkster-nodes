@@ -10,15 +10,8 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     COLOR_TYPE,
-    CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     CURVE_TYPE,
-    IMAGE_TYPE,
-    MASK_TYPE,
-    POINTS_TYPE,
     REGION_TYPE,
     BooleanWidget,
     Choice,
@@ -67,15 +60,15 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOL
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import POINTS as POINTS
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from PIL import Image, ImageDraw, ImageFont
 
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-MASK = TypeExpr.concrete(MASK_TYPE)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-BOOL = TypeExpr.concrete(CORE_BOOLEAN)
-STRING = TypeExpr.concrete(CORE_STRING)
-POINTS = TypeExpr.concrete(POINTS_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 

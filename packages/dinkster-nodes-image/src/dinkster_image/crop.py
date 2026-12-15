@@ -11,14 +11,7 @@ import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
     CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    MASK_TYPE,
     MEDIA_DEFAULT_WINDOW_BYTES,
-    REGION_TYPE,
-    VIDEO_TYPE,
     Choice,
     ComboOption,
     ComboWidget,
@@ -72,16 +65,15 @@ from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import REGION as _REGIONS
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_REGIONS = TypeExpr.concrete(REGION_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_INT = TypeExpr.concrete(CORE_INT)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 
 RATIOS = ("free", "1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16")
 RECTANGLE = ("x", "y", "width", "height")

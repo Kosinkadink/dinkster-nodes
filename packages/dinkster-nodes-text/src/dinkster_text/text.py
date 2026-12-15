@@ -13,7 +13,6 @@ from typing import cast
 from dinkster_api.v1 import (
     ARRAY_TYPE,
     CORE_BOOLEAN,
-    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
@@ -45,11 +44,10 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-STRING = TypeExpr.concrete(CORE_STRING)
-INT = TypeExpr.concrete(CORE_INT)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as COMBO
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 
 _ASCII_CHARACTERS = {chr(code): True for code in range(128)}
 _ASCII_WHITESPACE = " \t\n\r\v\f\x1c\x1d\x1e\x1f"

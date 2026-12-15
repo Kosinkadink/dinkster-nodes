@@ -5,38 +5,21 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.video_latent import empty_video_latent
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _integer(name: str, default: int, step: int) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=16 if name != "length" else 1, max=16384, step=step),
-    )
 
 
 def vae_encode_with_padding(
@@ -77,9 +60,9 @@ class _CosmosImageToVideoLatent(Node):
             category="model/conditioning/cosmos",
             body=(
                 Input("vae", _VAE),
-                _integer("width", cls.width_default, 16),
-                _integer("height", cls.height_default, 16),
-                _integer("length", cls.length_default, cls.length_step),
+                _integer("width", cls.width_default, 16, 16384, step=16),
+                _integer("height", cls.height_default, 16, 16384, step=16),
+                _integer("length", cls.length_default, 1, 16384, step=cls.length_step),
                 Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
                 Input("start_image", _IMAGE, required=False),
                 Input("end_image", _IMAGE, required=False),

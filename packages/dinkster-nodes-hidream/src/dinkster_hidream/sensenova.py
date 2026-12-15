@@ -9,12 +9,9 @@ from typing import Any
 from dinkster_api.v1 import (
     BLOCKED,
     CLIP_TYPE,
-    CONDITIONING_TYPE,
     CORE_BOOLEAN,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
-    LATENT_TYPE,
     Choice,
     Input,
     Node,
@@ -29,10 +26,9 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-STRING = TypeExpr.concrete(CORE_STRING)
-LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as CONDITIONING
+from dinkster_pack_helpers.declaration_types import LATENT as LATENT
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 
 
 def _protocol() -> Any:

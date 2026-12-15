@@ -1,58 +1,15 @@
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
-from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    Input,
     Node,
     NodeSchema,
-    NumberWidget,
-    Output,
-    TypeExpr,
-    initialize_inference_process,
     with_identity_replacement,
 )
-
-
-def _integer(
-    name: str, default: int, maximum: int, minimum: int = 1, step: int | None = None
-) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
-
-
-def _schema(
-    name: str,
-    category: str,
-    inputs: tuple[Input, ...],
-    display: str | None = None,
-    description: str = "",
-) -> NodeSchema:
-    return NodeSchema(
-        node_type=name,
-        display_name=display or name,
-        category=category,
-        description=description,
-        body=(
-            *inputs,
-            Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
-        ),
-    )
-
-
-def _runtime() -> tuple[Any, Any]:
-    initialize_inference_process()
-    return importlib.import_module("torch"), importlib.import_module(
-        "dinkster_inference.model_management"
-    )
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.declarations import latent_runtime as _runtime
+from dinkster_pack_helpers.declarations import latent_schema as _schema
 
 
 class EmptyLatentHunyuan3Dv2(Node):
@@ -61,7 +18,10 @@ class EmptyLatentHunyuan3Dv2(Node):
         schema = _schema(
             "dinkster.hunyuan.empty_latent_hunyuan3_dv2",
             "model/latent/hunyuan 3d",
-            (_integer("resolution", 3072, 8192), _integer("batch_size", 1, 4096)),
+            (
+                _integer("resolution", 3072, 1, 8192, step=None),
+                _integer("batch_size", 1, 1, 4096, step=None),
+            ),
             "Empty Hunyuan 3D v2 Latent",
         )
         return with_identity_replacement(schema, "EmptyLatentHunyuan3Dv2")

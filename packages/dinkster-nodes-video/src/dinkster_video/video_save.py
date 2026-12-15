@@ -12,16 +12,13 @@ from typing import Any, BinaryIO, cast
 import numpy as np
 from dinkster_api.v1 import (
     AUDIO_TYPE,
-    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
     LATENT_TYPE,
     MOUNT_TYPE,
-    VIDEO_TYPE,
     AssetError,
     AssetWriter,
     BooleanWidget,
@@ -74,19 +71,20 @@ from dinkster_api.v1 import (
 from dinkster_image.image_files import avif_crf, chosen_encoding, encoding_rows
 from dinkster_image.ported import advanced_image_encoding as encoders
 from dinkster_image.support import media_dimensions
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOL
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_STRING = TypeExpr.concrete(CORE_STRING)
-_INT = TypeExpr.concrete(CORE_INT)
-_BOOL = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 # Animated image formats: no sound, and they loop.
 _ANIMATED = ("gif", "webp", "png", "avif")
 _CODECS = ("auto", "h264", "h265", "av1", "vp9", "prores", "ffv1", *_ANIMATED)
 _NOT_ANIMATED = " and ".join(f'format != "{key}"' for key in _ANIMATED)
 _SOUND = Formula(_NOT_ANIMATED)
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
 def _animated_import(
@@ -161,10 +159,6 @@ def _animated_import(
                     )
                 )
     return ReplacementRule(from_type=source, source_body=body, cases=tuple(cases))
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
 
 
 def _switch(name: str, default: bool) -> Input:

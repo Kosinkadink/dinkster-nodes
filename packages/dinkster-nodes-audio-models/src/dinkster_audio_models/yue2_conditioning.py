@@ -7,12 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     ComboWidget,
     Input,
     Node,
@@ -21,24 +15,18 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _CATEGORY = "model/conditioning/yue2"
 
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 _MODES = ("full", "melody")
 

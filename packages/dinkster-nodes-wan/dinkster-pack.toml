@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-wan"
-version = "0.0.23"
+version = "0.0.24"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.wan"]
-requires = ["torch", "dinkster-inference", "numpy", "scipy", "einops", "dinkster-pack-helpers>=0.0.15,<1"]
+requires = ["torch", "dinkster-inference", "numpy", "scipy", "einops", "dinkster-pack-helpers>=0.0.18,<1"]
 type-namespaces = ["WAN_CAMERA_EMBEDDING"]
 
 [pack.sandbox]

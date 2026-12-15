@@ -8,10 +8,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    LATENT_TYPE,
     Choice,
     ComboOption,
     ComboWidget,
@@ -25,36 +21,18 @@ from dinkster_api.v1 import (
     Output,
     Record,
     Section,
-    TypeExpr,
     materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 from .latent import float_input, replacement
 
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
 _MAX_RESOLUTION = 16384
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=1),
-    )
 
 
 def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> Input:
@@ -275,8 +253,8 @@ class LatentCut(Node):
                 (
                     Input("samples", _LATENT),
                     _combo("dim", ("x", "y", "t")),
-                    _integer("index", 0, -_MAX_RESOLUTION, _MAX_RESOLUTION),
-                    _integer("amount", 1, 1, _MAX_RESOLUTION),
+                    _integer("index", 0, -_MAX_RESOLUTION, _MAX_RESOLUTION, step=1),
+                    _integer("amount", 1, 1, _MAX_RESOLUTION, step=1),
                 ),
                 "model/latent/advanced",
             ),
@@ -342,7 +320,7 @@ class LatentCutToBatch(Node):
                 (
                     Input("samples", _LATENT),
                     _combo("dim", ("t", "x", "y")),
-                    _integer("slice_size", 1, 1, _MAX_RESOLUTION),
+                    _integer("slice_size", 1, 1, _MAX_RESOLUTION, step=1),
                 ),
                 "model/latent/advanced",
             ),

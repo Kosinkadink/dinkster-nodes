@@ -11,7 +11,6 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_INT,
-    MODEL_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -27,14 +26,12 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _COMPILE_KEY = "torch.compile"
 
 
 _COMPILE_KWARGS_KEY = "torch_compile_kwargs"
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
 
 
 def _skip_transformer_options_guards(guard_entries: Any) -> list[bool]:
