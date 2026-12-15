@@ -1,4 +1,4 @@
-"""Track 5 GPU resource occupancy declarations across first-party packs."""
+"""GPU resource occupancy declarations across first-party packs."""
 
 from __future__ import annotations
 
