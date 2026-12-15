@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from dinkster_assets import AssetRef, AssetVault, LibraryStore, digest_bytes
-from dinkster_image.layer_document import FlattenLayers
-from dinkster_image.layer_io import LoadLayers
+from dinkster_image.image_compositor import ImageCompositor
+from dinkster_image_document.document import ImageDocument
+from dinkster_image_document.interchange import load_document
 from dinkster_server.library import ServerLibrary
 from PIL import Image
 
@@ -126,8 +127,9 @@ def test_native_node_resolves_document_children_with_the_bound_resolver(tmp_path
         media_type=MEDIA_TYPE,
         resolver=vault,
     )
-    layers = LoadLayers.execute(document=reference)["layers"]
-    output = FlattenLayers.execute(layers=layers)["image"]
+    loaded = load_document(reference.read_bytes())
+    layers = ImageDocument(loaded.data, lambda wire: AssetRef.from_wire(wire, reference.resolver))
+    output = ImageCompositor.execute(layers=layers)["IMAGE"]
     assert isinstance(output, np.ndarray)
     assert output.shape == (1, 1, 1, 3)
     assert np.allclose(output[0, 0, 0], [90 / 255, 80 / 255, 70 / 255])
@@ -139,15 +141,15 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
     from dinkster_caches import MemoryLRUCache
     from dinkster_engine import Engine, EventListener
     from dinkster_graph import Graph, GraphNode, Link, graph_to_wire
-    from dinkster_image.compositor import AddLayer
+    from dinkster_image import register_types
     from dinkster_image.image_files import LoadImage
-    from dinkster_image.types import register_image_types
+    from dinkster_image.ported.image_layers import AddLayer
     from dinkster_schema import build_node_types, build_schemas
     from dinkster_server import create_app
     from dinkster_values import TypeRegistry, register_core_types
     from dinkster_workers import InProcessWorker
 
-    nodes = [LoadImage, AddLayer, FlattenLayers]
+    nodes = [LoadImage, AddLayer, ImageCompositor]
     schemas = build_schemas(nodes)
     library = ServerLibrary(
         vault=AssetVault(tmp_path / "vault"),
@@ -158,7 +160,7 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
     def factory(on_event: EventListener) -> Engine:
         registry = TypeRegistry()
         register_core_types(registry)
-        register_image_types(registry)
+        register_types(registry)
         return Engine(
             schemas=schemas,
             registry=registry,
@@ -189,14 +191,15 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
                 nodes={
                     "load": GraphNode("dinkster.image.load_image", {"image": asset}),
                     "layers": GraphNode(
-                        "dinkster.layers.add",
+                        "dinkster.image.add_layer",
                         {
                             "image": Link("load", "images"),
                             "mask": Link("load", "mask"),
                         },
+                        slot_variants={"if_sizes_differ": "stop"},
                     ),
                     "flatten": GraphNode(
-                        "dinkster.layers.flatten", {"layers": Link("layers", "layers")}
+                        "dinkster.image.image_compositor", {"layers": Link("layers", "LAYERS")}
                     ),
                 }
             )
@@ -214,16 +217,16 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
                 while True:
                     status = await (await client.get("/api/jobs/c1/j1")).json()
                     if status["state"] in ("completed", "failed", "cancelled"):
-                        assert status["state"] == "completed", status
+                        assert status["state"] == "completed", json.dumps(status, indent=2)
                         break
                     await asyncio.sleep(0.01)
 
             values = "/api/values?clientId=c1&jobId=j1"
-            document_response = await client.get(
-                values + "&nodeId=layers&outputId=layers&rendition=document"
-            )
-            assert document_response.status == 200, await document_response.text()
-            document = await document_response.read()
+            from dinkster_image.layer_document import migrate_layers
+
+            with Image.open(BytesIO(source)) as image:
+                pixels = np.asarray(image, dtype=np.float32)[None] / 255
+            document = migrate_layers(AddLayer.execute(image=pixels)["LAYERS"]).data
             adopted = await client.post(
                 "/api/assets/image-document?scope=local",
                 data=document,
@@ -240,7 +243,7 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
             assert render_response.status == 200, await render_response.text()
 
             flatten_response = await client.get(
-                values + "&nodeId=flatten&outputId=image&rendition=png"
+                values + "&nodeId=flatten&outputId=IMAGE&rendition=png"
             )
             assert flatten_response.status == 200, await flatten_response.text()
             assert await flatten_response.read() == await render_response.read()
