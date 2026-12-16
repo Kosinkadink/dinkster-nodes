@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     Formula,
     Group,
+    HostRoleSpec,
     Input,
     InputFamilyMapping,
     InputFamilyMember,
@@ -60,6 +61,7 @@ class CreateList(Node):
             node_type="dinkster.utilities.create_list",
             display_name="Create List",
             category="utilities",
+            host_role=HostRoleSpec("make-list", {"items": "inputs", "list": "list"}),
             mirror_bindings={"held": MirrorBinding("inputs", shape="list", members=True)},
             body=(
                 Output(
@@ -188,6 +190,7 @@ class GetItemFromList(Node):
             node_type="dinkster.utilities.get_item_from_list",
             display_name="Get Item From List",
             category="utilities",
+            host_role=HostRoleSpec("get-item", {"list": "list", "item": "item", "index": "index"}),
             mirror_bindings={
                 "held_list": MirrorBinding("list", shape="list"),
                 "held_scalar": MirrorBinding("list"),
