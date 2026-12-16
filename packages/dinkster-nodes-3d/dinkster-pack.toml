@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-3d"
-version = "0.0.13"
+version = "0.0.14"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.3d"]
@@ -21,3 +21,11 @@ dinkster-image = ">=0.0.1,<1"
 [pack.entry]
 nodes = "dinkster_3d:NODES"
 types = "dinkster_3d:register_types"
+
+[[pack.removed]]
+from = "Preview3D"
+note = "Removed. Use Preview 3D (Advanced) with a 3D file. A background image or path string cannot be carried over."
+
+[[pack.removed]]
+from = "dinkster.3d.preview3_d"
+note = "Removed. Use Preview 3D (Advanced) with a 3D file. A background image or path string cannot be carried over."
