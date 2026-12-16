@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-conditioning"
-version = "0.0.14"
+version = "0.0.15"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.conditioning"]
@@ -22,8 +22,4 @@ types = "dinkster_conditioning.types:register_types"
 
 [[pack.removed]]
 from = "ControlNetApply"
-note = "Removed. Use Apply ControlNet and wire both positive and negative conditioning; the old negative-side behavior cannot be carried over."
-
-[[pack.removed]]
-from = "dinkster.conditioning.control_net_apply"
 note = "Removed. Use Apply ControlNet and wire both positive and negative conditioning; the old negative-side behavior cannot be carried over."

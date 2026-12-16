@@ -13,10 +13,6 @@ from dinkster_api.v1 import (
     COMPOSITOR_TYPE,
     MAX_COMPOSITOR_DIMENSION,
     MAX_COMPOSITOR_LAYERS,
-    CompositorLayer,
-    CompositorRecipe,
-    CompositorTransform,
-    coerce_compositor_recipe,
 )
 from dinkster_api.v1 import IMAGE_DOCUMENT_TYPE as LAYERS_TYPE
 from dinkster_pack_helpers.input_values import finite_number
@@ -216,11 +212,7 @@ __all__ = [
     "LAYERS_TYPE",
     "MAX_COMPOSITOR_DIMENSION",
     "MAX_COMPOSITOR_LAYERS",
-    "CompositorLayer",
-    "CompositorRecipe",
     "CompositorSourceLayer",
-    "CompositorTransform",
     "LayerStack",
-    "coerce_compositor_recipe",
     "source_layer_fingerprint",
 ]

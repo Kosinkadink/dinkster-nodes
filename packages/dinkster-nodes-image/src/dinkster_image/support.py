@@ -39,15 +39,6 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-def normalize_mask_polarity(value: str) -> str:
-    """Accept legacy values delivered through migrated connected controls."""
-    return {
-        "opacity": "coverage",
-        "mask_is_opacity": "coverage",
-        "mask_is_transparency": "transparency",
-    }.get(value, value)
-
-
 def combo_input(
     id: str,
     options: tuple[str, ...],

@@ -191,10 +191,10 @@ def test_delta_codecs_bind_edits_and_reject_stale_documents() -> None:
         spec = registry.spec(type_id)
         decoded = spec.decode(spec.encode(delta))
         assert decoded == delta
-        edited, stale = replay_compositor(value, decoded, value)
+        edited, stale = replay_compositor(value, decoded)
         assert not stale
         assert np.all(flatten(edited)[1] == 1)
-        unchanged, stale = replay_compositor(edited, decoded, edited)
+        unchanged, stale = replay_compositor(edited, decoded)
         assert stale and unchanged.data == edited.data
 
 
@@ -238,10 +238,10 @@ def test_compositor_boundary_retains_auxiliary_references_without_retrieving_doc
     assert value_asset_references({"delta": received}, complete_registry=registry) == {
         auxiliary.digest: auxiliary
     }
-    edited, stale = replay_compositor(value, received.resolve(), value)
+    edited, stale = replay_compositor(value, received.resolve())
     assert not stale
     assert edited.to_record()["layers"][identifier]["visible"] is False
-    unchanged, stale = replay_compositor(edited, received.resolve(), edited)
+    unchanged, stale = replay_compositor(edited, received.resolve())
     assert stale and unchanged.data == edited.data
     payload = cast(dict[str, object], wire["payload"])
     blobs[cast(int, payload["blob"])] = json.dumps(delta, indent=2).encode()
@@ -309,7 +309,7 @@ def test_compositor_boundary_preserves_existing_legacy_and_deferred_command_form
     if recipe.get("commands"):
         value = document()
         with pytest.raises(InvalidDocument, match="unknown document command"):
-            replay_compositor(value, received.resolve(), value)
+            replay_compositor(value, received.resolve())
 
 
 def test_compositor_preview_digest_binds_repeated_apply_to_input(monkeypatch) -> None:

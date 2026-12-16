@@ -1,8 +1,6 @@
 {
   "removed": {
     "CheckpointLoader": "已移除。请使用 Load Checkpoint 加载包含配置信息的模型；无法保留独立配置。",
-    "dinkster.models.checkpoint_loader": "已移除。请使用 Load Checkpoint 加载包含配置信息的模型；无法保留独立配置。",
-    "DiffusersLoader": "已移除。Load Diffusers Model 的模型文件夹没有替代节点。请使用 Load Checkpoint 加载模型文件。",
-    "dinkster.models.diffusers_loader": "已移除。Load Diffusers Model 的模型文件夹没有替代节点。请使用 Load Checkpoint 加载模型文件。"
+    "DiffusersLoader": "已移除。Load Diffusers Model 的模型文件夹没有替代节点。请使用 Load Checkpoint 加载模型文件。"
   }
 }
