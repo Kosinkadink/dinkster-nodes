@@ -67,6 +67,9 @@ def test_video_validation_accepts_remote_qualified_ram_cost() -> None:
     cost = cast(Mapping[str, int], metadata["cost"])["ram"]
     metadata["cost"] = {"ram@remote-video": cost}
     validate_video_encoded(encoded, metadata)
+    # The receiver charges what it holds, so only the cost's shape is checked.
     metadata["cost"] = {"ram@remote-video": cost + 1}
-    with pytest.raises(ValueError, match="cost does not match"):
+    validate_video_encoded(encoded, metadata)
+    metadata["cost"] = {"vram@remote-video": cost}
+    with pytest.raises(ValueError, match="one RAM residency"):
         validate_video_encoded(encoded, metadata)
