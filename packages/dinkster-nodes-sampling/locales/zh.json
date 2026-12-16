@@ -1,0 +1,6 @@
+{
+  "removed": {
+    "PerpNeg": "已移除。请将 Perp-Neg Guider 与自定义采样器配合使用。",
+    "dinkster.sampling.perp_neg": "已移除。请将 Perp-Neg Guider 与自定义采样器配合使用。"
+  }
+}

@@ -24,7 +24,10 @@ from dinkster_workers.manifest import resolve_entry
 def test_first_party_catalogs_prepare_for_runtime(manifest_path: Path) -> None:
     report = prepare_catalog(manifest_path)
     assert report.ok, report.to_json()
-    assert read_catalog(load_manifest(manifest_path)) is not None
+    manifest = load_manifest(manifest_path)
+    assert read_catalog(manifest) is not None
+    # The loader drops a [[pack.removed]] entry without an English note.
+    assert not manifest.removed_problems
 
 
 def test_first_party_english_names_match_declarations() -> None:

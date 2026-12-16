@@ -559,7 +559,7 @@ def test_nested_audio_roundtrip_binds_without_decoding(
         validate_video_encoded(memoryview(encoded), qualified.meta.entries)
         with pytest.raises(ValueError, match="cost"):
             validate_video_encoded(
-                encoded, {**qualified.meta.entries, "cost": {"ram@video-consumer": 0}}
+                encoded, {**qualified.meta.entries, "cost": {"ram@video-consumer": -1}}
             )
         rebound = bind_video_value(decode_video(encoded), destination)
         assert encode_video(rebound) == encoded

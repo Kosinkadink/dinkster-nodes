@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-sampling"
-version = "0.0.13"
+version = "0.0.14"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.sampling"]
@@ -16,3 +16,11 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_sampling:NODES"
 types = "dinkster_sampling.types:register_types"
+
+[[pack.removed]]
+from = "PerpNeg"
+note = "Removed. Use Perp-Neg Guider with a custom sampler."
+
+[[pack.removed]]
+from = "dinkster.sampling.perp_neg"
+note = "Removed. Use Perp-Neg Guider with a custom sampler."
