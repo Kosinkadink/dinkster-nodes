@@ -86,6 +86,60 @@ def test_split_preserves_matching_tensors_and_leaves_other_metadata_unchanged() 
             assert half["scale"] == 8
 
 
+def test_split_video_uses_frame_boundaries_and_keeps_attachments_aligned() -> None:
+    video = load_file(str(Path(__file__).parent / "fixtures/wan21-video.safetensors"))["samples"]
+    latent = {
+        "samples": torch.cat((video, video + 37), dim=0),
+        "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 4}},
+        "noise_mask": torch.tensor([0.2, 0.7]).reshape(1, 1, 2, 1, 1),
+        "batch_index": [9, 3],
+    }
+    sizes = [1, *([4] * (video.shape[2] - 1))]
+    mask = torch.tensor([0.2, 0.7, *([0.7] * (video.shape[2] - 2))]).reshape(1, 1, -1, 1, 1)
+    mask = mask.expand(2, -1, -1, -1, -1)
+    for position, cut in ((0, 0), (6, 2), (8, 3), (999, video.shape[2])):
+        result = SplitLatentBatch.execute(batch=latent, split_at=position)
+        for side, selection in (("first", slice(0, cut)), ("second", slice(cut, None))):
+            half = result[side]
+            torch.testing.assert_close(half["samples"], latent["samples"][:, :, selection])
+            torch.testing.assert_close(half["noise_mask"], mask[:, :, selection])
+            assert half["batch_index"] == [9, 3]
+            assert half["description"] == {
+                "kind": "video",
+                "temporal": {"axis": 2, "sizes": sizes[selection]},
+            }
+            assert GetLatentSize.execute(latent=half)["picture_frames"] == sum(sizes[selection])
+    tail = SplitLatentBatch.execute(batch=latent, split_at=1)["second"]
+    again = SplitLatentBatch.execute(batch=tail, split_at=5)
+    torch.testing.assert_close(again["first"]["samples"], latent["samples"][:, :, 1:2])
+    assert GetLatentSize.execute(latent=again["second"])["picture_frames"] == sum(sizes[2:])
+    assert latent["description"] == {
+        "kind": "video",
+        "temporal": {"axis": 2, "first": 1, "stride": 4},
+    }
+    assert latent["batch_index"] == [9, 3]
+    clips = SplitLatentBatch.execute(batch=latent, split_at=1, count_unit="whole clips")
+    for side, index in (("first", slice(0, 1)), ("second", slice(1, 2))):
+        torch.testing.assert_close(clips[side]["samples"], latent["samples"][index])
+        torch.testing.assert_close(clips[side]["noise_mask"], mask[index])
+        assert clips[side]["batch_index"] == latent["batch_index"][index]
+        assert GetLatentSize.execute(latent=clips[side])["picture_frames"] == 9
+    uncompressed = {
+        "samples": video[0].movedim(1, 0),
+        "noise_mask": torch.tensor([0.2, 0.7]).reshape(2, 1, 1),
+        "batch_index": [9, 3],
+        "description": {"kind": "video", "temporal": {"axis": 0, "first": 1, "stride": 1}},
+    }
+    frames = SplitLatentBatch.execute(batch=uncompressed, split_at=2)
+    torch.testing.assert_close(frames["second"]["samples"], uncompressed["samples"][2:])
+    torch.testing.assert_close(frames["second"]["noise_mask"], torch.tensor([[[[0.7]]]]))
+    assert frames["first"]["batch_index"] == [9, 3]
+    assert frames["second"]["batch_index"] == [3]
+    clips = SplitLatentBatch.execute(batch=uncompressed, split_at=1, count_unit="whole clips")
+    torch.testing.assert_close(clips["first"]["samples"], uncompressed["samples"])
+    assert GetLatentSize.execute(latent=clips["second"])["picture_frames"] == 0
+
+
 def test_pick_preserves_selected_masks_and_indexes_in_order() -> None:
     latent = {
         "samples": torch.tensor([10.0, 20.0, 30.0, 40.0]).reshape(4, 1, 1, 1),

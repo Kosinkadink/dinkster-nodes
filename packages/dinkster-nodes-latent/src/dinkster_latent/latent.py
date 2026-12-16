@@ -611,6 +611,24 @@ class PickFromLatentBatch(Node):
         return cls.outputs(LATENT=result)
 
 
+def _video_frame_sizes(latent: Mapping[str, Any]) -> tuple[int, list[int]] | None:
+    description = latent.get("description", {})
+    if description.get("kind") != "video":
+        return None
+    temporal = description.get("temporal")
+    if temporal is None:
+        raise ValueError("This video latent has no frame packing.")
+    axis = temporal["axis"]
+    count = latent["samples"].shape[axis]
+    if "sizes" in temporal:
+        sizes = list(temporal["sizes"])
+    else:
+        sizes = [temporal["first"], *([temporal["stride"]] * (count - 1))] if count else []
+    if len(sizes) != count:
+        raise ValueError("This video's frame counts do not match its latent cells.")
+    return axis, sizes
+
+
 class SplitLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -688,9 +706,59 @@ class SplitLatentBatch(Node):
         )
 
     @classmethod
-    def execute(cls, *, batch: Any, split_at: int = 1) -> Mapping[str, object]:
+    def execute(
+        cls, *, batch: Any, split_at: int = 1, count_unit: str = "frames"
+    ) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         latent = materialize_latent(batch)
+        packing = _video_frame_sizes(latent)
+        if packing is not None:
+            temporal_axis, sizes = packing
+            source = latent["samples"]
+            axis = 0 if count_unit == "whole clips" else temporal_axis
+            count = source.shape[axis]
+            if count_unit == "whole clips":
+                clips = int(bool(count)) if temporal_axis == 0 else count
+                cut = max(0, min(clips, split_at + clips if split_at < 0 else split_at))
+                if temporal_axis == 0:
+                    cut = count if cut else 0
+            else:
+                boundaries = [0]
+                for size in sizes:
+                    boundaries.append(boundaries[-1] + size)
+                position = split_at + boundaries[-1] if split_at < 0 else split_at
+                cut = min(range(len(boundaries)), key=lambda i: abs(boundaries[i] - position))
+            first, second = latent.copy(), latent.copy()
+            for key, value in latent.items():
+                if type(value) is not torch.Tensor:
+                    continue
+                if key == "noise_mask":
+                    if value.ndim == 3:
+                        value = value.unsqueeze(1)
+                    if value.ndim == 4 and source.ndim == 5:
+                        value = value.unsqueeze(2)
+                    value = match_batch_counts([value], count=source.shape[0])[0]
+                    if temporal_axis != 0:
+                        value = match_batch_counts(
+                            [value.movedim(temporal_axis, 0)], count=source.shape[temporal_axis]
+                        )[0].movedim(0, temporal_axis)
+                elif value.ndim != source.ndim and axis != 0:
+                    continue
+                if value.ndim > axis and value.shape[axis] == count:
+                    first[key] = value.narrow(axis, 0, cut)
+                    second[key] = value.narrow(axis, cut, count - cut)
+            if axis == 0 and "batch_index" in latent:
+                indexes = match_batch_counts([latent["batch_index"]], count=count)[0]
+                first["batch_index"], second["batch_index"] = indexes[:cut], indexes[cut:]
+            if axis == temporal_axis:
+                for half, coverage in ((first, sizes[:cut]), (second, sizes[cut:])):
+                    half["description"] = {
+                        **latent["description"],
+                        "temporal": {"axis": temporal_axis, "sizes": coverage},
+                    }
+                    half["picture_frames"] = sum(coverage)
+                    half["frame_count_latent"] = len(coverage)
+            return cls.outputs(first=first, second=second)
         size = len(latent["samples"])
         first, second = latent.copy(), latent.copy()
         for key, value in latent.items():
