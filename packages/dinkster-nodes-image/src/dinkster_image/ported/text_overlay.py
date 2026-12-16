@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -11,6 +12,7 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
+    CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
     BooleanWidget,
@@ -18,10 +20,14 @@ from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementPredicate,
+    ReplacementRule,
     StringWidget,
     TypeExpr,
     materialize_image,
@@ -93,8 +99,107 @@ class TextOverlay(Node):
                 ),
                 Output("images", TypeExpr.concrete(IMAGE_TYPE)),
             ),
+            replacements=(
+                ReplacementRule(
+                    from_type="AddLabel",
+                    source_body=(
+                        Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                        *(
+                            Input(name, TypeExpr.concrete(CORE_INT), default=default)
+                            for name, default in (
+                                ("text_x", 10),
+                                ("text_y", 2),
+                                ("height", 48),
+                                ("font_size", 32),
+                            )
+                        ),
+                        Input("font_color", TypeExpr.concrete(CORE_STRING), default="white"),
+                        Input("label_color", TypeExpr.concrete(CORE_STRING), default="black"),
+                        Input("font", TypeExpr.concrete(CORE_COMBO), widget=ComboWidget()),
+                        Input("text", TypeExpr.concrete(CORE_STRING), default="Text"),
+                        Input(
+                            "direction",
+                            TypeExpr.concrete(CORE_COMBO),
+                            default="up",
+                            widget=ComboWidget(options=("up", "down", "left", "right", "overlay")),
+                        ),
+                        Input(
+                            "caption", TypeExpr.concrete(CORE_STRING), required=False, default=""
+                        ),
+                        Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
+                    ),
+                    cases=tuple(
+                        ReplacementCase.build(
+                            "dinkster.image.text_overlay",
+                            when=ReplacementPredicate.all_of(
+                                *(
+                                    (
+                                        ReplacementPredicate.not_(
+                                            ReplacementPredicate.input_connected("direction")
+                                        ),
+                                        ReplacementPredicate.any_of(
+                                            ReplacementPredicate.value_equals(
+                                                "direction", direction
+                                            ),
+                                            *(
+                                                (
+                                                    ReplacementPredicate.not_(
+                                                        ReplacementPredicate.value_present(
+                                                            "direction"
+                                                        )
+                                                    ),
+                                                )
+                                                if direction == "up"
+                                                else ()
+                                            ),
+                                        ),
+                                    )
+                                    if direction is not None
+                                    else ()
+                                ),
+                                ReplacementPredicate.input_connected("caption")
+                                if caption
+                                else ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("caption")
+                                ),
+                            )
+                            if direction is not None or caption
+                            else None,
+                            inputs={
+                                "images": MappingSource.copy("image"),
+                                "text": MappingSource.copy("text"),
+                                "position": MappingSource.constant(position),
+                            },
+                            outputs={"images": "IMAGE"},
+                            warning=" ".join(
+                                (
+                                    *(
+                                        (
+                                            "Text is drawn on the image "
+                                            "instead of in an added strip.",
+                                        )
+                                        if direction != "overlay"
+                                        else ()
+                                    ),
+                                    "Font, colors and text positions are not kept.",
+                                    *(("The caption input is not kept.",) if caption else ()),
+                                    *(("Placement is set to top.",) if direction is None else ()),
+                                )
+                            ),
+                        )
+                        for direction, position in (
+                            ("up", "top"),
+                            ("down", "bottom"),
+                            ("overlay", "top"),
+                            (None, "top"),
+                        )
+                        for caption in (True, False)
+                    ),
+                ),
+            ),
         )
-        return with_identity_replacement(schema, "TextOverlay")
+        identity = with_identity_replacement(schema, "TextOverlay")
+        return replace(identity, replacements=(*schema.replacements, *identity.replacements))
 
     @classmethod
     def execute(
