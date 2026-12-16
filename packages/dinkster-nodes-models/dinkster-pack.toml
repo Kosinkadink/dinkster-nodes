@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-models"
-version = "0.0.20"
+version = "0.0.21"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.models", "devices"]
@@ -24,13 +24,5 @@ from = "CheckpointLoader"
 note = "Removed. Use Load Checkpoint with a self-describing checkpoint; a separate config cannot be carried over."
 
 [[pack.removed]]
-from = "dinkster.models.checkpoint_loader"
-note = "Removed. Use Load Checkpoint with a self-describing checkpoint; a separate config cannot be carried over."
-
-[[pack.removed]]
 from = "DiffusersLoader"
-note = "Removed. Load Diffusers Model has no replacement for model folders. Use a checkpoint with Load Checkpoint."
-
-[[pack.removed]]
-from = "dinkster.models.diffusers_loader"
 note = "Removed. Load Diffusers Model has no replacement for model folders. Use a checkpoint with Load Checkpoint."

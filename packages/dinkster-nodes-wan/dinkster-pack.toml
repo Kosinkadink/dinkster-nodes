@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-wan"
-version = "0.0.25"
+version = "0.0.26"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.wan"]
@@ -24,8 +24,4 @@ types = "dinkster_wan:register_types"
 
 [[pack.removed]]
 from = "wanBlockSwap"
-note = "Removed. Block swap was a no-op. Connect its model input directly to the nodes using its output."
-
-[[pack.removed]]
-from = "dinkster.wan.wan_block_swap"
 note = "Removed. Block swap was a no-op. Connect its model input directly to the nodes using its output."

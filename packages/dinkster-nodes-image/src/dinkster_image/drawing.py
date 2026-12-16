@@ -38,7 +38,6 @@ from dinkster_pack_helpers.declaration_types import MASK as MASK
 from dinkster_pack_helpers.declaration_types import STRING as STRING
 from scipy import ndimage
 
-from .migration import with_v1_migration
 from .support import (
     MAX_DIMENSION,
     materialized_inputs,
@@ -148,63 +147,61 @@ class MakeImage(Node):
             _number("tile_size", INT, 32, minimum=1, maximum=MAX_DIMENSION, step=1),
         )
         by_id = {item.id: item for item in specs}
-        return with_v1_migration(
-            NodeSchema(
-                node_type="dinkster.image.generate",
-                version=2,
-                display_name="Create Image",
-                category="image/create",
-                body=(
-                    *(
-                        _number(
-                            side,
-                            INT,
-                            512,
-                            minimum=1,
-                            maximum=MAX_DIMENSION,
-                            step=1,
-                            chain=NumberChain(("width", "height"), "keep_ratio"),
-                        )
-                        for side in ("width", "height")
+        return NodeSchema(
+            node_type="dinkster.image.generate",
+            version=2,
+            display_name="Create Image",
+            category="image/create",
+            body=(
+                *(
+                    _number(
+                        side,
+                        INT,
+                        512,
+                        minimum=1,
+                        maximum=MAX_DIMENSION,
+                        step=1,
+                        chain=NumberChain(("width", "height"), "keep_ratio"),
+                    )
+                    for side in ("width", "height")
+                ),
+                _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
+                _combo("channels", ("rgb", "rgba"), "rgb"),
+                Choice(
+                    "color_source",
+                    options=(
+                        Option("hex", rows=(by_id["color_a"],)),
+                        Option("integer", rows=(by_id["color_value"],)),
                     ),
-                    _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
-                    _combo("channels", ("rgb", "rgba"), "rgb"),
-                    Choice(
-                        "color_source",
-                        options=(
-                            Option("hex", rows=(by_id["color_a"],)),
-                            Option("integer", rows=(by_id["color_value"],)),
-                        ),
-                        default="hex",
-                    ),
-                    Choice(
-                        "operation",
-                        options=(
-                            Option("solid"),
-                            Option("linear_gradient", rows=(Use("color_b"), by_id["angle"])),
-                            Option(
-                                "radial_gradient",
-                                rows=(
-                                    Use("color_b"),
-                                    by_id["center_x"],
-                                    by_id["center_y"],
-                                    by_id["radius"],
-                                ),
+                    default="hex",
+                ),
+                Choice(
+                    "operation",
+                    options=(
+                        Option("solid"),
+                        Option("linear_gradient", rows=(Use("color_b"), by_id["angle"])),
+                        Option(
+                            "radial_gradient",
+                            rows=(
+                                Use("color_b"),
+                                by_id["center_x"],
+                                by_id["center_y"],
+                                by_id["radius"],
                             ),
-                            Option("checkerboard", rows=(Use("color_b"), by_id["tile_size"])),
                         ),
-                        shared=(by_id["color_b"],),
-                        default="solid",
+                        Option("checkerboard", rows=(Use("color_b"), by_id["tile_size"])),
                     ),
-                    Output("image", IMAGE, preview=True),
+                    shared=(by_id["color_b"],),
+                    default="solid",
                 ),
-                search_terms=(
-                    "EmptyImage",
-                    "Image Blank",
-                    "Image Generate Gradient",
-                    "solid color image",
-                ),
-            )
+                Output("image", IMAGE, preview=True),
+            ),
+            search_terms=(
+                "EmptyImage",
+                "Image Blank",
+                "Image Generate Gradient",
+                "solid color image",
+            ),
         )
 
     @classmethod

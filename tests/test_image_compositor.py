@@ -10,12 +10,8 @@ from dinkster_image import register_types
 from dinkster_image.compositor_types import (
     BLEND_MODES,
     COMPOSITOR_TYPE,
-    CompositorLayer,
-    CompositorRecipe,
     CompositorSourceLayer,
-    CompositorTransform,
     LayerStack,
-    source_layer_fingerprint,
 )
 from dinkster_image.image_compositor import ImageCompositor
 
@@ -119,47 +115,3 @@ def test_every_blend_mode_is_finite_and_dissolve_is_deterministic() -> None:
     np.testing.assert_array_equal(first, second)
     assert set(np.unique(first)).issubset({0.0, 1.0})
     assert 0.0 in first and 1.0 in first
-
-
-def test_migrated_legacy_recipe_preserves_stale_detection_and_mask_placement() -> None:
-    from dinkster_image.layer_document import migrate_layers
-    from dinkster_image.layer_recipe import replay_compositor
-
-    source = CompositorSourceLayer(
-        np.broadcast_to(np.array([1, 0, 0], dtype=np.float32), (1, 1, 2, 3)).copy(),
-        np.array([[[0, 1]]], dtype=np.float32),
-        "Layer",
-        0,
-        0,
-        2,
-        1,
-    )
-    value = migrate_layers(LayerStack((source,), canvas_width=4, canvas_height=1))
-    recipe = CompositorRecipe(
-        version=1,
-        input_fingerprints=(source_layer_fingerprint(source),),
-        canvas_width=4,
-        canvas_height=1,
-        background_color="#000000",
-        background_opacity=0.0,
-        background_visible=False,
-        layers=(
-            CompositorLayer(
-                "layer",
-                0,
-                "Layer",
-                True,
-                1.0,
-                "normal",
-                CompositorTransform(2, 0, 2, 1, 0),
-                False,
-                False,
-            ),
-        ),
-    )
-    actual, stale = replay_compositor(value, recipe, value)
-    assert not stale
-    assert actual.render().pixels[0, :, 3].tolist() == [0, 0, 65535, 0]
-    stale_recipe = replace(recipe, input_fingerprints=("0" * 64,))
-    unchanged, stale = replay_compositor(value, stale_recipe, value)
-    assert stale and unchanged.data == value.data
