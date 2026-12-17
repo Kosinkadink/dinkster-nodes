@@ -220,6 +220,7 @@ def test_loader_plans_before_backend_creation(monkeypatch, device):
         node_type="dinkster.llm.load_qwen3",
         inputs={
             "weights": SimpleNamespace(resolve=lambda: weights),
+            "config": SimpleNamespace(resolve=lambda: LocalAssetRef("c", "config.json", 20, "c")),
             "tokenizer": SimpleNamespace(resolve=lambda: tokenizer),
         },
     )

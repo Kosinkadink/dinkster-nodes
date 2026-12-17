@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     ReservationRequest,
+    default_pool,
     obtain_resident,
 )
 from dinkster_pack_helpers.declaration_types import ASSET, CLIP
@@ -33,16 +34,43 @@ def _device() -> str:
     return "cuda:0" if backend == "cuda" else "cpu"
 
 
+def _load_keys(
+    device: str,
+    weights: AssetRef | LocalAssetRef,
+    config: AssetRef | LocalAssetRef,
+    tokenizer: AssetRef | LocalAssetRef,
+) -> tuple[str, str]:
+    identities: list[tuple[str, str]] = []
+    for asset in (weights, config, tokenizer):
+        asset.local_path()
+        identities.append(
+            ("verified", asset.digest) if isinstance(asset, AssetRef) else ("local", asset.binding)
+        )
+    return (
+        json.dumps(["dinkster.llm.load_qwen3", device, identities]),
+        json.dumps(["dinkster.llm.qwen3_decoder", device, identities[0]]),
+    )
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     if invocation.node_type != "dinkster.llm.load_qwen3":
         return ()
     weights = invocation.inputs["weights"].resolve()
+    config = invocation.inputs["config"].resolve()
     tokenizer = invocation.inputs["tokenizer"].resolve()
-    if not isinstance(weights, AssetRef | LocalAssetRef) or not isinstance(
-        tokenizer, AssetRef | LocalAssetRef
+    if (
+        not isinstance(weights, AssetRef | LocalAssetRef)
+        or not isinstance(config, AssetRef | LocalAssetRef)
+        or not isinstance(tokenizer, AssetRef | LocalAssetRef)
     ):
-        raise TypeError("Qwen3 planning requires granted model and tokenizer assets")
+        raise TypeError("Qwen3 planning requires granted model, config and tokenizer assets")
     device = _device()
+    key, decoder_key = _load_keys(device, weights, config, tokenizer)
+    pool = default_pool()
+    if pool.pin_for_invocation(key):
+        return ()
+    if pool.pin_for_invocation(decoder_key):
+        return (ReservationRequest("ram", tokenizer.size),)
     runtime = import_module("dinkster_runtime.patcher")
     estimate = runtime.DinksterLlmEngine.estimate_generation(
         weights.local_path(), devices=(device,)
@@ -81,16 +109,7 @@ class LoadQwen3(Node):
         config: AssetRef | LocalAssetRef,
         tokenizer: AssetRef | LocalAssetRef,
     ) -> Mapping[str, object]:
-        identities: list[tuple[str, str]] = []
-        for asset in (weights, config, tokenizer):
-            asset.local_path()
-            identities.append(
-                ("verified", asset.digest)
-                if isinstance(asset, AssetRef)
-                else ("local", asset.binding)
-            )
-        backend = _device()
-        key = json.dumps(["dinkster.llm.load_qwen3", backend, identities])
+        key, decoder_key = _load_keys(_device(), weights, config, tokenizer)
         runtime = import_module("dinkster_runtime.patcher")
         encoder = import_module("dinkster_runtime.qwen3").Qwen3TextEncoder
 
@@ -101,7 +120,7 @@ class LoadQwen3(Node):
                 return engine
 
             return obtain_resident(
-                json.dumps(["dinkster.llm.qwen3_decoder", backend, identities[0]]),
+                decoder_key,
                 load_engine,
                 # Native pools measure decoder storage; keep the resident reference
                 # and its release gates without charging those same bytes twice.
