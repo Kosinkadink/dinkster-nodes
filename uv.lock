@@ -1263,20 +1263,14 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-llm"
-version = "0.0.7"
+version = "0.0.8"
 source = { editable = "packages/dinkster-nodes-llm" }
 dependencies = [
     { name = "dinkster-api" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-11-28-0.0.19.dev1309-1772181f/dinkster_api-0.0.19.dev1309-py3-none-any.whl" },
-    { name = "torch", marker = "sys_platform != 'darwin'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'" },
-]
+requires-dist = [{ name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-11-28-0.0.19.dev1309-1772181f/dinkster_api-0.0.19.dev1309-py3-none-any.whl" }]
 
 [[package]]
 name = "dinkster-ltx"
