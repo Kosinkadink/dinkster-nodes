@@ -16,10 +16,10 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    StringWidget,
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class GLIGENTextBoxApply(Node):
@@ -36,7 +36,7 @@ class GLIGENTextBoxApply(Node):
                 Input(
                     "text",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 *(
                     Input(

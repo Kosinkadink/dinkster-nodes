@@ -28,13 +28,13 @@ from dinkster_api.v1 import (
     Numbered,
     NumberWidget,
     Output,
-    StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 def _rounded_size(width: int, height: int, scale: float) -> tuple[int, int]:
@@ -103,7 +103,7 @@ class MiniMaxH3ImageConditioning(Node):
                     Input(
                         "prompt",
                         TypeExpr.concrete(CORE_STRING),
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        widget=EMBEDDING_PROMPT,
                     ),
                     *tuple(
                         Input(

@@ -17,10 +17,10 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    StringWidget,
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncodeSDXLRefiner(Node):
@@ -52,7 +52,7 @@ class CLIPTextEncodeSDXLRefiner(Node):
                 Input(
                     "text",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
@@ -108,12 +108,12 @@ class CLIPTextEncodeSDXL(Node):
                 Input(
                     "text_g",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Input(
                     "text_l",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Section(
                     "advanced",

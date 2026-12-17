@@ -21,11 +21,11 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    StringWidget,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncode(Node):
@@ -55,7 +55,7 @@ class CLIPTextEncode(Node):
                         "text",
                         TypeExpr.concrete(CORE_STRING),
                         tooltip="The text to be encoded.",
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        widget=EMBEDDING_PROMPT,
                     ),
                     Input(
                         "clip",

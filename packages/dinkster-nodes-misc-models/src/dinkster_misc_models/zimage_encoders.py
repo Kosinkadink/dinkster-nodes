@@ -15,7 +15,6 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     Section,
-    StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
@@ -28,6 +27,7 @@ from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONIN
 from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class TextEncodeZImageOmni(Node):
@@ -39,7 +39,7 @@ class TextEncodeZImageOmni(Node):
             body=(
                 Input("clip", _CLIP),
                 Input("image_encoder", _CLIP_VISION, required=False),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input("vae", _VAE, required=False),
                 Input("image1", _IMAGE, required=False),
                 Input("image2", _IMAGE, required=False),

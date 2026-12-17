@@ -15,7 +15,6 @@ from dinkster_api.v1 import (
     NodeSchema,
     Numbered,
     Output,
-    StringWidget,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
@@ -26,6 +25,7 @@ from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONIN
 from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 BUCKETS_1024 = (
     (512, 1792),
@@ -106,7 +106,7 @@ class TextEncodeJoyImageEdit(Node):
             category="model/conditioning/joyimage",
             body=(
                 Input("clip", _CLIP),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input("vae", _VAE, required=False),
                 Group(
                     "images",

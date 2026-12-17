@@ -15,10 +15,10 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    StringWidget,
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncodeControlnet(Node):
@@ -35,7 +35,7 @@ class CLIPTextEncodeControlnet(Node):
                     Input(
                         "text",
                         TypeExpr.concrete(CORE_STRING),
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        widget=EMBEDDING_PROMPT,
                     ),
                     Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
                 ),
