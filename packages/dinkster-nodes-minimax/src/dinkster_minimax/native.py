@@ -181,10 +181,7 @@ class LoadNativeMiniMaxH3(Node):
             node_type="dinkster.minimax.load_native_h3",
             display_name="Load Native MiniMax H3",
             category="model/loaders",
-            description=(
-                "Use an empty AV latent, simple schedule and full denoise. "
-                "Disable FreeNoise for context windows."
-            ),
+            description="Use an empty AV latent, simple schedule and full denoise.",
             body=(
                 Input(
                     "model",

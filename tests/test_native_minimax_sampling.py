@@ -17,7 +17,8 @@ from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values.latent_codec import decode_latent, encode_latent
 
 
-def test_native_context_is_request_local_and_rechecks_cached_assets(monkeypatch):
+@pytest.mark.parametrize("freenoise", [True, False])
+def test_native_context_is_request_local_and_rechecks_cached_assets(monkeypatch, freenoise):
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     revoked = set()
     calls = []
@@ -64,7 +65,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(monkeypatch)
     loaded = native.LoadNativeMiniMaxH3.execute(**assets, devices=2)
     base = loaded["MODEL"]
     windowed = MiniMaxH3ContextWindows.execute(
-        model=base, context_length=22, context_overlap=5, fuse_method="pyramid", freenoise=False
+        model=base, context_length=22, context_overlap=5, fuse_method="pyramid", freenoise=freenoise
     )["MODEL"]
     latent = EmptyMiniMaxH3LatentAV.execute(width=192, height=128, length=39)["LATENT"]
 
@@ -92,6 +93,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(monkeypatch)
     assert sample(windowed) == sample(base) == latent
     assert calls[0]["temporal"]["context_length"] == 7
     assert calls[0]["temporal"]["context_overlap"] == 2
+    assert calls[0]["temporal"]["freenoise"] is freenoise
     assert calls[1] is None
     revoked.add("model")
     with pytest.raises(ValueError, match="revoked"):

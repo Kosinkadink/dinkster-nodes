@@ -326,18 +326,18 @@ class ContextWindowsManual(Node):
         if native is not None:
             if (
                 dim != 2
-                or freenoise
                 or split_conds_to_windows
                 or cond_retain_index_list
                 or latent_retain_index_list
             ):
                 raise ValueError(
-                    "Native temporal windows require dim 2 without FreeNoise, "
+                    "Native temporal windows require dim 2 without "
                     "split conditioning or retained indices"
                 )
             return cls.outputs(
                 MODEL=native(
                     schedule=context_schedule,
+                    freenoise=freenoise,
                     fuse_method=fuse_method,
                     context_length=context_length,
                     context_overlap=context_overlap,
