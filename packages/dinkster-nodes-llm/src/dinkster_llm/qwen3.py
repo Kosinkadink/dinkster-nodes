@@ -16,8 +16,7 @@ from dinkster_api.v1 import (
     obtain_resident,
 )
 from dinkster_pack_helpers.declaration_types import ASSET, CLIP
-
-from .native_memory import native_pool
+from dinkster_pack_helpers.native_memory import native_pool
 
 
 class LoadQwen3(Node):

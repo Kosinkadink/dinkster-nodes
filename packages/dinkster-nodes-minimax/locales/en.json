@@ -1,5 +1,8 @@
 {
   "nodes": {
+    "dinkster.minimax.load_native_h3": {
+      "displayName": "Load Native MiniMax H3"
+    },
     "dinkster.minimax.mini_max_h3_context_windows": {
       "displayName": "MiniMax H3 context windows"
     },

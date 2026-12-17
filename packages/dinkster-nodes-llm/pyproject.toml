@@ -1,10 +1,10 @@
 [project]
 name = "dinkster-llm"
-version = "0.0.10"
+version = "0.0.11"
 description = "Dinkster llm nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-pack-helpers>=0.0.18,<1",
+    "dinkster-pack-helpers>=0.0.21,<1",
     "dinkster-api",
     "torch",
 ]

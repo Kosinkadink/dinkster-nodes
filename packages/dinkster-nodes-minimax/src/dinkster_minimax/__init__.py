@@ -1,6 +1,7 @@
 """First-party minimax model nodes."""
 
 from dinkster_api.v1 import (
+    ASSET_TYPE,
     AUDIO_TYPE,
     CLIP_TYPE,
     CONDITIONING_TYPE,
@@ -12,6 +13,7 @@ from dinkster_api.v1 import (
     comfy_resident_meta,
     default_pool,
     inference_nodes,
+    register_asset_type,
     register_audio_value_type,
     register_media_types,
     register_resident_type,
@@ -29,10 +31,12 @@ from .minimax_h3_control import MiniMaxH3FunControlNetApply
 from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, MiniMaxH3AddGuide, MiniMaxH3ImageToVideo
 from .minimax_h3_reference import MiniMaxH3ReferenceToVideo
 from .minimax_h3_sampling import MiniMaxH3SigmaShift
+from .native import LoadNativeMiniMaxH3
 
 NODES = (
     EmptyMiniMaxH3LatentAV,
     EmptyMiniMaxMusic3LatentAudio,
+    LoadNativeMiniMaxH3,
     MiniMaxH3AddGuide,
     MiniMaxH3ContextWindows,
     MiniMaxH3FunControlNetApply,
@@ -50,6 +54,8 @@ NODES = (
 def register_types(registry: TypeRegistry) -> None:
     """Install consumed canonical codecs in this pack's isolated worker."""
     register_media_types(registry)
+    if ASSET_TYPE not in registry:
+        register_asset_type(registry, resolver_from_env())
     if AUDIO_TYPE not in registry:
         register_audio_value_type(registry, AUDIO_TYPE, resolver_from_env())
     if CONDITIONING_TYPE not in registry:

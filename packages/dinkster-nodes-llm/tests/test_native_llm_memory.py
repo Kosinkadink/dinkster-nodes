@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import pytest
 from dinkster_api.v1 import LocalAssetRef, PressureSignal
 from dinkster_llm import qwen3
-from dinkster_llm.native_memory import NativePoolConsumer
 from dinkster_memory import resident
+from dinkster_pack_helpers.native_memory import NativePoolConsumer
 from dinkster_values import ResourcePins, resident_resource_id
 
 

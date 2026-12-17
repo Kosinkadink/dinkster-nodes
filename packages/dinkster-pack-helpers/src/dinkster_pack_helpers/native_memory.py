@@ -31,9 +31,9 @@ class _Pool:
 
 
 class NativePoolConsumer:
-    """Count physical pools once, even when several decoder backends share them.
+    """Count physical pools once, even when several backends share them.
 
-    Native reclaim trims only idle storage. Referenced decoder objects remain
+    Native reclaim trims only idle storage. Referenced models remain
     under default_pool's invalidation and pin gates, including zero-cost ones.
     """
 

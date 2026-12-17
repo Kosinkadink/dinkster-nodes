@@ -1,6 +1,7 @@
 """First-party sampling nodes."""
 
 from dinkster_api.v1 import inference_nodes
+from dinkster_pack_helpers.native_memory import consumers as consumers
 
 from .advanced_samplers import (
     SamplerEulerCFGpp,

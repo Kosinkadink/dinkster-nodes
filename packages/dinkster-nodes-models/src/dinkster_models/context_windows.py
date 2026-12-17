@@ -322,6 +322,30 @@ class ContextWindowsManual(Node):
         latent_retain_index_list: str = "",
         causal_window_fix: bool = True,
     ) -> Mapping[str, object]:
+        native = getattr(model, "with_native_context", None)
+        if native is not None:
+            if (
+                dim != 2
+                or freenoise
+                or split_conds_to_windows
+                or cond_retain_index_list
+                or latent_retain_index_list
+            ):
+                raise ValueError(
+                    "Native temporal windows require dim 2 without FreeNoise, "
+                    "split conditioning or retained indices"
+                )
+            return cls.outputs(
+                MODEL=native(
+                    schedule=context_schedule,
+                    fuse_method=fuse_method,
+                    context_length=context_length,
+                    context_overlap=context_overlap,
+                    context_stride=context_stride,
+                    closed_loop=closed_loop,
+                    causal_window_fix=causal_window_fix,
+                )
+            )
         context_windows = _context_windows()
         result = model.clone()
         result.model_options["context_handler"] = context_windows.IndexListContextHandler(
