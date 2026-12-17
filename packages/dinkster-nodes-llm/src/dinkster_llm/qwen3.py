@@ -9,15 +9,48 @@ from dinkster_api.v1 import (
     AssetRef,
     AssetWidget,
     Input,
+    InvocationView,
     LocalAssetRef,
     Node,
     NodeSchema,
     Output,
+    ReservationRequest,
     obtain_resident,
 )
 from dinkster_pack_helpers.declaration_types import ASSET, CLIP
 
 from .native_memory import native_pool
+
+
+def _device() -> str:
+    backend = os.environ.get("DK_BACKEND", "").strip().lower() or "auto"
+    if backend == "auto":
+        runtime = import_module("dinkster_runtime.patcher")
+        backend = "cuda" if runtime.cuda_visible_device_count() else "cpu"
+    if backend not in ("cuda", "cpu"):
+        raise ValueError(f"Unsupported Qwen3 backend: {backend}")
+    # The single-backend loader opens worker-local ordinal zero.
+    return "cuda:0" if backend == "cuda" else "cpu"
+
+
+def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
+    if invocation.node_type != "dinkster.llm.load_qwen3":
+        return ()
+    weights = invocation.inputs["weights"].resolve()
+    tokenizer = invocation.inputs["tokenizer"].resolve()
+    if not isinstance(weights, AssetRef | LocalAssetRef) or not isinstance(
+        tokenizer, AssetRef | LocalAssetRef
+    ):
+        raise TypeError("Qwen3 planning requires granted model and tokenizer assets")
+    device = _device()
+    runtime = import_module("dinkster_runtime.patcher")
+    estimate = runtime.DinksterLlmEngine.estimate_generation(
+        weights.local_path(), devices=(device,)
+    )
+    host = ReservationRequest("ram", estimate["host_bytes"] + tokenizer.size)
+    if device == "cpu":
+        return (host,)
+    return (host, ReservationRequest(f"vram:{device}", sum(estimate["devices"][device].values())))
 
 
 class LoadQwen3(Node):
@@ -56,7 +89,7 @@ class LoadQwen3(Node):
                 if isinstance(asset, AssetRef)
                 else ("local", asset.binding)
             )
-        backend = os.environ.get("DK_BACKEND", "").strip().lower() or "auto"
+        backend = _device()
         key = json.dumps(["dinkster.llm.load_qwen3", backend, identities])
         runtime = import_module("dinkster_runtime.patcher")
         encoder = import_module("dinkster_runtime.qwen3").Qwen3TextEncoder

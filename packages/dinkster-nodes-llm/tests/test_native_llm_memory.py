@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from dinkster_api.v1 import LocalAssetRef, PressureSignal
+from dinkster_api.v1 import LocalAssetRef, PressureSignal, ReservationRequest
 from dinkster_llm import qwen3
 from dinkster_llm.native_memory import NativePoolConsumer
 from dinkster_memory import resident
@@ -200,6 +200,37 @@ def test_concurrent_shedding_does_not_credit_the_same_bytes_twice():
     assert consumer.footprint("vram:cuda:0") == 115
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+def test_loader_plans_before_backend_creation(monkeypatch, device):
+    monkeypatch.setenv("DK_BACKEND", "auto")
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda asset: Path(asset.name))
+
+    def estimate(path, *, devices):
+        assert path == Path("weights.safetensors") and devices == (device,)
+        return {"host_bytes": 71, "devices": {device: {"workspace_bytes": 19, "kv_bytes": 23}}}
+
+    runtime = SimpleNamespace(
+        cuda_visible_device_count=lambda: int(device != "cpu"),
+        DinksterLlmEngine=SimpleNamespace(estimate_generation=estimate),
+    )
+    monkeypatch.setattr(qwen3, "import_module", lambda _: runtime)
+    weights = LocalAssetRef("weights", "weights.safetensors", 100, "weights")
+    tokenizer = LocalAssetRef("tok1", "tokenizer.json", 17, "tokenizer")
+    invocation = SimpleNamespace(
+        node_type="dinkster.llm.load_qwen3",
+        inputs={
+            "weights": SimpleNamespace(resolve=lambda: weights),
+            "tokenizer": SimpleNamespace(resolve=lambda: tokenizer),
+        },
+    )
+    expected = (ReservationRequest("ram", 88),)
+    if device != "cpu":
+        expected += (ReservationRequest("vram:cuda:0", 42),)
+    assert qwen3.plan_reservations(invocation) == expected
+    invocation.node_type = "dinkster.llm.text_generate"
+    assert qwen3.plan_reservations(invocation) == ()
+
+
 def test_loader_reuses_decoder_preserves_gates_and_does_not_retain_it(monkeypatch):
     pool = resident.ResidentPool()
     consumer = NativePoolConsumer()
@@ -226,7 +257,7 @@ def test_loader_reuses_decoder_preserves_gates_and_does_not_retain_it(monkeypatc
 
     modules = {
         "dinkster_runtime.patcher": SimpleNamespace(
-            DinksterBackend=Backend, DinksterLlmEngine=Engine
+            DinksterBackend=Backend, DinksterLlmEngine=Engine, cuda_visible_device_count=lambda: 1
         ),
         "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=Encoder),
     }
