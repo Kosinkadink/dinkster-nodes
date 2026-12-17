@@ -61,6 +61,18 @@ class Backend:
         return released
 
 
+def test_cpu_workspace_and_shared_weights_are_distinct_ram_pools():
+    consumer = NativePoolConsumer()
+    backend = Backend()
+    backend.snapshot.update(device_uuid="cpu", device_pool=1)
+    consumer.track(backend)
+    assert consumer.device_uuids() == {}
+    assert consumer.footprint_devices() == ("ram",)
+    assert consumer.footprint("ram") == 230
+    assert asyncio.run(consumer.shed(PressureSignal("ram", 50))) == 50
+    assert backend.idle_host == 0 and backend.idle_device == 8
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_newest_shared_pools_and_distinct_devices(reverse):
     consumer = NativePoolConsumer()

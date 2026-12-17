@@ -61,11 +61,12 @@ class NativePoolConsumer:
                 continue
             snapshot = backend.pool_residency()
             revision = int(snapshot["revision"])
+            uuid = str(snapshot["device_uuid"])
             for key, device, nbytes in (
                 (("ram", int(snapshot["host_pool"])), "ram", int(snapshot["host_bytes"])),
                 (
-                    (str(snapshot["device_uuid"]), int(snapshot["device_pool"])),
-                    f"vram:cuda:{backend.device_ordinal}",
+                    (uuid, int(snapshot["device_pool"])),
+                    "ram" if uuid == "cpu" else f"vram:cuda:{backend.device_ordinal}",
                     int(snapshot["device_bytes"]),
                 ),
             ):
@@ -78,7 +79,9 @@ class NativePoolConsumer:
 
     def device_uuids(self) -> dict[str, str]:
         """Physical identities for mapping worker-local CUDA lanes on the host."""
-        return {pool.device: uuid for (uuid, _), pool in self._pools().items() if uuid != "ram"}
+        return {
+            pool.device: uuid for (uuid, _), pool in self._pools().items() if pool.device != "ram"
+        }
 
     def footprint(self, device: str) -> int:
         return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
@@ -96,14 +99,15 @@ class NativePoolConsumer:
             pools = self._pools()
             initial = sum(pool.nbytes for pool in pools.values() if pool.device == pressure.device)
             credited = 0
-            for pool in pools.values():
+            for (kind, _), pool in pools.items():
                 if pool.device != pressure.device or pool.nbytes == 0:
                     continue
                 before = self.footprint(pressure.device)
                 remaining = pressure.bytes_needed - credited
-                if pressure.device == "ram":
+                if kind == "ram":
                     reported = pool.backend.release_host_ram(remaining)
                 else:
+                    # CPU workspace uses the device allocator too.
                     reported = pool.backend.reclaim_vram(remaining)
                 # Concurrent allocation can reduce the observed drop; unrelated
                 # release can increase it. Neither may inflate our reclaim credit.
