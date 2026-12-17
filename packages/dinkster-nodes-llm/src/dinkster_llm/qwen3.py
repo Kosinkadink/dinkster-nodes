@@ -1,5 +1,7 @@
 """Load a single-file Qwen3 text model from independently granted assets."""
 
+import json
+import os
 from collections.abc import Mapping
 from importlib import import_module
 
@@ -14,6 +16,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     OutputSpec,
     TypeExpr,
+    obtain_resident,
 )
 
 
@@ -47,5 +50,32 @@ class LoadQwen3(Node):
         config: AssetRef | LocalAssetRef,
         tokenizer: AssetRef | LocalAssetRef,
     ) -> Mapping[str, object]:
+        identities = []
+        for asset in (weights, config, tokenizer):
+            asset.local_path()
+            identities.append(
+                ("verified", asset.digest)
+                if isinstance(asset, AssetRef)
+                else ("local", asset.binding)
+            )
+        backend = os.environ.get("DK_BACKEND", "").strip().lower() or "auto"
+        key = json.dumps(["dinkster.llm.load_qwen3", backend, identities])
+        runtime = import_module("dinkster_runtime.patcher")
         encoder = import_module("dinkster_runtime.qwen3").Qwen3TextEncoder
-        return cls.outputs(CLIP=encoder(weights=weights, config=config, tokenizer=tokenizer))
+
+        def get_engine() -> object:
+            return obtain_resident(
+                json.dumps(["dinkster.llm.qwen3_decoder", backend, identities[0]]),
+                lambda: runtime.DinksterLlmEngine(runtime.DinksterBackend(), weights.local_path()),
+                ram_bytes=lambda engine: engine.resident_ram_bytes,
+            )
+
+        clip = obtain_resident(
+            key,
+            lambda: encoder(
+                weights=weights, config=config, tokenizer=tokenizer, get_engine=get_engine
+            ),
+            # The tokenizer's serialized size estimates its in-memory tables.
+            ram_bytes=lambda _: tokenizer.size,
+        )
+        return cls.outputs(CLIP=clip)
