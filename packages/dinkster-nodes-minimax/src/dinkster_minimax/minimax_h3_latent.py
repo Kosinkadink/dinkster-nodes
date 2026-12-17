@@ -21,7 +21,6 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
-    StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_audio,
@@ -30,6 +29,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, object], int]:
@@ -135,7 +135,7 @@ class MiniMaxH3ImageToVideo(Node):
                 Input(
                     "prompt",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 *EmptyMiniMaxH3LatentAV.schema().inputs,
                 Input("first_frame", TypeExpr.concrete(IMAGE_TYPE), required=False),

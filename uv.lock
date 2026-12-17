@@ -1050,7 +1050,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-conditioning"
-version = "0.0.15"
+version = "0.0.16"
 source = { editable = "packages/dinkster-nodes-conditioning" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1110,7 +1110,7 @@ requires-dist = [{ name = "dinkster-api", specifier = "==0.0.20" }]
 
 [[package]]
 name = "dinkster-flux"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-flux" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1131,7 +1131,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-hidream"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-hidream" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1152,7 +1152,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-hunyuan"
-version = "0.0.15"
+version = "0.0.16"
 source = { editable = "packages/dinkster-nodes-hunyuan" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1327,7 +1327,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-minimax"
-version = "0.0.14"
+version = "0.0.15"
 source = { editable = "packages/dinkster-nodes-minimax" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1350,7 +1350,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-misc-models"
-version = "0.0.14"
+version = "0.0.15"
 source = { editable = "packages/dinkster-nodes-misc-models" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1503,7 +1503,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-pack-helpers"
-version = "0.0.19"
+version = "0.0.20"
 source = { editable = "packages/dinkster-pack-helpers" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1572,7 +1572,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-sd"
-version = "0.0.18"
+version = "0.0.19"
 source = { editable = "packages/dinkster-nodes-sd" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1717,7 +1717,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-utilities"
-version = "0.0.24"
+version = "0.0.25"
 source = { editable = "packages/dinkster-nodes-utilities" }
 dependencies = [
     { name = "dinkster-api" },

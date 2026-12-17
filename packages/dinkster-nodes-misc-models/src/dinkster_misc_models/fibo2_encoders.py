@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -18,7 +19,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    StringWidget,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
@@ -31,6 +31,7 @@ from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 TEXT_IMAGES_START = math.exp(1.15) / (9 + math.exp(1.15))
 
@@ -73,7 +74,7 @@ class TextEncodeFibo2(Node):
             category="model/conditioning/fibo",
             body=(
                 Input("clip", _CLIP),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True)),
+                Input("prompt", _STRING, widget=replace(EMBEDDING_PROMPT, dynamic_prompts=None)),
                 Input("vae", _VAE, required=False),
                 Output("latent", _LATENT, own_row=True),
                 Group(
@@ -89,7 +90,13 @@ class TextEncodeFibo2(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
-                    rows=(Input("negative_prompt", _STRING, widget=StringWidget(multiline=True)),),
+                    rows=(
+                        Input(
+                            "negative_prompt",
+                            _STRING,
+                            widget=replace(EMBEDDING_PROMPT, dynamic_prompts=None),
+                        ),
+                    ),
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),

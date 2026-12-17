@@ -41,6 +41,7 @@ from dinkster_pack_helpers.conditioning import (
 from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 _EDIT_FORMATS = {
     "ai-toolkit": ("index_timestep_zero_isolated", True),
@@ -245,7 +246,7 @@ class TextEncodeMOSSImageEdit(Node):
             ),
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input(
                     "vae",
                     TypeExpr.concrete(VAE_TYPE),

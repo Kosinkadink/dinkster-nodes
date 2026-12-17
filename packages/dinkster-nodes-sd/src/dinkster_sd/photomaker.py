@@ -20,12 +20,12 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
-    StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 _VISION_CONFIG = {
     "hidden_size": 1024,
@@ -185,7 +185,7 @@ class PhotoMakerEncode(Node):
                     "text",
                     TypeExpr.concrete(CORE_STRING),
                     default="photograph of photomaker",
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),

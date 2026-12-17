@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
+    Formula,
     Group,
     Input,
     InputFamilyMapping,
@@ -37,8 +38,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     StringWidget,
-    TextCompletionItem,
-    TextCompletions,
+    TextCompletionSource,
     TypeExpr,
     with_identity_replacement,
 )
@@ -224,16 +224,10 @@ class ComfyMathExpression(Node):
                     default="a",
                     widget=StringWidget(
                         multiline=True,
-                        completions=TextCompletions(
-                            tuple(
-                                TextCompletionItem(name, detail="Function")
-                                for name in MATH_FUNCTIONS
-                            )
-                            + (TextCompletionItem("values", detail="Inputs in order"),)
-                            + tuple(
-                                TextCompletionItem(name, detail="Input")
-                                for name in string.ascii_lowercase
-                            )
+                        completions=(
+                            TextCompletionSource(
+                                Formula(f'{list(MATH_FUNCTIONS)!r} + ["values"] + keys(values)'),
+                            ),
                         ),
                     ),
                 ),

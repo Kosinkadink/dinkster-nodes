@@ -17,7 +17,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    StringWidget,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
@@ -30,6 +29,7 @@ from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class TextEncodeMageFlowEdit(Node):
@@ -40,7 +40,7 @@ class TextEncodeMageFlowEdit(Node):
             category="model/conditioning/mage",
             body=(
                 Input("clip", _CLIP),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input("vae", _VAE, required=False),
                 Output("latent", _LATENT, own_row=True),
                 Group(
@@ -60,7 +60,7 @@ class TextEncodeMageFlowEdit(Node):
                         Input(
                             "negative_prompt",
                             _STRING,
-                            widget=StringWidget(multiline=True, dynamic_prompts=True),
+                            widget=EMBEDDING_PROMPT,
                         ),
                     ),
                 ),
