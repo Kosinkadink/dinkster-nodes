@@ -49,6 +49,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Row,
+    Rule,
     SaveTargetWidget,
     Section,
     SlotValue,
@@ -63,12 +64,12 @@ from dinkster_api.v1 import (
     annotate_mask,
     attach_saved_artifact,
     current_export_snapshot,
-    image_place_files,
     is_edited_image,
     media_semantics,
     needed_outputs,
     open_media_window,
     pack_logger,
+    place_files,
 )
 from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOL
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
@@ -751,6 +752,16 @@ class LoadImages(Node):
             ),
             idempotent=False,
             search_terms=("image folder", "load directory", "image files"),
+            validate=(
+                Rule(
+                    Formula(
+                        'load_as != "batch" '
+                        "or file_count(place, include_subfolders, start + 1) > start"
+                    ),
+                    "No pictures in this folder.",
+                    severity="warning",
+                ),
+            ),
         )
         return replace(
             schema,
@@ -772,8 +783,13 @@ class LoadImages(Node):
         nth = cast(int, pick.get("nth", 2)) if pick is not None and pick.key == "every-nth" else 1
         if nth < 1:
             raise ValueError("nth must be at least 1")
-        files = image_place_files(
-            place, recursive=include_subfolders, sort=sort, start=start, limit=limit * nth
+        files = place_files(
+            place,
+            accept=_IMAGE_TYPES,
+            recursive=include_subfolders,
+            sort=sort,
+            start=start,
+            limit=limit * nth,
         )[::nth]
         if load_as is not None and load_as.key == "batch" and not files:
             raise ValueError("input 'place': No pictures in this folder.")
