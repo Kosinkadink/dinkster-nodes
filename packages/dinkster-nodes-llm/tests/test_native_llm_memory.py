@@ -1,0 +1,282 @@
+"""Native pool accounting uses physical identities without owning decoders."""
+
+import asyncio
+import gc
+import threading
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from dinkster_api.v1 import LocalAssetRef, PressureSignal
+from dinkster_llm import qwen3
+from dinkster_llm.native_memory import NativePoolConsumer
+from dinkster_memory import resident
+from dinkster_values import ResourcePins, resident_resource_id
+
+
+class Backend:
+    def __init__(self, device_ordinal=0, *, snapshot=None):
+        self.device_ordinal = device_ordinal
+        self._handle = object()
+        self.snapshot = (
+            snapshot
+            if snapshot is not None
+            else {
+                "revision": 1,
+                "host_pool": 1,
+                "host_bytes": 80,
+                "device_pool": 2,
+                "device_uuid": "GPU-a",
+                "device_bytes": 150,
+            }
+        )
+        self.idle_device = 35
+        self.idle_host = 23
+        self.concurrent_allocation = 0
+        self.unrelated_release = 0
+
+    def pool_residency(self):
+        return dict(self.snapshot)
+
+    def reclaim_vram(self, nbytes):
+        released = min(self.idle_device, nbytes)
+        self.idle_device -= released
+        self.snapshot["device_bytes"] -= released
+        self.snapshot["device_bytes"] += self.concurrent_allocation
+        self.snapshot["device_bytes"] -= self.unrelated_release
+        self.concurrent_allocation = 0
+        self.unrelated_release = 0
+        self.snapshot["revision"] += 1
+        return released
+
+    def release_host_ram(self, nbytes):
+        released = min(self.idle_host, nbytes)
+        self.idle_host -= released
+        self.snapshot["host_bytes"] -= released
+        self.snapshot["host_bytes"] -= self.unrelated_release
+        self.unrelated_release = 0
+        self.snapshot["revision"] += 1
+        return released
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_newest_shared_pools_and_distinct_devices(reverse):
+    consumer = NativePoolConsumer()
+    old = Backend()
+    current = Backend(snapshot={**old.snapshot, "revision": 3, "device_bytes": 120})
+    other = Backend(
+        2,
+        snapshot={
+            **old.snapshot,
+            "revision": 2,
+            "host_bytes": 99,
+            "device_uuid": "GPU-b",
+            "device_bytes": 230,
+        },
+    )
+    backends = [old, current, other]
+    for backend in reversed(backends) if reverse else backends:
+        consumer.track(backend)
+        consumer.track(backend)
+    assert consumer.footprint_devices() == ("ram", "vram:cuda:0", "vram:cuda:2")
+    assert consumer.footprint("ram") == 80
+    assert consumer.footprint("vram:cuda:0") == 120
+    assert consumer.footprint("vram:cuda:2") == 230
+    assert consumer.footprint("vram:cuda:1") == 0
+    assert consumer.device_uuids() == {"vram:cuda:0": "GPU-a", "vram:cuda:2": "GPU-b"}
+    # An alias for the same physical pool must not introduce a second charge.
+    alias = Backend(5, snapshot={**current.snapshot, "revision": 4, "device_bytes": 110})
+    consumer.track(alias)
+    assert consumer.footprint("vram:cuda:0") == 0
+    assert consumer.footprint("vram:cuda:5") == 110
+    alias._handle = None
+    assert consumer.footprint("vram:cuda:5") == 0
+    assert consumer.footprint("vram:cuda:0") == 120
+
+
+@pytest.mark.parametrize("device,expected", [("ram", 23), ("vram:cuda:0", 24)])
+def test_shed_measures_idle_net_delta_without_dropping_references(device, expected):
+    consumer = NativePoolConsumer()
+    backend = Backend()
+    backend.concurrent_allocation = 11
+    shared = Backend(snapshot=backend.snapshot)
+    other = Backend(2, snapshot={**backend.snapshot, "device_uuid": "GPU-b"})
+    for handle in (backend, shared, other):
+        consumer.track(handle)
+    before = consumer.footprint(device)
+    assert asyncio.run(consumer.shed(PressureSignal(device, 100))) == expected
+    assert consumer.footprint(device) == before - expected
+    assert consumer.footprint("vram:cuda:2") == 150
+    assert backend.snapshot["device_bytes"] >= 115  # Live device storage survives.
+    assert backend.snapshot["host_bytes"] >= 57
+    assert asyncio.run(consumer.shed(PressureSignal(device, 100))) == 0
+    assert asyncio.run(consumer.shed(PressureSignal(device, 100, items=("decoder",)))) == 0
+    assert asyncio.run(consumer.shed(PressureSignal(device, 0))) == 0
+    assert asyncio.run(consumer.shed(PressureSignal("disk", 100))) == 0
+
+
+@pytest.mark.parametrize("device,expected", [("ram", 23), ("vram:cuda:0", 35)])
+@pytest.mark.parametrize("idle", [True, False])
+def test_unrelated_release_is_not_credited(device, expected, idle):
+    consumer = NativePoolConsumer()
+    backend = Backend()
+    backend.unrelated_release = 13
+    if not idle:
+        backend.idle_host = backend.idle_device = 0
+        expected = 0
+    consumer.track(backend)
+    before = consumer.footprint(device)
+    assert asyncio.run(consumer.shed(PressureSignal(device, 100))) == expected
+    assert before - consumer.footprint(device) == expected + 13
+
+
+def test_reclaim_leaves_event_loop_and_backend_registration_responsive():
+    entered = threading.Event()
+    release = threading.Event()
+    progressed = threading.Event()
+
+    class BlockingBackend(Backend):
+        def reclaim_vram(self, nbytes):
+            entered.set()
+            assert release.wait(10)
+            return super().reclaim_vram(nbytes)
+
+    backend = BlockingBackend()
+    consumer = NativePoolConsumer()
+    consumer.track(backend)
+
+    async def run():
+        first = asyncio.create_task(consumer.shed(PressureSignal("vram:cuda:0", 100)))
+        assert await asyncio.to_thread(entered.wait, 10)
+        other = Backend(2, snapshot={**backend.snapshot, "device_uuid": "GPU-b"})
+        consumer.track(other)
+        second = asyncio.create_task(consumer.shed(PressureSignal("vram:cuda:0", 100)))
+        progressed.set()
+        return sum(await asyncio.gather(first, second))
+
+    # The outer thread can release a deliberately blocked native call even if
+    # a regression stalls the event loop or registration behind its registry lock.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(asyncio.run, run())
+        try:
+            assert entered.wait(10)
+            assert progressed.wait(10)
+        finally:
+            release.set()
+        assert result.result(timeout=10) == 35
+
+
+def test_concurrent_shedding_does_not_credit_the_same_bytes_twice():
+    entered = threading.Event()
+    release = threading.Event()
+    second_started = threading.Event()
+
+    class BlockingBackend(Backend):
+        def reclaim_vram(self, nbytes):
+            entered.set()
+            assert release.wait(10)
+            return super().reclaim_vram(nbytes)
+
+    backend = BlockingBackend()
+    consumer = NativePoolConsumer()
+    consumer.track(backend)
+
+    def shed(second=False):
+        if second:
+            second_started.set()
+        return asyncio.run(consumer.shed(PressureSignal("vram:cuda:0", 100)))
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(shed)
+        try:
+            assert entered.wait(10)
+            second = executor.submit(shed, True)
+            assert second_started.wait(10)
+        finally:
+            release.set()
+        assert first.result(timeout=10) + second.result(timeout=10) == 35
+    assert consumer.footprint("vram:cuda:0") == 115
+
+
+def test_loader_reuses_decoder_preserves_gates_and_does_not_retain_it(monkeypatch):
+    pool = resident.ResidentPool()
+    consumer = NativePoolConsumer()
+    monkeypatch.setattr(resident, "_pool", pool)
+    monkeypatch.setattr(qwen3, "native_pool", consumer)
+    monkeypatch.setenv("DK_BACKEND", "auto")
+    revoked = set()
+
+    def local_path(asset):
+        if asset.binding in revoked:
+            raise ValueError("revoked")
+        return Path(asset.name)
+
+    monkeypatch.setattr(LocalAssetRef, "local_path", local_path)
+
+    class Engine:
+        def __init__(self, backend, path):
+            self.backend = backend
+
+    class Encoder:
+        def __init__(self, *, weights, config, tokenizer, get_engine):
+            self.engine = get_engine()
+            self._dinkster_resident_refs = (self.engine,)
+
+    modules = {
+        "dinkster_runtime.patcher": SimpleNamespace(
+            DinksterBackend=Backend, DinksterLlmEngine=Engine
+        ),
+        "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=Encoder),
+    }
+    monkeypatch.setattr(qwen3, "import_module", modules.__getitem__)
+    weights = LocalAssetRef("weights", "weights.safetensors", 100, "weights")
+    config = LocalAssetRef("config", "config.json", 20, "config")
+    tokenizer = LocalAssetRef("tok1", "tokenizer.json", 17, "tokenizer")
+    tokenizer2 = LocalAssetRef("tok2", "tokenizer2.json", 29, "tokenizer2")
+
+    first = qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer)["CLIP"]
+    assert (
+        qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer)["CLIP"]
+        is first
+    )
+    second = qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer2)["CLIP"]
+    assert isinstance(first, Encoder)
+    assert isinstance(second, Encoder)
+    assert first is not second
+    assert first.engine is second.engine
+    assert pool.footprint("ram") == 46  # Tokenizers only; native host bytes are separate.
+    assert consumer.footprint("ram") == 80
+    revoked.add("weights")
+    with pytest.raises(ValueError, match="revoked"):
+        qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer)
+
+    decoder = first.engine
+    reference = weakref.ref(decoder)
+    backend_ref = weakref.ref(decoder.backend)
+    pins = ResourcePins()
+    pool.register_pins(pins)
+    resource_id = resident_resource_id(pool.rid_for(decoder))
+    assert pins.pin(resource_id)
+    assert not pool.release_resident(decoder)
+    pins.unpin(resource_id)
+    invalidation_blocked = True
+
+    def refuse_invalidation(resource_id):
+        if invalidation_blocked:
+            raise ValueError("reference still held")
+
+    pool.register_invalidator(refuse_invalidation)
+    assert not pool.release_resident(decoder)
+    assert len(pool) == 3
+    # The resident pool owns the lifetime, never the native consumer.
+    invalidation_blocked = False
+    assert pool.release_resident(decoder)
+    assert len(pool) == 0
+    del first, second, decoder
+    gc.collect()
+    assert reference() is None
+    assert backend_ref() is None
+    assert consumer.footprint_devices() == ()
+    assert consumer.footprint("ram") == 0

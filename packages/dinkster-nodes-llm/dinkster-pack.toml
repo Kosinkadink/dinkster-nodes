@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-llm"
-version = "0.0.9"
+version = "0.0.10"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.llm"]
@@ -17,3 +17,4 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_llm:NODES"
 types = "dinkster_llm:register_types"
+consumers = "dinkster_llm.native_memory:consumers"

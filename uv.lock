@@ -1279,7 +1279,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-llm"
-version = "0.0.9"
+version = "0.0.10"
 source = { editable = "packages/dinkster-nodes-llm" }
 dependencies = [
     { name = "dinkster-api" },

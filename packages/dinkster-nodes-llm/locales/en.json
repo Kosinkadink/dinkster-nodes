@@ -1,5 +1,8 @@
 {
   "nodes": {
+    "dinkster.llm.load_qwen3": {
+      "displayName": "Load Qwen3 Text Model"
+    },
     "dinkster.llm.text_generate": {
       "displayName": "Generate Text"
     },

@@ -11,10 +11,11 @@ from dinkster_api.v1 import (
 )
 
 from .model_state import MODEL_STATE_TYPE, OpenModelState, SaveModelState
+from .qwen3 import LoadQwen3
 from .text_generation import TextGenerate, TextGenerateV2
 from .wevisone import WeVisOneDetect
 
-NODES = (TextGenerate, TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState)
+NODES = (TextGenerate, TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState, LoadQwen3)
 
 __all__ = ["NODES", "register_types"]
 
