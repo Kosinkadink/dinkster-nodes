@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import weakref
 from collections.abc import Mapping
@@ -38,7 +39,8 @@ class NativePoolConsumer:
 
     def __init__(self) -> None:
         self._backends: list[weakref.ReferenceType[NativeBackend]] = []
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
+        self._reclaim_lock = threading.Lock()
 
     def track(self, backend: NativeBackend) -> None:
         with self._lock:
@@ -50,12 +52,13 @@ class NativePoolConsumer:
         # host pool is shared across device ordinals; device pools use UUIDs,
         # while their reported residency classes stay worker-local.
         pools: dict[tuple[str, int], _Pool] = {}
-        live: list[weakref.ReferenceType[NativeBackend]] = []
-        for reference in self._backends:
+        with self._lock:
+            self._backends = [reference for reference in self._backends if reference() is not None]
+            references = tuple(self._backends)
+        for reference in references:
             backend = reference()
             if backend is None or getattr(backend, "_handle", None) is None:
                 continue
-            live.append(reference)
             snapshot = backend.pool_residency()
             revision = int(snapshot["revision"])
             for key, device, nbytes in (
@@ -68,44 +71,47 @@ class NativePoolConsumer:
             ):
                 if key not in pools or revision > pools[key].revision:
                     pools[key] = _Pool(revision, nbytes, device, backend)
-        self._backends = live
         return pools
 
     def footprint_devices(self) -> tuple[str, ...]:
-        with self._lock:
-            return tuple(sorted({pool.device for pool in self._pools().values()}))
+        return tuple(sorted({pool.device for pool in self._pools().values()}))
 
     def device_uuids(self) -> dict[str, str]:
         """Physical identities for mapping worker-local CUDA lanes on the host."""
-        with self._lock:
-            return {pool.device: uuid for (uuid, _), pool in self._pools().items() if uuid != "ram"}
+        return {pool.device: uuid for (uuid, _), pool in self._pools().items() if uuid != "ram"}
 
     def footprint(self, device: str) -> int:
-        with self._lock:
-            return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
+        return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
 
     async def shed(self, pressure: PressureSignal) -> int:
         # Item-targeted requests belong to the resident pool's reference gates.
         if pressure.items is not None or pressure.bytes_needed <= 0:
             return 0
-        with self._lock:
+        return await asyncio.to_thread(self._shed, pressure)
+
+    def _shed(self, pressure: PressureSignal) -> int:
+        # Serialize reclaim in the executor, never on the event loop or under
+        # the backend registry lock. Cancellation must not unlock an active call.
+        with self._reclaim_lock:
             pools = self._pools()
-            before = sum(pool.nbytes for pool in pools.values() if pool.device == pressure.device)
-            remaining = pressure.bytes_needed
+            initial = sum(pool.nbytes for pool in pools.values() if pool.device == pressure.device)
+            credited = 0
             for pool in pools.values():
                 if pool.device != pressure.device or pool.nbytes == 0:
                     continue
+                before = self.footprint(pressure.device)
+                remaining = pressure.bytes_needed - credited
                 if pressure.device == "ram":
-                    pool.backend.release_host_ram(remaining)
+                    reported = pool.backend.release_host_ram(remaining)
                 else:
-                    pool.backend.reclaim_vram(remaining)
-                # Native return values describe allocator actions, not necessarily
-                # the net change under concurrent allocation. Observe the pools.
+                    reported = pool.backend.reclaim_vram(remaining)
+                # Concurrent allocation can reduce the observed drop; unrelated
+                # release can increase it. Neither may inflate our reclaim credit.
                 after = self.footprint(pressure.device)
-                remaining = pressure.bytes_needed - max(0, before - after)
-                if remaining <= 0:
+                credited += min(max(0, reported), max(0, before - after))
+                if credited >= pressure.bytes_needed:
                     break
-            return max(0, before - self.footprint(pressure.device))
+            return min(credited, max(0, initial - self.footprint(pressure.device)))
 
 
 native_pool = NativePoolConsumer()

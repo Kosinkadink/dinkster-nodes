@@ -35,6 +35,7 @@ class Backend:
         self.idle_device = 35
         self.idle_host = 23
         self.concurrent_allocation = 0
+        self.unrelated_release = 0
 
     def pool_residency(self):
         return dict(self.snapshot)
@@ -44,16 +45,20 @@ class Backend:
         self.idle_device -= released
         self.snapshot["device_bytes"] -= released
         self.snapshot["device_bytes"] += self.concurrent_allocation
+        self.snapshot["device_bytes"] -= self.unrelated_release
         self.concurrent_allocation = 0
+        self.unrelated_release = 0
         self.snapshot["revision"] += 1
-        return 9999  # Deliberately unlike the measured net change.
+        return released
 
     def release_host_ram(self, nbytes):
         released = min(self.idle_host, nbytes)
         self.idle_host -= released
         self.snapshot["host_bytes"] -= released
+        self.snapshot["host_bytes"] -= self.unrelated_release
+        self.unrelated_release = 0
         self.snapshot["revision"] += 1
-        return 9999
+        return released
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -110,6 +115,57 @@ def test_shed_measures_idle_net_delta_without_dropping_references(device, expect
     assert asyncio.run(consumer.shed(PressureSignal(device, 100, items=("decoder",)))) == 0
     assert asyncio.run(consumer.shed(PressureSignal(device, 0))) == 0
     assert asyncio.run(consumer.shed(PressureSignal("disk", 100))) == 0
+
+
+@pytest.mark.parametrize("device,expected", [("ram", 23), ("vram:cuda:0", 35)])
+@pytest.mark.parametrize("idle", [True, False])
+def test_unrelated_release_is_not_credited(device, expected, idle):
+    consumer = NativePoolConsumer()
+    backend = Backend()
+    backend.unrelated_release = 13
+    if not idle:
+        backend.idle_host = backend.idle_device = 0
+        expected = 0
+    consumer.track(backend)
+    before = consumer.footprint(device)
+    assert asyncio.run(consumer.shed(PressureSignal(device, 100))) == expected
+    assert before - consumer.footprint(device) == expected + 13
+
+
+def test_reclaim_leaves_event_loop_and_backend_registration_responsive():
+    entered = threading.Event()
+    release = threading.Event()
+    progressed = threading.Event()
+
+    class BlockingBackend(Backend):
+        def reclaim_vram(self, nbytes):
+            entered.set()
+            assert release.wait(10)
+            return super().reclaim_vram(nbytes)
+
+    backend = BlockingBackend()
+    consumer = NativePoolConsumer()
+    consumer.track(backend)
+
+    async def run():
+        first = asyncio.create_task(consumer.shed(PressureSignal("vram:cuda:0", 100)))
+        assert await asyncio.to_thread(entered.wait, 10)
+        other = Backend(2, snapshot={**backend.snapshot, "device_uuid": "GPU-b"})
+        consumer.track(other)
+        second = asyncio.create_task(consumer.shed(PressureSignal("vram:cuda:0", 100)))
+        progressed.set()
+        return sum(await asyncio.gather(first, second))
+
+    # The outer thread can release a deliberately blocked native call even if
+    # a regression stalls the event loop or registration behind its registry lock.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(asyncio.run, run())
+        try:
+            assert entered.wait(10)
+            assert progressed.wait(10)
+        finally:
+            release.set()
+        assert result.result(timeout=10) == 35
 
 
 def test_concurrent_shedding_does_not_credit_the_same_bytes_twice():
