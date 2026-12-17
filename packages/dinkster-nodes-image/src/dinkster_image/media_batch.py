@@ -42,6 +42,7 @@ from dinkster_api.v1 import (
     ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
+    Rule,
     Section,
     StringWidget,
     TypeExpr,
@@ -479,6 +480,16 @@ class PickFromBatch(Node):
                 Output("batch", _MEDIA),
             ),
             search_terms=(*_SEARCH, "Get Image from Batch", "ImageFromBatch", "select frames"),
+            validate=(
+                Rule(
+                    Formula('pick != "random" or skip_missing or pick.count <= frames(batch)'),
+                    Formula(
+                        '"Asked for " + str(pick.count) + ", but the batch has "'
+                        ' + str(frames(batch)) + "."'
+                    ),
+                    severity="warning",
+                ),
+            ),
             replacements=(
                 ReplacementRule(
                     "RandomImageFromBatch",
