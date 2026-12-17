@@ -56,3 +56,11 @@ fake mode (explicit fake, or an unset mode under QA). Invalid values fail pack
 configuration. Both controls are read at process startup, not from node inputs,
 and are sent only on job submissions, including retries. They do not change the
 catalog, project or saved workflow and never grant real-partner permission.
+
+## Upstream compatibility
+
+- `QuiverIconsNode`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/d54bc8caa78b93b53f1c04a6e807331fa6d2922d/comfy_api_nodes/nodes_quiver.py).
+- `QuiverImageToSVGNode`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/d54bc8caa78b93b53f1c04a6e807331fa6d2922d/comfy_api_nodes/nodes_quiver.py).
+- `QuiverImageToSVGNodeV2`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/d54bc8caa78b93b53f1c04a6e807331fa6d2922d/comfy_api_nodes/nodes_quiver.py).
+- `QuiverTextToSVGNode`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/d54bc8caa78b93b53f1c04a6e807331fa6d2922d/comfy_api_nodes/nodes_quiver.py).
+- `QuiverTextToSVGNodeV2`: Partner API node needs the remote gateway catalog and credential contract. No identity replacement exists; add the node to this pack. Review related schemas before folding it into a consolidated node. [Upstream source](https://github.com/Comfy-Org/ComfyUI/blob/d54bc8caa78b93b53f1c04a6e807331fa6d2922d/comfy_api_nodes/nodes_quiver.py).
