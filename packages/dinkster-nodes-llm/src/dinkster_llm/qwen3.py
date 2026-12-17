@@ -19,6 +19,8 @@ from dinkster_api.v1 import (
     obtain_resident,
 )
 
+from .native_memory import native_pool
+
 
 class LoadQwen3(Node):
     @classmethod
@@ -50,7 +52,7 @@ class LoadQwen3(Node):
         config: AssetRef | LocalAssetRef,
         tokenizer: AssetRef | LocalAssetRef,
     ) -> Mapping[str, object]:
-        identities = []
+        identities: list[tuple[str, str]] = []
         for asset in (weights, config, tokenizer):
             asset.local_path()
             identities.append(
@@ -64,10 +66,17 @@ class LoadQwen3(Node):
         encoder = import_module("dinkster_runtime.qwen3").Qwen3TextEncoder
 
         def get_engine() -> object:
+            def load_engine() -> object:
+                engine = runtime.DinksterLlmEngine(runtime.DinksterBackend(), weights.local_path())
+                native_pool.track(engine.backend)
+                return engine
+
             return obtain_resident(
                 json.dumps(["dinkster.llm.qwen3_decoder", backend, identities[0]]),
-                lambda: runtime.DinksterLlmEngine(runtime.DinksterBackend(), weights.local_path()),
-                ram_bytes=lambda engine: engine.resident_ram_bytes,
+                load_engine,
+                # Native pools measure decoder storage; keep the resident reference
+                # and its release gates without charging those same bytes twice.
+                ram_bytes=lambda _: 0,
             )
 
         clip = obtain_resident(

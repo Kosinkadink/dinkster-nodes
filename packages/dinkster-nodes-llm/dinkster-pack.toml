@@ -15,3 +15,4 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_llm:NODES"
 types = "dinkster_llm:register_types"
+consumers = "dinkster_llm:consumers"

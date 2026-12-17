@@ -6,7 +6,11 @@ import sys
 
 import pytest
 
-NODE_MODULES = ("dinkster_ltx.ltx_duration", "dinkster_conditioning.controlnet")
+NODE_MODULES = (
+    "dinkster_ltx.ltx_duration",
+    "dinkster_conditioning.controlnet",
+    "dinkster_llm.qwen3",
+)
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +51,8 @@ for name in modules:
             assert schema_to_wire(node.schema()), (name, node)
             public_names.add(node.schema().node_type)
     forbidden = [name for name in sys.modules if name == 'torch' or name.startswith('torch.')
-                 or name == 'dinkster_inference' or name.startswith('dinkster_inference.')]
+                 or name == 'dinkster_inference' or name.startswith('dinkster_inference.')
+                 or name == 'dinkster_runtime' or name.startswith('dinkster_runtime.')]
     assert not forbidden, (module.__name__, forbidden)
 
 assert {'dinkster.ltx.ltxv_duration_predictor',
