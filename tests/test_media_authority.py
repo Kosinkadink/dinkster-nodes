@@ -138,7 +138,7 @@ def test_audio_webm_upload_load_and_rendition_use_canonical_asset(tmp_path: Path
                 headers=_media_headers("video/webm"),
             )
             assert mislabeled.status == 409
-            assert (await mislabeled.json())["error"]["code"] == "asset.media.content_type_mismatch"
+            assert (await mislabeled.json())["error"] == "asset-media-content-type-mismatch"
             response = await client.post(
                 _media_path("local", "media/audio", "recording.webm"),
                 data=payload,
@@ -231,7 +231,7 @@ def test_audio_m4a_upload_load_and_rendition_use_canonical_asset(tmp_path: Path)
                 headers=_media_headers("video/mp4"),
             )
             assert mislabeled.status == 409
-            assert (await mislabeled.json())["error"]["code"] == "asset.media.content_type_mismatch"
+            assert (await mislabeled.json())["error"] == "asset-media-content-type-mismatch"
             response = await client.post(
                 _media_path("local", "media/audio", "recording.m4a"),
                 data=payload,
