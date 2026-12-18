@@ -236,6 +236,12 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         if not isinstance(cfg, (float, int)) or not isinstance(detail, bool):
             raise ValueError("Invalid native sampling plan")
         devices = sampling_devices(devices, windowed=detail, cfg=cfg)
+        # The native sampler copies each active text stream into the host pool.
+        for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
+            nbytes = invocation.inputs[stream].meta.get("storage_bytes")
+            if type(nbytes) is not int or nbytes <= 0:
+                raise ValueError("Missing native conditioning size")
+            size += nbytes
     schedule = None
     if name == "model" and extra:
         steps = invocation.inputs["steps"].resolve()

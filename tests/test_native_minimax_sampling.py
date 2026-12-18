@@ -53,10 +53,14 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
             )
 
     def plan(*expected_owners):
-        model = SimpleNamespace(meta={"reservationPlan": ["sampler", 120, 2, 0, True]})
+        model = SimpleNamespace(meta={"reservationPlan": ["sampler", 100, 2, 0, True]})
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
-            inputs={"model": model, "cfg": SimpleNamespace(resolve=lambda: 1.0)},
+            inputs={
+                "model": model,
+                "cfg": SimpleNamespace(resolve=lambda: 1.0),
+                "positive": SimpleNamespace(meta={"storage_bytes": 20}),
+            },
         )
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
@@ -193,6 +197,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                     meta={"reservationPlan": model._dinkster_reservation_plan}
                 ),
                 "cfg": SimpleNamespace(resolve=lambda: cfg),
+                "positive": SimpleNamespace(meta={"storage_bytes": 24}),
+                "negative": SimpleNamespace(meta={"storage_bytes": 36}),
             },
         )
         with ExitStack() as holds:
@@ -200,7 +206,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert ("vram:cuda:1" in {r.residency for r in requests}) == (
                 model is windowed or cfg != 1
             )
-            assert next(r.nbytes for r in requests if r.residency == "ram") == (0 if loads else 120)
+            expected = (0 if loads else 120) + (24 if cfg == 1 else 60)
+            assert next(r.nbytes for r in requests if r.residency == "ram") == expected
         return KSampler.execute(
             model=model,
             seed=42,
