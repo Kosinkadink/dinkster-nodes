@@ -32,10 +32,14 @@ from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 
 
+def video_latent_frames(frames: int) -> int:
+    return 2 + 5 * max(0, (frames - 5) // 17)
+
+
 def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, object], int]:
     frame_count = max(5, length)
     frame_count += (5 - frame_count) % 17
-    video_frames = 2 + ((frame_count - 5) // 17) * 5
+    video_frames = video_latent_frames(frame_count)
     audio_frames = round(frame_count / 24 * 40)
 
     def zeros(*shape: int) -> EncodedLatentTensor:

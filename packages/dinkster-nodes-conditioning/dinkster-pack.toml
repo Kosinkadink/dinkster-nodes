@@ -20,6 +20,7 @@ api = "dinkster-api/v1"
 nodes = "dinkster_conditioning:NODES"
 types = "dinkster_conditioning.types:register_types"
 consumers = "dinkster_conditioning:consumers"
+reservations = "dinkster_conditioning:plan_reservations"
 
 [[pack.removed]]
 from = "ControlNetApply"

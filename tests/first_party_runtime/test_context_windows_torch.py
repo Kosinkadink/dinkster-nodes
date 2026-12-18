@@ -134,6 +134,22 @@ def test_minimax_windows_snap_to_chunks_and_bound_overlap_without_mutating_sourc
     assert handler.causal_window_fix is False
 
 
+def test_minimax_sequential_steps_replace_freenoise_and_install_sample_wrapper() -> None:
+    patched = MiniMaxH3ContextWindows.execute(
+        model=_model_patcher(),
+        context_length=73,
+        context_overlap=39,
+        fuse_method="pyramid",
+        freenoise=True,
+        sequential_steps=3,
+        carry_frames=22,
+    )["MODEL"]
+    handler = patched.model_options["context_handler"]
+    assert (handler.sequential_steps, handler.sequential_carry) == (3, 7)
+    assert not handler.freenoise
+    assert "ContextWindows_sampler_sample" in patched.wrappers["sampler_sample"]
+
+
 class ContextWindowSource(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:

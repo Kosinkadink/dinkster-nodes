@@ -17,6 +17,7 @@ api = "dinkster-api/v1"
 nodes = "dinkster_sampling:NODES"
 types = "dinkster_sampling.types:register_types"
 consumers = "dinkster_sampling:consumers"
+reservations = "dinkster_sampling:plan_reservations"
 
 [[pack.removed]]
 from = "PerpNeg"

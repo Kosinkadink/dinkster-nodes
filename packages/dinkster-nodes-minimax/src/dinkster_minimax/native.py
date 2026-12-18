@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
+    current_execution_context,
     obtain_resident,
 )
 from dinkster_inference_wire.conditioning import (
@@ -34,7 +35,7 @@ from dinkster_inference_wire.conditioning_wire import (
 )
 from dinkster_pack_helpers.declaration_types import ASSET, CLIP, MODEL
 from dinkster_pack_helpers.declarations import integer_input
-from dinkster_pack_helpers.native_memory import native_pool
+from dinkster_pack_helpers.native_memory import DEVICE_BUDGET_GIB, native_pool, sampling_devices
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 
 type Asset = AssetRef | LocalAssetRef
@@ -42,27 +43,46 @@ _SPACE = "minimax_h3.qwen3_vl"
 
 
 def _key(purpose: str, asset: Asset, devices: int = 1) -> str:
-    asset.local_path()
     identity = (
         ("verified", asset.digest) if isinstance(asset, AssetRef) else ("local", asset.binding)
     )
     return json.dumps(["minimax_h3", purpose, identity, os.getenv("DK_BACKEND"), devices])
 
 
-def _engine(asset: Asset, *, encoder: bool, devices: int = 1) -> Any:
+def _engine(asset: Asset, *, encoder: bool, devices: int = 1, active: int = 1) -> Any:
+    asset.local_path()
     key = _key("encoder" if encoder else "diffusion", asset, devices)
+    runtime = import_module("dinkster_runtime")
+
+    def backend_for(ordinal: int) -> Any:
+        limit = native_pool.device_budget(ordinal)
+        backend = obtain_resident(
+            json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
+            lambda: runtime.DinksterBackend(
+                budget_gib=DEVICE_BUDGET_GIB if limit is None else limit / (1 << 30),
+                device_ordinal=ordinal,
+            ),
+            ram_bytes=lambda _: 0,
+        )
+        if limit is not None:
+            backend.resize_budget(limit)
+        native_pool.track(backend, shared=True)
+        return backend
+
+    # A cached engine still has to obey the current invocation's grant.
+    backends = tuple(backend_for(i) for i in range(active))
 
     def load() -> Any:
-        runtime = import_module("dinkster_runtime")
-        backends = tuple(runtime.DinksterBackend(device_ordinal=i) for i in range(devices))
-        for backend in backends:
-            native_pool.track(backend)
         if encoder:
             return runtime.DinksterQwen3VlEncoder(backends[0], asset.local_path())
         return runtime.DinksterDiffusionSampler(asset.local_path(), backends=backends)
 
     # The physical pools charge weights. The resident owns only their lifetime.
-    return obtain_resident(key, load, ram_bytes=lambda _: 0)
+    engine = obtain_resident(key, load, ram_bytes=lambda _: 0)
+    native_pool.track_model(key, engine)
+    if not encoder:
+        engine.ensure_backends(backends)
+    return engine
 
 
 def _text_record(binding: PayloadBinding) -> ConditioningSet:
@@ -106,8 +126,20 @@ def _empty_stream(value: object, prefix: tuple[int, ...], rank: int) -> EncodedL
 class _Clip:
     weights: Asset
     tokenizer: Asset
+    host_bytes: int
+
+    @property
+    def _dinkster_reservation_plan(self) -> tuple[str, int, int, int, str]:
+        return (
+            _key("encoder", self.weights),
+            self.host_bytes,
+            1,
+            self.tokenizer.size,
+            _key("tokenizer", self.tokenizer),
+        )
 
     def tokenize(self, prompt: str) -> list[int]:
+        self.tokenizer.local_path()
         tokenizer = obtain_resident(
             _key("tokenizer", self.tokenizer),
             lambda: import_module("tokenizers").Tokenizer.from_buffer(self.tokenizer.read_bytes()),
@@ -125,10 +157,31 @@ class _Clip:
 class _Model:
     weights: Asset
     devices: int
+    host_bytes: int
+    projection_bytes: int
     windows: dict[str, object] | None = None
 
-    def with_native_context(self, **temporal: object) -> _Model:
-        return replace(self, windows={"temporal": temporal})
+    @property
+    def _dinkster_reservation_plan(self) -> tuple[str, int, int, int, bool]:
+        return (
+            _key("diffusion", self.weights, self.devices),
+            self.host_bytes,
+            self.devices,
+            self.projection_bytes,
+            bool(self.windows),
+        )
+
+    def with_native_context(
+        self, *, sequential_steps: int, sequential_carry: int, **temporal: object
+    ) -> _Model:
+        return replace(
+            self,
+            windows={
+                "temporal": temporal,
+                "sequential_steps": sequential_steps,
+                "sequential_carry": sequential_carry,
+            },
+        )
 
     def sample_native(
         self,
@@ -153,7 +206,9 @@ class _Model:
         video = _empty_stream(samples.streams[0][1], (1, 24), 5)
         audio = _empty_stream(samples.streams[1][1], (1, 32, 2), 4)
         pos, neg = _text(positive), _text(negative)
-        engine = _engine(self.weights, encoder=False, devices=self.devices)
+        active = sampling_devices(self.devices, windowed=bool(self.windows), cfg=cfg)
+        engine = _engine(self.weights, encoder=False, devices=self.devices, active=active)
+        context = current_execution_context()
         outputs = engine.sample_empty_av(
             pos,
             neg if cfg != 1 else None,
@@ -166,6 +221,7 @@ class _Model:
             cfg=cfg,
             sampler=sampler,
             windows=self.windows,
+            cancelled=context.cancelled if context is not None else None,
         )
         streams = tuple(
             (role, EncodedLatentTensor("float32", view.shape, view.tobytes()))
@@ -206,6 +262,11 @@ class LoadNativeMiniMaxH3(Node):
     ) -> Mapping[str, object]:
         if devices not in (1, 2):
             raise ValueError("Expected one or two assigned CUDA devices")
-        for asset in (model, encoder, tokenizer):
-            asset.local_path()
-        return cls.outputs(MODEL=_Model(model, devices), CLIP=_Clip(encoder, tokenizer))
+        model_path, encoder_path = model.local_path(), encoder.local_path()
+        tokenizer.local_path()
+        sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+        base, projections = sampler.host_capacities(model_path, encoder=False)
+        text, _ = sampler.host_capacities(encoder_path, encoder=True)
+        return cls.outputs(
+            MODEL=_Model(model, devices, base, projections), CLIP=_Clip(encoder, tokenizer, text)
+        )
