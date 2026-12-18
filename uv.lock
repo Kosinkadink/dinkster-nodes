@@ -1327,7 +1327,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-minimax"
-version = "0.0.18"
+version = "0.0.19"
 source = { editable = "packages/dinkster-nodes-minimax" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1507,7 +1507,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-pack-helpers"
-version = "0.0.23"
+version = "0.0.24"
 source = { editable = "packages/dinkster-pack-helpers" }
 dependencies = [
     { name = "dinkster-api" },

@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
 )
 
 _layout: ContextVar[tuple[int, int, int, int] | None] = ContextVar("native_layout", default=None)
+_initial: ContextVar[dict[int, int] | None] = ContextVar("native_initial_bytes", default=None)
 
 
 @contextmanager
@@ -32,9 +33,11 @@ def _staging_plan(
     persistent: int, fixed: int, projection: int, peer: int
 ) -> Generator[None, None, None]:
     token = _layout.set((persistent, fixed, projection, peer))
+    initial = _initial.set({})
     try:
         yield
     finally:
+        _initial.reset(initial)
         _layout.reset(token)
 
 
@@ -170,8 +173,15 @@ class NativePoolConsumer:
         grant = granted_bytes(device, default=None)
         if grant is None:
             return None
-        # Admission can trim idle pages after the planner took its snapshot.
-        held = self._reusable(ordinal)
+        # Admission can trim idle pages. Snapshot after admission, before any
+        # stage spends the grant, so later stages cannot count those bytes again.
+        initial = _initial.get()
+        if initial is None:
+            held = self._reusable(ordinal)
+        else:
+            if ordinal not in initial:
+                initial[ordinal] = self._reusable(ordinal)
+            held = initial[ordinal]
         limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
         if not limit:
             raise MemoryError(f"No native memory available on {device}")
@@ -188,10 +198,16 @@ class NativePoolConsumer:
         blocks: int,
         scratch: int,
         repeated: bool,
+        *,
+        vision_key: str | None = None,
     ) -> tuple[ReservationRequest, ...]:
         pinned = default_pool().pin_for_invocation(key)
+        vision_pinned = vision_key is not None and default_pool().pin_for_invocation(vision_key)
         with self._lock:
             model = self._models.get(key) if pinned else None
+            encoder = (
+                self._models.get(vision_key) if vision_key is not None and vision_pinned else None
+            )
         # Only this invocation's weights can refill RAM. Idle arenas on a
         # grant-managed backend park without restoring missing host copies.
         fixed = size - blocks
@@ -206,9 +222,14 @@ class NativePoolConsumer:
         else:
             fixed += extra_ram
             held = 0
-            if model is not None:
+            if encoder is not None or model is not None:
                 runtime = import_module("dinkster_runtime")
-                held = hold_for_invocation(runtime.hold_host_weights((model,)))
+                models = tuple(m for m in (model, encoder) if m is not None)
+                held = hold_for_invocation(
+                    runtime.hold_host_weights(models, vision=True)
+                    if encoder is not None
+                    else runtime.hold_host_weights(models)
+                )
             ram = max(0, size - held) + extra_ram
         projection = largest if temporary else 0
         persistent = ram - temporary

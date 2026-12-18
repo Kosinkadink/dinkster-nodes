@@ -19,6 +19,7 @@ from dinkster_minimax import (
     EmptyMiniMaxH3LatentAV,
     MiniMaxH3AddGuide,
     MiniMaxH3ContextWindows,
+    MiniMaxH3ImageToVideo,
     native,
 )
 from dinkster_pack_helpers import native_memory
@@ -119,6 +120,16 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     assert pool.footprint("vram:cuda:0") == 540
     grant = (8 << 30) - 540
     monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
+    with ExitStack() as holds:
+        plan_for_invocation(
+            lambda _: pool.requests("encoder", 100, 1, 0, None, 0, 90, 20, False),
+            SimpleNamespace(node_type="image", inputs={}),
+            holds,
+        )
+        backend.allocated_vmm_bytes = 400
+        assert pool.device_budget(0) == grant + 400
+        backend.allocated_vmm_bytes = 540
+        assert pool.device_budget(0) == grant + 400
     assert pool.device_budget(0) == 8 << 30
     assert pool.device_budget(1) == grant
     grant = budget
@@ -211,8 +222,18 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         def encode_buffer(self, ids):
             return memoryview(bytes(24)).cast("f", (2, 3))
 
+        def encode_images_buffer(self, ids, tags, images):
+            assert ids == [1, 2, 151652, *([151643] * 24), 151653, 1, 2]
+            assert tags == [1, 1, *([0] * 26), 1, 1]
+            (image,) = images
+            assert image[:3] == (3, 8, 12)
+            assert image[3].shape == (96, 1536)
+            assert image[3][0, 0] == image[3][0, 256] == 1
+            return memoryview(bytes(30 * 3 * 4)).cast("f", (30, 3))
+
     loads = []
     sampled_guides = []
+    sampled_tags = []
 
     class Sampler:
         @staticmethod
@@ -237,7 +258,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             self.ordinals = [b.device_ordinal for b in backends]
 
         def sample_empty_av(self, pos, neg, **kw):
-            assert pos.shape == (2, 3) and (neg is None) == (kw["cfg"] == 1)
+            assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
+            assert (neg is None) == (kw["cfg"] == 1)
+            sampled_tags.append(kw["positive_tags"])
             assert self.ordinals == (
                 [0, 1] if (kw["windows"] and sequential < 2) or kw["cfg"] == 3 else [0]
             )
@@ -271,7 +294,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     base = loaded["MODEL"]
     assert isinstance(base, native._Model)
     clip = loaded["CLIP"]
-    assert isinstance(clip, native._Clip)
+    assert isinstance(clip, native.NativeClip)
     assert base._dinkster_reservation_plan[1:4] == (120, 2, 0)
     assert clip._dinkster_reservation_plan[1:4] == (90, 1, 2)
     windowed = MiniMaxH3ContextWindows.execute(
@@ -373,6 +396,18 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         return decode_conditioning_carrier(encode_conditioning_carrier(guided))
 
     assert anchored == add(text, 38)
+    vision = MiniMaxH3ImageToVideo.execute(
+        clip=clip,
+        native_vae=weights,
+        prompt="clouds",
+        width=192,
+        height=128,
+        length=39,
+        last_frame=image,
+    )["positive"]
+    sample(windowed, positive=decode_conditioning_carrier(encode_conditioning_carrier(vision)))
+    assert sampled_guides[-1] == [(38, frame.data)]
+    assert sampled_tags[-1] == b"\x01\x01" + bytes(26) + b"\x01\x01"
     with pytest.raises(ValueError, match="outside"):
         add(text, 39)
     guided = add(add(text, 0), -1)
@@ -380,6 +415,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     sample(windowed, positive=guided)
     sample(base)
     assert sampled_guides[-2:] == [[(0, frame.data), (38, frame.data)], []]
+    assert sampled_tags[-2:] == [b"", b""]
     revoked.add("model")
     with pytest.raises(ValueError, match="revoked"):
         sample(base)

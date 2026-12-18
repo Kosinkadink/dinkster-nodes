@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
     Output,
     ReservationRequest,
     current_execution_context,
+    default_pool,
     obtain_resident,
 )
 from dinkster_inference_wire.conditioning import (
@@ -43,6 +44,7 @@ from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image
 type Asset = AssetRef | LocalAssetRef
 _SPACE = "minimax_h3.qwen3_vl"
 _GUIDES = "dinkster-minimax/keyframes"
+_VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
 
 
@@ -112,9 +114,24 @@ def _text_record(binding: PayloadBinding) -> ConditioningSet:
     return ConditioningSet((ConditioningRecord(((ConditioningChannel.TEXT, descriptor),)),))
 
 
+def _tags(rows: int, spans: tuple[Any, ...]) -> bytes:
+    if not spans:
+        return b""
+    tags = bytearray(b"\x01" * rows)
+    previous = 0
+    for span in spans:
+        match span:
+            case (int(start), int(end)) if previous <= start < end <= rows:
+                tags[start:end] = bytes(end - start)
+                previous = end
+            case _:
+                raise ValueError("Invalid MiniMax vision span")
+    return bytes(tags)
+
+
 def _conditioning(
     value: object, video_shape: tuple[int, ...]
-) -> tuple[memoryview[float], tuple[tuple[int, memoryview[float]], ...]]:
+) -> tuple[memoryview[float], tuple[tuple[int, memoryview[float]], ...], bytes]:
     if not isinstance(value, ConditioningCarrier) or len(value.conditioning.records) != 1:
         raise ValueError("Expected one MiniMax H3 text conditioning")
     record = value.conditioning.records[0]
@@ -131,7 +148,12 @@ def _conditioning(
         raise ValueError("Expected MiniMax H3 text without masks or schedules")
     metadata = dict(record.extension_metadata)
     guides = metadata.get(_GUIDES, ())
-    if metadata.keys() - {_GUIDES} or not isinstance(guides, tuple):
+    spans = metadata.get(_VISION, ())
+    if (
+        metadata.keys() - {_GUIDES, _VISION}
+        or not isinstance(guides, tuple)
+        or not isinstance(spans, tuple)
+    ):
         raise ValueError("Unsupported MiniMax H3 conditioning metadata")
     frames: list[tuple[int, memoryview[float]]] = []
     for guide in guides:
@@ -148,24 +170,67 @@ def _conditioning(
         ):
             raise ValueError("MiniMax H3 frame guide must match the target resolution")
         frames.append((index, memoryview(frame.data).cast("f", frame.shape)))
-    return memoryview(binding.data).cast("f", binding.shape[1:]), tuple(frames)
+    return (
+        memoryview(binding.data).cast("f", binding.shape[1:]),
+        tuple(frames),
+        _tags(binding.shape[1], spans),
+    )
 
 
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
-    if (
-        invocation.node_type != "dinkster.minimax.mini_max_h3_add_guide"
-        or "native_vae" not in invocation.inputs
-    ):
+    image_prompt = invocation.node_type == "dinkster.minimax.mini_max_h3_image_to_video"
+    if not image_prompt and invocation.node_type != "dinkster.minimax.mini_max_h3_add_guide":
+        return ()
+    if "native_vae" not in invocation.inputs:
         return ()
     asset = invocation.inputs["native_vae"].resolve()
     if not isinstance(asset, (AssetRef, LocalAssetRef)):
         raise ValueError("Expected a native MiniMax video VAE asset")
-    encoder = import_module("dinkster_runtime").DinksterMiniMaxFrameEncoder
-    size, block = encoder.host_capacities(asset.local_path())
-    return native_pool.requests(_key("frame", asset), size, 1, 0, None, 0, block, block, False)
+    runtime = import_module("dinkster_runtime")
+    size, block = runtime.DinksterMiniMaxFrameEncoder.host_capacities(asset.local_path())
+    key = _key("frame", asset)
+    if not image_prompt:
+        return native_pool.requests(key, size, 1, 0, None, 0, block, block, False)
+    clip = invocation.inputs["clip"].resolve()
+    if not isinstance(clip, NativeClip):
+        raise ValueError("Expected a native MiniMax H3 encoder")
+    extra = (
+        0
+        if default_pool().pin_for_invocation(_key("tokenizer", clip.tokenizer))
+        else clip.tokenizer.size
+    )
+    if not {"first_frame", "last_frame"}.intersection(invocation.inputs):
+        return native_pool.requests(
+            _key("encoder", clip.weights),
+            clip.host_bytes,
+            1,
+            extra,
+            None,
+            0,
+            clip.blocks,
+            clip.scratch,
+            False,
+        )
+    vision, blocks, scratch = runtime.DinksterQwen3VlEncoder.vision_capacities(
+        clip.weights.local_path()
+    )
+    # The encoder and VAE load in sequence. The encoder already includes
+    # the shared checkpoint read buffers, so only add the VAE weight block.
+    return native_pool.requests(
+        key,
+        block + clip.host_bytes + vision,
+        1,
+        extra,
+        None,
+        0,
+        block + clip.blocks + blocks,
+        max(block, clip.scratch, scratch),
+        False,
+        vision_key=_key("encoder", clip.weights),
+    )
 
 
-def _encode_guide(asset: Asset, image: object, height: int, width: int) -> EncodedLatentTensor:
+def _guide_pixels(image: object, height: int, width: int, *, center: bool) -> Any:
     import numpy as np
     from PIL import Image
 
@@ -178,15 +243,18 @@ def _encode_guide(asset: Asset, image: object, height: int, width: int) -> Encod
     # Match common_upscale's symmetric center crop and byte conversion before Lanczos.
     x = max(0, round((w - w * ((width / height) / (w / h))) / 2))
     y = max(0, round((h - h * ((w / h) / (width / height))) / 2))
-    crop = pixels[0, y : h - y, x : w - x, :3]
+    crop = pixels[0, y : h - y, x : w - x, :3] if center else pixels[0, :, :, :3]
     rgb = Image.fromarray(np.clip(crop * 255.0, 0, 255).astype(np.uint8))
     resized = rgb.resize((width, height), Image.Resampling.LANCZOS)
     frame = np.ascontiguousarray(np.asarray(resized, dtype=np.float32).transpose(2, 0, 1))
     frame /= 255.0
     frame *= 2.0
     frame -= 1.0
-    with native_pool.use_devices(1):
-        encoded = _engine(asset, "frame").encode_buffer(memoryview(frame))
+    return frame
+
+
+def _encode_guide(asset: Asset, frame: Any) -> EncodedLatentTensor:
+    encoded = _engine(asset, "frame").encode_buffer(memoryview(frame))
     return EncodedLatentTensor("float32", encoded.shape, encoded.tobytes())
 
 
@@ -210,7 +278,9 @@ def add_frame_guide(
     if not -count <= index < count:
         raise ValueError(f"frame_idx {index} is outside the video's {count} frames")
     if native_vae is not None:
-        guide = _encode_guide(native_vae, image, video.shape[3] * 16, video.shape[4] * 16)
+        pixels = _guide_pixels(image, video.shape[3] * 16, video.shape[4] * 16, center=True)
+        with native_pool.use_devices(1):
+            guide = _encode_guide(native_vae, pixels)
     if guide is None or guide.dtype != "float32" or guide.shape != (1, 24, 1, *video.shape[-2:]):
         raise ValueError("Expected a float32 single-frame guide matching the target resolution")
     (record,) = positive.conditioning.records
@@ -239,7 +309,7 @@ def _empty_stream(value: object, prefix: tuple[int, ...], rank: int) -> EncodedL
 
 
 @dataclass(frozen=True)
-class _Clip:
+class NativeClip:
     weights: Asset
     tokenizer: Asset
     host_bytes: int
@@ -273,6 +343,82 @@ class _Clip:
             encoded = _engine(self.weights, "encoder").encode_buffer(tokens)
         binding = PayloadBinding("text", (1, *encoded.shape), "F32", _SPACE, encoded.tobytes())
         return make_conditioning_carrier(_text_record(binding), (binding,))
+
+
+def _vision_patches(frame: Any) -> tuple[int, int, memoryview[float]]:
+    import numpy as np
+
+    # Qwen merges 2x2 groups of 16-pixel patches. Resize with half-pixel
+    # bilinear coordinates, without the antialias filter used by Pillow.
+    _, h, w = frame.shape
+    height, width = round(h / 32) * 32, round(w / 32) * 32
+    if height * width > 12845056:
+        scale = math.sqrt(h * w / 12845056)
+        height, width = (max(32, math.floor(n / scale / 32) * 32) for n in (h, w))
+    elif height * width < 3136:
+        scale = math.sqrt(3136 / (h * w))
+        height, width = (math.ceil(n * scale / 32) * 32 for n in (h, w))
+    for axis, src, dst in ((2, w, width), (1, h, height)):
+        if src == dst:
+            continue
+        pos = np.maximum((np.arange(dst, dtype=np.float32) + 0.5) * (src / dst) - 0.5, 0)
+        lo = pos.astype(np.intp)
+        frac = (pos - lo.astype(np.float32)).reshape((1, dst, 1) if axis == 1 else (1, 1, dst))
+        frame = (
+            np.take(frame, lo, axis=axis) * (1 - frac)
+            + np.take(frame, np.minimum(lo + 1, src - 1), axis=axis) * frac
+        )
+    patches = frame.reshape(3, height // 32, 2, 16, width // 32, 2, 16).transpose(
+        1, 4, 2, 5, 0, 3, 6
+    )
+    paired = np.repeat(patches[..., None, :, :], 2, axis=-3)
+    return height // 16, width // 16, memoryview(paired.reshape(-1, 1536))
+
+
+def image_prompt(
+    clip: NativeClip,
+    vae: Asset,
+    prompt: str,
+    samples: object,
+    width: int,
+    height: int,
+    first: object,
+    last: object,
+) -> ConditioningCarrier:
+    if first is None and last is None:
+        return clip.encode_from_tokens_scheduled(clip.tokenize(prompt))
+    tokens: list[int] = []
+    images: list[tuple[int, int, int, memoryview[float]]] = []
+    spans: list[tuple[int, int]] = []
+    frames: list[tuple[int, Any]] = []
+    for index, image in ((0, first), (-1, last)):
+        if image is None:
+            continue
+        frame = _guide_pixels(image, height, width, center=index == -1)
+        frames.append((index, frame))
+        h, w, patches = _vision_patches(frame)
+        tokens.extend(clip.tokenize(f"<Picture {len(frames)}>: "))
+        start = len(tokens)
+        images.append((start + 1, h, w, patches))
+        tokens.extend([151652, *([151643] * (h * w // 4)), 151653])
+        # The DiT treats both vision delimiters as part of the picture.
+        spans.append((start, len(tokens)))
+    if prompt:
+        tokens.extend(clip.tokenize(prompt))
+    with native_pool.use_devices(1):
+        encoded = _engine(clip.weights, "encoder").encode_images_buffer(
+            tokens, list(_tags(len(tokens), tuple(spans))), images
+        )
+        images.clear()
+        guides = [(index, _encode_guide(vae, frame)) for index, frame in frames]
+    binding = PayloadBinding("text", (1, *encoded.shape), "F32", _SPACE, encoded.tobytes())
+    record = replace(
+        _text_record(binding).records[0], extension_metadata=((_VISION, tuple(spans)),)
+    )
+    positive = make_conditioning_carrier(ConditioningSet((record,)), (binding,))
+    for index, guide in guides:
+        positive = add_frame_guide(positive, samples, guide, index)
+    return positive
 
 
 @dataclass(frozen=True)
@@ -335,8 +481,8 @@ class _Model:
             )
         video = _empty_stream(samples.streams[0][1], (1, 24), 5)
         audio = _empty_stream(samples.streams[1][1], (1, 32, 2), 4)
-        pos, guides = _conditioning(positive, video.shape)
-        neg, negative_guides = _conditioning(negative, video.shape)
+        pos, guides, pos_tags = _conditioning(positive, video.shape)
+        neg, negative_guides, neg_tags = _conditioning(negative, video.shape)
         if negative_guides:
             raise ValueError("MiniMax H3 frame guides require positive conditioning")
         active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
@@ -358,6 +504,8 @@ class _Model:
                 sampler=sampler,
                 windows=self.windows,
                 keyframes=guides,
+                positive_tags=pos_tags,
+                negative_tags=neg_tags if cfg != 1 else b"",
                 cancelled=context.cancelled if context is not None else None,
             )
         streams = tuple(
@@ -408,5 +556,5 @@ class LoadNativeMiniMaxH3(Node):
         text, _, _, text_blocks, text_scratch = sampler.host_capacities(encoder_path, encoder=True)
         return cls.outputs(
             MODEL=_Model(model, devices, base, projections, largest, blocks, scratch),
-            CLIP=_Clip(encoder, tokenizer, text, text_blocks, text_scratch),
+            CLIP=NativeClip(encoder, tokenizer, text, text_blocks, text_scratch),
         )

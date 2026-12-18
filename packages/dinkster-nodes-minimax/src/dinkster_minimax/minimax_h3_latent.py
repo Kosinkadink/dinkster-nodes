@@ -34,7 +34,7 @@ from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import tensor_record
 
-from .native import Asset, add_frame_guide
+from .native import Asset, NativeClip, add_frame_guide, image_prompt
 
 
 def video_latent_frames(frames: int) -> int:
@@ -137,7 +137,14 @@ class MiniMaxH3ImageToVideo(Node):
             category="model/conditioning/minimax",
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
-                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input("vae", TypeExpr.concrete(VAE_TYPE), required=False),
+                Input(
+                    "native_vae",
+                    ASSET,
+                    required=False,
+                    widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
+                    tooltip="MiniMax video VAE checkpoint for the native MiniMax encoder.",
+                ),
                 Input(
                     "prompt",
                     TypeExpr.concrete(CORE_STRING),
@@ -158,7 +165,8 @@ class MiniMaxH3ImageToVideo(Node):
         cls,
         *,
         clip: Any,
-        vae: Any,
+        vae: Any = None,
+        native_vae: Asset | None = None,
         prompt: str,
         width: int,
         height: int,
@@ -166,9 +174,18 @@ class MiniMaxH3ImageToVideo(Node):
         first_frame: object = None,
         last_frame: object = None,
     ) -> Mapping[str, object]:
+        latent, frame_count = empty_av_latent(width, height, length)
+        if native_vae is not None or isinstance(clip, NativeClip):
+            if not isinstance(clip, NativeClip) or vae is not None or native_vae is None:
+                raise ValueError("Use the native MiniMax encoder with native_vae only")
+            positive = image_prompt(
+                clip, native_vae, prompt, latent["samples"], width, height, first_frame, last_frame
+            )
+            return cls.outputs(positive=positive, LATENT=latent)
+        if vae is None:
+            raise ValueError("Expected a video VAE")
         initialize_inference_process()
         utils = importlib.import_module("dinkster_inference.utils")
-        latent, frame_count = empty_av_latent(width, height, length)
         images: list[Any] = []
         keyframes: list[dict[str, Any]] = []
         for image, index, crop in (
