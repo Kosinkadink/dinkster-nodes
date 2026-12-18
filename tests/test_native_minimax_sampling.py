@@ -47,6 +47,7 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
     source = {"samples": streams(video, audio)}
     target = MiniMaxH3Continue.execute(previous=source, length=22, overlap=5)["LATENT"]
     target = decode_latent(encode_latent(target))
+    assert isinstance(target, dict)
     v, a = (
         np.frombuffer(x.data, "f").reshape(x.shape).copy() for _, x in target["samples"].streams
     )
@@ -57,6 +58,7 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
     a[..., 8:] = -2
     target["samples"] = streams(v, a)
     result = MiniMaxH3Join.execute(previous=source, continuation=target)["LATENT"]
+    assert isinstance(result, dict)
     assert result["stream_metadata"]["video"]["picture_frames"] == 39
     assert result["samples"] == streams(
         np.concatenate((video, v[:, :, 2:]), axis=2), np.concatenate((audio, a[..., 8:]), axis=3)

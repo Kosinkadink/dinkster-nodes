@@ -1,6 +1,6 @@
-# Development only: engine with native planning and its declared inference release.
-dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@aa47bbf5852edb852c4c0778f9568b720cf15eaa
-dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@aa47bbf5852edb852c4c0778f9568b720cf15eaa#subdirectory=packages/dinkster-api
-dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@aa47bbf5852edb852c4c0778f9568b720cf15eaa#subdirectory=packages/dinkster-engine
-dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@aa47bbf5852edb852c4c0778f9568b720cf15eaa#subdirectory=packages/dinkster-supervisor
+# Development only: native memory grants and device reclamation require matching engine packages.
+dinkster @ git+https://github.com/Kosinkadink/Dinkster.git@a162ccefd2b0395c838429546b3e2595c7cf56c3
+dinkster-api @ git+https://github.com/Kosinkadink/Dinkster.git@a162ccefd2b0395c838429546b3e2595c7cf56c3#subdirectory=packages/dinkster-api
+dinkster-engine @ git+https://github.com/Kosinkadink/Dinkster.git@a162ccefd2b0395c838429546b3e2595c7cf56c3#subdirectory=packages/dinkster-engine
+dinkster-supervisor @ git+https://github.com/Kosinkadink/Dinkster.git@a162ccefd2b0395c838429546b3e2595c7cf56c3#subdirectory=packages/dinkster-supervisor
 dinkster-inference==0.1.19.dev6373

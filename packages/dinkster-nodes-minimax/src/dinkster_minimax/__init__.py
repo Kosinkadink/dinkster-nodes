@@ -21,6 +21,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_inference_wire.conditioning_wire import register_conditioning_type
 from dinkster_inference_wire.hook_values import normalize_clip_hook_owners
+from dinkster_pack_helpers.native_memory import consumers as consumers
 
 from .audio_generators import EmptyMiniMaxMusic3LatentAudio
 from .audio_music_conditioning import MiniMaxMusic3TextEncode, ReferenceTimbreAudio
