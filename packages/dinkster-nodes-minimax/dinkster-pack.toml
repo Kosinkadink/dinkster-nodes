@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-minimax"
-version = "0.0.17"
+version = "0.0.18"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.minimax"]
-requires = ["torch", "dinkster-inference", "dinkster-pack-helpers>=0.0.21,<1"]
+requires = ["torch", "dinkster-inference", "dinkster-pack-helpers>=0.0.23,<1", "numpy>=1.26", "pillow>=11.3"]
 
 [pack.sandbox]
 gpu = true
@@ -19,3 +19,5 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_minimax:NODES"
 types = "dinkster_minimax:register_types"
+consumers = "dinkster_pack_helpers.native_memory:consumers"
+reservations = "dinkster_minimax.native:plan_reservations"

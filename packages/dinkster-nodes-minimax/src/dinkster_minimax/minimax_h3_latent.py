@@ -14,6 +14,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    AssetWidget,
     Input,
     MultiStreamLatent,
     Node,
@@ -28,8 +29,12 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import ASSET
 from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
+from dinkster_values.latent_codec import tensor_record
+
+from .native import Asset, add_frame_guide
 
 
 def video_latent_frames(frames: int) -> int:
@@ -213,6 +218,19 @@ class MiniMaxH3AddGuide(Node):
                 ),
                 Input("latent", TypeExpr.concrete(LATENT_TYPE)),
                 Input(
+                    "native_vae",
+                    ASSET,
+                    required=False,
+                    widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
+                    tooltip="MiniMax video VAE checkpoint for a native single-image guide.",
+                ),
+                Input(
+                    "guide_latent",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    required=False,
+                    tooltip="One encoded MiniMax H3 frame at the native sampler's resolution.",
+                ),
+                Input(
                     "image",
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
@@ -258,7 +276,25 @@ class MiniMaxH3AddGuide(Node):
         audio_vae: Any = None,
         image: object = None,
         audio: object = None,
+        guide_latent: Mapping[str, Any] | None = None,
+        native_vae: Asset | None = None,
     ) -> Mapping[str, object]:
+        if native_vae is not None or guide_latent is not None:
+            if not isinstance(latent, Mapping):
+                raise ValueError("Expected a MiniMax H3 AV target")
+            target = cast("Mapping[str, object]", latent)["samples"]
+            guide = None
+            if guide_latent is not None:
+                if image is not None or audio is not None or native_vae is not None:
+                    raise ValueError("Use an encoded guide or image/audio inputs, not both")
+                guide = tensor_record(guide_latent["samples"])
+            elif image is None or vae is not None or audio is not None:
+                raise ValueError("Use native_vae with an image only, without another VAE or guide")
+            return cls.outputs(
+                positive=add_frame_guide(
+                    positive, target, guide, frame_idx, native_vae=native_vae, image=image
+                )
+            )
         initialize_inference_process()
         samples = materialize_latent(latent)["samples"]
         if type(samples) is not MultiStreamLatent:

@@ -12,6 +12,7 @@ import pytest
 from dinkster_api.v1 import LocalAssetRef, PressureSignal, ReservationRequest
 from dinkster_llm import qwen3
 from dinkster_memory import resident
+from dinkster_memory.reservations import invocation_grants
 from dinkster_pack_helpers.native_memory import NativePoolConsumer
 from dinkster_values import ResourcePins, resident_resource_id
 
@@ -30,12 +31,25 @@ class Backend:
                 "device_pool": 2,
                 "device_uuid": "GPU-a",
                 "device_bytes": 150,
+                "shared_context_bytes": 0,
             }
         )
         self.idle_device = 35
         self.idle_host = 23
         self.concurrent_allocation = 0
         self.unrelated_release = 0
+
+    @property
+    def allocated_vmm_bytes(self):
+        return self.snapshot["device_bytes"]
+
+    @staticmethod
+    def idle_context_bytes(ordinal):
+        return 0
+
+    @staticmethod
+    def last_process_vram_bytes(ordinal):
+        return None if ordinal == 0 else 0
 
     def pool_residency(self):
         return dict(self.snapshot)
@@ -61,6 +75,24 @@ class Backend:
         return released
 
 
+def test_rank_callback_only_reaches_the_active_device_lease():
+    consumer = NativePoolConsumer()
+    reclaim = consumer.peer_reclaimer(1)
+    calls = []
+
+    def peer(device, size):
+        calls.append((device, size))
+        return 23
+
+    with ThreadPoolExecutor(1) as rank:
+        with invocation_grants(peer), consumer.use_devices(1):
+            assert rank.submit(reclaim, 40).result() == 0
+        with invocation_grants(peer), consumer.use_devices(2):
+            assert rank.submit(reclaim, 40).result() == 23
+        assert rank.submit(reclaim, 40).result() == 0
+    assert calls == [("vram:cuda:1", 40)]
+
+
 def test_cpu_workspace_and_shared_weights_are_distinct_ram_pools():
     consumer = NativePoolConsumer()
     backend = Backend()
@@ -71,6 +103,22 @@ def test_cpu_workspace_and_shared_weights_are_distinct_ram_pools():
     assert consumer.footprint("ram") == 230
     assert asyncio.run(consumer.shed(PressureSignal("ram", 50))) == 50
     assert backend.idle_host == 0 and backend.idle_device == 8
+
+
+def test_independent_budgets_share_one_context_and_all_pool_pages():
+    consumer = NativePoolConsumer()
+    first, second = Backend(), Backend()
+    for backend in (first, second):
+        backend.snapshot.update(shared_context_bytes=50)
+        consumer.track(backend)
+    assert consumer.footprint("vram:cuda:0") == 200
+    assert consumer.unmeasured_process_devices() == ("vram:cuda:0",)
+    first._handle = None
+    second.snapshot.update(device_bytes=75)
+    assert consumer.footprint("vram:cuda:0") == 125
+    second._handle = None
+    assert consumer.footprint("vram:cuda:0") == 0
+    assert consumer.unmeasured_process_devices() == ("vram:cuda:0",)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -118,6 +166,9 @@ def test_shed_measures_idle_net_delta_without_dropping_references(device, expect
     for handle in (backend, shared, other):
         consumer.track(handle)
     before = consumer.footprint(device)
+    with consumer.use_devices(1):
+        assert asyncio.run(consumer.shed(PressureSignal("vram:cuda:0", 100))) == 0
+        assert consumer.footprint(device) == before
     assert asyncio.run(consumer.shed(PressureSignal(device, 100))) == expected
     assert consumer.footprint(device) == before - expected
     assert consumer.footprint("vram:cuda:2") == 150
