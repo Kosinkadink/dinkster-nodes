@@ -1,4 +1,4 @@
-"""Asset-backed MiniMax H3 text and empty AV sampling with the native runtime."""
+"""Asset-backed MiniMax H3 conditioning and AV sampling with the native runtime."""
 
 from __future__ import annotations
 
@@ -42,17 +42,29 @@ from dinkster_pack_helpers.native_memory import native_pool, staging_budget
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
+type Adapters = tuple[tuple[Asset, float], ...]
 _SPACE = "minimax_h3.qwen3_vl"
 _GUIDES = "dinkster-minimax/keyframes"
+_REFERENCES = "dinkster-minimax/references"
+_AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
 
 
-def _key(purpose: str, asset: Asset, devices: int = 1) -> str:
-    identity = (
-        ("verified", asset.digest) if isinstance(asset, AssetRef) else ("local", asset.binding)
+def _key(purpose: str, asset: Asset, devices: int = 1, adapters: Adapters = ()) -> str:
+    def identity(item: Asset) -> tuple[str, str]:
+        return ("verified", item.digest) if isinstance(item, AssetRef) else ("local", item.binding)
+
+    stack = [(identity(item), strength) for item, strength in adapters]
+    return json.dumps(
+        ["minimax_h3", purpose, identity(asset), os.getenv("DK_BACKEND"), devices, stack]
     )
-    return json.dumps(["minimax_h3", purpose, identity, os.getenv("DK_BACKEND"), devices])
+
+
+def _checkpoint(asset: Asset, devices: int) -> str | None:
+    # A local binding identifies a file revision. A digest can resolve to another
+    # path, which does not share the runtime's path-keyed packed allocation.
+    return _key("diffusion", asset, devices) if isinstance(asset, LocalAssetRef) else None
 
 
 def _engine(
@@ -61,9 +73,11 @@ def _engine(
     *,
     devices: int = 1,
     active: int = 1,
+    adapters: Adapters = (),
 ) -> Any:
     asset.local_path()
-    key = _key(purpose, asset, devices)
+    files = tuple((item.local_path(), strength) for item, strength in adapters)
+    key = _key(purpose, asset, devices, adapters)
     runtime = import_module("dinkster_runtime")
 
     def backend_for(ordinal: int) -> Any:
@@ -97,11 +111,15 @@ def _engine(
             return runtime.DinksterMiniMaxFrameEncoder(backends[0], asset.local_path())
         if purpose == "encoder":
             return runtime.DinksterQwen3VlEncoder(backends[0], asset.local_path())
-        return runtime.DinksterDiffusionSampler(asset.local_path(), backends=backends)
+        return runtime.DinksterDiffusionSampler(
+            asset.local_path(), backends=backends, adapters=files
+        )
 
     # The physical pools charge weights. The resident owns only their lifetime.
     engine = obtain_resident(key, load, ram_bytes=lambda _: 0)
-    native_pool.track_model(key, engine)
+    native_pool.track_model(
+        key, engine, checkpoint=_checkpoint(asset, devices) if purpose == "diffusion" else None
+    )
     if purpose == "diffusion":
         engine.ensure_backends(backends)
     return engine
@@ -131,7 +149,13 @@ def _tags(rows: int, spans: tuple[Any, ...]) -> bytes:
 
 def _conditioning(
     value: object, video_shape: tuple[int, ...]
-) -> tuple[memoryview[float], tuple[tuple[int, memoryview[float]], ...], bytes]:
+) -> tuple[
+    memoryview[float],
+    tuple[tuple[int, memoryview[float]], ...],
+    bytes,
+    tuple[memoryview[float], ...],
+    tuple[memoryview[float], ...],
+]:
     if not isinstance(value, ConditioningCarrier) or len(value.conditioning.records) != 1:
         raise ValueError("Expected one MiniMax H3 text conditioning")
     record = value.conditioning.records[0]
@@ -148,9 +172,11 @@ def _conditioning(
         raise ValueError("Expected MiniMax H3 text without masks or schedules")
     metadata = dict(record.extension_metadata)
     guides = metadata.get(_GUIDES, ())
+    references = metadata.get(_REFERENCES, ())
     spans = metadata.get(_VISION, ())
     if (
-        metadata.keys() - {_GUIDES, _VISION}
+        metadata.keys() - {_GUIDES, _VISION, _REFERENCES}
+        or not isinstance(references, tuple)
         or not isinstance(guides, tuple)
         or not isinstance(spans, tuple)
     ):
@@ -170,27 +196,59 @@ def _conditioning(
         ):
             raise ValueError("MiniMax H3 frame guide must match the target resolution")
         frames.append((index, memoryview(frame.data).cast("f", frame.shape)))
+    images: list[memoryview[float]] = []
+    audio: list[memoryview[float]] = []
+    for reference in references:
+        item = bindings.get(reference.id) if isinstance(reference, PayloadReference) else None
+        if not isinstance(item, PayloadBinding) or item.dtype != "F32":
+            raise ValueError("Invalid MiniMax H3 reference")
+        if (
+            item.space == _FRAME_SPACE
+            and len(item.shape) == 5
+            and item.shape[:3] == (1, 24, 1)
+            and not audio
+        ):
+            images.append(memoryview(item.data).cast("f", item.shape))
+        elif item.space == _AUDIO_SPACE and len(item.shape) == 4 and item.shape[:3] == (1, 32, 2):
+            audio.append(memoryview(item.data).cast("f", item.shape))
+        else:
+            raise ValueError("Expected MiniMax H3 image references followed by stereo audio")
     return (
         memoryview(binding.data).cast("f", binding.shape[1:]),
         tuple(frames),
         _tags(binding.shape[1], spans),
+        tuple(images),
+        tuple(audio),
     )
 
 
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
-    image_prompt = invocation.node_type == "dinkster.minimax.mini_max_h3_image_to_video"
+    reference = invocation.node_type == "dinkster.minimax.mini_max_h3_reference_to_video"
+    image_prompt = (
+        reference or invocation.node_type == "dinkster.minimax.mini_max_h3_image_to_video"
+    )
     if not image_prompt and invocation.node_type != "dinkster.minimax.mini_max_h3_add_guide":
         return ()
-    if "native_vae" not in invocation.inputs:
+    if "native_vae" not in invocation.inputs and not (
+        reference and "audio_latent" in invocation.inputs
+    ):
         return ()
-    asset = invocation.inputs["native_vae"].resolve()
-    if not isinstance(asset, (AssetRef, LocalAssetRef)):
-        raise ValueError("Expected a native MiniMax video VAE asset")
     runtime = import_module("dinkster_runtime")
-    size, block = runtime.DinksterMiniMaxFrameEncoder.host_capacities(asset.local_path())
-    key = _key("frame", asset)
-    if not image_prompt:
-        return native_pool.requests(key, size, 1, 0, None, 0, block, block, False)
+    frame_plan = None
+    if not image_prompt or any(
+        name.startswith("ref_images.") if reference else name in ("first_frame", "last_frame")
+        for name in invocation.inputs
+    ):
+        if "native_vae" not in invocation.inputs:
+            raise ValueError("MiniMax image references require native_vae")
+        asset = invocation.inputs["native_vae"].resolve()
+        if not isinstance(asset, (AssetRef, LocalAssetRef)):
+            raise ValueError("Expected a native MiniMax video VAE asset")
+        size, block = runtime.DinksterMiniMaxFrameEncoder.host_capacities(asset.local_path())
+        key = _key("frame", asset)
+        if not image_prompt:
+            return native_pool.requests(key, size, 1, 0, None, 0, block, block, False)
+        frame_plan = key, block
     clip = invocation.inputs["clip"].resolve()
     if not isinstance(clip, NativeClip):
         raise ValueError("Expected a native MiniMax H3 encoder")
@@ -199,7 +257,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         if default_pool().pin_for_invocation(_key("tokenizer", clip.tokenizer))
         else clip.tokenizer.size
     )
-    if not {"first_frame", "last_frame"}.intersection(invocation.inputs):
+    if frame_plan is None:
         return native_pool.requests(
             _key("encoder", clip.weights),
             clip.host_bytes,
@@ -211,6 +269,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             clip.scratch,
             False,
         )
+    key, block = frame_plan
     vision, blocks, scratch = runtime.DinksterQwen3VlEncoder.vision_capacities(
         clip.weights.local_path()
     )
@@ -230,11 +289,10 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     )
 
 
-def _guide_pixels(image: object, height: int, width: int, *, center: bool) -> Any:
+def guide_pixels(pixels: Any, height: int, width: int, *, center: bool) -> Any:
     import numpy as np
     from PIL import Image
 
-    pixels: Any = image_input(image)
     if hasattr(pixels, "detach"):
         pixels = pixels.detach().cpu().numpy()
     if pixels.ndim != 4 or not 1 <= pixels.shape[0] < 5 or pixels.shape[3] < 3:
@@ -278,7 +336,9 @@ def add_frame_guide(
     if not -count <= index < count:
         raise ValueError(f"frame_idx {index} is outside the video's {count} frames")
     if native_vae is not None:
-        pixels = _guide_pixels(image, video.shape[3] * 16, video.shape[4] * 16, center=True)
+        pixels = guide_pixels(
+            image_input(image), video.shape[3] * 16, video.shape[4] * 16, center=True
+        )
         with native_pool.use_devices(1):
             guide = _encode_guide(native_vae, pixels)
     if guide is None or guide.dtype != "float32" or guide.shape != (1, 24, 1, *video.shape[-2:]):
@@ -292,20 +352,6 @@ def add_frame_guide(
     metadata[_GUIDES] = (*previous, (index % count, PayloadReference(binding.reference_id)))
     updated = replace(record, extension_metadata=tuple(metadata.items()))
     return make_conditioning_carrier(ConditioningSet((updated,)), (*positive.bindings, binding))
-
-
-def _empty_stream(value: object, prefix: tuple[int, ...], rank: int) -> EncodedLatentTensor:
-    if (
-        not isinstance(value, EncodedLatentTensor)
-        or value.dtype != "float32"
-        or len(value.shape) != rank
-        or value.shape[: len(prefix)] != prefix
-        or min(value.shape) < 1
-        or len(value.data) != 4 * math.prod(value.shape)
-        or value.data.count(0) != len(value.data)
-    ):
-        raise ValueError("Native MiniMax H3 sampling requires empty float32 AV latents")
-    return value
 
 
 @dataclass(frozen=True)
@@ -385,40 +431,74 @@ def image_prompt(
     first: object,
     last: object,
 ) -> ConditioningCarrier:
-    if first is None and last is None:
-        return clip.encode_from_tokens_scheduled(clip.tokenize(prompt))
+    frames = [
+        (index, guide_pixels(image_input(image), height, width, center=index == -1))
+        for index, image in ((0, first), (-1, last))
+        if image is not None
+    ]
+    positive, guides = _encode_pictures(clip, vae, prompt, [frame for _, frame in frames])
+    for (index, _), guide in zip(frames, guides, strict=True):
+        positive = add_frame_guide(positive, samples, guide, index)
+    return positive
+
+
+def reference_prompt(
+    clip: NativeClip,
+    vae: Asset | None,
+    prompt: str,
+    frames: list[Any],
+    audio: EncodedLatentTensor | None,
+) -> ConditioningCarrier:
+    positive, guides = _encode_pictures(clip, vae, prompt, frames, audio is not None)
+    if not guides and audio is None:
+        return positive
+    bindings = tuple(
+        PayloadBinding(f"image-{index}", guide.shape, "F32", _FRAME_SPACE, guide.data)
+        for index, guide in enumerate(guides)
+    )
+    if audio is not None:
+        bindings += (PayloadBinding("audio", audio.shape, "F32", _AUDIO_SPACE, audio.data),)
+    refs = tuple(PayloadReference(b.reference_id) for b in bindings)
+    (record,) = positive.conditioning.records
+    updated = replace(record, extension_metadata=(*record.extension_metadata, (_REFERENCES, refs)))
+    return make_conditioning_carrier(ConditioningSet((updated,)), (*positive.bindings, *bindings))
+
+
+def _encode_pictures(
+    clip: NativeClip, vae: Asset | None, prompt: str, frames: list[Any], has_audio: bool = False
+) -> tuple[ConditioningCarrier, list[EncodedLatentTensor]]:
+    if frames and vae is None:
+        raise ValueError("MiniMax image references require native_vae")
     tokens: list[int] = []
     images: list[tuple[int, int, int, memoryview[float]]] = []
     spans: list[tuple[int, int]] = []
-    frames: list[tuple[int, Any]] = []
-    for index, image in ((0, first), (-1, last)):
-        if image is None:
-            continue
-        frame = _guide_pixels(image, height, width, center=index == -1)
-        frames.append((index, frame))
+    for number, frame in enumerate(frames, 1):
         h, w, patches = _vision_patches(frame)
-        tokens.extend(clip.tokenize(f"<Picture {len(frames)}>: "))
+        tokens.extend(clip.tokenize(f"<Picture {number}>: "))
         start = len(tokens)
         images.append((start + 1, h, w, patches))
         tokens.extend([151652, *([151643] * (h * w // 4)), 151653])
         # The DiT treats both vision delimiters as part of the picture.
         spans.append((start, len(tokens)))
-    if prompt:
+    if has_audio:
+        tokens.extend(clip.tokenize("<Audio 1>: "))
+    if prompt or not tokens:
         tokens.extend(clip.tokenize(prompt))
+    if not frames:
+        return clip.encode_from_tokens_scheduled(tokens), []
+    assert vae is not None
     with native_pool.use_devices(1):
         encoded = _engine(clip.weights, "encoder").encode_images_buffer(
             tokens, list(_tags(len(tokens), tuple(spans))), images
         )
         images.clear()
-        guides = [(index, _encode_guide(vae, frame)) for index, frame in frames]
+        guides = [_encode_guide(vae, frame) for frame in frames]
     binding = PayloadBinding("text", (1, *encoded.shape), "F32", _SPACE, encoded.tobytes())
     record = replace(
         _text_record(binding).records[0], extension_metadata=((_VISION, tuple(spans)),)
     )
     positive = make_conditioning_carrier(ConditioningSet((record,)), (binding,))
-    for index, guide in guides:
-        positive = add_frame_guide(positive, samples, guide, index)
-    return positive
+    return positive, guides
 
 
 @dataclass(frozen=True)
@@ -431,13 +511,26 @@ class _Model:
     blocks: int
     scratch: int
     windows: dict[str, object] | None = None
+    adapters: Adapters = ()
+    factor_bytes: int = 0
+
+    def with_native_lora(self, asset: Asset, strength: float) -> _Model:
+        if not math.isfinite(strength):
+            raise ValueError("Expected a finite LoRA strength")
+        sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+        capacity = sampler.lora_host_capacity(asset.local_path())
+        return replace(
+            self,
+            adapters=(*self.adapters, (asset, strength)),
+            factor_bytes=self.factor_bytes + capacity,
+        )
 
     @property
     def _dinkster_reservation_plan(
         self,
-    ) -> tuple[str, int, int, int, dict[str, object], int, int, int]:
+    ) -> tuple[str, int, int, int, dict[str, object], int, int, int, int, str | None]:
         return (
-            _key("diffusion", self.weights, self.devices),
+            _key("diffusion", self.weights, self.devices, self.adapters),
             self.host_bytes,
             self.devices,
             self.projection_bytes,
@@ -445,6 +538,8 @@ class _Model:
             self.largest_projection,
             self.blocks,
             self.scratch,
+            self.factor_bytes,
+            _checkpoint(self.weights, self.devices),
         )
 
     def with_native_context(
@@ -470,30 +565,44 @@ class _Model:
         cfg: float,
         sampler: str,
     ) -> Mapping[str, object]:
+        from .continuation import av_streams, prefix_lengths
+
         samples = latent["samples"]
-        if (
-            not isinstance(samples, EncodedMultiStreamLatent)
-            or samples.roles != ("video", "audio")
-            or latent.keys() - {"samples", "stream_metadata"}
-        ):
-            raise ValueError(
-                "Expected empty MiniMax H3 video and audio without masks or batch indices"
-            )
-        video = _empty_stream(samples.streams[0][1], (1, 24), 5)
-        audio = _empty_stream(samples.streams[1][1], (1, 32, 2), 4)
-        pos, guides, pos_tags = _conditioning(positive, video.shape)
-        neg, negative_guides, neg_tags = _conditioning(negative, video.shape)
+        if latent.keys() - {"samples", "stream_metadata", "noise_mask"}:
+            raise ValueError("Unsupported MiniMax H3 latent metadata")
+        video, audio = av_streams(samples)
+        prefix = None
+        if "noise_mask" in latent:
+            import numpy as np
+
+            nv, na = prefix_lengths(latent["noise_mask"], video, audio)
+            v = np.frombuffer(video.data, "f").reshape(video.shape)
+            a = np.frombuffer(audio.data, "f").reshape(audio.shape)
+            if v[:, :, nv:].any() or a[..., na:].any():
+                raise ValueError("Expected an empty body after the MiniMax H3 prefix")
+            prefix = (memoryview(v[:, :, :nv].copy()), memoryview(a[..., :na].copy()))
+        elif any(x.data.count(0) != len(x.data) for x in (video, audio)):
+            raise ValueError("Native MiniMax H3 sampling requires empty latents or a masked prefix")
+        pos, guides, pos_tags, pos_images, pos_audio = _conditioning(positive, video.shape)
+        neg, negative_guides, neg_tags, neg_images, neg_audio = _conditioning(negative, video.shape)
         if negative_guides:
             raise ValueError("MiniMax H3 frame guides require positive conditioning")
         active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
             self.devices, steps, cfg, self.windows, video.shape, audio.shape
         )
         with native_pool.use_devices(active):
-            engine = _engine(self.weights, "diffusion", devices=self.devices, active=active)
+            engine = _engine(
+                self.weights,
+                "diffusion",
+                devices=self.devices,
+                active=active,
+                adapters=self.adapters,
+            )
             context = current_execution_context()
-            outputs = engine.sample_empty_av(
+            outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
+                prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],
                 width=video.shape[4],
@@ -506,6 +615,10 @@ class _Model:
                 keyframes=guides,
                 positive_tags=pos_tags,
                 negative_tags=neg_tags if cfg != 1 else b"",
+                positive_images=pos_images,
+                negative_images=neg_images if cfg != 1 else (),
+                positive_audio=pos_audio,
+                negative_audio=neg_audio if cfg != 1 else (),
                 cancelled=context.cancelled if context is not None else None,
             )
         streams = tuple(
@@ -522,7 +635,7 @@ class LoadNativeMiniMaxH3(Node):
             node_type="dinkster.minimax.load_native_h3",
             display_name="Load Native MiniMax H3",
             category="model/loaders",
-            description="Use an empty AV latent, simple schedule and full denoise.",
+            description="Use empty AV or a continuation, simple schedule and full denoise.",
             body=(
                 Input(
                     "model",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import json
 import os
 from collections.abc import Mapping
@@ -29,7 +30,6 @@ from dinkster_api.v1 import (
     TypeExpr,
     attach_saved_artifact,
     current_export_snapshot,
-    initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
@@ -37,6 +37,8 @@ from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.latent_description import latent_metadata
+from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
+from dinkster_values.latent_codec import tensor_record
 
 
 class LoadLatent(Node):
@@ -65,33 +67,47 @@ class LoadLatent(Node):
 
     @classmethod
     def execute(cls, *, latent: AssetRef | LocalAssetRef) -> Mapping[str, object]:
+        native = importlib.util.find_spec("torch") is None
         with importlib.import_module("safetensors").safe_open(
-            str(latent.local_path()), framework="pt", device="cpu"
+            str(latent.local_path()), framework="numpy" if native else "pt", device="cpu"
         ) as handle:
             tensors = {key: handle.get_tensor(key) for key in handle.keys()}
             metadata: dict[str, str] = handle.metadata() or {}
         stored = json.loads(metadata.get("dinkster_latent", "{}"))
         multiplier = 1.0 if "latent_format_version_0" in tensors else 1.0 / 0.18215
         result = dict(stored.get("metadata", {}))
+
+        def read(key: str, *, mask: bool = False) -> Any:
+            value = tensors[key]
+            if native:
+                return tensor_record(value if mask else value.astype("float32") * multiplier)
+            return value if mask else value.float() * multiplier
+
+        def streams(pairs: tuple[tuple[str, Any], ...]) -> object:
+            if native:
+                return EncodedMultiStreamLatent(pairs)
+            return MultiStreamLatent[Any].from_pairs(pairs)
+
         roles = stored.get("sample_roles")
         if roles:
-            result["samples"] = MultiStreamLatent[Any].from_pairs(
-                (
-                    role,
-                    tensors["latent_tensor" if index == 0 else f"latent_stream_{index}"].float()
-                    * multiplier,
+            result["samples"] = streams(
+                tuple(
+                    (role, read("latent_tensor" if index == 0 else f"latent_stream_{index}"))
+                    for index, role in enumerate(roles)
                 )
-                for index, role in enumerate(roles)
             )
         else:
-            result["samples"] = tensors["latent_tensor"].float() * multiplier
+            result["samples"] = read("latent_tensor")
         mask_roles = stored.get("mask_roles")
         if mask_roles:
-            result["noise_mask"] = MultiStreamLatent[Any].from_pairs(
-                (role, tensors[f"noise_mask_{index}"]) for index, role in enumerate(mask_roles)
+            result["noise_mask"] = streams(
+                tuple(
+                    (role, read(f"noise_mask_{index}", mask=True))
+                    for index, role in enumerate(mask_roles)
+                )
             )
         elif "noise_mask" in tensors:
-            result["noise_mask"] = tensors["noise_mask"]
+            result["noise_mask"] = read("noise_mask", mask=True)
         return cls.outputs(LATENT=result)
 
 
@@ -138,9 +154,8 @@ class SaveLatent(Node):
         filename_prefix: str = "latents/ComfyUI",
         mount: str | None = None,
     ) -> Mapping[str, object]:
-        latent = materialize_latent(samples)
-        torch = importlib.import_module("torch")
-        initialize_inference_process()
+        native = importlib.util.find_spec("torch") is None
+        latent = samples if native else materialize_latent(samples)
         metadata = None
         if not importlib.import_module("dinkster_inference.cli_args").args.disable_metadata:
             submitted = current_export_snapshot()
@@ -154,29 +169,36 @@ class SaveLatent(Node):
                     {key: json.dumps(value) for key, value in submitted.extra_pnginfo.items()}
                 )
         stored: dict[str, Any] = {"metadata": latent_metadata(latent)}
-        tensors = {"latent_format_version_0": torch.tensor([])}
-        value = latent["samples"]
-        if isinstance(value, MultiStreamLatent):
-            value = cast("MultiStreamLatent[Any]", value)
-            stored["sample_roles"] = list(value.roles)
-            for index, stream in enumerate(value.streams):
-                key = "latent_tensor" if index == 0 else f"latent_stream_{index}"
-                tensors[key] = stream.payload.contiguous()
-        else:
-            tensors["latent_tensor"] = value.contiguous()
+        backend = importlib.import_module("numpy" if native else "torch")
+        tensors = {"latent_format_version_0": backend.empty(0, dtype=backend.float32)}
+
+        def contiguous(value: Any) -> Any:
+            if isinstance(value, EncodedLatentTensor):
+                return backend.frombuffer(value.data, dtype=value.dtype).reshape(value.shape)
+            return backend.ascontiguousarray(value) if native else value.contiguous()
+
         mask = latent.get("noise_mask")
-        if isinstance(mask, MultiStreamLatent):
-            mask = cast("MultiStreamLatent[Any]", mask)
-            stored["mask_roles"] = list(mask.roles)
-            for index, stream in enumerate(mask.streams):
-                tensors[f"noise_mask_{index}"] = stream.payload.contiguous()
-        elif mask is not None:
-            tensors["noise_mask"] = mask.contiguous()
+        for name, value in (("sample", latent["samples"]), ("mask", mask)):
+            if value is None:
+                continue
+            if isinstance(value, EncodedMultiStreamLatent):
+                pairs = value.streams
+            elif isinstance(value, MultiStreamLatent):
+                pairs = tuple(
+                    (s.role, s.payload) for s in cast("MultiStreamLatent[Any]", value).streams
+                )
+            else:
+                tensors["latent_tensor" if name == "sample" else "noise_mask"] = contiguous(value)
+                continue
+            stored[f"{name}_roles"] = [role for role, _ in pairs]
+            for index, (_, payload) in enumerate(pairs):
+                key = "latent_tensor" if index == 0 else f"latent_stream_{index}"
+                tensors[key if name == "sample" else f"noise_mask_{index}"] = contiguous(payload)
         if stored["metadata"] or "sample_roles" in stored or mask is not None:
             # Packing is required data even when exporting without workflow metadata.
             metadata = dict(metadata or {})
             metadata["dinkster_latent"] = json.dumps(stored)
-        data = importlib.import_module("safetensors.torch").save(
+        data = importlib.import_module("safetensors.numpy" if native else "safetensors.torch").save(
             tensors,
             metadata=metadata,
         )

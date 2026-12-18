@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import InvocationView, LocalAssetRef
+from dinkster_api.v1 import InvocationView, Item, LocalAssetRef, Members
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
     ConditioningCarrier,
@@ -19,14 +19,135 @@ from dinkster_minimax import (
     EmptyMiniMaxH3LatentAV,
     MiniMaxH3AddGuide,
     MiniMaxH3ContextWindows,
+    MiniMaxH3Continue,
     MiniMaxH3ImageToVideo,
+    MiniMaxH3Join,
+    MiniMaxH3ReferenceToVideo,
     native,
 )
+from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
 from dinkster_pack_helpers import native_memory
 from dinkster_sampling.standard_sampling import KSampler
-from dinkster_values import EncodedLatentTensor
+from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
+
+
+def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
+    def streams(v, a):
+        return EncodedMultiStreamLatent(
+            tuple(
+                (role, EncodedLatentTensor("float32", x.shape, x.tobytes()))
+                for role, x in (("video", v), ("audio", a))
+            )
+        )
+
+    video = np.arange(24 * 7 * 2 * 4, dtype="f").reshape(1, 24, 7, 2, 4)
+    audio = np.arange(64 * 37, dtype="f").reshape(1, 32, 2, 37)
+    source = {"samples": streams(video, audio)}
+    target = MiniMaxH3Continue.execute(previous=source, length=22, overlap=5)["LATENT"]
+    target = decode_latent(encode_latent(target))
+    v, a = (
+        np.frombuffer(x.data, "f").reshape(x.shape).copy() for _, x in target["samples"].streams
+    )
+    np.testing.assert_array_equal(v[:, :, :2], video[:, :, -2:])
+    np.testing.assert_array_equal(a[..., :8], audio[..., -8:])
+    assert a.shape[-1] == 36
+    v[:, :, 2:] = -1
+    a[..., 8:] = -2
+    target["samples"] = streams(v, a)
+    result = MiniMaxH3Join.execute(previous=source, continuation=target)["LATENT"]
+    assert result["stream_metadata"]["video"]["picture_frames"] == 39
+    assert result["samples"] == streams(
+        np.concatenate((video, v[:, :, 2:]), axis=2), np.concatenate((audio, a[..., 8:]), axis=3)
+    )
+    assert "noise_mask" not in result
+    for data in (v, a):
+        data.flat[0] += 1
+        with pytest.raises(ValueError, match="prefix differs"):
+            MiniMaxH3Join.execute(
+                previous=source, continuation={**target, "samples": streams(v, a)}
+            )
+        data.flat[0] -= 1
+
+
+def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    runtime = SimpleNamespace(
+        DinksterDiffusionSampler=SimpleNamespace(
+            lora_host_capacity=lambda path: {Path("first"): 12, Path("second"): 7}[path],
+            sampling_ranks=lambda devices, steps, cfg, *args: 1 if cfg == 1 else devices,
+        ),
+        cuda_device_capacity=lambda _: 8 << 30,
+    )
+    monkeypatch.setattr(native, "import_module", lambda _: runtime)
+    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
+    monkeypatch.setattr(native_memory, "native_pool", native_memory.NativePoolConsumer())
+    residents = resident.ResidentPool()
+    monkeypatch.setattr(native_memory, "default_pool", lambda: residents)
+    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, 100, 0, 0, 80, 20)
+
+    def apply(model, name, strength):
+        result = LoraLoaderModelOnly.execute(
+            model=model, lora_name=LocalAssetRef(name, name, 1, name), strength_model=strength
+        )["MODEL"]
+        assert isinstance(result, native._Model)
+        return result
+
+    assert apply(base, "missing", 0.0) is base
+    first = apply(base, "first", 0.5)
+    stack = apply(first, "second", -1.0)
+    reverse = apply(apply(base, "second", -1.0), "first", 0.5)
+    models = (base, first, apply(base, "first", 1.0), stack, reverse)
+    assert len({m._dinkster_reservation_plan[0] for m in models}) == len(models)
+
+    def request(cfg):
+        invocation = SimpleNamespace(
+            node_type="dinkster.sampling.k_sampler",
+            inputs={
+                "model": SimpleNamespace(
+                    meta={"reservationPlan": stack._dinkster_reservation_plan}
+                ),
+                "cfg": SimpleNamespace(resolve=lambda cfg=cfg: cfg),
+                "steps": SimpleNamespace(resolve=lambda: 4),
+                "latent_image": SimpleNamespace(meta={"stream_shapes": {"video": [], "audio": []}}),
+                "positive": SimpleNamespace(meta={"storage_bytes": 20}),
+                "negative": SimpleNamespace(meta={"storage_bytes": 20}),
+            },
+        )
+        assert isinstance(invocation, InvocationView)
+        with ExitStack() as holds:
+            requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+            return requests[0].nbytes
+
+    assert (request(1), request(3)) == (139, 178)
+    key, *_, checkpoint = first._dinkster_reservation_plan
+    pool = native_memory.native_pool
+    pool.track_model(key, first, checkpoint=checkpoint)
+    assert request(1) == 139  # An unpinned peer can disappear during admission.
+    residents.obtain(key, lambda: first, ram_bytes=lambda _: 0)
+
+    @contextmanager
+    def hold_host_weights(models):
+        assert models == (active,)
+        yield 80
+
+    active = first
+    runtime.hold_host_weights = hold_host_weights
+    assert (request(1), request(3)) == (59, 98)
+
+    active = stack
+    stack_key = stack._dinkster_reservation_plan[0]
+    residents.obtain(stack_key, lambda: stack, ram_bytes=lambda _: 0)
+    pool.track_model(stack_key, stack, checkpoint=checkpoint)
+
+    @contextmanager
+    def hold_factors(model, devices):
+        assert model is stack
+        yield 12 * devices
+
+    runtime.DinksterDiffusionSampler.hold_factors = hold_factors
+    assert (request(1), request(3)) == (47, 74)
 
 
 def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(monkeypatch):
@@ -120,10 +241,12 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     assert pool.footprint("vram:cuda:0") == 540
     grant = (8 << 30) - 540
     monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
+    invocation = SimpleNamespace(node_type="image", inputs={})
+    assert isinstance(invocation, InvocationView)
     with ExitStack() as holds:
         plan_for_invocation(
             lambda _: pool.requests("encoder", 100, 1, 0, None, 0, 90, 20, False),
-            SimpleNamespace(node_type="image", inputs={}),
+            invocation,
             holds,
         )
         backend.allocated_vmm_bytes = 400
@@ -215,6 +338,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         def set_host_reclaimer(self, callback):
             self.reclaim = callback
 
+    audio_label = []
+
     class Encoder:
         def __init__(self, backend, path):
             self.backend = backend
@@ -223,16 +348,23 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             return memoryview(bytes(24)).cast("f", (2, 3))
 
         def encode_images_buffer(self, ids, tags, images):
-            assert ids == [1, 2, 151652, *([151643] * 24), 151653, 1, 2]
-            assert tags == [1, 1, *([0] * 26), 1, 1]
-            (image,) = images
-            assert image[:3] == (3, 8, 12)
-            assert image[3].shape == (96, 1536)
-            assert image[3][0, 0] == image[3][0, 256] == 1
-            return memoryview(bytes(30 * 3 * 4)).cast("f", (30, 3))
+            assert ids == [1, 2, 151652, *([151643] * 24), 151653] * len(images) + audio_label + [
+                1,
+                2,
+            ]
+            assert tags == [1, 1, *([0] * 26)] * len(images) + [1] * len(audio_label) + [1, 1]
+            for image, expected in zip(
+                images, [(3, 8, 12), (31, 12, 8)][: len(images)], strict=True
+            ):
+                assert image[:3] == expected
+                assert image[3].shape == (96, 1536)
+                assert image[3][0, 0] == image[3][0, 256] == 1
+            return memoryview(bytes(len(ids) * 3 * 4)).cast("f", (len(ids), 3))
 
     loads = []
     sampled_guides = []
+    sampled_images = []
+    sampled_audio = []
     sampled_tags = []
 
     class Sampler:
@@ -251,13 +383,14 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert path == Path("encoder" if encoder else "model")
             return (90 if encoder else 120), 0, 0, 80, 20
 
-        def __init__(self, path, *, backends):
+        def __init__(self, path, *, backends, adapters):
+            assert adapters == ()
             loads.append(len(backends))
 
         def ensure_backends(self, backends):
             self.ordinals = [b.device_ordinal for b in backends]
 
-        def sample_empty_av(self, pos, neg, **kw):
+        def sample_av(self, pos, neg, **kw):
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
@@ -269,12 +402,16 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                 raise RuntimeError("sampling cancelled")
             calls.append(kw["windows"])
             sampled_guides.append([(index, view.tobytes()) for index, view in kw["keyframes"]])
+            sampled_images.append([view.tobytes() for view in kw["positive_images"]])
+            sampled_audio.append([view.tobytes() for view in kw["positive_audio"]])
             return (
                 memoryview(bytes(4 * 24 * 12 * 8 * 12)).cast("f", (1, 24, 12, 8, 12)),
                 memoryview(bytes(4 * 32 * 2 * 65)).cast("f", (1, 32, 2, 65)),
             )
 
-    tokenizer = SimpleNamespace(encode=lambda text, **kw: SimpleNamespace(ids=[1, 2]))
+    tokenizer = SimpleNamespace(
+        encode=lambda text, **kw: SimpleNamespace(ids=[3] if text == "<Audio 1>: " else [1, 2])
+    )
     modules = {
         "tokenizers": SimpleNamespace(
             Tokenizer=SimpleNamespace(from_buffer=lambda data: tokenizer)
@@ -369,12 +506,17 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert calls[0]["sequential_carry"] == 7
     assert calls[1] is None
     frame = EncodedLatentTensor("float32", (1, 24, 1, 8, 12), bytes(24 * 8 * 12 * 4))
+    portrait = EncodedLatentTensor(
+        "float32", (1, 24, 1, 12, 8), np.ones(24 * 8 * 12, "f").tobytes()
+    )
 
     class FrameEncoder:
         def __init__(self, backend, path):
             assert path == Path("video_vae") and backend.device_ordinal == 0
 
         def encode_buffer(self, pixels):
+            if pixels.shape == (3, 192, 128):
+                return memoryview(portrait.data).cast("f", portrait.shape)
             assert pixels.shape == (3, 128, 192)
             assert (pixels[0, 0, 0], pixels[1, 0, 0], pixels[2, 0, 0]) == (1, -1, -1)
             assert pixels[2, 127, 191] == 1
@@ -405,9 +547,53 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         length=39,
         last_frame=image,
     )["positive"]
+    assert isinstance(vision, ConditioningCarrier)
     sample(windowed, positive=decode_conditioning_carrier(encode_conditioning_carrier(vision)))
     assert sampled_guides[-1] == [(38, frame.data)]
     assert sampled_tags[-1] == b"\x01\x01" + bytes(26) + b"\x01\x01"
+    assert sampled_images[-1] == []
+
+    def reference(videos=(), audio=None):
+        value = MiniMaxH3ReferenceToVideo.execute(
+            clip=clip,
+            native_vae=weights,
+            audio_latent=audio,
+            prompt="clouds",
+            width=192,
+            height=128,
+            length=39,
+            ref_images=Members(
+                (
+                    Item("ref_image_0", image[:, :, 4:-4]),
+                    Item("ref_image_1", image[:, :, 4:-4].swapaxes(1, 2)),
+                )
+            ),
+            ref_videos=Members(videos),
+            ref_video_audios=Members[Item](()),
+            ref_audios=Members[Item](()),
+        )["positive"]
+        assert isinstance(value, ConditioningCarrier)
+        return value
+
+    ref = decode_conditioning_carrier(encode_conditioning_carrier(reference()))
+    sample(windowed, positive=ref)
+    assert sampled_images[-1] == [frame.data, portrait.data]
+    assert sampled_guides[-1] == []
+    assert sampled_tags[-1] == (b"\x01\x01" + bytes(26)) * 2 + b"\x01\x01"
+    sample(windowed, positive=add(ref, 17))
+    assert sampled_images[-1] == [frame.data, portrait.data]
+    assert sampled_guides[-1] == [(17, frame.data)]
+    assert sampled_audio[-1] == []
+    stereo = EncodedLatentTensor("float32", (1, 32, 2, 7), bytes(range(256)) * 7)
+    audio_label.append(3)
+    mixed = reference(audio={"samples": stereo})
+    sample(windowed, positive=decode_conditioning_carrier(encode_conditioning_carrier(mixed)))
+    assert sampled_images[-1] == [frame.data, portrait.data]
+    assert sampled_audio[-1] == [stereo.data]
+    with pytest.raises(ValueError, match="stereo audio"):
+        reference(audio={"samples": frame})
+    with pytest.raises(ValueError, match="images and encoded audio"):
+        reference((Item("ref_video_0", image),))
     with pytest.raises(ValueError, match="outside"):
         add(text, 39)
     guided = add(add(text, 0), -1)

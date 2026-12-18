@@ -52,8 +52,15 @@ def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, obj
 
     video = zeros(1, 24, video_frames, height // 16, width // 16)
     audio = zeros(1, 32, 2, audio_frames)
+    return av_latent(
+        EncodedMultiStreamLatent((("video", video), ("audio", audio))), frame_count
+    ), frame_count
+
+
+def av_latent(samples: EncodedMultiStreamLatent, frame_count: int) -> dict[str, object]:
+    video_frames = video_latent_frames(frame_count)
     return {
-        "samples": EncodedMultiStreamLatent((("video", video), ("audio", audio))),
+        "samples": samples,
         "stream_metadata": {
             "video": {
                 "description": {
@@ -79,7 +86,7 @@ def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, obj
                 "sample_rate": 32000,
             },
         },
-    }, frame_count
+    }
 
 
 class EmptyMiniMaxH3LatentAV(Node):

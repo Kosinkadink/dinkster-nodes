@@ -94,7 +94,9 @@ class NativePoolConsumer:
         self._shared: weakref.WeakValueDictionary[int, NativeBackend] = (
             weakref.WeakValueDictionary()
         )
-        self._models: weakref.WeakValueDictionary[str, object] = weakref.WeakValueDictionary()
+        self._models: weakref.WeakValueDictionary[tuple[str, str | None], object] = (
+            weakref.WeakValueDictionary()
+        )
         self._lock = threading.Lock()
         self._reclaim_lock = threading.Lock()
         self._active: Counter[str] = Counter()
@@ -148,9 +150,27 @@ class NativePoolConsumer:
                 with self._lock:
                     self._contexts[backend.device_ordinal] = (uuid, type(backend))
 
-    def track_model(self, key: str, model: object) -> None:
+    def track_model(self, key: str, model: object, *, checkpoint: str | None = None) -> None:
         with self._lock:
-            self._models[key] = model
+            self._models[key, checkpoint] = model
+
+    def _pin_weights(self, key: str, checkpoint: str | None = None) -> object | None:
+        pool = default_pool()
+        if pool.pin_for_invocation(key):
+            with self._lock:
+                return self._models.get((key, checkpoint))
+        return None
+
+    def _pin_sibling(self, key: str, checkpoint: str) -> object | None:
+        # A sibling sampler shares checkpoint owners, never its private LoRA factors.
+        # Pin the resident as well as its weights so Rust keeps the packed entry alive.
+        with self._lock:
+            siblings = [k for k, source in self._models if source == checkpoint and k != key]
+        for sibling in siblings:
+            model = self._pin_weights(sibling, checkpoint)
+            if model is not None:
+                return model
+        return None
 
     def _reusable(self, ordinal: int) -> int:
         with self._lock:
@@ -200,14 +220,17 @@ class NativePoolConsumer:
         repeated: bool,
         *,
         vision_key: str | None = None,
+        checkpoint: str | None = None,
+        factor_bytes: int = 0,
     ) -> tuple[ReservationRequest, ...]:
-        pinned = default_pool().pin_for_invocation(key)
-        vision_pinned = vision_key is not None and default_pool().pin_for_invocation(vision_key)
-        with self._lock:
-            model = self._models.get(key) if pinned else None
-            encoder = (
-                self._models.get(vision_key) if vision_key is not None and vision_pinned else None
-            )
+        model = self._pin_weights(key, checkpoint)
+        working_set = size
+        if model is not None and factor_bytes:
+            sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+            size -= min(factor_bytes, hold_for_invocation(sampler.hold_factors(model, devices)))
+        elif model is None and checkpoint is not None:
+            model = self._pin_sibling(key, checkpoint)
+        encoder = self._pin_weights(vision_key) if vision_key is not None else None
         # Only this invocation's weights can refill RAM. Idle arenas on a
         # grant-managed backend park without restoring missing host copies.
         fixed = size - blocks
@@ -238,7 +261,7 @@ class NativePoolConsumer:
         hold_for_invocation(_staging_plan(persistent, fixed, projection, (devices - 1) * scratch))
         # Prefer repeated denoising passes over retaining an idle encoder.
         # A single text pass can stream without displacing the denoiser.
-        reusable = max(0, size + rows - persistent) if repeated else None
+        reusable = max(0, working_set + rows - persistent) if repeated else None
         requests = [ReservationRequest("ram", ram, minimum_bytes=required, reusable_bytes=reusable)]
         capacity = import_module("dinkster_runtime").cuda_device_capacity
         for ordinal in range(devices):
@@ -255,7 +278,7 @@ class NativePoolConsumer:
                     reusable_bytes=held,
                     current_footprint=self.footprint,
                     device_capacity=total,
-                    working_set=size,
+                    working_set=working_set,
                     reusable_pools=(self,),
                 )
             )
@@ -365,11 +388,18 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     plan = invocation.inputs[name].meta.get("reservationPlan")
     if plan is None:
         return ()
-    if not isinstance(plan, (list, tuple)) or len(cast(Sequence[object], plan)) != 8:
+    if not isinstance(plan, (list, tuple)) or len(cast(Sequence[object], plan)) not in (8, 10):
         raise ValueError("Invalid native memory plan")
-    key, size, devices, extra, detail, largest, blocks, scratch = cast(Sequence[object], plan)
+    key, size, devices, extra, detail, largest, blocks, scratch, *factors = cast(
+        Sequence[object], plan
+    )
+    per_rank, checkpoint = factors if factors else (0, None)
     if (
         not isinstance(key, str)
+        or (checkpoint is not None and not isinstance(checkpoint, str))
+        or type(per_rank) is not int
+        or per_rank < 0
+        or (name == "clip" and factors)
         or type(size) is not int
         or size <= 0
         or type(devices) is not int
@@ -407,6 +437,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             devices = runtime.DinksterDiffusionSampler.sampling_ranks(
                 devices, steps, cfg, detail, shapes["video"], shapes["audio"]
             )
+        size += devices * per_rank
         if extra:
             sampler = invocation.inputs["sampler_name"].resolve()
             if not isinstance(sampler, str):
@@ -419,7 +450,17 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
                 raise ValueError("Missing native conditioning size")
             size += nbytes
     return native_pool.requests(
-        key, size, devices, extra, schedule, largest, blocks, scratch, name == "model"
+        key,
+        size,
+        devices,
+        extra,
+        schedule,
+        largest,
+        blocks,
+        scratch,
+        name == "model",
+        checkpoint=checkpoint,
+        factor_bytes=devices * per_rank,
     )
 
 

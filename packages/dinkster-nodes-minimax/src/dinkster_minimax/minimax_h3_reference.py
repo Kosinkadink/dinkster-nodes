@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    AssetWidget,
     ComboWidget,
     Group,
     Input,
@@ -32,9 +33,21 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import ASSET
 from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
+from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 from .minimax_h3_latent import empty_av_latent
+from .native import Asset, NativeClip, guide_pixels, reference_prompt
+
+
+def _image_size(w: int, h: int, width: int, height: int, mode: str) -> tuple[int, int]:
+    scale = (
+        min(1.0, math.sqrt(width * height / (w * h)))
+        if mode == "match"
+        else min(1.0, 2048 / min(w, h))
+    )
+    return max(32, round(w * scale / 32) * 32), max(32, round(h * scale / 32) * 32)
 
 
 def _resize(image: Any, width: int, height: int) -> Any:
@@ -71,7 +84,20 @@ class MiniMaxH3ReferenceToVideo(Node):
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
                 Input("vae", TypeExpr.concrete(VAE_TYPE), required=False),
+                Input(
+                    "native_vae",
+                    ASSET,
+                    required=False,
+                    widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
+                    tooltip="MiniMax video VAE checkpoint for native image references.",
+                ),
                 Input("audio_vae", TypeExpr.concrete(VAE_TYPE), required=False),
+                Input(
+                    "audio_latent",
+                    TypeExpr.concrete(LATENT_TYPE),
+                    required=False,
+                    tooltip="Use audio from a previous native MiniMax H3 sample as <Audio 1>.",
+                ),
                 Input(
                     "prompt",
                     TypeExpr.concrete(CORE_STRING),
@@ -134,14 +160,56 @@ class MiniMaxH3ReferenceToVideo(Node):
         length: int,
         ref_image_size: str = "match",
         vae: Any = None,
+        native_vae: Asset | None = None,
         audio_vae: Any = None,
+        audio_latent: Mapping[str, object] | None = None,
         ref_images: Members[Item],
         ref_videos: Members[Item],
         ref_video_audios: Members[Item],
         ref_audios: Members[Item],
     ) -> Mapping[str, object]:
-        initialize_inference_process()
         latent, frame_count = empty_av_latent(width, height, length)
+        if native_vae is not None or audio_latent is not None or isinstance(clip, NativeClip):
+            if (
+                not isinstance(clip, NativeClip)
+                or (native_vae is None and audio_latent is None)
+                or vae is not None
+                or audio_vae is not None
+            ):
+                raise ValueError("Use the native MiniMax encoder with native_vae or audio_latent")
+            if any(
+                m.value is not None
+                for group in (ref_videos, ref_video_audios, ref_audios)
+                for m in group
+            ):
+                raise ValueError("Native MiniMax references support images and encoded audio only")
+            audio = None
+            if audio_latent is not None:
+                samples = audio_latent.get("samples")
+                audio = (
+                    dict(samples.streams).get("audio")
+                    if isinstance(samples, EncodedMultiStreamLatent)
+                    else samples
+                )
+                if (
+                    not isinstance(audio, EncodedLatentTensor)
+                    or audio.dtype != "float32"
+                    or len(audio.shape) != 4
+                    or audio.shape[:3] != (1, 32, 2)
+                    or audio.shape[3] <= 0
+                    or len(audio.data) != math.prod(audio.shape) * 4
+                ):
+                    raise ValueError("Expected a MiniMax H3 stereo audio latent")
+            pictures: list[Any] = []
+            for member in ref_images:
+                if member.value is not None:
+                    pixels: Any = image_input(member.value)
+                    h, w = pixels.shape[1:3]
+                    tw, th = _image_size(w, h, width, height, ref_image_size)
+                    pictures.append(guide_pixels(pixels[:1], th, tw, center=False))
+            positive = reference_prompt(clip, native_vae, prompt, pictures, audio)
+            return cls.outputs(positive=positive, LATENT=latent)
+        initialize_inference_process()
         items: list[dict[str, Any]] = []
         blocks: list[dict[str, Any]] = []
         for member in ref_images:
@@ -150,12 +218,7 @@ class MiniMaxH3ReferenceToVideo(Node):
                 continue
             pixels = materialize_image(image)
             h, w = pixels.shape[1:3]
-            scale = (
-                min(1.0, math.sqrt(width * height / (w * h)))
-                if ref_image_size == "match"
-                else min(1.0, 2048 / min(w, h))
-            )
-            tw, th = max(32, round(w * scale / 32) * 32), max(32, round(h * scale / 32) * 32)
+            tw, th = _image_size(w, h, width, height, ref_image_size)
             resized = _resize(pixels[:1], tw, th)
             items.append({"type": "image", "data": resized})
             if vae is not None:
