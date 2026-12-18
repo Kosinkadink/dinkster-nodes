@@ -1,11 +1,11 @@
 [pack]
 name = "dinkster-llm"
-version = "0.0.10"
+version = "0.0.11"
 engine = ">=0.0.20,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.llm"]
 type-namespaces = ["MODEL_STATE"]
-requires = ["dinkster-pack-helpers>=0.0.18,<1", "torch"]
+requires = ["dinkster-pack-helpers>=0.0.21,<1", "torch"]
 
 [pack.sandbox]
 gpu = true
@@ -17,5 +17,5 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_llm:NODES"
 types = "dinkster_llm:register_types"
-consumers = "dinkster_llm.native_memory:consumers"
+consumers = "dinkster_llm:consumers"
 reservations = "dinkster_llm.qwen3:plan_reservations"

@@ -58,6 +58,28 @@ def _sample(
     last_step: int | None,
     force_full_denoise: bool,
 ) -> Mapping[str, object]:
+    native = getattr(model, "sample_native", None)
+    if native is not None:
+        if (
+            scheduler != "simple"
+            or denoise != 1
+            or disable_noise
+            or start_step is not None
+            or last_step is not None
+            or force_full_denoise
+        ):
+            raise ValueError(
+                "Native sampling requires a simple schedule and full denoise from noise"
+            )
+        return native(
+            latent=latent_image,
+            positive=positive,
+            negative=negative,
+            seed=seed,
+            steps=steps,
+            cfg=cfg,
+            sampler=sampler_name,
+        )
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")

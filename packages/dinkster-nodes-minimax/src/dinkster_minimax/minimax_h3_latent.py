@@ -15,7 +15,6 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     Input,
-    LatentStream,
     MultiStreamLatent,
     Node,
     NodeSchema,
@@ -30,31 +29,33 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
 from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
+from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
+
+
+def video_latent_frames(frames: int) -> int:
+    return 2 + 5 * max(0, (frames - 5) // 17)
 
 
 def empty_av_latent(width: int, height: int, length: int) -> tuple[dict[str, object], int]:
-    initialize_inference_process()
-    torch = importlib.import_module("torch")
-    management = importlib.import_module("dinkster_inference.model_management")
     frame_count = max(5, length)
     frame_count += (5 - frame_count) % 17
-    video_frames = 2 + ((frame_count - 5) // 17) * 5
+    video_frames = video_latent_frames(frame_count)
     audio_frames = round(frame_count / 24 * 40)
-    device = management.intermediate_device()
-    video = torch.zeros((1, 24, video_frames, height // 16, width // 16), device=device)
-    audio = torch.zeros((1, 32, 2, audio_frames), device=device)
-    model = importlib.import_module("dinkster_inference.ldm.minimax.model")
+
+    def zeros(*shape: int) -> EncodedLatentTensor:
+        return EncodedLatentTensor("float32", shape, bytes(4 * math.prod(shape)))
+
+    video = zeros(1, 24, video_frames, height // 16, width // 16)
+    audio = zeros(1, 32, 2, audio_frames)
     return {
-        "samples": MultiStreamLatent((LatentStream("video", video), LatentStream("audio", audio))),
+        "samples": EncodedMultiStreamLatent((("video", video), ("audio", audio))),
         "stream_metadata": {
             "video": {
                 "description": {
                     "kind": "video",
                     "temporal": {
                         "axis": 2,
-                        "sizes": [
-                            model.FRAME_PER_TOKEN[index % 5] for index in range(video_frames)
-                        ],
+                        "sizes": [1 if index % 5 == 0 else 4 for index in range(video_frames)],
                     },
                     "frame_rate": 24.0,
                 },

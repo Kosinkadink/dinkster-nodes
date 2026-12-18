@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     register_region_type,
     register_resident_type,
 )
+from dinkster_pack_helpers.native_memory import consumers as consumers
 
 from .model_state import MODEL_STATE_TYPE, OpenModelState, SaveModelState
 from .qwen3 import LoadQwen3
