@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 from collections.abc import Mapping
@@ -39,6 +40,7 @@ from dinkster_inference_wire.conditioning_wire import (
     PayloadBinding,
     make_conditioning_carrier,
 )
+from dinkster_models.device_routing import device_hints_enabled
 from dinkster_pack_helpers.declaration_types import (
     ASSET,
     AUDIO,
@@ -587,6 +589,16 @@ class _Model:
     factor_bytes: int = 0
     controls: tuple[_Control, ...] = ()
 
+    def with_device_limit(self, max_gpus: int) -> _Model:
+        # Resolve once so the reservation plan and sampler see the same ceiling.
+        devices = 1
+        if max_gpus > 1 and device_hints_enabled():
+            if import_module("dinkster_runtime").cuda_visible_device_count() >= 2:
+                devices = 2
+            else:
+                logging.info("Ignoring GPU split: the worker has fewer than two CUDA devices.")
+        return self if devices == self.devices else replace(self, devices=devices)
+
     def with_native_lora(self, asset: Asset, strength: float) -> _Model:
         if not math.isfinite(strength):
             raise ValueError("Expected a finite LoRA strength")
@@ -908,6 +920,8 @@ class LoadNativeMiniMaxH3(Node):
         )
         text, _, _, text_blocks, text_scratch = sampler.host_capacities(encoder_path, encoder=True)
         return cls.outputs(
-            MODEL=_Model(model, devices, base, projections, largest, blocks, scratch),
+            MODEL=_Model(model, 1, base, projections, largest, blocks, scratch).with_device_limit(
+                devices
+            ),
             CLIP=NativeClip(encoder, tokenizer, text, text_blocks, text_scratch),
         )

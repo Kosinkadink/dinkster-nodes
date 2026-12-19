@@ -1260,7 +1260,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-minimax"
-version = "0.0.24"
+version = "0.0.25"
 source = { editable = "packages/dinkster-nodes-minimax" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1310,7 +1310,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-models"
-version = "0.0.25"
+version = "0.0.26"
 source = { editable = "packages/dinkster-nodes-models" }
 dependencies = [
     { name = "comfy-kitchen" },

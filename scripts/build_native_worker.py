@@ -16,7 +16,10 @@ import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 CATALOGS = {
-    "models": {"LoraLoaderModelOnly": "lora_loader_model_only"},
+    "models": {
+        "LoraLoaderModelOnly": "lora_loader_model_only",
+        "MultiGPUWorkUnits": "multi_gpu_work_units",
+    },
     "conditioning": {"CLIPTextEncode": "clip_text_encode"},
     "sampling": {"KSampler": "k_sampler"},
     "minimax": {

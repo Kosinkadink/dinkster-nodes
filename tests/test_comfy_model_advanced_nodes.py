@@ -79,7 +79,6 @@ def test_advanced_model_patch_interfaces() -> None:
 
 
 def test_device_routing_required_inputs_and_cold_discovery() -> None:
-    # Named device-routing classes below, F bc5f880d, define_schema() without inputs.
     expected = {
         "dinkster.models.multi_gpu_work_units": ("model", "max_gpus"),
         "dinkster.models.select_model_device": ("model", "device"),
@@ -94,6 +93,17 @@ def test_device_routing_required_inputs_and_cold_discovery() -> None:
         assert all(item.required for item in schema.inputs)
         assert len(schema.outputs) == 1
         assert schema.inputs[0].type == schema.outputs[0].type
+
+
+def test_disabled_device_hints_pass_through_without_loading_a_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    value = SimpleNamespace(clone=None, with_device_limit=None, cached_patcher_init=True)
+    assert device_routing.MultiGPUWorkUnits.execute(model=value)["MODEL"] is value
+    assert device_routing.SelectModelDevice.execute(model=value, device="gpu:1")["MODEL"] is value
+    assert device_routing.SelectCLIPDevice.execute(clip=value, device="cpu")["CLIP"] is value
+    assert device_routing.SelectVAEDevice.execute(vae=value, device="gpu:1")["VAE"] is value
 
 
 def test_attention_schema_discovery_never_requests_torch_or_inference() -> None:

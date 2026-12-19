@@ -1,4 +1,4 @@
-"""Native device-routing nodes for resident inference values."""
+"""Optional placement hints for resident inference values."""
 
 from __future__ import annotations
 
@@ -32,9 +32,8 @@ def _model_management() -> Any:
     return importlib.import_module("dinkster_inference.model_management")
 
 
-def _multigpu() -> Any:
-    initialize_inference_process()
-    return importlib.import_module("dinkster_inference.multigpu")
+def device_hints_enabled() -> bool:
+    return os.environ.get("DINKSTER_DEVICE_HINTS") != "off"
 
 
 def _device_input(choice_id: str) -> Input:
@@ -145,6 +144,7 @@ class MultiGPUWorkUnits(Node):
             NodeSchema(
                 node_type="dinkster.models.multi_gpu_work_units",
                 display_name="MultiGPU CFG Split",
+                description="Prefer up to this many GPUs when the worker can split the work.",
                 category="advanced/multigpu",
                 body=(
                     Input("model", _MODEL),
@@ -163,7 +163,17 @@ class MultiGPUWorkUnits(Node):
 
     @classmethod
     def execute(cls, *, model: object, max_gpus: int = 2) -> Mapping[str, object]:
-        routed = _multigpu().create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
+        if not device_hints_enabled():
+            return cls.outputs(MODEL=model)
+        prefer = getattr(model, "with_device_limit", None)
+        if prefer is not None:
+            return cls.outputs(MODEL=prefer(max_gpus))
+        if not getattr(model, "cached_patcher_init", None):
+            logging.info("Ignoring GPU split: this loader cannot recreate model weights.")
+            return cls.outputs(MODEL=model)
+        initialize_inference_process()
+        multigpu = importlib.import_module("dinkster_inference.multigpu")
+        routed = multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
         return cls.outputs(MODEL=routed)
 
 
@@ -187,6 +197,8 @@ class SelectModelDevice(Node):
 
     @classmethod
     def execute(cls, *, model: Any, device: str = "default") -> Mapping[str, object]:
+        if not device_hints_enabled() or not hasattr(model, "clone"):
+            return cls.outputs(MODEL=model)
         routed = model.clone()
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
@@ -229,6 +241,8 @@ class SelectCLIPDevice(Node):
 
     @classmethod
     def execute(cls, *, clip: Any, device: str = "default") -> Mapping[str, object]:
+        if not device_hints_enabled() or not hasattr(clip, "clone"):
+            return cls.outputs(CLIP=clip)
         routed = clip.clone()
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
@@ -267,6 +281,8 @@ class SelectVAEDevice(Node):
 
     @classmethod
     def execute(cls, *, vae: Any, device: str = "default") -> Mapping[str, object]:
+        if not device_hints_enabled() or not hasattr(vae, "clone"):
+            return cls.outputs(VAE=vae)
         routed = vae.clone()
         management = _model_management()
         resolved = management.resolve_gpu_device_option(device)

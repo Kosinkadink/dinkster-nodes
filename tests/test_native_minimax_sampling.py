@@ -26,6 +26,7 @@ from dinkster_minimax import (
     MiniMaxH3ReferenceToVideo,
     native,
 )
+from dinkster_models.device_routing import MultiGPUWorkUnits
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
 from dinkster_pack_helpers import native_memory
 from dinkster_sampling.standard_sampling import KSampler
@@ -103,6 +104,20 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
                 previous=source, continuation={**target, "samples": streams(v, a)}
             )
         data.flat[0] -= 1
+
+
+def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
+    runtime = SimpleNamespace(cuda_visible_device_count=lambda: 2)
+    monkeypatch.setattr(native, "import_module", lambda _: runtime)
+    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 1, 100, 0, 0, 80, 20)
+    split = MultiGPUWorkUnits.execute(model=base, max_gpus=4)["MODEL"]
+    assert isinstance(split, native._Model)
+    assert split._dinkster_reservation_plan[2] == 2
+    assert base._dinkster_reservation_plan[2] == 1
+    assert split._dinkster_reservation_plan[0] != base._dinkster_reservation_plan[0]
+    assert MultiGPUWorkUnits.execute(model=split, max_gpus=1)["MODEL"] == base
+    runtime.cuda_visible_device_count = lambda: 1
+    assert MultiGPUWorkUnits.execute(model=base, max_gpus=2)["MODEL"] is base
 
 
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
@@ -501,6 +516,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             Tokenizer=SimpleNamespace(from_buffer=lambda data: tokenizer)
         ),
         "dinkster_runtime": SimpleNamespace(
+            cuda_visible_device_count=lambda: 2,
             cuda_device_capacity=lambda ordinal: (32, 10)[ordinal] << 30,
             DinksterBackend=Backend,
             DinksterDiffusionSampler=Sampler,
