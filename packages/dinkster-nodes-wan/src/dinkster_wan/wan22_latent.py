@@ -37,6 +37,7 @@ class Wan22ImageToVideoLatent(Node):
                 Output("LATENT", _LATENT),
             ),
             occupies=("gpu",),
+            display_name="Wan 2.2 Image to Video Latent",
         )
         return with_identity_replacement(schema, "Wan22ImageToVideoLatent")
 

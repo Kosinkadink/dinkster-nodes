@@ -22,7 +22,7 @@ class EmptyLatentHunyuan3Dv2(Node):
                 _integer("resolution", 3072, 1, 8192, step=None),
                 _integer("batch_size", 1, 1, 4096, step=None),
             ),
-            "Empty Hunyuan 3D v2 Latent",
+            "Empty Hunyuan 3D V2 Latent",
         )
         return with_identity_replacement(schema, "EmptyLatentHunyuan3Dv2")
 

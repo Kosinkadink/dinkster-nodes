@@ -129,6 +129,7 @@ class WanMoveTracksFromCoords(Node):
                 Output("points", _POINTS, preview=True),
                 Output("track_length", _INT),
             ),
+            display_name="WanMove Tracks from Coordinates",
         )
         return _points_replacement(schema, "WanMoveTracksFromCoords")
 
@@ -371,6 +372,7 @@ class WanMoveConcatTrack(Node):
                 Input("tracks_2", _POINTS, required=False),
                 Output("points", _POINTS, preview=True),
             ),
+            display_name="WanMove Concatenate Track",
         )
         return _points_replacement(schema, "WanMoveConcatTrack")
 

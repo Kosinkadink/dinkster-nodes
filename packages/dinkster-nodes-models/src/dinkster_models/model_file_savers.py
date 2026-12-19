@@ -218,6 +218,7 @@ class ModelSave(Node):
                 output_node=True,
                 idempotent=False,
                 search_terms=("export model", "checkpoint save"),
+                display_name="Model Save",
             ),
             "ModelSave",
         )
@@ -302,6 +303,7 @@ class CLIPSave(Node):
                 ),
                 output_node=True,
                 idempotent=False,
+                display_name="CLIP Save",
             ),
             "CLIPSave",
         )
@@ -368,6 +370,7 @@ class VAESave(Node):
                 ),
                 output_node=True,
                 idempotent=False,
+                display_name="VAE Save",
             ),
             "VAESave",
         )

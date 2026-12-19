@@ -32,7 +32,7 @@ class RelayVSRConditioning(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.wan.relay_vsr_conditioning",
-                display_name="RelayVSR conditioning",
+                display_name="RelayVSR Conditioning",
                 category="model/conditioning/wan",
                 description=(
                     "Conditioning and empty latent for RelayVSR video upscaling. "
@@ -84,7 +84,7 @@ class VSRDecode(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.wan.vsr_decode",
-                display_name="VSR decode",
+                display_name="VSR Decode",
                 category="latent",
                 description="Decode RelayVSR latents using the same low-quality source frames.",
                 body=(

@@ -64,6 +64,7 @@ class SVD_img2vid_Conditioning(Node):
                 Output("latent", _LATENT),
             ),
             occupies=("gpu",),
+            display_name="SVD Image to Video Conditioning",
         )
         return with_identity_replacement(schema, "SVD_img2vid_Conditioning")
 

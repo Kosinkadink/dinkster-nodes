@@ -25,10 +25,10 @@ class MiniMaxH3SigmaShift(Node):
         number = TypeExpr.concrete(CORE_FLOAT)
         schema = NodeSchema(
             node_type="dinkster.minimax.mini_max_h3_sigma_shift",
-            display_name="ModelSamplingMiniMaxH3",
+            display_name="Model Sampling MiniMax H3",
             description="Set the video/audio flow shifts.",
             category="model/patch/minimax",
-            search_terms=("sigma shift", "minimax shift"),
+            search_terms=(*("sigma shift", "minimax shift"), "ModelSamplingMiniMaxH3"),
             body=(
                 Input("model", model),
                 Input(

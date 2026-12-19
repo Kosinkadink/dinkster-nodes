@@ -52,6 +52,7 @@ class SplitSigmas(Node):
                     Output("high_sigmas", _SIGMAS),
                     Output("low_sigmas", _SIGMAS),
                 ),
+                display_name="Split Sigmas",
             ),
             "SplitSigmas",
         )
@@ -80,6 +81,7 @@ class SplitSigmasDenoise(Node):
                     Output("high_sigmas", _SIGMAS),
                     Output("low_sigmas", _SIGMAS),
                 ),
+                display_name="Split Sigmas Denoise",
             ),
             "SplitSigmasDenoise",
         )
@@ -104,6 +106,7 @@ class FlipSigmas(Node):
                     Input("sigmas", _SIGMAS),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Flip Sigmas",
             ),
             "FlipSigmas",
         )
@@ -167,6 +170,7 @@ class SetFirstSigma(Node):
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Set First Sigma",
             ),
             "SetFirstSigma",
         )
@@ -210,6 +214,7 @@ class ExtendIntermediateSigmas(Node):
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Extend Intermediate Sigmas",
             ),
             "ExtendIntermediateSigmas",
         )
@@ -276,6 +281,7 @@ class SamplingPercentToSigma(Node):
                     ),
                     Output("sigma_value", _FLOAT),
                 ),
+                display_name="Sampling Percent to Sigma",
             ),
             "SamplingPercentToSigma",
         )
@@ -308,6 +314,7 @@ class ManualSigmas(Node):
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Manual Sigmas",
             ),
             "ManualSigmas",
         )

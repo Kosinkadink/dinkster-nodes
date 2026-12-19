@@ -37,6 +37,7 @@ class InstructPixToPixConditioning(Node):
                 Output("latent", _LATENT),
             ),
             occupies=("gpu",),
+            display_name="InstructPix2Pix Conditioning",
         )
         return with_identity_replacement(schema, "InstructPixToPixConditioning")
 

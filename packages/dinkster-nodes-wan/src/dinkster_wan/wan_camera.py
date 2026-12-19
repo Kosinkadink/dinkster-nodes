@@ -171,6 +171,7 @@ class WanCameraEmbedding(Node):
                 Output("height", TypeExpr.concrete(CORE_INT), label="height"),
                 Output("length", TypeExpr.concrete(CORE_INT), label="length"),
             ),
+            display_name="Wan Camera Embedding",
         )
         return with_identity_replacement(schema, "WanCameraEmbedding")
 

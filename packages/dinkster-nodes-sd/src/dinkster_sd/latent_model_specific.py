@@ -18,7 +18,10 @@ class EmptySD3LatentImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = _schema(
-            "dinkster.sd.empty_sd3_latent_image", "model/latent/stable diffusion", _image_inputs()
+            "dinkster.sd.empty_sd3_latent_image",
+            "model/latent/stable diffusion",
+            _image_inputs(),
+            display="Empty SD3 Latent Image",
         )
         return with_identity_replacement(schema, "EmptySD3LatentImage")
 

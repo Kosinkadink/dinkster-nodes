@@ -4,34 +4,34 @@
       "displayName": "Self-Attention Guidance"
     },
     "dinkster.sampling.perturbed_attention_guidance": {
-      "displayName": "PerturbedAttentionGuidance"
+      "displayName": "Perturbed Attention Guidance"
     },
     "dinkster.sampling.skip_layer_guidance_di_t": {
-      "displayName": "SkipLayerGuidanceDiT"
+      "displayName": "Skip Layer Guidance DiT"
     },
     "dinkster.sampling.skip_layer_guidance_di_t_simple": {
-      "displayName": "SkipLayerGuidanceDiTSimple"
+      "displayName": "Skip Layer Guidance DiT Simple"
     },
     "dinkster.sampling.k_sampler": {
-      "displayName": "KSampler"
+      "displayName": "K Sampler"
     },
     "dinkster.sampling.k_sampler_advanced": {
-      "displayName": "KSampler (Advanced)"
+      "displayName": "K Sampler (Advanced)"
     },
     "dinkster.sampling.sampler_custom": {
-      "displayName": "SamplerCustom"
+      "displayName": "Sampler Custom"
     },
     "dinkster.sampling.sampler_custom_advanced": {
-      "displayName": "SamplerCustomAdvanced"
+      "displayName": "Sampler Custom Advanced"
     },
     "dinkster.sampling.align_your_steps_scheduler": {
-      "displayName": "AlignYourStepsScheduler"
+      "displayName": "Align Your Steps Scheduler"
     },
     "dinkster.sampling.gits_scheduler": {
-      "displayName": "GITSScheduler"
+      "displayName": "GITS Scheduler"
     },
     "dinkster.sampling.optimal_steps_scheduler": {
-      "displayName": "OptimalStepsScheduler"
+      "displayName": "Optimal Steps Scheduler"
     },
     "dinkster.sampling.cfg_guider": {
       "displayName": "CFG Guider"
@@ -49,10 +49,10 @@
       "displayName": "CFG Override"
     },
     "dinkster.sampling.cfg_zero_star": {
-      "displayName": "CFGZeroStar"
+      "displayName": "CFG Zero Star"
     },
     "dinkster.sampling.cfg_norm": {
-      "displayName": "CFGNorm"
+      "displayName": "CFG Norm"
     },
     "dinkster.sampling.apg": {
       "displayName": "Adaptive Projected Guidance"
@@ -67,7 +67,7 @@
       "displayName": "Normalized Attention Guidance"
     },
     "dinkster.sampling.renorm_cfg": {
-      "displayName": "RenormCFG"
+      "displayName": "Renorm CFG"
     },
     "dinkster.sampling.perp_neg_guider": {
       "displayName": "Perp-Neg Guider"
@@ -88,103 +88,103 @@
       "displayName": "FreSca"
     },
     "dinkster.sampling.random_noise": {
-      "displayName": "RandomNoise"
+      "displayName": "Random Noise"
     },
     "dinkster.sampling.disable_noise": {
-      "displayName": "DisableNoise"
+      "displayName": "Disable Noise"
     },
     "dinkster.sampling.add_noise": {
-      "displayName": "AddNoise"
+      "displayName": "Add Noise"
     },
     "dinkster.sampling.split_sigmas": {
-      "displayName": "SplitSigmas"
+      "displayName": "Split Sigmas"
     },
     "dinkster.sampling.split_sigmas_denoise": {
-      "displayName": "SplitSigmasDenoise"
+      "displayName": "Split Sigmas Denoise"
     },
     "dinkster.sampling.flip_sigmas": {
-      "displayName": "FlipSigmas"
+      "displayName": "Flip Sigmas"
     },
     "dinkster.sampling.set_first_sigma": {
-      "displayName": "SetFirstSigma"
+      "displayName": "Set First Sigma"
     },
     "dinkster.sampling.extend_intermediate_sigmas": {
-      "displayName": "ExtendIntermediateSigmas"
+      "displayName": "Extend Intermediate Sigmas"
     },
     "dinkster.sampling.sampling_percent_to_sigma": {
-      "displayName": "SamplingPercentToSigma"
+      "displayName": "Sampling Percent to Sigma"
     },
     "dinkster.sampling.manual_sigmas": {
-      "displayName": "ManualSigmas"
+      "displayName": "Manual Sigmas"
     },
     "dinkster.sampling.basic_scheduler": {
-      "displayName": "BasicScheduler"
+      "displayName": "Basic Scheduler"
     },
     "dinkster.sampling.karras_scheduler": {
-      "displayName": "KarrasScheduler"
+      "displayName": "Karras Scheduler"
     },
     "dinkster.sampling.exponential_scheduler": {
-      "displayName": "ExponentialScheduler"
+      "displayName": "Exponential Scheduler"
     },
     "dinkster.sampling.polyexponential_scheduler": {
-      "displayName": "PolyexponentialScheduler"
+      "displayName": "Polyexponential Scheduler"
     },
     "dinkster.sampling.laplace_scheduler": {
-      "displayName": "LaplaceScheduler"
+      "displayName": "Laplace Scheduler"
     },
     "dinkster.sampling.vp_scheduler": {
-      "displayName": "VPScheduler"
+      "displayName": "VP Scheduler"
     },
     "dinkster.sampling.beta_sampling_scheduler": {
-      "displayName": "BetaSamplingScheduler"
+      "displayName": "Beta Sampling Scheduler"
     },
     "dinkster.sampling.sd_turbo_scheduler": {
-      "displayName": "SDTurboScheduler"
+      "displayName": "SD Turbo Scheduler"
     },
     "dinkster.sampling.k_sampler_select": {
-      "displayName": "KSamplerSelect"
+      "displayName": "K Sampler Select"
     },
     "dinkster.sampling.sampler_euler_ancestral": {
-      "displayName": "SamplerEulerAncestral"
+      "displayName": "Sampler Euler Ancestral"
     },
     "dinkster.sampling.sampler_euler_ancestral_cfgpp": {
-      "displayName": "SamplerEulerAncestralCFG++"
+      "displayName": "Sampler Euler Ancestral CFG++"
     },
     "dinkster.sampling.sampler_lms": {
-      "displayName": "SamplerLMS"
+      "displayName": "Sampler LMS"
     },
     "dinkster.sampling.sampler_dpmpp_3_m_sde": {
-      "displayName": "SamplerDPMPP_3M_SDE"
+      "displayName": "Sampler DPMPP 3M SDE"
     },
     "dinkster.sampling.sampler_dpmpp_2_m_sde": {
-      "displayName": "SamplerDPMPP_2M_SDE"
+      "displayName": "Sampler DPMPP 2M SDE"
     },
     "dinkster.sampling.sampler_dpmpp_sde": {
-      "displayName": "SamplerDPMPP_SDE"
+      "displayName": "Sampler DPMPP SDE"
     },
     "dinkster.sampling.sampler_dpmpp_2_s_ancestral": {
-      "displayName": "SamplerDPMPP_2S_Ancestral"
+      "displayName": "Sampler DPMPP 2S Ancestral"
     },
     "dinkster.sampling.sampler_dpm_adaptative": {
-      "displayName": "SamplerDPMAdaptative"
+      "displayName": "Sampler DPM Adaptative"
     },
     "dinkster.sampling.sampler_er_sde": {
-      "displayName": "SamplerER_SDE"
+      "displayName": "Sampler ER SDE"
     },
     "dinkster.sampling.sampler_sa_solver": {
-      "displayName": "SamplerSASolver"
+      "displayName": "Sampler SA Solver"
     },
     "dinkster.sampling.sampler_seeds2": {
-      "displayName": "SamplerSEEDS2"
+      "displayName": "Sampler SEEDS2"
     },
     "dinkster.sampling.sampler_lcm_upscale": {
-      "displayName": "SamplerLCMUpscale"
+      "displayName": "Sampler LCM Upscale"
     },
     "dinkster.sampling.sampler_lcm": {
-      "displayName": "SamplerLCM"
+      "displayName": "Sampler LCM"
     },
     "dinkster.sampling.sampler_euler_cf_gpp": {
-      "displayName": "SamplerEulerCFG++"
+      "displayName": "Sampler Euler CFG++"
     }
   },
   "searchTerms": {

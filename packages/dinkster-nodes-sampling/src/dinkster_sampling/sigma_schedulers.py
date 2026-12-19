@@ -79,6 +79,7 @@ class BasicScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="Basic Scheduler",
             ),
             "BasicScheduler",
         )
@@ -120,6 +121,7 @@ class KarrasScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="Karras Scheduler",
             ),
             "KarrasScheduler",
         )
@@ -153,6 +155,7 @@ class ExponentialScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="Exponential Scheduler",
             ),
             "ExponentialScheduler",
         )
@@ -185,6 +188,7 @@ class PolyexponentialScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="Polyexponential Scheduler",
             ),
             "PolyexponentialScheduler",
         )
@@ -222,6 +226,7 @@ class LaplaceScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="Laplace Scheduler",
             ),
             "LaplaceScheduler",
         )
@@ -258,6 +263,7 @@ class VPScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="VP Scheduler",
             ),
             "VPScheduler",
         )
@@ -294,6 +300,7 @@ class BetaSamplingScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="Beta Sampling Scheduler",
             ),
             "BetaSamplingScheduler",
         )
@@ -328,6 +335,7 @@ class SDTurboScheduler(Node):
                     ),
                     Output("SIGMAS", _SIGMAS),
                 ),
+                display_name="SD Turbo Scheduler",
             ),
             "SDTurboScheduler",
         )

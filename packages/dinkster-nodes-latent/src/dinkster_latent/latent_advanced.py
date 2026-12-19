@@ -67,7 +67,7 @@ class LatentMultiply(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_multiply",
-                "LatentMultiply",
+                "Latent Multiply",
                 (
                     Input("samples", _LATENT),
                     Input(
@@ -216,7 +216,7 @@ class LatentConcat(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_concat",
-                "LatentConcat",
+                "Latent Concatenate",
                 (
                     Input("samples1", _LATENT),
                     Input("samples2", _LATENT),
@@ -249,7 +249,7 @@ class LatentCut(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_cut",
-                "LatentCut",
+                "Latent Cut",
                 (
                     Input("samples", _LATENT),
                     _combo("dim", ("x", "y", "t")),
@@ -316,7 +316,7 @@ class LatentCutToBatch(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_cut_to_batch",
-                "LatentCutToBatch",
+                "Latent Cut to Batch",
                 (
                     Input("samples", _LATENT),
                     _combo("dim", ("t", "x", "y")),
@@ -350,7 +350,7 @@ class LatentBatchSeedBehavior(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_batch_seed_behavior",
-                "LatentBatchSeedBehavior",
+                "Latent Batch Seed Behavior",
                 (
                     Input("samples", _LATENT),
                     _combo("seed_behavior", ("random", "fixed"), "fixed"),

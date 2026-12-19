@@ -375,7 +375,7 @@ class DiffControlNetLoader(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.diff_control_net_loader",
-                display_name="Load ControlNet Model (diff)",
+                display_name="Load ControlNet Model (Difference)",
                 category="model/loaders",
                 body=(
                     Input("model", _MODEL),
@@ -383,6 +383,7 @@ class DiffControlNetLoader(Node):
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
                 occupies=("gpu",),
+                search_terms=("Load ControlNet Model (diff)",),
             ),
             "DiffControlNetLoader",
         )

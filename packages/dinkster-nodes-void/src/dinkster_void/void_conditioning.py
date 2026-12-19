@@ -134,6 +134,7 @@ class VOIDInpaintConditioning(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="VOID Inpaint Conditioning",
         )
         return with_identity_replacement(schema, "VOIDInpaintConditioning")
 
@@ -219,6 +220,7 @@ class VOIDWarpedNoiseSource(Node):
                 Input("warped_noise", _LATENT, tooltip="Warped noise latent from VOIDWarpedNoise"),
                 Output("NOISE", TypeExpr.concrete(NOISE_TYPE)),
             ),
+            display_name="VOID Warped Noise Source",
         )
         return with_identity_replacement(schema, "VOIDWarpedNoiseSource")
 

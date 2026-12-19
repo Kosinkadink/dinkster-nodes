@@ -29,7 +29,7 @@ def _strength(name: str) -> Input:
     )
 
 
-def _schema(node_type: str, *, clip: bool = False) -> NodeSchema:
+def _schema(node_type: str, *, clip: bool = False, display_name: str = "") -> NodeSchema:
     value_type = CLIP_TYPE if clip else MODEL_TYPE
     name = "clip" if clip else "model"
     return NodeSchema(
@@ -51,6 +51,7 @@ def _schema(node_type: str, *, clip: bool = False) -> NodeSchema:
             Output(value_type, TypeExpr.concrete(value_type)),
         ),
         search_terms=("clip attention scale", "text encoder attention") if clip else (),
+        display_name=display_name,
     )
 
 
@@ -81,7 +82,11 @@ class UNetSelfAttentionMultiply(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _schema("dinkster.models.u_net_self_attention_multiply"), "UNetSelfAttentionMultiply"
+            _schema(
+                "dinkster.models.u_net_self_attention_multiply",
+                display_name="UNet Self Attention Multiply",
+            ),
+            "UNetSelfAttentionMultiply",
         )
 
     @classmethod
@@ -95,7 +100,11 @@ class UNetCrossAttentionMultiply(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _schema("dinkster.models.u_net_cross_attention_multiply"), "UNetCrossAttentionMultiply"
+            _schema(
+                "dinkster.models.u_net_cross_attention_multiply",
+                display_name="UNet Cross Attention Multiply",
+            ),
+            "UNetCrossAttentionMultiply",
         )
 
     @classmethod
@@ -109,7 +118,12 @@ class CLIPAttentionMultiply(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _schema("dinkster.models.clip_attention_multiply", clip=True), "CLIPAttentionMultiply"
+            _schema(
+                "dinkster.models.clip_attention_multiply",
+                clip=True,
+                display_name="CLIP Attention Multiply",
+            ),
+            "CLIPAttentionMultiply",
         )
 
     @classmethod
@@ -154,6 +168,7 @@ class UNetTemporalAttentionMultiply(Node):
                     ),
                     Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
                 ),
+                display_name="UNet Temporal Attention Multiply",
             ),
             "UNetTemporalAttentionMultiply",
         )

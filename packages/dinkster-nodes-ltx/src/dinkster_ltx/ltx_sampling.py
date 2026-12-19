@@ -59,6 +59,7 @@ class ModelSamplingLTXV(Node):
                 Input("latent", _LATENT, required=False),
                 Output("MODEL", _MODEL),
             ),
+            display_name="Model Sampling LTXV",
         )
         return with_identity_replacement(schema, "ModelSamplingLTXV")
 
@@ -116,6 +117,7 @@ class LTXVScheduler(Node):
                 ),
                 Output("SIGMAS", TypeExpr.concrete(SIGMAS_TYPE)),
             ),
+            display_name="LTXV Scheduler",
         )
         return with_identity_replacement(schema, "LTXVScheduler")
 

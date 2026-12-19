@@ -93,6 +93,7 @@ class StableZero123_Conditioning(Node):
                 _angle("azimuth", -180.0, 180.0),
                 *_conditioning_outputs(),
             ),
+            display_name="Stable Zero123 Conditioning",
         )
         return with_identity_replacement(schema, "StableZero123_Conditioning")
 
@@ -158,6 +159,7 @@ class StableZero123_Conditioning_Batched(Node):
                 ),
                 *_conditioning_outputs(),
             ),
+            display_name="Stable Zero123 Conditioning Batched",
         )
         return with_identity_replacement(schema, "StableZero123_Conditioning_Batched")
 
@@ -215,6 +217,7 @@ class SV3D_Conditioning(Node):
                 _angle("elevation", -90.0, 90.0),
                 *_conditioning_outputs(),
             ),
+            display_name="SV3D Conditioning",
         )
         return with_identity_replacement(schema, "SV3D_Conditioning")
 

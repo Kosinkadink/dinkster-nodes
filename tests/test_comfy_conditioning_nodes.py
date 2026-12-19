@@ -283,7 +283,7 @@ def test_registered_classes_have_exact_ids_atoms_and_ordered_interfaces() -> Non
         ),
         (
             "dinkster.conditioning.conditioning_concat",
-            "Conditioning (Concat)",
+            "Conditioning (Concatenate)",
             ("conditioning_to", "conditioning_from"),
         ),
         (
@@ -319,12 +319,12 @@ def test_registered_classes_have_exact_ids_atoms_and_ordered_interfaces() -> Non
         ("dinkster.conditioning.conditioning_zero_out", "Conditioning Zero Out", ("conditioning",)),
         (
             "dinkster.conditioning.conditioning_set_timestep_range",
-            "ConditioningSetTimestepRange",
+            "Conditioning Set Timestep Range",
             ("conditioning", "start", "end"),
         ),
         (
             "dinkster.audio.models.conditioning_stable_audio",
-            "ConditioningStableAudio",
+            "Conditioning Stable Audio",
             ("positive", "negative", "seconds_start", "seconds_total"),
         ),
     )

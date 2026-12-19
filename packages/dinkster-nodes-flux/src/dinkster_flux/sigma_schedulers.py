@@ -33,6 +33,7 @@ class Flux2Scheduler(Node):
                 Input("height", _INT, default=1024, widget=NumberWidget(min=16, max=16384, step=1)),
                 Output("SIGMAS", _SIGMAS),
             ),
+            display_name="Flux 2 Scheduler",
         )
         return with_identity_replacement(schema, "Flux2Scheduler")
 

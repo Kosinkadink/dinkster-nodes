@@ -178,6 +178,7 @@ class KSampler(Node):
                     Output("LATENT", _LATENT, tooltip="The denoised latent."),
                 ),
                 occupies=("gpu",),
+                display_name="K Sampler",
             ),
             "KSampler",
         )
@@ -223,7 +224,7 @@ class KSamplerAdvanced(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.k_sampler_advanced",
-                display_name="KSampler (Advanced)",
+                display_name="K Sampler (Advanced)",
                 category="model/sampling",
                 body=(
                     Input("model", _MODEL),
@@ -279,6 +280,7 @@ class KSamplerAdvanced(Node):
                     Output("LATENT", _LATENT),
                 ),
                 occupies=("gpu",),
+                search_terms=("KSampler (Advanced)",),
             ),
             "KSamplerAdvanced",
         )

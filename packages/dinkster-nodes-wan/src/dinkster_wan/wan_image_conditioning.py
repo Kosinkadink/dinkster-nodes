@@ -65,6 +65,7 @@ class WanImageToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="Wan Image to Video",
         )
         return with_identity_replacement(schema, "WanImageToVideo")
 
@@ -139,6 +140,7 @@ class WanFirstLastFrameToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="Wan First Last Frame to Video",
         )
         return with_identity_replacement(schema, "WanFirstLastFrameToVideo")
 
@@ -233,6 +235,7 @@ class WanFunInpaintToVideo(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            display_name="Wan Fun Inpaint to Video",
         )
         return with_identity_replacement(schema, "WanFunInpaintToVideo")
 

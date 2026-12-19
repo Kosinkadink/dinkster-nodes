@@ -138,6 +138,7 @@ class WanMoveVisualizeTracks(Node):
                 ),
                 Output("IMAGE", _IMAGE),
             ),
+            display_name="WanMove Visualize Tracks",
         )
         return with_identity_replacement(schema, "WanMoveVisualizeTracks")
 

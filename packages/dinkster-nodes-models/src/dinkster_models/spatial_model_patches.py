@@ -196,6 +196,7 @@ class TomePatchModel(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="ToMe Patch Model",
             ),
             "TomePatchModel",
         )
@@ -365,7 +366,7 @@ class PatchModelAddDownscale(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.patch_model_add_downscale",
-                display_name="PatchModelAddDownscale (Kohya Deep Shrink)",
+                display_name="Patch Model Add Downscale (Kohya Deep Shrink)",
                 category=_CATEGORY,
                 body=(
                     Input("model", _MODEL),
@@ -409,6 +410,7 @@ class PatchModelAddDownscale(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                search_terms=("PatchModelAddDownscale (Kohya Deep Shrink)",),
             ),
             "PatchModelAddDownscale",
         )

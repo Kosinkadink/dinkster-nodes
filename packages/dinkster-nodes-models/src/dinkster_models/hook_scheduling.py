@@ -103,7 +103,7 @@ class HookKeyframesFromCurve(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.models.hook_keyframes_from_curve",
-            display_name="Hook keyframes from curve",
+            display_name="Hook Keyframes from Curve",
             category=_CATEGORY,
             body=(
                 Input(
@@ -203,12 +203,15 @@ class CreateHookKeyframesInterpolated(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.create_hook_keyframes_interpolated",
-                display_name="Create Hook Keyframes Interp.",
+                display_name="Create Hook Keyframes Interpolated",
                 category=_CATEGORY,
                 search_terms=(
-                    "ease hook strength",
-                    "smooth hook transition",
-                    "interpolate keyframes",
+                    *(
+                        "ease hook strength",
+                        "smooth hook transition",
+                        "interpolate keyframes",
+                    ),
+                    "Create Hook Keyframes Interp.",
                 ),
                 body=(
                     Input(
@@ -306,7 +309,7 @@ class CreateHookKeyframesFromFloats(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.create_hook_keyframes_from_floats",
-                display_name="Create Hook Keyframes From Floats",
+                display_name="Create Hook Keyframes from Floats",
                 category=_CATEGORY,
                 search_terms=("batch keyframes", "strength list to keyframes"),
                 body=(

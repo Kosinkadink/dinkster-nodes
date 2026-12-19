@@ -30,7 +30,7 @@ class TextToPoints(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.image.text_to_points",
-            display_name="Text to points",
+            display_name="Text to Points",
             category="image/points",
             body=(
                 Input("text", _STRING, default="[]", widget=StringWidget(multiline=True)),
@@ -67,7 +67,7 @@ class PointsToText(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.image.points_to_text",
-            display_name="Points to text",
+            display_name="Points to Text",
             category="image/points",
             body=(
                 Input("points", _POINTS),
@@ -93,7 +93,7 @@ class PointsAlongPath(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.image.points_along_path",
-            display_name="Points along path",
+            display_name="Points along Path",
             category="image/points",
             body=(
                 Input("points", _POINTS),

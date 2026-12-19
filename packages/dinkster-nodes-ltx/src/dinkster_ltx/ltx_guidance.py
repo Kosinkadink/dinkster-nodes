@@ -204,7 +204,7 @@ class LTXVModalityGuidance(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.ltx.ltxv_modality_guidance",
-            display_name="LTXV Modality Guidance (A/V coupling)",
+            display_name="LTXV Modality Guidance (A/V Coupling)",
             category="advanced/guidance",
             body=(
                 Input("model", _MODEL),

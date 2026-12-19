@@ -114,6 +114,7 @@ class WanInfiniteTalkToVideo(Node):
                 Output("trim_image", _INT),
             ),
             occupies=("gpu",),
+            display_name="Wan InfiniteTalk to Video",
         )
         return with_identity_replacement(schema, "WanInfiniteTalkToVideo")
 

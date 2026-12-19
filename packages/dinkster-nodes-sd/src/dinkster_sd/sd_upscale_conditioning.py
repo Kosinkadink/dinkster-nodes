@@ -44,7 +44,7 @@ class SD_4XUpscale_Conditioning(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.sd.sd_4_x_upscale_conditioning",
-            display_name="SD_4XUpscale_Conditioning",
+            display_name="SD 4X Upscale Conditioning",
             category="model/conditioning/stable diffusion upscaler",
             body=(
                 Input("images", _IMAGE),

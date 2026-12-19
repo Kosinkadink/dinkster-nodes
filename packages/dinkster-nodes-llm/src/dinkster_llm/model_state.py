@@ -45,7 +45,7 @@ class OpenModelState(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.llm.open_model_state",
-                display_name="Load or create model state",
+                display_name="Load or Create Model State",
                 category="model/state",
                 description="Continue a saved conversation or start an empty model state.",
                 search_terms=("KV cache", "conversation", "resume"),
@@ -92,7 +92,7 @@ class SaveModelState(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.llm.save_model_state",
-                display_name="Save model state",
+                display_name="Save Model State",
                 category="model/state",
                 description="Write a conversation snapshot to an output mount as safetensors.",
                 output_node=True,

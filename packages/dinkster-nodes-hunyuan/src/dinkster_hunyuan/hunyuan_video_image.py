@@ -79,6 +79,7 @@ class HunyuanImageToVideo(Node):
                 Output("latent", _LATENT),
             ),
             occupies=("gpu",),
+            display_name="Hunyuan Image to Video",
         )
         return with_identity_replacement(schema, "HunyuanImageToVideo")
 
@@ -143,6 +144,7 @@ class HunyuanVideo15ImageToVideo(Node):
                 Output("latent", _LATENT),
             ),
             occupies=("gpu",),
+            display_name="Hunyuan Video 1.5 Image to Video",
         )
         return with_identity_replacement(schema, "HunyuanVideo15ImageToVideo")
 

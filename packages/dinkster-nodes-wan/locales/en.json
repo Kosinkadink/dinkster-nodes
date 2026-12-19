@@ -1,10 +1,10 @@
 {
   "nodes": {
     "dinkster.wan.relay_vsr_conditioning": {
-      "displayName": "RelayVSR conditioning"
+      "displayName": "RelayVSR Conditioning"
     },
     "dinkster.wan.vsr_decode": {
-      "displayName": "VSR decode"
+      "displayName": "VSR Decode"
     },
     "dinkster.wan.generate_tracks": {
       "displayName": "Generate Video Tracks"
@@ -13,91 +13,91 @@
       "displayName": "Create SCAIL-2 Colored Mask"
     },
     "dinkster.wan.wan22_fun_control_to_video": {
-      "displayName": "Wan22FunControlToVideo"
+      "displayName": "Wan 2.2 Fun Control to Video"
     },
     "dinkster.wan.wan22_image_to_video_latent": {
-      "displayName": "Wan22ImageToVideoLatent"
+      "displayName": "Wan 2.2 Image to Video Latent"
     },
     "dinkster.wan.wan_animate2_cache": {
-      "displayName": "WanAnimate2Cache"
+      "displayName": "WanAnimate 2 Cache"
     },
     "dinkster.wan.wan_animate2_to_video": {
-      "displayName": "WanAnimate2ToVideo"
+      "displayName": "WanAnimate 2 to Video"
     },
     "dinkster.wan.wan_animate_to_video": {
-      "displayName": "WanAnimateToVideo"
+      "displayName": "WanAnimate to Video"
     },
     "dinkster.wan.wan_camera_embedding": {
-      "displayName": "WanCameraEmbedding"
+      "displayName": "Wan Camera Embedding"
     },
     "dinkster.wan.wan_camera_image_to_video": {
-      "displayName": "WanCameraImageToVideo"
+      "displayName": "Wan Camera Image to Video"
     },
     "dinkster.wan.wan_context_windows_manual": {
       "displayName": "Wan Context Windows"
     },
     "dinkster.wan.wan_dancer_encode_audio": {
-      "displayName": "WanDancerEncodeAudio"
+      "displayName": "WanDancer Encode Audio"
     },
     "dinkster.wan.wan_dancer_pad_keyframes": {
-      "displayName": "WanDancerPadKeyframes"
+      "displayName": "WanDancer Pad Keyframes"
     },
     "dinkster.wan.wan_dancer_pad_keyframes_list": {
-      "displayName": "WanDancerPadKeyframesList"
+      "displayName": "WanDancer Pad Keyframes List"
     },
     "dinkster.wan.wan_dancer_video": {
-      "displayName": "WanDancerVideo"
+      "displayName": "WanDancer Video"
     },
     "dinkster.wan.wan_first_last_frame_to_video": {
-      "displayName": "WanFirstLastFrameToVideo"
+      "displayName": "Wan First Last Frame to Video"
     },
     "dinkster.wan.wan_fun_control_to_video": {
-      "displayName": "WanFunControlToVideo"
+      "displayName": "Wan Fun Control to Video"
     },
     "dinkster.wan.wan_fun_inpaint_to_video": {
-      "displayName": "WanFunInpaintToVideo"
+      "displayName": "Wan Fun Inpaint to Video"
     },
     "dinkster.wan.wan_hu_mo_image_to_video": {
-      "displayName": "WanHuMoImageToVideo"
+      "displayName": "Wan HuMo Image to Video"
     },
     "dinkster.wan.wan_image_to_video": {
-      "displayName": "WanImageToVideo"
+      "displayName": "Wan Image to Video"
     },
     "dinkster.wan.wan_infinite_talk_to_video": {
-      "displayName": "WanInfiniteTalkToVideo"
+      "displayName": "Wan InfiniteTalk to Video"
     },
     "dinkster.wan.wan_move_concat_track": {
-      "displayName": "WanMoveConcatTrack"
+      "displayName": "WanMove Concatenate Track"
     },
     "dinkster.wan.wan_move_track_to_video": {
-      "displayName": "WanMoveTrackToVideo"
+      "displayName": "WanMove Track to Video"
     },
     "dinkster.wan.wan_move_tracks_from_coords": {
-      "displayName": "WanMoveTracksFromCoords"
+      "displayName": "WanMove Tracks from Coordinates"
     },
     "dinkster.wan.wan_move_visualize_tracks": {
-      "displayName": "WanMoveVisualizeTracks"
+      "displayName": "WanMove Visualize Tracks"
     },
     "dinkster.wan.wan_phantom_subject_to_video": {
-      "displayName": "WanPhantomSubjectToVideo"
+      "displayName": "Wan Phantom Subject to Video"
     },
     "dinkster.wan.wan_scail_to_video": {
-      "displayName": "WanSCAILToVideo"
+      "displayName": "Wan SCAIL to Video"
     },
     "dinkster.wan.wan_sound_image_to_video": {
-      "displayName": "WanSoundImageToVideo"
+      "displayName": "Wan Sound Image to Video"
     },
     "dinkster.wan.wan_sound_image_to_video_extend": {
-      "displayName": "WanSoundImageToVideoExtend"
+      "displayName": "Wan Sound Image to Video Extend"
     },
     "dinkster.wan.wan_track_to_video": {
-      "displayName": "WanTrackToVideo"
+      "displayName": "Wan Track to Video"
     },
     "dinkster.wan.wan_uni3_c_controlnet_apply": {
       "displayName": "Apply Wan Uni3C ControlNet"
     },
     "dinkster.wan.wan_vace_to_video": {
-      "displayName": "WanVaceToVideo"
+      "displayName": "Wan VACE to Video"
     }
   },
   "searchTerms": {
