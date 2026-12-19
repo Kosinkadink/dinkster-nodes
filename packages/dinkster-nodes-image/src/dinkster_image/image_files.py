@@ -384,6 +384,14 @@ def _hash_model(model: AssetRef) -> None:
             _log.debug("could not keep model hashes in %s: %s", path, error)
 
 
+_KEEP_ALPHA = "Keep source alpha"
+_RGB_ONLY = "RGB only"
+
+
+def _load_channels() -> Input:
+    return replace(_combo("channels", (_KEEP_ALPHA, _RGB_ONLY)), label="mode")
+
+
 class LoadImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -400,6 +408,7 @@ class LoadImage(Node):
                     source_filename=SourceFilenameSpec("media/image", "input"),
                     file_reader=FileReader(target, "image", "images"),
                 ),
+                _load_channels(),
                 Section(
                     "mask",
                     label="Mask",
@@ -410,7 +419,11 @@ class LoadImage(Node):
                     "images",
                     _IMAGE,
                     preserve_precision=False,
-                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
+                    represents=OutputRepresents(
+                        input="image",
+                        rendition="decoded-image",
+                        when=Formula(f'channels == "{_KEEP_ALPHA}"'),
+                    ),
                 ),
                 Output("mask", _MASK, preserve_precision=False),
             ),
@@ -431,7 +444,10 @@ class LoadImage(Node):
                     cases=(
                         ReplacementCase.build(
                             target,
-                            inputs={"image": MappingSource.copy("image")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
+                            },
                             outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
@@ -446,7 +462,10 @@ class LoadImage(Node):
                     cases=(
                         ReplacementCase.build(
                             target,
-                            inputs={"image": MappingSource.copy("image")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
+                            },
                             outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
@@ -530,6 +549,7 @@ class LoadImage(Node):
                             },
                             inputs={
                                 "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
                                 **(
                                     {
                                         "resize:to.width": MappingSource.copy("custom_width"),
@@ -582,14 +602,16 @@ class LoadImage(Node):
         )
 
     @classmethod
-    def execute(cls, *, image: object, mask_from: str = "alpha") -> Mapping[str, object]:
-        images, mask = load_image(image)
+    def execute(
+        cls, *, image: object, channels: str = _KEEP_ALPHA, mask_from: str = "alpha"
+    ) -> Mapping[str, object]:
+        images, mask = load_image(image, keep_alpha=channels == _KEEP_ALPHA)
         if mask_from != "alpha":
-            channels = {"red": 0, "green": 1, "blue": 2}
-            if mask_from not in channels:
+            indices = {"red": 0, "green": 1, "blue": 2}
+            if mask_from not in indices:
                 raise ValueError("mask from must be alpha, red, green or blue")
             mask = annotate_mask(
-                images[..., channels[mask_from]].clone(),
+                images[..., indices[mask_from]].clone(),
                 preserve_precision=media_semantics(images).get("preserve_precision") is not False,
             )
         return cls.outputs(images=images, mask=mask)
@@ -625,6 +647,7 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                         "pick": "every-nth" if picked else "every-file",
                     },
                     inputs={
+                        "channels": MappingSource.constant(_RGB_ONLY),
                         "start": MappingSource.copy("skip_first_images"),
                         "limit": MappingSource.copy("image_load_cap"),
                         **(
@@ -685,6 +708,7 @@ class LoadImages(Node):
                     _STRING,
                     widget=AssetWidget(_IMAGE_TYPES, kind="media/image", place=True),
                 ),
+                _load_channels(),
                 Section(
                     "folder",
                     label="Folder",
@@ -773,6 +797,7 @@ class LoadImages(Node):
         cls,
         *,
         place: str,
+        channels: str = _KEEP_ALPHA,
         load_as: Record | None = None,
         sort: str = "name",
         start: int = 0,
@@ -795,14 +820,19 @@ class LoadImages(Node):
             raise ValueError("input 'place': No pictures in this folder.")
         needed = needed_outputs()
         want_masks = needed is None or "load_as.masks" in needed
+        keep_alpha = channels == _KEEP_ALPHA
         batch = load_as is not None and load_as.key == "batch"
         if not batch:
-            loaded = [load_image(ref, include_mask=want_masks) for _, ref in files]
+            loaded = [
+                load_image(ref, include_mask=want_masks, keep_alpha=keep_alpha) for _, ref in files
+            ]
             result = {"images": [image for image, _ in loaded]}
             if want_masks:
                 result["masks"] = [mask for _, mask in loaded]
             return cls.outputs(load_as=result, file_names=[name for name, _ in files])
-        images, masks = load_image_batch([ref for _, ref in files], include_masks=want_masks)
+        images, masks = load_image_batch(
+            [ref for _, ref in files], include_masks=want_masks, keep_alpha=keep_alpha
+        )
         result = {"images": images}
         if want_masks:
             result["masks"] = masks
