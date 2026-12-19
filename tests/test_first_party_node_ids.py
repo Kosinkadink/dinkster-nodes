@@ -107,6 +107,29 @@ def test_identity_replacement_preserves_authored_id(display_name: str) -> None:
     assert schema.replacements == ()
 
 
+def test_fixed_conversions_keep_rounding_and_limits_without_arithmetic_nodes() -> None:
+    sources = _source_schemas()
+    schemas = {schema.node_type: schema for schema in sources.values()}
+    graph = Graph(
+        {
+            "save": GraphNode("SaveImageKJ", {"format": "avif", "quality": 50}),
+            "turn": GraphNode("OffsetMask", {"angle": 17}),
+            "ignore": GraphNode("OffsetMask", {"angle": -45}),
+            "repeat": GraphNode("VHS_DuplicateLatents", {"multiply_by": 65}),
+        }
+    )
+    nodes = migrate_node_replacements(graph, schemas).nodes
+    for key, field, expected in (
+        ("save", "format.quality", 68),
+        ("turn", "rotate", -17),
+        ("ignore", "rotate", 0),
+        ("repeat", "amount", 64),
+    ):
+        node = nodes[key]
+        assert isinstance(node, GraphNode)
+        assert node.inputs[field] == expected
+
+
 def test_first_party_rules_preserve_flat_and_group_values() -> None:
     schema = StringConcatenate.schema()
     original = replace(schema, node_type="StringConcatenate", replacements=(), search_terms=())
