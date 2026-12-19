@@ -10,11 +10,13 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     ComboOption,
     ComboWidget,
+    Formula,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Rule,
     Section,
     initialize_inference_process,
     materialize_latent,
@@ -188,6 +190,22 @@ class KSampler(Node):
                     ),
                     Output("LATENT", _LATENT, tooltip="The denoised latent."),
                 ),
+                validate=(
+                    Rule(
+                        Formula(f"sampler_name in {list(_NATIVE_SAMPLERS)!r}"),
+                        "Choose a sampler supported by the native worker.",
+                    ),
+                    Rule(
+                        Formula(f"1 <= steps <= {_NATIVE_MAX_STEPS}"),
+                        f"Native sampling requires 1 to {_NATIVE_MAX_STEPS} steps.",
+                    ),
+                    Rule(
+                        Formula("scheduler == 'simple' and denoise == 1"),
+                        "Native sampling requires a simple schedule and full denoise from noise.",
+                    ),
+                )
+                if _NATIVE_WORKER
+                else (),
                 occupies=("gpu",),
             ),
             "KSampler",

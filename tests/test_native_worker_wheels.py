@@ -73,6 +73,12 @@ assert {'res_multistep', 'euler'} <= samplers
 assert not {'euler_ancestral', 'uni_pc_bh2', 'dpmpp_2m_sde'} & samplers
 assert widgets['steps'].max == 1000
 assert widgets['denoise'].min == widgets['denoise'].max == 1.0
+from dinkster_schema import failed_rules
+valid = dict(scheduler='simple', sampler_name='res_multistep', steps=1000, denoise=1.0)
+assert not failed_rules(KSampler.schema(), valid)
+for change in (dict(scheduler='normal'), dict(sampler_name='uni_pc_bh2'),
+               dict(steps=1001), dict(steps=0), dict(denoise=0.8)):
+    assert failed_rules(KSampler.schema(), valid | change), change
 from dinkster_minimax import MiniMaxH3ImageToVideo
 native = MiniMaxH3ImageToVideo.schema()
 assert [i.id for i in native.inputs if i.id.endswith('vae') and i.required] == ['native_vae']
