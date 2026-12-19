@@ -1351,17 +1351,11 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
         )
 
     shifted = predicate.any_of(*(predicate.not_(saved(axis, 0)) for axis in ("x", "y")))
-    rotated = predicate.any_of(
-        predicate.input_connected("angle"),
-        predicate.not_(
-            predicate.any_of(
-                *(predicate.value_equals("angle", angle) for angle in (*range(-360, 1), 360))
-            )
-        ),
+    dynamic = predicate.any_of(
+        predicate.input_connected("angle"), predicate.input_controlled("angle")
     )
-    rendered_rotation = predicate.all_of(
-        rotated,
-        predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
+    nonpositive = predicate.any_of(
+        *(predicate.value_equals("angle", angle) for angle in range(-360, 1))
     )
     losses = (
         (
@@ -1384,10 +1378,6 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
             ),
             "Movement no longer increases for each frame.",
         ),
-        (
-            predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
-            "Rotation no longer crops to the original canvas.",
-        ),
     )
     routes = (
         (saved("roll", True), True),
@@ -1395,69 +1385,105 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
         (None, False),
     )
     cases: list[ReplacementCase] = []
-    for route, copy_offsets in routes:
-        route_losses = (
-            *losses,
-            (
-                predicate.any_of(rendered_rotation, shifted) if copy_offsets else rendered_rotation,
-                "Mask values may be rounded.",
-            ),
-            *(
-                (
-                    (
-                        shifted,
-                        "Offsets are no longer limited by the mask size.",
-                    ),
-                )
-                if copy_offsets
-                else (
-                    (
-                        predicate.all_of(
-                            shifted,
-                            predicate.any_of(
-                                predicate.input_connected("padding_mode"),
-                                predicate.input_connected("roll"),
-                            ),
-                        ),
-                        "Offsets were not kept because a movement setting is wired.",
-                    ),
-                )
-            ),
+    for guard, rotation in (
+        (dynamic, None),
+        (nonpositive, MappingSource.constant(0)),
+        (None, MappingSource.from_value("angle", ValueTransform.scale(-1))),
+    ):
+        rotated = (
+            predicate.not_(saved("angle", 360))
+            if guard is not nonpositive
+            else predicate.not_(predicate.always())
         )
-        cases.append(
-            ReplacementCase.build(
-                "dinkster.image.transform",
-                when=route,
-                nodes={
-                    "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
-                    "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
-                },
-                inputs={
-                    "input": MappingSource.link("mask"),
-                    "angle:value": MappingSource.copy("angle"),
-                    "rotation:expression": MappingSource.constant("-max(0, a)"),
-                    **(
-                        {axis: MappingSource.copy(axis) for axis in ("x", "y")}
-                        if copy_offsets
-                        else {}
-                    ),
-                },
-                input_families={
-                    "rotation:values": InputFamilyMapping.from_members(
-                        InputFamilyMember.build("a", inputs={})
-                    )
-                },
-                links=(
-                    ReplacementLink("angle:INT", "rotation:values.a"),
-                    ReplacementLink("rotation:FLOAT", "rotate"),
+        rendered_rotation = predicate.all_of(
+            rotated,
+            predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
+        )
+        for route, copy_offsets in routes:
+            route_losses = (
+                *losses,
+                (
+                    predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
+                    "Rotation no longer crops to the original canvas.",
                 ),
-                outputs={"output": "mask"},
-                notices=tuple(
-                    ReplacementNotice(when=condition, text=sentence)
-                    for condition, sentence in route_losses
+                (
+                    predicate.any_of(rendered_rotation, shifted)
+                    if copy_offsets
+                    else rendered_rotation,
+                    "Mask values may be rounded.",
+                ),
+                *(
+                    (
+                        (
+                            shifted,
+                            "Offsets are no longer limited by the mask size.",
+                        ),
+                    )
+                    if copy_offsets
+                    else (
+                        (
+                            predicate.all_of(
+                                shifted,
+                                predicate.any_of(
+                                    predicate.input_connected("padding_mode"),
+                                    predicate.input_connected("roll"),
+                                ),
+                            ),
+                            "Offsets were not kept because a movement setting is wired.",
+                        ),
+                    )
                 ),
             )
-        )
+            cases.append(
+                ReplacementCase.build(
+                    "dinkster.image.transform",
+                    when=route
+                    if guard is None
+                    else guard
+                    if route is None
+                    else predicate.all_of(guard, route),
+                    nodes={
+                        "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
+                        "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
+                    }
+                    if rotation is None
+                    else {},
+                    inputs={
+                        "input": MappingSource.link("mask"),
+                        **(
+                            {
+                                "angle:value": MappingSource.copy("angle"),
+                                "rotation:expression": MappingSource.constant("-max(0, a)"),
+                            }
+                            if rotation is None
+                            else {"rotate": rotation}
+                        ),
+                        **(
+                            {axis: MappingSource.copy(axis) for axis in ("x", "y")}
+                            if copy_offsets
+                            else {}
+                        ),
+                    },
+                    input_families={
+                        "rotation:values": InputFamilyMapping.from_members(
+                            InputFamilyMember.build("a", inputs={})
+                        )
+                    }
+                    if rotation is None
+                    else {},
+                    links=(
+                        ReplacementLink("angle:INT", "rotation:values.a"),
+                        ReplacementLink("rotation:FLOAT", "rotate"),
+                    )
+                    if rotation is None
+                    else (),
+                    outputs={"output": "mask"},
+                    notices=tuple(
+                        ReplacementNotice(when=condition, text=sentence)
+                        for condition, sentence in route_losses
+                    ),
+                )
+            )
     return tuple(cases)
 
 
