@@ -7,7 +7,7 @@ dependencies = [
     "dinkster-api>=0.0.21,<0.1",
     "torch",
     "dinkster-inference",
-    "dinkster-models>=0.0.24",
+    "dinkster-models>=0.0.25",
     "dinkster-pack-helpers>=0.0.28,<1",
     "numpy>=1.26",
     "pillow>=11.3",
