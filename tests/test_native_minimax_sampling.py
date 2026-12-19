@@ -114,7 +114,8 @@ def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
     assert isinstance(split, native._Model)
     assert split._dinkster_reservation_plan[2] == 2
     assert base._dinkster_reservation_plan[2] == 1
-    assert split._dinkster_reservation_plan[0] != base._dinkster_reservation_plan[0]
+    assert split._dinkster_reservation_plan[0] == base._dinkster_reservation_plan[0]
+    assert split._dinkster_reservation_plan[-1] == base._dinkster_reservation_plan[-1]
     assert MultiGPUWorkUnits.execute(model=split, max_gpus=1)["MODEL"] == base
     runtime.cuda_visible_device_count = lambda: 1
     assert MultiGPUWorkUnits.execute(model=base, max_gpus=2)["MODEL"] is base
@@ -495,6 +496,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
+            assert kw["granted_devices"] == len(self.ordinals)
             assert self.ordinals == (
                 [0, 1] if (kw["windows"] and sequential < 2) or kw["cfg"] == 3 else [0]
             )
@@ -612,6 +614,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     ):
         sample(windowed)
     assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
+    assert sample(single["MODEL"]) == latent
     assert sample(base, cfg=1.0000005) == latent
     assert loads == [1]
     assert opened == [(0, 32), (1, 10)]

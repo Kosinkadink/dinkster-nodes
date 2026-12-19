@@ -85,33 +85,30 @@ def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...
     )
 
 
-def _key(purpose: str, asset: Asset, devices: int = 1, adapters: Adapters = ()) -> str:
+def _key(purpose: str, asset: Asset, adapters: Adapters = ()) -> str:
     def identity(item: Asset) -> tuple[str, str]:
         return ("verified", item.digest) if isinstance(item, AssetRef) else ("local", item.binding)
 
     stack = [(identity(item), strength) for item, strength in adapters]
-    return json.dumps(
-        ["minimax_h3", purpose, identity(asset), os.getenv("DK_BACKEND"), devices, stack]
-    )
+    return json.dumps(["minimax_h3", purpose, identity(asset), os.getenv("DK_BACKEND"), stack])
 
 
-def _checkpoint(asset: Asset, devices: int) -> str | None:
+def _checkpoint(asset: Asset) -> str | None:
     # A local binding identifies a file revision. A digest can resolve to another
     # path, which does not share the runtime's path-keyed packed allocation.
-    return _key("diffusion", asset, devices) if isinstance(asset, LocalAssetRef) else None
+    return _key("diffusion", asset) if isinstance(asset, LocalAssetRef) else None
 
 
 def _engine(
     asset: Asset,
     purpose: Literal["encoder", "diffusion", "frame", "video", "audio"],
     *,
-    devices: int = 1,
     active: int = 1,
     adapters: Adapters = (),
 ) -> Any:
     asset.local_path()
     files = tuple((item.local_path(), strength) for item, strength in adapters)
-    key = _key(purpose, asset, devices, adapters)
+    key = _key(purpose, asset, adapters)
     runtime = import_module("dinkster_runtime")
     staging, cache = staging_budget()
 
@@ -161,7 +158,7 @@ def _engine(
     # The physical pools charge weights. The resident owns only their lifetime.
     engine = obtain_resident(key, load, ram_bytes=lambda _: 0)
     native_pool.track_model(
-        key, engine, checkpoint=_checkpoint(asset, devices) if purpose == "diffusion" else None
+        key, engine, checkpoint=_checkpoint(asset) if purpose == "diffusion" else None
     )
     if purpose == "diffusion":
         engine.ensure_backends(backends)
@@ -617,7 +614,7 @@ class _Model:
         self,
     ) -> tuple[str, int, int, int, dict[str, object], int, int, int, int, int, str | None]:
         return (
-            _key("diffusion", self.weights, self.devices, self.adapters),
+            _key("diffusion", self.weights, self.adapters),
             self.host_bytes,
             self.devices,
             self.projection_bytes,
@@ -630,7 +627,7 @@ class _Model:
             + max(
                 (max(c.crop if self.windows else 0, c.modulation) for c in self.controls), default=0
             ),
-            _checkpoint(self.weights, self.devices),
+            _checkpoint(self.weights),
         )
 
     def with_native_context(
@@ -704,7 +701,6 @@ class _Model:
             engine = _engine(
                 self.weights,
                 "diffusion",
-                devices=self.devices,
                 active=active,
                 adapters=self.adapters,
             )
@@ -718,6 +714,7 @@ class _Model:
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
+                granted_devices=active,
                 prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],
