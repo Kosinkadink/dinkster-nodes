@@ -65,13 +65,13 @@ _AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
 
-# Only the isolated worker wheel includes this catalog. Installing the runtime
-# alongside the ordinary pack must not change existing workflow signatures.
+# The installed catalog, not the presence of a library, owns workflow signatures.
 NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
+MIXED_WORKER = find_spec(f"{__package__}.managed_catalog") is not None
 
 
 def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...]:
-    if not NATIVE_WORKER:
+    if not (NATIVE_WORKER or MIXED_WORKER):
         return ()
     return (
         Input(

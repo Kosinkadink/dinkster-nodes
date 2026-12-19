@@ -33,6 +33,7 @@ from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import tensor_record
 
 from .native import (
+    MIXED_WORKER,
     NATIVE_WORKER,
     Asset,
     NativeClip,
@@ -150,10 +151,11 @@ class MiniMaxH3ImageToVideo(Node):
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
                 *(
-                    native_vae_inputs(required=True)
+                    ()
                     if NATIVE_WORKER
-                    else (Input("vae", TypeExpr.concrete(VAE_TYPE)),)
+                    else (Input("vae", TypeExpr.concrete(VAE_TYPE), required=not MIXED_WORKER),)
                 ),
+                *native_vae_inputs(required=NATIVE_WORKER),
                 Input(
                     "prompt",
                     TypeExpr.concrete(CORE_STRING),

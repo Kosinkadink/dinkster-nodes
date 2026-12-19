@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tomli-w==1.2.0"]
 # ///
-"""Build local wheels for an isolated native worker, never the registry packs."""
+"""Prepare a managed MiniMax source or isolated native worker wheels."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ from pathlib import Path
 import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
+RUNTIME = "dinkster-runtime[text]==0.1.1"
 CATALOGS = {
     "models": {
         "LoraLoaderModelOnly": "lora_loader_model_only",
@@ -36,6 +37,30 @@ CATALOGS = {
         "MiniMaxH3ReferenceToVideo": "mini_max_h3_reference_to_video",
     },
 }
+
+
+def managed_source(output: Path) -> None:
+    """Keep all ordinary nodes and pin the runtime in the managed pack lock."""
+    source = PACKAGES / "dinkster-nodes-minimax"
+    output.mkdir()
+    shutil.copytree(source / "src", output / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(source / "locales", output / "locales")
+    english = output / "locales/en.json"
+    locale = json.loads(english.read_bytes())
+    locale["nodes"].update(json.loads((source / "native-en.json").read_bytes()))
+    english.write_text(json.dumps(locale))
+    config = tomllib.loads((source / "pyproject.toml").read_text())
+    config["project"]["dependencies"].append(RUNTIME)
+    config["project"]["classifiers"] = ["Private :: Do Not Upload"]
+    config["tool"].pop("uv", None)
+    (output / "pyproject.toml").write_text(tomli_w.dumps(config))
+    manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())
+    manifest["pack"]["requires"].append(RUNTIME)
+    manifest["pack"]["entry"]["nodes"] = "dinkster_minimax.managed_catalog:NODES"
+    (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
+    (output / "src/dinkster_minimax/managed_catalog.py").write_text(
+        "from . import NATIVE_ONLY, NODES as STANDARD\nNODES = STANDARD + NATIVE_ONLY\n"
+    )
 
 
 def build(output: Path) -> None:
@@ -88,9 +113,7 @@ def build(output: Path) -> None:
                             locale[key] = {k: v for k, v in locale[key].items() if k in node_ids}
                     (stage / "locales" / path.name).write_text(json.dumps(locale))
             else:
-                requirements.extend(
-                    ["dinkster-runtime[text]==0.1.1", "numpy>=1.26", "pillow>=11.3"]
-                )
+                requirements.extend([RUNTIME, "numpy>=1.26", "pillow>=11.3"])
             project["dependencies"] = requirements
             config["tool"].pop("uv", None)
             (stage / "pyproject.toml").write_text(tomli_w.dumps(config))
@@ -102,4 +125,6 @@ def build(output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    build(parser.parse_args().output.resolve())
+    parser.add_argument("--managed-source", action="store_true", help=managed_source.__doc__)
+    args = parser.parse_args()
+    (managed_source if args.managed_source else build)(args.output.resolve())

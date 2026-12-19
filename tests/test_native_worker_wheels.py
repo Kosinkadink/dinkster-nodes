@@ -8,7 +8,54 @@ from zipfile import ZipFile
 
 from packaging.requirements import Requirement
 
-from scripts.build_native_worker import build
+from scripts.build_native_worker import build, managed_source
+
+
+def test_managed_pack_keeps_torch_nodes_and_accepts_both_vae_sources(tmp_path: Path) -> None:
+    from dinkster_workers import load_manifest
+    from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
+
+    source = tmp_path / "managed"
+    managed_source(source)
+    manifest = load_manifest(source / "dinkster-pack.toml")
+    assert {"torch", "dinkster-inference", "dinkster-runtime[text]==0.1.1"} <= set(
+        manifest.requires_for("cuda")
+    )
+    wheel = tmp_path / wheel_filename(manifest)
+    build_pack_archive(source, wheel)
+    installed = tmp_path / "installed"
+    with ZipFile(wheel) as archive:
+        archive.extractall(installed)
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import json, sys
+from importlib import import_module
+from pathlib import Path
+from dinkster_workers import load_manifest
+from dinkster_workers.doctor import prepare_catalog
+sys.path.insert(0, sys.argv[1])
+path = Path(sys.argv[1]) / 'dinkster_minimax/dinkster-pack.toml'
+report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
+assert report.ok, report.to_json()
+manifest = load_manifest(path)
+module, attr = manifest.nodes_entry.split(':')
+classes = getattr(import_module(module), attr)
+english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
+assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
+from dinkster_minimax import NODES, LoadNativeMiniMaxH3, MiniMaxH3ImageToVideo
+assert set(NODES) < set(classes) and LoadNativeMiniMaxH3 in classes
+inputs = MiniMaxH3ImageToVideo.schema().inputs
+vaes = {i.id: i.required for i in inputs if i.id.endswith('vae')}
+assert vaes == {'vae': False, 'native_vae': False}
+""",
+            str(installed),
+        ],
+        check=True,
+    )
 
 
 def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Path) -> None:
