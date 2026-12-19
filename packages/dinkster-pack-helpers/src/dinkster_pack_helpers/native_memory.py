@@ -7,7 +7,7 @@ import threading
 import weakref
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib import import_module
@@ -30,9 +30,9 @@ _initial: ContextVar[dict[int, int] | None] = ContextVar("native_initial_bytes",
 
 @contextmanager
 def _staging_plan(
-    persistent: int, fixed: int, projection: int, peer: int
+    persistent: int, fixed: int, projection: int, scratch: int
 ) -> Generator[None, None, None]:
-    token = _layout.set((persistent, fixed, projection, peer))
+    token = _layout.set((persistent, fixed, projection, scratch))
     initial = _initial.set({})
     try:
         yield
@@ -48,10 +48,10 @@ def staging_budget() -> tuple[int | None, int | None]:
     layout = _layout.get()
     if layout is None:
         raise MemoryError("Missing native host allocation plan")
-    persistent, fixed, projection, peer = layout
+    persistent, fixed, projection, scratch = layout
     if grant >= persistent + projection:
         return grant - persistent, None
-    return projection, grant - fixed - projection - peer
+    return projection, grant - fixed - projection - scratch
 
 
 class NativeBackend(Protocol):
@@ -231,6 +231,7 @@ class NativePoolConsumer:
         elif model is None and checkpoint is not None:
             model = self._pin_sibling(key, checkpoint)
         encoder = self._pin_weights(vision_key) if vision_key is not None else None
+        reclaimable = 0
         # Only this invocation's weights can refill RAM. Idle arenas on a
         # grant-managed backend park without restoring missing host copies.
         fixed = size - blocks
@@ -248,20 +249,26 @@ class NativePoolConsumer:
             if encoder is not None or model is not None:
                 runtime = import_module("dinkster_runtime")
                 models = tuple(m for m in (model, encoder) if m is not None)
-                held = hold_for_invocation(
+                weights = hold_for_invocation(ExitStack())
+                held = weights.enter_context(
                     runtime.hold_host_weights(models, vision=True)
                     if encoder is not None
                     else runtime.hold_host_weights(models)
                 )
+                # A partial cache must be able to yield space for missing blocks.
+                # Keep its eviction preference, but never credit unpinned bytes.
+                if repeated and size - held > fixed + devices * scratch:
+                    weights.close()
+                    reclaimable, held = held, 0
             ram = max(0, size - held) + extra_ram
         projection = largest if temporary else 0
         persistent = ram - temporary
         # Ranks share retained blocks but each can stage a different missing block.
         required = min(persistent, fixed + devices * scratch) + projection
-        hold_for_invocation(_staging_plan(persistent, fixed, projection, (devices - 1) * scratch))
+        hold_for_invocation(_staging_plan(persistent, fixed, projection, devices * scratch))
         # Prefer repeated denoising passes over retaining an idle encoder.
         # A single text pass can stream without displacing the denoiser.
-        reusable = max(0, working_set + rows - persistent) if repeated else None
+        reusable = max(0, working_set + rows - persistent) + reclaimable if repeated else None
         requests = [ReservationRequest("ram", ram, minimum_bytes=required, reusable_bytes=reusable)]
         capacity = import_module("dinkster_runtime").cuda_device_capacity
         for ordinal in range(devices):
@@ -388,17 +395,19 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     plan = invocation.inputs[name].meta.get("reservationPlan")
     if plan is None:
         return ()
-    if not isinstance(plan, (list, tuple)) or len(cast(Sequence[object], plan)) not in (8, 10):
+    if not isinstance(plan, (list, tuple)) or len(cast(Sequence[object], plan)) not in (8, 11):
         raise ValueError("Invalid native memory plan")
     key, size, devices, extra, detail, largest, blocks, scratch, *factors = cast(
         Sequence[object], plan
     )
-    per_rank, checkpoint = factors if factors else (0, None)
+    per_rank, control_bytes, checkpoint = factors if factors else (0, 0, None)
     if (
         not isinstance(key, str)
         or (checkpoint is not None and not isinstance(checkpoint, str))
         or type(per_rank) is not int
         or per_rank < 0
+        or type(control_bytes) is not int
+        or control_bytes < 0
         or (name == "clip" and factors)
         or type(size) is not int
         or size <= 0
@@ -437,7 +446,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             devices = runtime.DinksterDiffusionSampler.sampling_ranks(
                 devices, steps, cfg, detail, **shapes
             )
-        size += devices * per_rank
+        size += devices * (per_rank + control_bytes)
         if extra:
             sampler = invocation.inputs["sampler_name"].resolve()
             if not isinstance(sampler, str):

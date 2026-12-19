@@ -8,6 +8,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from dinkster_api.v1 import (
@@ -18,6 +19,7 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     Node,
     NodeSchema,
+    NumberWidget,
     Output,
     ReservationRequest,
     current_execution_context,
@@ -36,7 +38,16 @@ from dinkster_inference_wire.conditioning_wire import (
     PayloadBinding,
     make_conditioning_carrier,
 )
-from dinkster_pack_helpers.declaration_types import ASSET, AUDIO, CLIP, IMAGE, LATENT, MODEL
+from dinkster_pack_helpers.declaration_types import (
+    ASSET,
+    AUDIO,
+    CLIP,
+    CONDITIONING,
+    FLOAT,
+    IMAGE,
+    LATENT,
+    MODEL,
+)
 from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.native_memory import native_pool, staging_budget
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
@@ -45,6 +56,7 @@ type Asset = AssetRef | LocalAssetRef
 type Adapters = tuple[tuple[Asset, float], ...]
 _SPACE = "minimax_h3.qwen3_vl"
 _GUIDES = "dinkster-minimax/keyframes"
+_CONTROLS = "dinkster-minimax/control-hints"
 _REFERENCES = "dinkster-minimax/references"
 _AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
@@ -79,6 +91,7 @@ def _engine(
     files = tuple((item.local_path(), strength) for item, strength in adapters)
     key = _key(purpose, asset, devices, adapters)
     runtime = import_module("dinkster_runtime")
+    staging, cache = staging_budget()
 
     def backend_for(ordinal: int) -> Any:
         limit = native_pool.device_budget(ordinal)
@@ -99,7 +112,9 @@ def _engine(
         )
         if limit is not None:
             backend.resize_budget(limit)
-            backend.set_host_staging(*staging_budget())
+            # Replicas share checkpoint storage. Only the primary may populate
+            # a partial cache; every active rank has its own staging space.
+            backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
         native_pool.track(backend, shared=True)
         return backend
 
@@ -115,8 +130,10 @@ def _engine(
             return runtime.DinksterMiniMaxFrameEncoder(backends[0], asset.local_path())
         if purpose == "encoder":
             return runtime.DinksterQwen3VlEncoder(backends[0], asset.local_path())
+        # With a partial grant the primary must pack first. Otherwise a replica
+        # can win the cold load and leave the shared cache empty for every rank.
         return runtime.DinksterDiffusionSampler(
-            asset.local_path(), backends=backends, adapters=files
+            asset.local_path(), backends=backends if cache is None else backends[:1], adapters=files
         )
 
     # The physical pools charge weights. The resident owns only their lifetime.
@@ -152,7 +169,7 @@ def _tags(rows: int, spans: tuple[Any, ...]) -> bytes:
 
 
 def _conditioning(
-    value: object, video_shape: tuple[int, ...]
+    value: object, video_shape: tuple[int, ...], controls: tuple[_Control, ...] = ()
 ) -> tuple[
     memoryview[float],
     tuple[tuple[int, memoryview[float]], ...],
@@ -179,12 +196,14 @@ def _conditioning(
     references = metadata.get(_REFERENCES, ())
     spans = metadata.get(_VISION, ())
     if (
-        metadata.keys() - {_GUIDES, _VISION, _REFERENCES}
+        metadata.keys() - {_GUIDES, _VISION, _REFERENCES, _CONTROLS}
         or not isinstance(references, tuple)
         or not isinstance(guides, tuple)
         or not isinstance(spans, tuple)
     ):
         raise ValueError("Unsupported MiniMax H3 conditioning metadata")
+    if metadata.get(_CONTROLS, ()) != tuple(c.reference for c in controls):
+        raise ValueError("Connect both MiniMax control outputs to the same sampler")
     frames: list[tuple[int, memoryview[float]]] = []
     for guide in guides:
         match guide:
@@ -523,6 +542,18 @@ def _encode_pictures(
 
 
 @dataclass(frozen=True)
+class _Control:
+    patch: Asset
+    reference: PayloadReference
+    strength: float
+    start: float
+    end: float
+    rows: int
+    crop: int
+    modulation: int
+
+
+@dataclass(frozen=True)
 class _Model:
     weights: Asset
     devices: int
@@ -534,6 +565,7 @@ class _Model:
     windows: dict[str, object] | None = None
     adapters: Adapters = ()
     factor_bytes: int = 0
+    controls: tuple[_Control, ...] = ()
 
     def with_native_lora(self, asset: Asset, strength: float) -> _Model:
         if not math.isfinite(strength):
@@ -549,7 +581,7 @@ class _Model:
     @property
     def _dinkster_reservation_plan(
         self,
-    ) -> tuple[str, int, int, int, dict[str, object], int, int, int, int, str | None]:
+    ) -> tuple[str, int, int, int, dict[str, object], int, int, int, int, int, str | None]:
         return (
             _key("diffusion", self.weights, self.devices, self.adapters),
             self.host_bytes,
@@ -560,6 +592,10 @@ class _Model:
             self.blocks,
             self.scratch,
             self.factor_bytes,
+            sum(c.rows for c in self.controls)
+            + max(
+                (max(c.crop if self.windows else 0, c.modulation) for c in self.controls), default=0
+            ),
             _checkpoint(self.weights, self.devices),
         )
 
@@ -604,10 +640,27 @@ class _Model:
             prefix = (memoryview(v[:, :, :nv].copy()), memoryview(a[..., :na].copy()))
         elif any(x.data.count(0) != len(x.data) for x in (video, audio)):
             raise ValueError("Native MiniMax H3 sampling requires empty latents or a masked prefix")
-        pos, guides, pos_tags, pos_images, pos_audio = _conditioning(positive, video.shape)
+        pos, guides, pos_tags, pos_images, pos_audio = _conditioning(
+            positive, video.shape, self.controls
+        )
         neg, negative_guides, neg_tags, neg_images, neg_audio = _conditioning(negative, video.shape)
         if negative_guides:
             raise ValueError("MiniMax H3 frame guides require positive conditioning")
+        hints = {b.reference_id: b for b in positive.bindings if isinstance(b, PayloadBinding)}
+        controls: list[tuple[Path, memoryview[float], float, float, float]] = []
+        for control in self.controls:
+            hint = hints[control.reference.id]
+            if hint.shape != video.shape:
+                raise ValueError("MiniMax control latents must match the sampled video shape")
+            controls.append(
+                (
+                    control.patch.local_path(),
+                    memoryview(hint.data).cast("f", hint.shape),
+                    control.strength,
+                    control.start,
+                    control.end,
+                )
+            )
         active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
             self.devices, steps, cfg, self.windows, video.shape, audio.shape
         )
@@ -634,6 +687,7 @@ class _Model:
                 sampler=sampler,
                 windows=self.windows,
                 keyframes=guides,
+                controls=controls,
                 positive_tags=pos_tags,
                 negative_tags=neg_tags if cfg != 1 else b"",
                 positive_images=pos_images,
@@ -647,6 +701,97 @@ class _Model:
             for role, view in zip(samples.roles, outputs, strict=True)
         )
         return {**latent, "samples": EncodedMultiStreamLatent(streams)}
+
+
+class ApplyMiniMaxH3ControlLatent(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.minimax.apply_h3_control_latent",
+            display_name="Apply MiniMax H3 Fun Control Latent",
+            category="model/conditioning/minimax",
+            description="Guide with a MiniMax AV latent. Connect both outputs to KSampler.",
+            body=(
+                Input("model", MODEL),
+                Input("positive", CONDITIONING),
+                Input(
+                    "patch", ASSET, widget=AssetWidget(kind="model/patch", accept=(".safetensors",))
+                ),
+                Input("hint", LATENT),
+                Input(
+                    "strength",
+                    FLOAT,
+                    default=1.0,
+                    widget=NumberWidget(min=0.0, max=10.0, step=0.01),
+                ),
+                Input(
+                    "start_percent",
+                    FLOAT,
+                    default=0.0,
+                    widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+                ),
+                Input(
+                    "end_percent",
+                    FLOAT,
+                    default=1.0,
+                    widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+                ),
+                Output("MODEL", MODEL),
+                Output("positive", CONDITIONING),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        model: object,
+        positive: object,
+        patch: Asset,
+        hint: Mapping[str, Any],
+        strength: float = 1.0,
+        start_percent: float = 0.0,
+        end_percent: float = 1.0,
+    ) -> Mapping[str, object]:
+        from .continuation import av_streams
+
+        if not isinstance(model, _Model) or not isinstance(positive, ConditioningCarrier):
+            raise ValueError("Expected a native MiniMax H3 model and conditioning")
+        if not (0 <= strength <= 10 and 0 <= start_percent <= end_percent <= 1):
+            raise ValueError("Invalid MiniMax control strength or interval")
+        if strength == 0:
+            return cls.outputs(MODEL=model, positive=positive)
+        if model.projection_bytes:
+            raise ValueError("MiniMax Fun control requires a curve-pruned base with adaln_t_table")
+        video, _ = av_streams(hint["samples"])
+        _conditioning(positive, video.shape, model.controls)
+        sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+        size, blocks, scratch, modulation = sampler.control_host_layout(patch.local_path())
+        # The graph owns the hint bytes. The resident model keeps only an asset
+        # and the content reference, so removing a control releases its data.
+        binding = PayloadBinding("control", video.shape, "F32", _FRAME_SPACE, video.data)
+        (record,) = positive.conditioning.records
+        metadata = dict(record.extension_metadata)
+        metadata[_CONTROLS] = (*[c.reference for c in model.controls], PayloadReference("control"))
+        updated = replace(record, extension_metadata=tuple(metadata.items()))
+        result = make_conditioning_carrier(
+            ConditioningSet((updated,)), (*positive.bindings, binding)
+        )
+        refs = dict(result.conditioning.records[0].extension_metadata)[_CONTROLS]
+        assert isinstance(refs, tuple) and isinstance(refs[-1], PayloadReference)
+        _, _, frames, height, width = video.shape
+        rows = frames * ((height + 1) // 2) * ((width + 1) // 2) * 196 * 4
+        control = _Control(
+            patch, refs[-1], strength, start_percent, end_percent, rows, len(video.data), modulation
+        )
+        patched = replace(
+            model,
+            controls=(*model.controls, control),
+            host_bytes=model.host_bytes + size + len(video.data),
+            blocks=model.blocks + blocks,
+            scratch=max(model.scratch, scratch),
+        )
+        return cls.outputs(MODEL=patched, positive=result)
 
 
 _VIDEO_DECODE = "dinkster.minimax.decode_h3_video"

@@ -1,6 +1,7 @@
 """Native conditioning and AV latents cross the standard sampling nodes."""
 
 from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -185,6 +186,44 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
     assert (request(1), request(3)) == (47, 74)
 
 
+def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches(monkeypatch):
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    sampler = SimpleNamespace(control_host_layout=lambda _: (90, 70, 30, 42))
+    monkeypatch.setattr(
+        native, "import_module", lambda _: SimpleNamespace(DinksterDiffusionSampler=sampler)
+    )
+    patch = LocalAssetRef("control", "model/patch", 1, "patch")
+    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, 100, 0, 0, 80, 20)
+    text = native.PayloadBinding("text", (1, 2, 3), "F32", "minimax_h3.qwen3_vl", bytes(24))
+    positive = native.make_conditioning_carrier(native._text_record(text), (text,))
+    hint = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
+    assert isinstance(hint, dict)
+    apply = native.ApplyMiniMaxH3ControlLatent.execute
+    unpruned = replace(base, projection_bytes=10)
+    inactive = apply(model=unpruned, positive=positive, hint=hint, patch=patch, strength=0)
+    assert inactive["MODEL"] is unpruned and inactive["positive"] is positive
+    with pytest.raises(ValueError, match="curve-pruned"):
+        apply(model=unpruned, positive=positive, hint=hint, patch=patch)
+    result = apply(model=base, positive=positive, hint=hint, patch=patch, strength=0.8)
+    model = result["MODEL"]
+    assert isinstance(model, native._Model)
+    assert isinstance(result["positive"], ConditioningCarrier)
+    value = decode_conditioning_carrier(encode_conditioning_carrier(result["positive"]))
+    assert model.host_bytes == 190 + 24 * 2 * 2 * 4 * 4
+    assert model.blocks == 150 and model.scratch == 30
+    rows = 2 * 1 * 2 * 196 * 4
+    assert model._dinkster_reservation_plan[9] == rows + 42
+    windowed = replace(model, windows={"temporal": {}})
+    assert windowed._dinkster_reservation_plan[9] == rows + 24 * 2 * 2 * 4 * 4
+    chained = apply(model=model, positive=value, hint=hint, patch=patch)["MODEL"]
+    assert isinstance(chained, native._Model)
+    assert chained._dinkster_reservation_plan[9] == 2 * rows + 42
+    assert model.controls[0].reference.id in {b.reference_id for b in value.bindings}
+    assert model._dinkster_reservation_plan[0] == base._dinkster_reservation_plan[0]
+    with pytest.raises(ValueError, match="both MiniMax control outputs"):
+        apply(model=model, positive=positive, hint=hint, patch=patch)
+
+
 def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(monkeypatch):
     pool = native_memory.NativePoolConsumer()
     monkeypatch.setattr(native_memory, "native_pool", pool)
@@ -281,6 +320,14 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     invocation = SimpleNamespace(node_type="image", inputs={})
     assert isinstance(invocation, InvocationView)
     with ExitStack() as holds:
+        request = plan_for_invocation(
+            lambda _: pool.requests("sampler", 200, 1, 0, None, 0, 180, 40, True),
+            invocation,
+            holds,
+        )[0]
+        assert not protected
+        assert (request.required, request.nbytes, request.reusable_bytes) == (60, 200, 75)
+    with ExitStack() as holds:
         plan_for_invocation(
             lambda _: pool.requests("encoder", 100, 1, 0, None, 0, 90, 20, False),
             invocation,
@@ -314,9 +361,9 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     "temporary, required, grant, staging",
     [
         (80, 90, 167, (47, None)),
-        (80, 90, 90, (30, 20)),
+        (80, 90, 90, (30, 0)),
         (0, 60, 120, (0, None)),
-        (0, 60, 73, (0, 33)),
+        (0, 60, 73, (0, 13)),
     ],
 )
 def test_projection_grant_excludes_persistent_and_cached_rows(

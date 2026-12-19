@@ -33,9 +33,15 @@ from .minimax_h3_control import MiniMaxH3FunControlNetApply
 from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, MiniMaxH3AddGuide, MiniMaxH3ImageToVideo
 from .minimax_h3_reference import MiniMaxH3ReferenceToVideo
 from .minimax_h3_sampling import MiniMaxH3SigmaShift
-from .native import DecodeMiniMaxH3Audio, DecodeMiniMaxH3Video, LoadNativeMiniMaxH3
+from .native import (
+    ApplyMiniMaxH3ControlLatent,
+    DecodeMiniMaxH3Audio,
+    DecodeMiniMaxH3Video,
+    LoadNativeMiniMaxH3,
+)
 
 NODES = (
+    ApplyMiniMaxH3ControlLatent,
     DecodeMiniMaxH3Audio,
     DecodeMiniMaxH3Video,
     EmptyMiniMaxH3LatentAV,
