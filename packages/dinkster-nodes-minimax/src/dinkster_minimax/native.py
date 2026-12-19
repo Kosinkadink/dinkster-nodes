@@ -52,7 +52,7 @@ from dinkster_pack_helpers.declaration_types import (
     MODEL,
 )
 from dinkster_pack_helpers.declarations import integer_input
-from dinkster_pack_helpers.native_memory import native_pool, staging_budget
+from dinkster_pack_helpers.native_memory import native_pool, planned_device_count, staging_budget
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
@@ -695,9 +695,11 @@ class _Model:
                     control.end,
                 )
             )
-        active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
-            self.devices, steps, cfg, self.windows, video.shape, audio.shape
-        )
+        active = planned_device_count()
+        if active is None:
+            active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
+                self.devices, steps, cfg, self.windows, video.shape, audio.shape
+            )
         with native_pool.use_devices(active):
             engine = _engine(
                 self.weights,

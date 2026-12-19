@@ -24,21 +24,33 @@ from dinkster_api.v1 import (
     hold_for_invocation,
 )
 
-_layout: ContextVar[tuple[int, int, int, int] | None] = ContextVar("native_layout", default=None)
-_initial: ContextVar[dict[int, int] | None] = ContextVar("native_initial_bytes", default=None)
+
+@dataclass(frozen=True)
+class _NativePlan:
+    devices: int
+    persistent: int
+    fixed: int
+    projection: int
+    scratch: int
+    initial: dict[int, int]
+
+
+_layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
 
 
 @contextmanager
-def _staging_plan(
-    persistent: int, fixed: int, projection: int, scratch: int
-) -> Generator[None, None, None]:
-    token = _layout.set((persistent, fixed, projection, scratch))
-    initial = _initial.set({})
+def _staging_plan(plan: _NativePlan) -> Generator[None, None, None]:
+    token = _layout.set(plan)
     try:
         yield
     finally:
-        _initial.reset(initial)
         _layout.reset(token)
+
+
+def planned_device_count() -> int | None:
+    """Number of devices in runner order reserved for this call, or None for direct calls."""
+    plan = _layout.get()
+    return plan.devices if plan is not None else None
 
 
 def staging_budget() -> tuple[int | None, int | None]:
@@ -48,10 +60,9 @@ def staging_budget() -> tuple[int | None, int | None]:
     layout = _layout.get()
     if layout is None:
         raise MemoryError("Missing native host allocation plan")
-    persistent, fixed, projection, scratch = layout
-    if grant >= persistent + projection:
-        return grant - persistent, None
-    return projection, grant - fixed - projection - scratch
+    if grant >= layout.persistent + layout.projection:
+        return grant - layout.persistent, None
+    return layout.projection, grant - layout.fixed - layout.projection - layout.scratch
 
 
 class NativeBackend(Protocol):
@@ -195,13 +206,15 @@ class NativePoolConsumer:
             return None
         # Admission can trim idle pages. Snapshot after admission, before any
         # stage spends the grant, so later stages cannot count those bytes again.
-        initial = _initial.get()
-        if initial is None:
+        plan = _layout.get()
+        if plan is None:
             held = self._reusable(ordinal)
         else:
-            if ordinal not in initial:
-                initial[ordinal] = self._reusable(ordinal)
-            held = initial[ordinal]
+            if not 0 <= ordinal < plan.devices:
+                raise MemoryError(f"Device outside the native allocation plan: {device}")
+            if ordinal not in plan.initial:
+                plan.initial[ordinal] = self._reusable(ordinal)
+            held = plan.initial[ordinal]
         limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
         if not limit:
             raise MemoryError(f"No native memory available on {device}")
@@ -265,7 +278,8 @@ class NativePoolConsumer:
         persistent = ram - temporary
         # Ranks share retained blocks but each can stage a different missing block.
         required = min(persistent, fixed + devices * scratch) + projection
-        hold_for_invocation(_staging_plan(persistent, fixed, projection, devices * scratch))
+        plan = _NativePlan(devices, persistent, fixed, projection, devices * scratch, {})
+        hold_for_invocation(_staging_plan(plan))
         # Prefer repeated denoising passes over retaining an idle encoder.
         # A single text pass can stream without displacing the denoiser.
         reusable = max(0, working_set + rows - persistent) + reclaimable if repeated else None

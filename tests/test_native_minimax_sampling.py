@@ -352,6 +352,8 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         assert pool.device_budget(0) == grant + 400
         backend.allocated_vmm_bytes = 540
         assert pool.device_budget(0) == grant + 400
+        with pytest.raises(MemoryError, match="outside the native allocation plan"):
+            pool.device_budget(1)
     assert pool.device_budget(0) == 8 << 30
     assert pool.device_budget(1) == grant
     grant = budget
@@ -586,18 +588,20 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             )
             expected = (0 if loads else 120) + (24 if cfg == 1 else 60)
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
-        return KSampler.execute(
-            model=model,
-            seed=42,
-            steps=2,
-            cfg=cfg,
-            sampler_name="res_multistep",
-            scheduler="simple",
-            positive=positive,
-            negative=text,
-            latent_image=decode_latent(encode_latent(latent)),
-            denoise=1.0,
-        )["LATENT"]
+            with monkeypatch.context() as admitted:
+                admitted.setattr(Sampler, "sampling_ranks", lambda *args: pytest.fail("replanned"))
+                return KSampler.execute(
+                    model=model,
+                    seed=42,
+                    steps=2,
+                    cfg=cfg,
+                    sampler_name="res_multistep",
+                    scheduler="simple",
+                    positive=positive,
+                    negative=text,
+                    latent_image=decode_latent(encode_latent(latent)),
+                    denoise=1.0,
+                )["LATENT"]
 
     assert sample(base) == latent
     assert opened == [(0, 32)]
