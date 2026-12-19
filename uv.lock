@@ -1187,7 +1187,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-latent"
-version = "0.0.25"
+version = "0.0.26"
 source = { editable = "packages/dinkster-nodes-latent" }
 dependencies = [
     { name = "dinkster-api" },
