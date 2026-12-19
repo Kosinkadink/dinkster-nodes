@@ -234,18 +234,13 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         if not isinstance(shapes, Mapping) or role not in shapes:
             raise ValueError("Expected MiniMax H3 latent stream shapes")
         shape = cast("Mapping[str, list[int]]", shapes)[role]
-        if len(shape) != (5 if video else 4) or any(type(n) is not int or n <= 0 for n in shape):
-            raise ValueError(f"Invalid MiniMax H3 {role} shape")
         asset = invocation.inputs["native_vae"].resolve()
         if not isinstance(asset, (AssetRef, LocalAssetRef)):
             raise ValueError("Expected a MiniMax H3 VAE asset")
         runtime = import_module("dinkster_runtime")
-        size, blocks, scratch, frames = runtime.minimax_decode_layout(
-            asset.local_path(), video=video, steps=shape[2 if video else 3]
+        size, blocks, scratch, extra = runtime.minimax_decode_layout(
+            asset.local_path(), video=video, shape=shape
         )
-        # The decoder owns its result until it has copied it into the output buffer.
-        frame_size = shape[3] * shape[4] * 16 * 16 * 3 if video else 2
-        extra = 4 * (math.prod(shape) + 2 * frames * frame_size)
         return native_pool.requests(
             _key(role, asset), size, 1, extra, None, 0, blocks, scratch, False
         )
