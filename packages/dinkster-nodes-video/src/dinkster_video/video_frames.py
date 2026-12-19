@@ -100,6 +100,21 @@ def fit_rows() -> tuple[Choice, ...]:
             label="fit to",
             default="nothing",
             tooltip="Rounds size to the nearest multiple (halves up) and cuts frames from the end.",
+            on_edit=tuple(
+                Set(
+                    f"fit_to.{row.id}",
+                    Formula(
+                        "".join(
+                            f"{rule[index]} if fit_to == 'custom' "
+                            f"and previous(fit_to) == '{name}' else "
+                            for name, rule in FIT_RULES.items()
+                            if name != "nothing"
+                        )
+                        + f"fit_to.{row.id}"
+                    ),
+                )
+                for index, row in enumerate(rows)
+            ),
             options=(
                 *(
                     Option(
