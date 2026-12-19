@@ -431,11 +431,11 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             raise ValueError("Invalid native sampling plan")
         if devices > 1:
             shapes = invocation.inputs["latent_image"].meta.get("stream_shapes")
-            if not isinstance(shapes, Mapping) or not {"video", "audio"} <= shapes.keys():
-                raise ValueError("Missing native AV stream shapes")
+            if not isinstance(shapes, Mapping) or not shapes:
+                raise ValueError("Missing native latent stream shapes")
             runtime = import_module("dinkster_runtime")
             devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-                devices, steps, cfg, detail, shapes["video"], shapes["audio"]
+                devices, steps, cfg, detail, **shapes
             )
         size += devices * per_rank
         if extra:

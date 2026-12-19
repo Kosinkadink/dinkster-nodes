@@ -78,7 +78,9 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
     runtime = SimpleNamespace(
         DinksterDiffusionSampler=SimpleNamespace(
             lora_host_capacity=lambda path: {Path("first"): 12, Path("second"): 7}[path],
-            sampling_ranks=lambda devices, steps, cfg, *args: 1 if cfg == 1 else devices,
+            sampling_ranks=lambda devices, steps, cfg, windows, video, audio: (
+                1 if cfg == 1 else devices
+            ),
         ),
         cuda_device_capacity=lambda _: 8 << 30,
     )
@@ -166,10 +168,14 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         finally:
             protected.clear()
 
+    def sampling_ranks(devices, steps, cfg, windows, *, image):
+        assert image == [1, 16, 8, 12]
+        return devices
+
     runtime = SimpleNamespace(
         hold_host_weights=hold_host_weights,
         cuda_device_capacity=lambda _: budget,
-        DinksterDiffusionSampler=SimpleNamespace(sampling_ranks=lambda *args: 2),
+        DinksterDiffusionSampler=SimpleNamespace(sampling_ranks=sampling_ranks),
     )
     monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
 
@@ -210,9 +216,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
             inputs={
                 "model": model,
                 "steps": SimpleNamespace(resolve=lambda: 2),
-                "latent_image": SimpleNamespace(
-                    meta={"stream_shapes": {"video": [1, 24, 12, 8, 12], "audio": [1, 32, 2, 65]}}
-                ),
+                "latent_image": SimpleNamespace(meta={"stream_shapes": {"image": [1, 16, 8, 12]}}),
                 "cfg": SimpleNamespace(resolve=lambda: 1.0),
                 "positive": SimpleNamespace(meta={"storage_bytes": 20}),
             },
