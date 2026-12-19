@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     AssetWidget,
     BooleanWidget,
     Choice,
+    ComboOption,
     ComboWidget,
     Editor,
     FileReader,
@@ -390,7 +391,15 @@ _RGB_ONLY = "RGB only"
 
 
 def _load_channels() -> Input:
-    return _combo("channels", (_KEEP_ALPHA, _RGB_ONLY))
+    return Input(
+        "channels",
+        _COMBO,
+        label="Alpha",
+        default=_KEEP_ALPHA,
+        widget=ComboWidget(
+            (ComboOption(_KEEP_ALPHA, label="Keep"), ComboOption(_RGB_ONLY, label="Discard"))
+        ),
+    )
 
 
 class LoadImage(Node):
