@@ -9,7 +9,9 @@ import pytest
 import torch
 from dinkster_api.v1 import (
     ABSENT,
+    Formula,
     Record,
+    Set,
     assemble_video,
     disassemble_video,
     effective_video_facts,
@@ -18,10 +20,30 @@ from dinkster_api.v1 import (
     video_from_source,
 )
 from dinkster_schema.execution import use_needed_outputs
+from dinkster_schema.formula import FormulaScope, FormulaValues, parse_formula
 from dinkster_schema.reporting import use_reporter
-from dinkster_video.video_frames import GetVideoFrames
+from dinkster_video.video_frames import GetVideoFrames, fit_rows
 from dinkster_video.video_load import LoadVideo
 from PIL import Image
+
+
+def test_custom_fit_starts_from_the_last_named_rule() -> None:
+    fields = ("fit_to.size_multiple", "fit_to.frame_step", "fit_to.frame_extra")
+    scope = FormulaScope(names={"fit_to": "text", **dict.fromkeys(fields, "int")}, in_on_edit=True)
+    edited = (20, 9, 2)
+    for previous, expected in (
+        ("MiniMax H3", (32, 17, 5)),
+        ("nothing", edited),
+        ("Mochi", (16, 6, 1)),
+    ):
+        values: dict[str, object] = {"fit_to": "custom", **dict(zip(fields, edited, strict=True))}
+        before = FormulaValues(values={"fit_to": previous})
+        for step in fit_rows()[0].on_edit:
+            assert isinstance(step, Set) and isinstance(step.value, Formula)
+            values[step.field] = parse_formula(step.value.text, scope).evaluate(
+                FormulaValues(values=values, previous=before)
+            )
+        assert tuple(values[field] for field in fields) == expected
 
 
 def test_fit_rule_follows_selection_and_trims_the_end() -> None:
