@@ -390,7 +390,7 @@ _RGB_ONLY = "RGB only"
 
 
 def _load_channels() -> Input:
-    return replace(_combo("channels", (_KEEP_ALPHA, _RGB_ONLY)), label="mode")
+    return _combo("channels", (_KEEP_ALPHA, _RGB_ONLY))
 
 
 class LoadImage(Node):
@@ -422,8 +422,10 @@ class LoadImage(Node):
                     preserve_precision=False,
                     represents=OutputRepresents(
                         input="image",
-                        rendition="decoded-image",
-                        when=Formula(f'channels == "{_KEEP_ALPHA}"'),
+                        rendition=Formula(
+                            f"'decoded-image' if channels == '{_KEEP_ALPHA}' "
+                            f"else 'decoded-image-rgb' if channels == '{_RGB_ONLY}' else ''"
+                        ),
                     ),
                 ),
                 Output("mask", _MASK, preserve_precision=False),
