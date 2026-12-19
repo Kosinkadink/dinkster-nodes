@@ -34,6 +34,30 @@ Hosted pull-request and main checks use the same locked workspace. Root and
 package tests each run in four disjoint file shards, with each package in its
 own pytest process. Shader tests use the CPU software renderer.
 
+## Native MiniMax worker
+
+Use a separate environment for native H3. The local `+native` wheels expose
+the existing H3, model-only LoRA, CLIP Text Encode and KSampler nodes. They
+share package names with the full Torch wheels, so never mix the two sets or
+publish local builds. The engine reads the pack version from the manifest and
+records the local wheel version separately as its source.
+
+On Linux, set `RUNTIME_WHEEL` to the matching platform wheel built from
+`dinkster-runtime` with its CUDA FFI library. Use a new output directory:
+
+```sh
+uv run --script scripts/build_native_worker.py /tmp/native-packs
+UV_PROJECT_ENVIRONMENT=.venv-native uv sync --locked --only-group native-worker --python 3.12
+uv pip install --python .venv-native/bin/python "$RUNTIME_WHEEL" /tmp/native-packs/*.whl
+uv pip check --python .venv-native/bin/python
+```
+
+Run the four installed pack manifests in one isolated worker so resident
+model and encoder handles stay in the same process. Use the simple schedule
+and full denoise. This setup does not change the server's default pack list.
+
+## Publication
+
 Building or testing a pack does not submit it to the public registry.
 Pull requests, merge groups and forks cannot publish.
 

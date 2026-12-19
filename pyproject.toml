@@ -30,6 +30,7 @@ dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/downloa
 members = ["packages/*"]
 
 [dependency-groups]
+native-worker = ["dinkster>=0.0.21"]
 dev = [
     "dinkster>=0.0.2",
     "dinkster-inference==0.1.19.dev6373",
@@ -40,6 +41,7 @@ dev = [
     "pytest-timeout>=2.4",
     "pytest-xdist>=3.6",
     "pyyaml>=6",
+    "tomli-w==1.2.0",
     "hypothesis>=6",
     "ruff>=0.8",
     "pyright>=1.1.390",
