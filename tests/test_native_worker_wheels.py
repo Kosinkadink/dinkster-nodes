@@ -69,15 +69,17 @@ from dinkster_sampling import KSampler
 widgets = {i.id: i.widget for i in KSampler.schema().inputs}
 assert [o.value for o in widgets['scheduler'].options] == ['simple']
 samplers = {o.value for o in widgets['sampler_name'].options}
-assert {'res_multistep', 'euler'} <= samplers
-assert not {'euler_ancestral', 'uni_pc_bh2', 'dpmpp_2m_sde'} & samplers
+assert {'res_multistep', 'euler', 'heun', 'dpmpp_2m'} <= samplers
+assert not {'euler_ancestral', 'uni_pc', 'uni_pc_bh2', 'dpmpp_2m_sde'} & samplers
 assert widgets['steps'].max == 1000
 assert widgets['denoise'].min == widgets['denoise'].max == 1.0
 from dinkster_schema import failed_rules
 valid = dict(scheduler='simple', sampler_name='res_multistep', steps=1000, denoise=1.0)
 assert not failed_rules(KSampler.schema(), valid)
-for change in (dict(scheduler='normal'), dict(sampler_name='uni_pc_bh2'),
-               dict(steps=1001), dict(steps=0), dict(denoise=0.8)):
+for change in (
+    dict(scheduler='normal'), dict(sampler_name='uni_pc'), dict(sampler_name='uni_pc_bh2'),
+    dict(steps=1001), dict(steps=0), dict(denoise=0.8),
+):
     assert failed_rules(KSampler.schema(), valid | change), change
 from dinkster_minimax import MiniMaxH3ImageToVideo
 native = MiniMaxH3ImageToVideo.schema()

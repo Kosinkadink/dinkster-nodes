@@ -37,9 +37,8 @@ from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
 
 _NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
-# Only shared names with a distinct deterministic AV implementation. The runtime
-# maps uni_pc_bh2 to uni_pc and the unqualified deis to second order.
-_NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", "uni_pc")
+# Native UniPC uses a different corrector and keeps the penultimate sigma.
+_NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep")
 _NATIVE_MAX_STEPS = 1000
 
 
