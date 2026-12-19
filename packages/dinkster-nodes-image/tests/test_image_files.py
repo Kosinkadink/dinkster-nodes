@@ -62,21 +62,33 @@ def _mount(root: Path, monkeypatch: pytest.MonkeyPatch) -> MountTable:
     return table
 
 
-def test_load_image_returns_rgb_and_selected_mask() -> None:
-    color = {"primaries": 9, "transfer": 16, "matrix": 0, "range": 2}
-    rgba = annotate_image(
-        torch.tensor([[[[0.1, 0.6, 0.8, 0.25], [0.9, 0.3, 0.2, 0.75]]]]), color=color
+def test_load_image_keeps_alpha_independent_of_selected_mask(tmp_path: Path) -> None:
+    path = tmp_path / "transparent.png"
+    pixels = np.array([[[251, 17, 39, 0], [23, 81, 191, 128], [5, 11, 7, 255]]], dtype=np.uint8)
+    Image.fromarray(pixels).save(path)
+    asset = AssetRef(
+        digest_file(path),
+        path.name,
+        path.stat().st_size,
+        resolver=SimpleNamespace(resolve=lambda _digest: path),
     )
+    loaded = LoadImage.execute(image=asset)
+    rgba = torch.from_numpy(pixels[None]).float() / 255
+    torch.testing.assert_close(loaded["images"], rgba)
+    torch.testing.assert_close(loaded["mask"], 1 - rgba[..., 3])
+    color = {"primaries": 9, "transfer": 16, "matrix": 0, "range": 2}
+    wired = annotate_image(loaded["images"], color=color)
     for channel, expected in (
         ("alpha", 1 - rgba[..., 3]),
         ("red", rgba[..., 0]),
         ("green", rgba[..., 1]),
         ("blue", rgba[..., 2]),
     ):
-        result = LoadImage.execute(image=rgba, mask_from=channel)
-        torch.testing.assert_close(result["images"], rgba[..., :3])
-        assert media_semantics(result["images"])["color"] == color
-        torch.testing.assert_close(result["mask"], expected)
+        for mode, pixels_out in (("Keep source alpha", rgba), ("RGB only", rgba[..., :3])):
+            result = LoadImage.execute(image=wired, mask_from=channel, channels=mode)
+            torch.testing.assert_close(result["images"], pixels_out)
+            assert media_semantics(result["images"])["color"] == color
+            torch.testing.assert_close(result["mask"], expected)
 
 
 @pytest.mark.parametrize(
@@ -314,6 +326,7 @@ def test_load_images_masks_follow_files_and_batch_fitting(
     Image.fromarray(rgba).save(tmp_path / "b.png")
     _mount(tmp_path, monkeypatch)
     listed = LoadImages.execute(place="mounts/images")["load_as"]
+    assert [image.shape[-1] for image in listed["images"]] == [3, 4]
     assert listed["masks"][0].shape == (1, 64, 64)
     torch.testing.assert_close(listed["masks"][0], torch.zeros((1, 64, 64)))
     torch.testing.assert_close(listed["masks"][1][0, :, 2:6], torch.full((2, 4), 0.8))
@@ -328,6 +341,8 @@ def test_load_images_masks_follow_files_and_batch_fitting(
     torch.testing.assert_close(transparent["masks"], listed["masks"][1])
     torch.testing.assert_close(transparent["images"], listed["images"][1])
     batched = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
+    torch.testing.assert_close(batched["images"][0, ..., :3], listed["images"][0][0])
+    torch.testing.assert_close(batched["images"][..., 3], 1 - batched["masks"])
     torch.testing.assert_close(
         batched["masks"], torch.stack((torch.zeros((2, 4)), torch.full((2, 4), 0.8)))
     )
@@ -371,7 +386,8 @@ def test_load_images_batch_resizes_color_with_opacity_before_inverting_alpha(
         / 255
     )
     opacity = np.array([[71, 186, 98, 121], [145, 168, 80, 195]], dtype=np.float32) / 255
-    np.testing.assert_array_equal(result["images"][1].numpy(), expected)
+    np.testing.assert_array_equal(result["images"][1, ..., :3].numpy(), expected)
+    np.testing.assert_array_equal(result["images"][1, ..., 3].numpy(), opacity)
     np.testing.assert_array_equal(result["masks"][1].numpy(), 1 - opacity)
     with use_needed_outputs(("load_as.images",)):
         unwired = LoadImages.execute(place="mounts/images", load_as=Record("batch", {}))["load_as"]
@@ -413,6 +429,7 @@ def test_load_images_picks_files_before_decoding_and_limits_the_selection(
         limit=2,
         pick=Record("every-nth", {"nth": 2}),
         load_as=Record(mode, {}),
+        channels="RGB only",
     )
     assert result["file_names"] == ["1.png", "3.png"]
     images, masks = result["load_as"]["images"], result["load_as"]["masks"]

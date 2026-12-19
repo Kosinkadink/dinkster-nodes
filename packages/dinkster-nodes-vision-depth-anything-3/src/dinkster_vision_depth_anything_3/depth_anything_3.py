@@ -30,6 +30,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_image_channels
 
 
 class LoadDA3Model(Node):
@@ -158,10 +159,9 @@ class DA3Inference(Node):
         resize_method: str = "upper_bound_resize",
         mode: Record,
     ) -> Mapping[str, object]:
-        image = materialize_image(image)
-        assert image.ndim == 4 and image.shape[-1] == 3, (
-            f"expected (B,H,W,3) IMAGE; got {tuple(image.shape)}"
-        )
+        image = match_image_channels([materialize_image(image)], kind="color", node="DA3Inference")[
+            0
+        ]
         diffusion = da3_model.model.diffusion_model
         if mode.key != "mono":
             pose_method = mode["pose_method"]

@@ -135,8 +135,9 @@ def test_native_node_resolves_document_children_with_the_bound_resolver(tmp_path
     assert np.allclose(output[0, 0, 0], [90 / 255, 80 / 255, 70 / 255])
 
 
+@pytest.mark.parametrize("separate_mask", (False, True))
 def test_render_api_and_flatten_node_rendition_are_byte_identical(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separate_mask: bool
 ) -> None:
     from dinkster_caches import MemoryLRUCache
     from dinkster_engine import Engine, EventListener
@@ -189,12 +190,15 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
             asset = (await uploaded.json())["asset"]
             graph = Graph(
                 nodes={
-                    "load": GraphNode("dinkster.image.load_image", {"image": asset}),
+                    "load": GraphNode(
+                        "dinkster.image.load_image",
+                        {"image": asset, **({"channels": "RGB only"} if separate_mask else {})},
+                    ),
                     "layers": GraphNode(
                         "dinkster.image.add_layer",
                         {
                             "image": Link("load", "images"),
-                            "mask": Link("load", "mask"),
+                            **({"mask": Link("load", "mask")} if separate_mask else {}),
                         },
                         slot_variants={"if_sizes_differ": "stop"},
                     ),
@@ -232,7 +236,8 @@ def test_render_api_and_flatten_node_rendition_are_byte_identical(
                 data=document,
                 headers={"Content-Type": MEDIA_TYPE},
             )
-            assert adopted.status == 201, await adopted.text()
+            # The image-only graph already stored this exact RGBA document.
+            assert adopted.status == (201 if separate_mask else 200), await adopted.text()
             rendered = await client.post(
                 f"/api/assets/{digest_bytes(document)}/render?scope=local",
                 json={"selector": "composite"},
