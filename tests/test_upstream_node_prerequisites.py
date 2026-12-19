@@ -69,7 +69,7 @@ def test_published_api_binds_the_pinned_release_to_source_and_wheel(
     }
     monkeypatch.setattr(prerequisites, "read_public", lambda url: responses[url])
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.uv.sources]\ndinkster-api = { url = "' + pin + '" }\n'
+        '[tool.dinkster.published]\ndinkster-api = { url = "' + pin + '" }\n'
     )
     if fault is not None:
         with pytest.raises(ValueError):

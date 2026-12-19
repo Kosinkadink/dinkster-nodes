@@ -1,11 +1,9 @@
 # dinkster-nodes
 
-First-party Dinkster node packs and their shared helper library. Engine and
-extension API dependencies come from published wheels, not an engine checkout.
-The development workspace records their exact artifact URLs and hashes in
-`pyproject.toml` and `uv.lock`. Pack manifests retain their own engine requirements
-and versions. Declaration-branch development overlays the landed engine source
-after the locked install; published-install and admission inputs stay unchanged.
+First-party Dinkster node packs and their shared helper library. The development
+lock builds the engine and API from the same commit so native workers can
+reclaim memory. Publication and upstream compatibility checks use the release
+wheels pinned under `tool.dinkster.published` in `pyproject.toml`.
 
 ## Development
 
@@ -13,7 +11,6 @@ Install uv, then run:
 
 ```sh
 uv sync --locked --all-packages
-uv pip install -r scripts/declaration-development-requirements.txt
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync pyright

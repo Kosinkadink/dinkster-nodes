@@ -17,10 +17,14 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
 torchvision = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
+dinkster = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "a162ccefd2b0395c838429546b3e2595c7cf56c3" }
+dinkster-api = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "a162ccefd2b0395c838429546b3e2595c7cf56c3", subdirectory = "packages/dinkster-api" }
+dinkster-engine = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "a162ccefd2b0395c838429546b3e2595c7cf56c3", subdirectory = "packages/dinkster-engine" }
+dinkster-supervisor = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "a162ccefd2b0395c838429546b3e2595c7cf56c3", subdirectory = "packages/dinkster-supervisor" }
+
+[tool.dinkster.published]
 dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster-0.0.20-py3-none-any.whl" }
 dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_api-0.0.20-py3-none-any.whl" }
-dinkster-engine = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_engine-0.0.20-py3-none-any.whl" }
-dinkster-supervisor = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.20/dinkster_supervisor-0.0.17-py3-none-any.whl" }
 
 [tool.uv.workspace]
 members = ["packages/*"]
@@ -28,6 +32,7 @@ members = ["packages/*"]
 [dependency-groups]
 dev = [
     "dinkster>=0.0.2",
+    "dinkster-inference==0.1.19.dev6373",
     "dinkster-engine",
     "dinkster-supervisor>=0.0.3",
     "pytest>=8",
