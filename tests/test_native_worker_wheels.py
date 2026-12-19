@@ -65,6 +65,14 @@ for _, path in installed_pack_manifests(Path(sys.argv[1])):
 assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
 assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
 assert 'MiniMaxMusic3TextEncode' not in nodes
+from dinkster_sampling import KSampler
+widgets = {i.id: i.widget for i in KSampler.schema().inputs}
+assert [o.value for o in widgets['scheduler'].options] == ['simple']
+samplers = {o.value for o in widgets['sampler_name'].options}
+assert {'res_multistep', 'euler'} <= samplers
+assert not {'euler_ancestral', 'uni_pc_bh2', 'dpmpp_2m_sde'} & samplers
+assert widgets['steps'].max == 1000
+assert widgets['denoise'].min == widgets['denoise'].max == 1.0
 from dinkster_minimax import MiniMaxH3ImageToVideo
 native = MiniMaxH3ImageToVideo.schema()
 assert [i.id for i in native.inputs if i.id.endswith('vae') and i.required] == ['native_vae']

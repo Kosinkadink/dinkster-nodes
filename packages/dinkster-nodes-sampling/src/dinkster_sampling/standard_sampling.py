@@ -1,9 +1,10 @@
-"""Native ComfyUI standard sampler nodes backed by dinkster_inference."""
+"""Standard sampling nodes for Python and native models."""
 
 from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from importlib.util import find_spec
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -33,6 +34,12 @@ from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
 
+_NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
+# Only shared names with a distinct deterministic AV implementation. The runtime
+# maps uni_pc_bh2 to uni_pc and the unqualified deis to second order.
+_NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", "uni_pc")
+_NATIVE_MAX_STEPS = 1000
+
 
 def _combo(name: str, options: tuple[str, ...]) -> Input:
     return Input(
@@ -61,6 +68,10 @@ def _sample(
 ) -> Mapping[str, object]:
     native = getattr(model, "sample_native", None)
     if native is not None:
+        if sampler_name not in _NATIVE_SAMPLERS:
+            raise ValueError(f"Native sampling does not support sampler {sampler_name!r}")
+        if not 1 <= steps <= _NATIVE_MAX_STEPS:
+            raise ValueError(f"Native sampling requires 1 to {_NATIVE_MAX_STEPS} steps")
         if (
             scheduler != "simple"
             or denoise != 1
@@ -157,15 +168,15 @@ class KSampler(Node):
                         after_run="fixed",
                         seed=True,
                     ),
-                    _integer("steps", 20, 1, 10_000),
+                    _integer("steps", 20, 1, _NATIVE_MAX_STEPS if _NATIVE_WORKER else 10_000),
                     Input(
                         "cfg",
                         _FLOAT,
                         default=8.0,
                         widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
-                    _combo("sampler_name", SAMPLER_NAMES),
-                    _combo("scheduler", SCHEDULER_NAMES),
+                    _combo("sampler_name", _NATIVE_SAMPLERS if _NATIVE_WORKER else SAMPLER_NAMES),
+                    _combo("scheduler", ("simple",) if _NATIVE_WORKER else SCHEDULER_NAMES),
                     Input("positive", _CONDITIONING),
                     Input("negative", _CONDITIONING),
                     Input("latent_image", _LATENT),
@@ -173,7 +184,7 @@ class KSampler(Node):
                         "denoise",
                         _FLOAT,
                         default=1.0,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.01),
+                        widget=NumberWidget(min=1.0 if _NATIVE_WORKER else 0.0, max=1.0, step=0.01),
                     ),
                     Output("LATENT", _LATENT, tooltip="The denoised latent."),
                 ),
