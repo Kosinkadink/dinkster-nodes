@@ -101,26 +101,32 @@ def _sample(
         if disable_noise
         else sampling.prepare_noise(latent, seed, source.get("batch_index"))
     )
-    result = sampling.sample(
-        model,
-        noise,
-        steps,
-        cfg,
-        sampler_name,
-        scheduler,
-        positive,
-        negative,
-        latent,
-        denoise=denoise,
-        disable_noise=disable_noise,
-        start_step=start_step,
-        last_step=last_step,
-        force_full_denoise=force_full_denoise,
-        noise_mask=to_runtime(source.get("noise_mask")),
-        callback=sampling_callback(),
-        disable_pbar=True,
-        seed=seed,
-    )
+    callback = sampling_callback()
+    try:
+        result = sampling.sample(
+            model,
+            noise,
+            steps,
+            cfg,
+            sampler_name,
+            scheduler,
+            positive,
+            negative,
+            latent,
+            denoise=denoise,
+            disable_noise=disable_noise,
+            start_step=start_step,
+            last_step=last_step,
+            force_full_denoise=force_full_denoise,
+            noise_mask=to_runtime(source.get("noise_mask")),
+            callback=callback,
+            disable_pbar=True,
+            seed=seed,
+        )
+    except BaseException:
+        callback.stop()
+        raise
+    callback.complete()
     output = dict(source)
     sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)

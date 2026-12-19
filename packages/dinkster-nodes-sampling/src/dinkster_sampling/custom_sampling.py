@@ -167,20 +167,25 @@ class SamplerCustom(Node):
         )
         x0_output: dict[str, object] = {}
         callback = sampling_callback(x0_output)
-        sampled = sample.sample_custom(
-            model,
-            noise,
-            cfg,
-            sampler,
-            materialize_latent(sigmas),
-            positive,
-            negative,
-            samples,
-            noise_mask=noise_mask,
-            callback=callback,
-            disable_pbar=True,
-            seed=noise_seed,
-        )
+        try:
+            sampled = sample.sample_custom(
+                model,
+                noise,
+                cfg,
+                sampler,
+                materialize_latent(sigmas),
+                positive,
+                negative,
+                samples,
+                noise_mask=noise_mask,
+                callback=callback,
+                disable_pbar=True,
+                seed=noise_seed,
+            )
+        except BaseException:
+            callback.stop()
+            raise
+        callback.complete()
         return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
 
 
@@ -212,16 +217,21 @@ class SamplerCustomAdvanced(Node):
         )
         x0_output: dict[str, object] = {}
         callback = sampling_callback(x0_output)
-        sampled = guider.sample(
-            to_runtime(noise.generate_noise(latent)),
-            samples,
-            sampler,
-            materialize_latent(sigmas),
-            denoise_mask=noise_mask,
-            callback=callback,
-            disable_pbar=True,
-            seed=noise.seed,
-        )
+        try:
+            sampled = guider.sample(
+                to_runtime(noise.generate_noise(latent)),
+                samples,
+                sampler,
+                materialize_latent(sigmas),
+                denoise_mask=noise_mask,
+                callback=callback,
+                disable_pbar=True,
+                seed=noise.seed,
+            )
+        except BaseException:
+            callback.stop()
+            raise
+        callback.complete()
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())
         return cls.outputs(

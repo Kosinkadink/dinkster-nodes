@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-sampling"
-version = "0.0.21"
+version = "0.0.22"
 description = "First-party Dinkster sampling nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -9,7 +9,7 @@ dependencies = [
     "numpy",
     "tqdm",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.27,<1",
+    "dinkster-pack-helpers>=0.0.29,<1",
 ]
 
 [build-system]

@@ -1,29 +1,38 @@
 """Report sampler callbacks without copying or inspecting the sampled tensors."""
 
-from collections.abc import Callable
-
-from dinkster_api.v1 import pack_logger, report_progress
-
-_log = pack_logger("dinkster-sampling")
+from dinkster_api.v1 import report_progress
+from dinkster_pack_helpers.operation_logs import OperationLog
 
 
-def sampling_callback(
-    output: dict[str, object] | None = None,
-) -> Callable[[int, object, object, int], None]:
-    _log.info("Starting sampling")
-    last_quarter = -1
+class SamplingCallback:
+    def __init__(self, output: dict[str, object] | None = None) -> None:
+        self._output = output
+        self._operation = OperationLog("sampling", "Starting sampling")
+        self._completed_steps = 0
 
-    def callback(step: int, x0: object, _samples: object, total: int) -> None:
-        nonlocal last_quarter
-        if output is not None:
-            output["x0"] = x0
+    def __call__(self, step: int, x0: object, _samples: object, total: int) -> None:
+        if self._output is not None:
+            self._output["x0"] = x0
         if not 0 <= step < total:
             return
         done = step + 1
+        self._completed_steps = done
         report_progress(done, total, text="Sampling")
-        quarter = 4 * done // total
-        if quarter > last_quarter:
-            _log.info("Sampling step %d/%d", done, total)
-            last_quarter = quarter
 
-    return callback
+    def complete(self) -> None:
+        self._operation.complete(
+            lambda elapsed: f"Sampled {self._completed_steps} steps in {elapsed:.1f}s",
+            data={"steps": self._completed_steps},
+        )
+
+    def stop(self) -> None:
+        self._operation.stop(
+            lambda elapsed: (
+                f"Stopped sampling after {self._completed_steps} steps in {elapsed:.1f}s"
+            ),
+            data={"steps": self._completed_steps},
+        )
+
+
+def sampling_callback(output: dict[str, object] | None = None) -> SamplingCallback:
+    return SamplingCallback(output)
