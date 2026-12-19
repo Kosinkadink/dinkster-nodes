@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import math
 import os
 from collections.abc import Mapping
@@ -27,6 +26,7 @@ from dinkster_api.v1 import (
     current_execution_context,
     default_pool,
     obtain_resident,
+    report_log,
 )
 from dinkster_inference_wire.conditioning import (
     ConditioningChannel,
@@ -596,7 +596,9 @@ class _Model:
             if import_module("dinkster_runtime").cuda_visible_device_count() >= 2:
                 devices = 2
             else:
-                logging.info("Ignoring GPU split: the worker has fewer than two CUDA devices.")
+                report_log(
+                    "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
+                )
         return self if devices == self.devices else replace(self, devices=devices)
 
     def with_native_lora(self, asset: Asset, strength: float) -> _Model:
@@ -705,6 +707,12 @@ class _Model:
                 adapters=self.adapters,
             )
             context = current_execution_context()
+            report_log(
+                "info",
+                f"Rust MiniMax H3: {sampler}, {active} of {self.devices} allowed GPUs, "
+                f"{'windowed' if self.windows else 'full clip'}, CFG {cfg:g}.",
+                data={"deviceOrdinals": list(range(active))},
+            )
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
@@ -915,13 +923,19 @@ class LoadNativeMiniMaxH3(Node):
         model_path, encoder_path = model.local_path(), encoder.local_path()
         tokenizer.local_path()
         sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
-        base, projections, largest, blocks, scratch = sampler.host_capacities(
-            model_path, encoder=False
-        )
-        text, _, _, text_blocks, text_scratch = sampler.host_capacities(encoder_path, encoder=True)
+
+        def load_model() -> _Model:
+            return _Model(model, 1, *sampler.host_capacities(model_path, encoder=False))
+
+        def load_clip() -> NativeClip:
+            text, _, _, blocks, scratch = sampler.host_capacities(encoder_path, encoder=True)
+            return NativeClip(encoder, tokenizer, text, blocks, scratch)
+
+        # Keep the same resident handles when only an ineffective hint changes.
+        # These descriptors own no weights; the engines account for storage.
+        base = obtain_resident(_key("model_handle", model), load_model, ram_bytes=lambda _: 0)
+        clip_key = json.dumps([_key("clip_handle", encoder), _key("tokenizer", tokenizer)])
         return cls.outputs(
-            MODEL=_Model(model, 1, base, projections, largest, blocks, scratch).with_device_limit(
-                devices
-            ),
-            CLIP=NativeClip(encoder, tokenizer, text, text_blocks, text_scratch),
+            MODEL=base.with_device_limit(devices),
+            CLIP=obtain_resident(clip_key, load_clip, ram_bytes=lambda _: 0),
         )

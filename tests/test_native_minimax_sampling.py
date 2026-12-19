@@ -532,6 +532,18 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert isinstance(base, native._Model)
     clip = loaded["CLIP"]
     assert isinstance(clip, native.NativeClip)
+    with monkeypatch.context() as disabled:
+        disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
+        single = native.LoadNativeMiniMaxH3.execute(**assets, devices=1)
+        ignored = native.LoadNativeMiniMaxH3.execute(**assets, devices=2)
+        assert ignored["MODEL"] is single["MODEL"] and single["MODEL"] is not base
+        assert ignored["CLIP"] is single["CLIP"] is clip
+        other = native.LoadNativeMiniMaxH3.execute(
+            model=assets["model"],
+            encoder=assets["encoder"],
+            tokenizer=LocalAssetRef("other", "tokenizer", 2, "tokenizer"),
+        )
+        assert other["CLIP"] is not clip and other["MODEL"] is single["MODEL"]
     assert base._dinkster_reservation_plan[1:4] == (120, 2, 0)
     assert clip._dinkster_reservation_plan[1:4] == (90, 1, 2)
     windowed = MiniMaxH3ContextWindows.execute(
