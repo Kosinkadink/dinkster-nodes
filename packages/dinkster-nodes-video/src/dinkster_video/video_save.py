@@ -166,74 +166,78 @@ def _switch(name: str, default: bool) -> Input:
     return Input(name, _BOOL, default=default, widget=BooleanWidget(label_on="on", label_off="off"))
 
 
-def _expression_input(source: MappingSource | None = None) -> InputFamilyMapping:
+def _expression_input(source: str | None = None) -> InputFamilyMapping:
     return InputFamilyMapping.from_members(
-        InputFamilyMember.build("a", inputs={"value": source} if source else {})
+        InputFamilyMember.build("a", inputs={"value": MappingSource.link(source)} if source else {})
     )
 
 
-def _crf_cases(case: ReplacementCase, default: int, ceiling: int) -> tuple[ReplacementCase, ...]:
-    assert case.when is not None
+def _crf_cases(
+    case: ReplacementCase, source: str, nvenc: str | None, default: int, ceiling: int
+) -> tuple[ReplacementCase, ...]:
+    image_source = case.when
+    assert image_source is not None
+    software = ReplacementPredicate.value_equals("format", source)
+    missing = ReplacementPredicate.not_(ReplacementPredicate.value_present("crf"))
+    # NVENC already uses the selected Save Video codec's default (18 or 24).
+    omitted = replace(
+        case,
+        when=ReplacementPredicate.all_of(image_source, software, missing),
+        inputs=(*case.inputs, ("format.crf", MappingSource.constant(default))),
+    )
+    formats = software
+    if nvenc:
+        hardware = ReplacementPredicate.value_equals("format", nvenc)
+        formats = ReplacementPredicate.any_of(software, hardware)
+        notice = ReplacementNotice(
+            when=hardware, text="The hardware encoder and the NVENC bit rate are not kept."
+        )
+        case = replace(case, notices=(notice, *case.notices))
+    match = ReplacementPredicate.all_of(image_source, formats)
     cap = ReplacementNode.build(
         "dinkster.utilities.math_expression", values={"expression": f"min(a, {ceiling})"}
     )
-    quality = ReplacementNode.build("dinkster.utilities.primitive_int", values={"value": default})
-    live = replace(
-        case,
-        nodes=(*(case.nodes or ()), ("cap", cap)),
-        links=(*case.links, ReplacementLink("cap:FLOAT", "format.crf")),
-    )
-    # Cases match in order. A live input takes precedence over its saved widget value.
+    # VHS CRF has no after-run control. Changing values arrive over a wire.
     return (
         replace(
-            live,
-            when=ReplacementPredicate.all_of(
-                case.when, ReplacementPredicate.input_connected("crf")
-            ),
-            input_families=(("cap:values", _expression_input(MappingSource.link("crf"))),),
-        ),
-        replace(
-            live,
-            when=ReplacementPredicate.all_of(
-                case.when, ReplacementPredicate.input_controlled("crf")
-            ),
-            nodes=(*(live.nodes or ()), ("quality", quality)),
-            inputs=(*case.inputs, ("quality:value", MappingSource.copy("crf"))),
-            input_families=(("cap:values", _expression_input()),),
-            links=(*live.links, ReplacementLink("quality:INT", "cap:values.a")),
-        ),
-        replace(
             case,
-            when=ReplacementPredicate.all_of(
-                case.when, ReplacementPredicate.not_(ReplacementPredicate.value_present("crf"))
-            ),
-            inputs=(*case.inputs, ("format.crf", MappingSource.constant(default))),
+            when=ReplacementPredicate.all_of(match, ReplacementPredicate.input_connected("crf")),
+            nodes=(*(case.nodes or ()), ("cap", cap)),
+            links=(*case.links, ReplacementLink("cap:FLOAT", "format.crf")),
+            input_families=(("cap:values", _expression_input("crf")),),
         ),
+        omitted,
         # The rule language has equality but no numeric comparisons. VHS CRF is an integer 0..100.
         replace(
             case,
             when=ReplacementPredicate.all_of(
-                case.when,
+                match,
                 ReplacementPredicate.any_of(
-                    *(ReplacementPredicate.value_equals("crf", n) for n in range(ceiling + 1))
+                    missing,
+                    *(ReplacementPredicate.value_equals("crf", n) for n in range(ceiling + 1)),
                 ),
             ),
             inputs=(*case.inputs, ("format.crf", MappingSource.from_value("crf"))),
         ),
-        replace(case, inputs=(*case.inputs, ("format.crf", MappingSource.constant(ceiling)))),
+        replace(
+            case, when=match, inputs=(*case.inputs, ("format.crf", MappingSource.constant(ceiling)))
+        ),
     )
 
 
 def _vhs_combine_rule() -> ReplacementRule:
+    crf_formats = {
+        "video/h264-mp4": ("video/nvenc_h264-mp4", 19, 51),
+        "video/h265-mp4": ("video/nvenc_hevc-mp4", 22, 51),
+        "video/av1-webm": ("video/nvenc_av1-mp4", 23, 63),
+        "video/webm": (None, 20, 63),
+    }
     formats = (
         ("image/gif", "gif"),
         ("image/webp", "webp"),
         ("video/h264-mp4", "h264"),
-        ("video/nvenc_h264-mp4", "h264"),
         ("video/h265-mp4", "h265"),
-        ("video/nvenc_hevc-mp4", "h265"),
         ("video/av1-webm", "av1"),
-        ("video/nvenc_av1-mp4", "av1"),
         ("video/webm", "vp9"),
         ("video/ProRes", "prores"),
         ("video/ffv1-mkv", "ffv1"),
@@ -320,9 +324,9 @@ def _vhs_combine_rule() -> ReplacementRule:
                         when.append(
                             needs_video if video_preview else ReplacementPredicate.not_(needs_video)
                         )
-                    if source_format is not None:
+                    if source_format is not None and source_format not in crf_formats:
                         when.append(ReplacementPredicate.value_equals("format", source_format))
-                    elif not preview:
+                    elif source_format is None and not preview:
                         when.append(
                             ReplacementPredicate.not_(
                                 ReplacementPredicate.any_of(
@@ -330,7 +334,12 @@ def _vhs_combine_rule() -> ReplacementRule:
                                         ReplacementPredicate.value_equals("format", source)
                                         for source, _ in formats
                                         if source is not None
-                                    )
+                                    ),
+                                    *(
+                                        ReplacementPredicate.value_equals("format", nvenc)
+                                        for nvenc, _, _ in crf_formats.values()
+                                        if nvenc
+                                    ),
                                 )
                             )
                         )
@@ -524,8 +533,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                             if not png and codec != "ffv1"
                             else ()
                         )
-                        if source_format is not None and source_format.startswith("video/nvenc_"):
-                            warning = "The hardware encoder and the NVENC bit rate are not kept."
                         if source_format == "video/gifski":
                             warning += " The GIF quality setting is not kept."
                         if png:
@@ -645,16 +652,8 @@ def _vhs_combine_rule() -> ReplacementRule:
                         discard_inputs=("vae",) if not decode else (),
                         notices=tuple(notices),
                     )
-                    if codec in ("h264", "h265", "av1", "vp9"):
-                        default = {
-                            "video/h264-mp4": 19,
-                            "video/h265-mp4": 22,
-                            "video/av1-webm": 23,
-                            "video/webm": 20,
-                        }.get(source_format or "", 24 if codec == "av1" else 18)
-                        cases.extend(
-                            _crf_cases(case, default, 51 if codec in ("h264", "h265") else 63)
-                        )
+                    if source_format is not None and source_format in crf_formats:
+                        cases.extend(_crf_cases(case, source_format, *crf_formats[source_format]))
                     else:
                         cases.append(case)
     return ReplacementRule(

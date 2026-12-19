@@ -528,7 +528,13 @@ def test_video_combine_caps_only_live_crf_at_runtime() -> None:
             graph = Graph({"save": GraphNode("VHS_VideoCombine", fields)})
             saved = migrate_node_replacements(graph, schemas)
             assert set(saved.nodes) == {"save"}
-            assert saved.nodes["save"].inputs["format.crf"] == (
+            save = saved.nodes["save"]
+            schema = elaborate(
+                schemas[save.node_type], save.inputs, slot_variants=save.slot_variants
+            )
+            crf = schema.input("format.crf")
+            assert crf is not None
+            assert save.inputs.get("format.crf", crf.default) == (
                 default if value is None else min(value, ceiling)
             )
 
