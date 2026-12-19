@@ -46,6 +46,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -824,6 +825,26 @@ def _save_frames(source: Any) -> Generator[tuple[Any, Iterator[Any]]]:
         yield batch.shape, iter(batch)
 
 
+def _avif_quality_cases() -> Iterator[tuple[ReplacementPredicate, MappingSource | None]]:
+    p = ReplacementPredicate
+    yield p.any_of(p.input_connected("quality"), p.input_controlled("quality")), None
+    # Group the exact integer conversion by offset from 5/8, the closest
+    # eighth to 63/100. Binary-exact scales keep the rule small without
+    # relying on floating-point rounding at import (notably quality 50).
+    offsets: dict[float, list[ReplacementPredicate]] = {}
+    for quality in range(1, 101):
+        converted = 100 - max(1, ((100 - quality) * 63 + 50) // 100)
+        offsets.setdefault(converted - quality * 5 / 8, []).append(
+            p.value_equals("quality", quality)
+        )
+    for offset, matches in offsets.items():
+        yield (
+            p.any_of(*matches),
+            MappingSource.from_value("quality", ValueTransform.scale(5 / 8, offset)),
+        )
+    yield p.always(), None
+
+
 class SaveImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -971,11 +992,7 @@ class SaveImage(Node):
                                     if extension != "other"
                                     else ()
                                 ),
-                                *(
-                                    (ReplacementPredicate.output_connected("filename"),)
-                                    if filename_connected
-                                    else ()
-                                ),
+                                *((quality_guard,) if quality_guard is not None else ()),
                                 *(
                                     (
                                         ReplacementPredicate.any_of(
@@ -987,8 +1004,7 @@ class SaveImage(Node):
                                     else ()
                                 ),
                             )
-                            if (file_format, extension, filename_connected, caption_present)
-                            != ("png", "other", False, False)
+                            if (file_format, extension, caption_present) != ("png", "other", False)
                             else None,
                             slot_variants={
                                 "format": "jpeg"
@@ -1005,7 +1021,7 @@ class SaveImage(Node):
                                             "dinkster.utilities.math_expression"
                                         ),
                                     }
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else {}
                                 ),
                                 **(
@@ -1032,8 +1048,11 @@ class SaveImage(Node):
                                             "100 - max(1, ((100 - a) * 63 + 50) // 100)"
                                         ),
                                     }
-                                    if file_format == "avif"
-                                    else {"format.quality": MappingSource.copy("quality")}
+                                    if runtime_quality
+                                    else {
+                                        "format.quality": quality_mapping
+                                        or MappingSource.copy("quality")
+                                    }
                                     if file_format != "png"
                                     else {}
                                 ),
@@ -1045,7 +1064,7 @@ class SaveImage(Node):
                                             InputFamilyMember.build("a", inputs={})
                                         )
                                     }
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else {}
                                 ),
                                 **(
@@ -1067,7 +1086,7 @@ class SaveImage(Node):
                                         ReplacementLink("quality:INT", "math:values.a"),
                                         ReplacementLink("math:INT", "format.quality"),
                                     )
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else ()
                                 ),
                                 *(
@@ -1076,18 +1095,31 @@ class SaveImage(Node):
                                     else ()
                                 ),
                             ),
-                            warning="The output folder is not preserved."
-                            + (" The file name output is not kept." if filename_connected else "")
-                            + (
-                                " The caption file extension is not preserved;"
-                                " captions are saved as .txt."
-                                if caption_present and extension in ("wired", "other")
-                                else ""
+                            warning="The output folder is not preserved.",
+                            notices=(
+                                ReplacementNotice(
+                                    ReplacementPredicate.output_connected("filename"),
+                                    "The file name output is not kept.",
+                                ),
+                                *(
+                                    (
+                                        ReplacementNotice(
+                                            ReplacementPredicate.always(),
+                                            "The caption file extension is not preserved;"
+                                            " captions are saved as .txt.",
+                                        ),
+                                    )
+                                    if caption_present and extension in ("wired", "other")
+                                    else ()
+                                ),
                             ),
                         )
                         for file_format in ("avif", "jpeg (no metadata)", "webp", "png")
+                        for quality_guard, quality_mapping in (
+                            _avif_quality_cases() if file_format == "avif" else ((None, None),)
+                        )
+                        for runtime_quality in (file_format == "avif" and quality_mapping is None,)
                         for extension in ("wired", "caption", "txt", "other")
-                        for filename_connected in (True, False)
                         for caption_present in (True, False)
                     ),
                 ),
