@@ -13,8 +13,6 @@ from dinkster_api.v1 import (
     COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     BooleanWidget,
@@ -38,6 +36,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -55,13 +54,13 @@ from dinkster_api.v1 import (
     rotate_90_edit,
 )
 from dinkster_pack_helpers.batch_resize import RESIZE_METHODS
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 
 MEDIA = TypeExpr.variable("media", (IMAGE_TYPE, MASK_TYPE))
-MASK = TypeExpr.concrete(MASK_TYPE)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
 
 
 def number(
@@ -114,8 +113,37 @@ def tensor(value: Any) -> tuple[Any, bool]:
 def resize(value: Any, width: int, height: int, method: str, *, antialias: bool = True) -> Any:
     import torch.nn.functional as F
 
-    if value.shape[1:3] == (height, width) and method != "lanczos":
+    if value.shape[1:3] == (height, width) and method not in ("lanczos", "bicubic (ffmpeg, 8-bit)"):
         return value
+    if method == "bicubic (ffmpeg, 8-bit)":
+        import av
+        import numpy as np
+        import torch
+
+        channels = value.shape[-1]
+        result = value.new_empty((len(value), height, width, channels))
+        for index, picture in enumerate(value):
+            rgba = np.zeros((*picture.shape[:2], 4), dtype=np.uint8)
+            source = picture.detach().float().cpu().numpy()
+            if channels == 1:
+                # MASK stores transparency; FFmpeg filters opacity before inversion.
+                rgba[..., 3] = np.rint((1 - source[..., 0]).clip(0, 1) * 255).astype(np.uint8)
+            else:
+                rgba[..., :channels] = np.rint(source.clip(0, 1) * 255).astype(np.uint8)
+                if channels == 3:
+                    rgba[..., 3] = 255
+            frame = av.VideoFrame.from_ndarray(rgba, format="rgba")
+            output = (
+                frame.reformat(
+                    width=width, height=height, format="rgba64le", interpolation="BICUBIC"
+                )
+                .to_ndarray()
+                .astype(np.float32)
+                / 65535
+            )
+            planes = 1 - output[..., 3:] if channels == 1 else output[..., :channels]
+            result[index] = torch.tensor(planes, device=value.device, dtype=value.dtype)
+        return result
     planes = value.movedim(-1, 1)
     if method == "lanczos":
         utils = importlib.import_module("dinkster_inference.utils")
@@ -208,7 +236,7 @@ class Resize(Node):
                 "Resize Image/Mask",
             ),
             body=(
-                Input("input", MEDIA, accepts_edits=True),
+                Input("input", MEDIA, accepts_edits=True, preserve_precision=False),
                 Choice(
                     "to",
                     options=(
@@ -285,7 +313,7 @@ class Resize(Node):
                         ),
                         combo(
                             "method",
-                            RESIZE_METHODS,
+                            (*RESIZE_METHODS[:3], "bicubic (ffmpeg, 8-bit)", *RESIZE_METHODS[3:]),
                             "bicubic",
                         ),
                         Input(
@@ -308,7 +336,7 @@ class Resize(Node):
                         ),
                     ),
                 ),
-                Output("output", MEDIA),
+                Output("output", MEDIA, preserve_precision=False),
             ),
         )
         rules: list[ReplacementRule] = []
@@ -503,9 +531,10 @@ class Resize(Node):
                             ),
                         },
                         discard_inputs=("keep_proportions", "crop"),
+                        warning_inputs=warning_inputs,
                         warning=warning,
                     )
-                    for condition, warning in (
+                    for condition, warning, warning_inputs in (
                         tuple(
                             (
                                 ReplacementPredicate.all_of(
@@ -518,8 +547,16 @@ class Resize(Node):
                                             ),
                                             (
                                                 lanczos,
-                                                ReplacementPredicate.value_equals(
-                                                    "upscale_method", "lanczos"
+                                                ReplacementPredicate.any_of(
+                                                    ReplacementPredicate.input_connected(
+                                                        "upscale_method"
+                                                    ),
+                                                    ReplacementPredicate.input_controlled(
+                                                        "upscale_method"
+                                                    ),
+                                                    ReplacementPredicate.value_equals(
+                                                        "upscale_method", "lanczos"
+                                                    ),
                                                 ),
                                             ),
                                         )
@@ -546,6 +583,7 @@ class Resize(Node):
                                     )
                                     if applies
                                 ),
+                                ("crop",) if center else (),
                             )
                             for center, lanczos in product(
                                 (True, False), (True, False) if "zero" in states else (False,)
@@ -558,12 +596,14 @@ class Resize(Node):
                                 "A side was 0 with keep proportions off. The original node errored "
                                 "or returned an empty mask; Resize works that side out "
                                 "from the other one.",
+                                (),
                             ),
                             (
                                 loss_condition,
                                 "With proportions off, a size of 0 resizes instead of failing.",
+                                (),
                             ),
-                            (None, ""),
+                            (None, "", ()),
                         )
                     )
                 )
@@ -827,10 +867,23 @@ class Resize(Node):
             elif old_aspect < new_aspect:
                 top = round((height - height * (old_aspect / new_aspect)) / 2)
         cropped_width, cropped_height = width - 2 * left, height - 2 * top
-        needs_resize = (out_width, out_height) != (cropped_width, cropped_height) or (
-            method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch")
+        if method == "bicubic (ffmpeg, 8-bit)" and fit == "fill and crop" and not crop_multiple:
+            # FFmpeg rounds extent and centered offset, with ties to even.
+            cropped_width = min(width, round(height * target_width / target_height))
+            cropped_height = min(height, round(width * target_height / target_width))
+            left, top = round((width - cropped_width) / 2), round((height - cropped_height) / 2)
+        needs_resize = (
+            method == "bicubic (ffmpeg, 8-bit)"
+            or (out_width, out_height) != (cropped_width, cropped_height)
+            or (method == "lanczos" and (multiple == 1 or multiple_by == "nearest, stretch"))
         )
-        if fit != "pad" and target_width > 0 and target_height > 0 and not is_non_cpu_tensor(input):
+        if (
+            method != "bicubic (ffmpeg, 8-bit)"
+            and fit != "pad"
+            and target_width > 0
+            and target_height > 0
+            and not is_non_cpu_tensor(input)
+        ):
             if not allowed:
                 return cls.outputs(output=input)
             edits: list[dict[str, object]] = []
@@ -858,7 +911,7 @@ class Resize(Node):
         value, mask = tensor(input)
         added = torch.zeros(value.shape[:3], dtype=value.dtype, device=value.device)
         if allowed:
-            if left or top:
+            if (cropped_width, cropped_height) != (width, height):
                 value = value[:, top : top + cropped_height, left : left + cropped_width]
             if fit == "pad":
                 factor = min(target_width / width, target_height / height)
@@ -893,7 +946,7 @@ class Pad(Node):
             category="image/size",
             search_terms=("image", "mask", "video", "Pad Image for Outpainting", "Pad Image"),
             body=(
-                Input("input", MEDIA),
+                Input("input", MEDIA, preserve_precision=False),
                 Choice(
                     "pad",
                     options=(
@@ -928,8 +981,8 @@ class Pad(Node):
                 ),
                 fill_choice(mirror=True),
                 number("feather", 0),
-                Output("output", MEDIA),
-                Output("mask", MASK),
+                Output("output", MEDIA, preserve_precision=False),
+                Output("mask", MASK, preserve_precision=False),
             ),
         )
         outpaint = ReplacementRule(
@@ -1064,6 +1117,7 @@ class Pad(Node):
                             if masked or feathered
                             else None,
                             discard_inputs=("mask",),
+                            warning_inputs=("mask",) if masked else (),
                             warning=" ".join(
                                 sentence
                                 for enabled, sentence in (
@@ -1177,9 +1231,10 @@ class Pad(Node):
                             ),
                             outputs={"output": "IMAGE", "mask": "MASK"},
                             discard_inputs=("mask",),
+                            warning_inputs=warning_inputs,
                             warning=warning,
                         )
-                        for when, warning in (
+                        for when, warning, warning_inputs in (
                             (
                                 ReplacementPredicate.all_of(
                                     ReplacementPredicate.input_connected("mask"),
@@ -1193,10 +1248,12 @@ class Pad(Node):
                                 "The input mask is not joined to the new padding mask. "
                                 "Nonzero feathering also softens the picture's edge "
                                 "and changes how the mask fades.",
+                                ("mask",),
                             ),
                             (
                                 ReplacementPredicate.input_connected("mask"),
                                 "The input mask is not joined to the new padding mask.",
+                                ("mask",),
                             ),
                             (
                                 ReplacementPredicate.all_of(
@@ -1206,11 +1263,13 @@ class Pad(Node):
                                     ReplacementPredicate.value_equals("feathering", 0),
                                 ),
                                 "",
+                                (),
                             ),
                             (
                                 None,
                                 "Nonzero feathering also softens the picture's edge "
                                 "and changes how the mask fades.",
+                                (),
                             ),
                         )
                     ),
@@ -1292,17 +1351,11 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
         )
 
     shifted = predicate.any_of(*(predicate.not_(saved(axis, 0)) for axis in ("x", "y")))
-    rotated = predicate.any_of(
-        predicate.input_connected("angle"),
-        predicate.not_(
-            predicate.any_of(
-                *(predicate.value_equals("angle", angle) for angle in (*range(-360, 1), 360))
-            )
-        ),
+    dynamic = predicate.any_of(
+        predicate.input_connected("angle"), predicate.input_controlled("angle")
     )
-    rendered_rotation = predicate.all_of(
-        rotated,
-        predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
+    nonpositive = predicate.any_of(
+        *(predicate.value_equals("angle", angle) for angle in range(-360, 1))
     )
     losses = (
         (
@@ -1325,10 +1378,6 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
             ),
             "Movement no longer increases for each frame.",
         ),
-        (
-            predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
-            "Rotation no longer crops to the original canvas.",
-        ),
     )
     routes = (
         (saved("roll", True), True),
@@ -1336,56 +1385,79 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
         (None, False),
     )
     cases: list[ReplacementCase] = []
-    for route, copy_offsets in routes:
-        route_losses = (
-            *losses,
-            (
-                predicate.any_of(rendered_rotation, shifted) if copy_offsets else rendered_rotation,
-                "Mask values may be rounded.",
-            ),
-            *(
-                (
-                    (
-                        shifted,
-                        "Offsets are no longer limited by the mask size.",
-                    ),
-                )
-                if copy_offsets
-                else (
-                    (
-                        predicate.all_of(
-                            shifted,
-                            predicate.any_of(
-                                predicate.input_connected("padding_mode"),
-                                predicate.input_connected("roll"),
-                            ),
-                        ),
-                        "Offsets were not kept because a movement setting is wired.",
-                    ),
-                )
-            ),
+    for guard, rotation in (
+        (dynamic, None),
+        (nonpositive, MappingSource.constant(0)),
+        (None, MappingSource.from_value("angle", ValueTransform.scale(-1))),
+    ):
+        rotated = (
+            predicate.not_(saved("angle", 360))
+            if guard is not nonpositive
+            else predicate.not_(predicate.always())
         )
-        for enabled in product((True, False), repeat=len(route_losses)):
+        rendered_rotation = predicate.all_of(
+            rotated,
+            predicate.not_(predicate.any_of(*(saved("angle", angle) for angle in (90, 180, 270)))),
+        )
+        for route, copy_offsets in routes:
+            route_losses = (
+                *losses,
+                (
+                    predicate.all_of(rotated, predicate.not_(saved("angle", 180))),
+                    "Rotation no longer crops to the original canvas.",
+                ),
+                (
+                    predicate.any_of(rendered_rotation, shifted)
+                    if copy_offsets
+                    else rendered_rotation,
+                    "Mask values may be rounded.",
+                ),
+                *(
+                    (
+                        (
+                            shifted,
+                            "Offsets are no longer limited by the mask size.",
+                        ),
+                    )
+                    if copy_offsets
+                    else (
+                        (
+                            predicate.all_of(
+                                shifted,
+                                predicate.any_of(
+                                    predicate.input_connected("padding_mode"),
+                                    predicate.input_connected("roll"),
+                                ),
+                            ),
+                            "Offsets were not kept because a movement setting is wired.",
+                        ),
+                    )
+                ),
+            )
             cases.append(
                 ReplacementCase.build(
                     "dinkster.image.transform",
-                    when=None
-                    if route is None and not any(enabled)
-                    else predicate.all_of(
-                        *((route,) if route is not None else ()),
-                        *(
-                            condition if keep else predicate.not_(condition)
-                            for keep, (condition, _) in zip(enabled, route_losses, strict=True)
-                        ),
-                    ),
+                    when=route
+                    if guard is None
+                    else guard
+                    if route is None
+                    else predicate.all_of(guard, route),
                     nodes={
                         "angle": ReplacementNode.build("dinkster.utilities.primitive_int"),
                         "rotation": ReplacementNode.build("dinkster.utilities.math_expression"),
-                    },
+                    }
+                    if rotation is None
+                    else {},
                     inputs={
                         "input": MappingSource.link("mask"),
-                        "angle:value": MappingSource.copy("angle"),
-                        "rotation:expression": MappingSource.constant("-max(0, a)"),
+                        **(
+                            {
+                                "angle:value": MappingSource.copy("angle"),
+                                "rotation:expression": MappingSource.constant("-max(0, a)"),
+                            }
+                            if rotation is None
+                            else {"rotate": rotation}
+                        ),
                         **(
                             {axis: MappingSource.copy(axis) for axis in ("x", "y")}
                             if copy_offsets
@@ -1396,16 +1468,19 @@ def _offset_mask_cases() -> tuple[ReplacementCase, ...]:
                         "rotation:values": InputFamilyMapping.from_members(
                             InputFamilyMember.build("a", inputs={})
                         )
-                    },
+                    }
+                    if rotation is None
+                    else {},
                     links=(
                         ReplacementLink("angle:INT", "rotation:values.a"),
                         ReplacementLink("rotation:FLOAT", "rotate"),
-                    ),
+                    )
+                    if rotation is None
+                    else (),
                     outputs={"output": "mask"},
-                    warning=" ".join(
-                        sentence
-                        for keep, (_, sentence) in zip(enabled, route_losses, strict=True)
-                        if keep
+                    notices=tuple(
+                        ReplacementNotice(when=condition, text=sentence)
+                        for condition, sentence in route_losses
                     ),
                 )
             )

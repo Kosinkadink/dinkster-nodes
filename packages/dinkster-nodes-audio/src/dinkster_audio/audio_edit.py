@@ -9,11 +9,8 @@ from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     Choice,
     ComboWidget,
     Group,
@@ -37,10 +34,9 @@ from dinkster_api.v1 import (
     TypeExpr,
     materialize_audio,
 )
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_INT = TypeExpr.concrete(CORE_INT)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 
 def _number(name: str, default: float, *, minimum: float = 0) -> Input:

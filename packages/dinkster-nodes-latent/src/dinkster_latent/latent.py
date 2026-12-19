@@ -14,7 +14,6 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
-    LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
     BooleanWidget,
@@ -47,22 +46,14 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.input_values import parse_batch_indexes
+from dinkster_pack_helpers.latent_scale import latent_scale
 
-from .scale import latent_scale
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
 _SAMPLES = Input("samples", _LATENT, label="latent")
 _VAE = Input("vae", TypeExpr.concrete(VAE_TYPE), required=False)
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp")
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int = 1) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def float_input(name: str, default: float, minimum: float, maximum: float) -> Input:
@@ -135,9 +126,9 @@ class EmptyLatentImage(Node):
                 "dinkster.latent.empty_latent_image",
                 "Empty Latent Image",
                 (
-                    _integer("width", 1024, 16, 16384, 8),
-                    _integer("height", 1024, 16, 16384, 8),
-                    _integer("batch_size", 1, 1, 4096),
+                    _integer("width", 1024, 16, 16384, step=8),
+                    _integer("height", 1024, 16, 16384, step=8),
+                    _integer("batch_size", 1, 1, 4096, step=1),
                 ),
             ),
             "EmptyLatentImage",
@@ -169,7 +160,7 @@ class EmptyLatentImage(Node):
                             default=False,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
-                        _integer("batch_size", 1, 1, 4096),
+                        _integer("batch_size", 1, 1, 4096, step=1),
                         Output("Latent", _LATENT),
                         Output("Width", TypeExpr.concrete(CORE_INT)),
                         Output("Height", TypeExpr.concrete(CORE_INT)),
@@ -220,7 +211,7 @@ class EmptyLatentImage(Node):
                             default=False,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
-                        _integer("batch_size", 1, 1, 4096),
+                        _integer("batch_size", 1, 1, 4096, step=1),
                         Output("Latent", _LATENT),
                         Output("Width", TypeExpr.concrete(CORE_INT)),
                         Output("Height", TypeExpr.concrete(CORE_INT)),
@@ -289,19 +280,19 @@ class ResizeLatent(Node):
                             "size",
                             label="size",
                             rows=(
-                                _integer("width", 512, 0, 16384),
-                                _integer("height", 512, 0, 16384),
+                                _integer("width", 512, 0, 16384, step=1),
+                                _integer("height", 512, 0, 16384, step=1),
                             ),
                         ),
                         Option("megapixels", rows=(float_input("megapixels", 1, 0.01, 256),)),
                         Option(
                             "longest_side",
                             label="longest side",
-                            rows=(_integer("longest_side", 1024, 1, 16384),),
+                            rows=(_integer("longest_side", 1024, 1, 16384, step=1),),
                         ),
                     ),
                 ),
-                _integer("multiple_of", 1, 1, 1024),
+                _integer("multiple_of", 1, 1, 1024, step=1),
                 Section(
                     "details",
                     label="Details",
@@ -383,39 +374,6 @@ class ResizeLatent(Node):
         return cls.outputs(LATENT=result)
 
 
-def _parse_indexes(text: str, *, size: int, skip_missing: bool) -> list[int]:
-    indexes: list[int] = []
-    try:
-        for token in text.split(","):
-            token = token.strip()
-            if not token:
-                continue
-            if ":" not in token:
-                index = int(token)
-                index = index + size if index < 0 else index
-                if not 0 <= index < size:
-                    if skip_missing:
-                        continue
-                    raise IndexError("an index is outside the batch")
-                indexes.append(index)
-                continue
-            parts = token.split(":")
-            if len(parts) not in (2, 3):
-                raise ValueError("a range needs start:end:step")
-            bounds = [int(part) if part.strip() else None for part in parts]
-            start, end = bounds[:2]
-            step = bounds[2] if len(bounds) == 3 and bounds[2] is not None else 1
-            if step == 0:
-                raise ValueError("a range step cannot be zero")
-            # Select the clipped range before applying its step, as VHS does.
-            indexes.extend(range(size)[start:end][::step])
-    except ValueError as exc:
-        raise ValueError(
-            "indexes must be whole numbers or start:end:step ranges with a nonzero step"
-        ) from exc
-    return indexes
-
-
 class PickFromLatentBatch(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -432,14 +390,17 @@ class PickFromLatentBatch(Node):
                             "range",
                             label="range",
                             rows=(
-                                _integer("start", 0, -16384, 16384),
-                                _integer("count", 1, 0, 16384),
+                                _integer("start", 0, -16384, 16384, step=1),
+                                _integer("count", 1, 0, 16384, step=1),
                             ),
                         ),
                         Option(
                             "every_nth",
                             label="every nth",
-                            rows=(_integer("nth", 2, 1, 16384), _integer("offset", 0, 0, 16384)),
+                            rows=(
+                                _integer("nth", 2, 1, 16384, step=1),
+                                _integer("offset", 0, 0, 16384, step=1),
+                            ),
                         ),
                         Option(
                             "indexes",
@@ -588,8 +549,8 @@ class PickFromLatentBatch(Node):
                     ),
                     source_body=(
                         Input("latents", _LATENT),
-                        _integer("select_every_nth", 1, 1, 2**53 - 1),
-                        _integer("skip_first_latents", 0, 0, 2**53 - 1),
+                        _integer("select_every_nth", 1, 1, 2**53 - 1, step=1),
+                        _integer("skip_first_latents", 0, 0, 2**53 - 1, step=1),
                         Output("LATENT", _LATENT),
                         Output("count", TypeExpr.concrete(CORE_INT)),
                     ),
@@ -633,7 +594,7 @@ class PickFromLatentBatch(Node):
             indices = list(range(int(values["offset"]), size, int(values["nth"])))
         else:
             try:
-                indices = _parse_indexes(
+                indices = parse_batch_indexes(
                     str(values["indexes"]), size=size, skip_missing=skip_missing
                 )
             except (ValueError, IndexError) as exc:
@@ -661,7 +622,7 @@ class SplitLatentBatch(Node):
             body=(
                 Input("batch", _LATENT),
                 Output("first", _LATENT),
-                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1),
+                _integer("split_at", 1, -(2**53 - 1), 2**53 - 1, step=1),
                 Output("second", _LATENT, own_row=True),
             ),
             replacements=(
@@ -716,7 +677,7 @@ class SplitLatentBatch(Node):
                     migration=ReplacementMigration(("latents", "split_index")),
                     source_body=(
                         Input("latents", _LATENT),
-                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1),
+                        _integer("split_index", 0, -(2**53 - 1), 2**53 - 1, step=1),
                         Output("LATENT_A", _LATENT),
                         Output("A_count", TypeExpr.concrete(CORE_INT)),
                         Output("LATENT_B", _LATENT),
@@ -745,7 +706,7 @@ class RepeatLatentBatch(Node):
             _schema(
                 "dinkster.latent.repeat_latent_batch",
                 "Repeat Latent Batch",
-                (_SAMPLES, _integer("amount", 1, 1, 64)),
+                (_SAMPLES, _integer("amount", 1, 1, 64, step=1)),
                 "model/latent/batch",
             ),
             "RepeatLatentBatch",
@@ -761,6 +722,8 @@ class RepeatLatentBatch(Node):
                             schema.node_type,
                             when=ReplacementPredicate.input_connected("multiply_by")
                             if wired
+                            else ReplacementPredicate.input_controlled("multiply_by")
+                            if controlled
                             else (
                                 ReplacementPredicate.all_of(
                                     ReplacementPredicate.value_present("multiply_by"),
@@ -780,26 +743,36 @@ class RepeatLatentBatch(Node):
                             ),
                             inputs={
                                 "samples": MappingSource.copy("latents"),
-                                "amount:expression": MappingSource.constant("min(a, 64)"),
                                 **(
-                                    {}
-                                    if wired
-                                    else {"number:value": MappingSource.from_value("multiply_by")}
+                                    {"amount:expression": MappingSource.constant("min(a, 64)")}
+                                    if wired or controlled
+                                    else {
+                                        "amount": MappingSource.constant(64)
+                                        if capped
+                                        else MappingSource.from_value("multiply_by")
+                                    }
+                                ),
+                                **(
+                                    {"number:value": MappingSource.copy("multiply_by")}
+                                    if controlled
+                                    else {}
                                 ),
                             },
                             nodes={
-                                "amount": ReplacementNode.build(
-                                    "dinkster.utilities.math_expression"
+                                **(
+                                    {
+                                        "amount": ReplacementNode(
+                                            "dinkster.utilities.math_expression"
+                                        )
+                                    }
+                                    if wired or controlled
+                                    else {}
                                 ),
                                 "info": ReplacementNode.build("dinkster.latent.get_latent_size"),
                                 **(
-                                    {}
-                                    if wired
-                                    else {
-                                        "number": ReplacementNode.build(
-                                            "dinkster.utilities.primitive_int"
-                                        )
-                                    }
+                                    {"number": ReplacementNode("dinkster.utilities.primitive_int")}
+                                    if controlled
+                                    else {}
                                 ),
                             },
                             input_families={
@@ -811,25 +784,36 @@ class RepeatLatentBatch(Node):
                                         else {},
                                     ),
                                 ),
-                            },
+                            }
+                            if wired or controlled
+                            else {},
                             links=(
-                                ReplacementLink("amount:INT", "amount"),
+                                *(
+                                    (ReplacementLink("amount:INT", "amount"),)
+                                    if wired or controlled
+                                    else ()
+                                ),
                                 ReplacementLink("LATENT", "info:latent"),
                                 *(
-                                    ()
-                                    if wired
-                                    else (ReplacementLink("number:INT", "amount:values.a"),)
+                                    (ReplacementLink("number:INT", "amount:values.a"),)
+                                    if controlled
+                                    else ()
                                 ),
                             ),
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
                             warning="Repeats above 64 were cut to 64." if capped else "",
                         )
-                        for wired, capped in ((True, False), (False, True), (False, False))
+                        for wired, controlled, capped in (
+                            (True, False, False),
+                            (False, True, False),
+                            (False, False, True),
+                            (False, False, False),
+                        )
                     ),
                     migration=ReplacementMigration(("latents", "multiply_by")),
                     source_body=(
                         Input("latents", _LATENT),
-                        _integer("multiply_by", 1, 1, 2**53 - 1),
+                        _integer("multiply_by", 1, 1, 2**53 - 1, step=1),
                         Output("LATENT", _LATENT),
                         Output("count", TypeExpr.concrete(CORE_INT)),
                     ),
@@ -949,10 +933,10 @@ class LatentCrop(Node):
                 (
                     _SAMPLES,
                     _VAE,
-                    _integer("width", 512, 1, 16384),
-                    _integer("height", 512, 1, 16384),
-                    _integer("x", 0, 0, 16384),
-                    _integer("y", 0, 0, 16384),
+                    _integer("width", 512, 1, 16384, step=1),
+                    _integer("height", 512, 1, 16384, step=1),
+                    _integer("x", 0, 0, 16384, step=1),
+                    _integer("y", 0, 0, 16384, step=1),
                 ),
                 "model/latent/transform",
             ),
@@ -987,14 +971,14 @@ class LatentComposite(Node):
                     Input("samples_to", _LATENT, label="destination"),
                     Input("samples_from", _LATENT, label="source"),
                     _VAE,
-                    _integer("x", 0, 0, 16384),
-                    _integer("y", 0, 0, 16384),
+                    _integer("x", 0, 0, 16384, step=1),
+                    _integer("y", 0, 0, 16384, step=1),
                     Input("mask", TypeExpr.concrete(MASK_TYPE), required=False),
                     Section(
                         "details",
                         label="Details",
                         collapsed=True,
-                        rows=(_integer("feather", 0, 0, 16384),),
+                        rows=(_integer("feather", 0, 0, 16384, step=1),),
                     ),
                     Section(
                         "source_size",

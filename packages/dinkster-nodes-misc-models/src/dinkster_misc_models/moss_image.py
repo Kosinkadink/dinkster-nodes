@@ -11,11 +11,9 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_TYPE,
-    CONDITIONING_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
     REGION_TYPE,
     VAE_TYPE,
@@ -40,11 +38,10 @@ from dinkster_pack_helpers.conditioning import (
     conditioning_set_values,
     conditioning_set_values_with_timestep_range,
 )
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.layout_prompt import layout_elements, with_layout_prompt_replacement
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 _EDIT_FORMATS = {
     "ai-toolkit": ("index_timestep_zero_isolated", True),
@@ -127,7 +124,7 @@ class MOSSImageControl(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.misc.models.moss_image_control",
-            display_name="MOSS-Image Color/Depth Control",
+            display_name="MOSS-Image Color or Depth Control",
             category="model/conditioning/moss_image",
             description=(
                 "Adds the color region and depth maps for a MOSS-Image color/depth control "
@@ -182,6 +179,8 @@ class MOSSImageControl(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
             ),
+            occupies=("gpu",),
+            search_terms=("MOSS-Image Color/Depth Control",),
         )
         return with_identity_replacement(schema, "MOSSImageControl")
 
@@ -248,7 +247,7 @@ class TextEncodeMOSSImageEdit(Node):
             ),
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input(
                     "vae",
                     TypeExpr.concrete(VAE_TYPE),
@@ -281,6 +280,7 @@ class TextEncodeMOSSImageEdit(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeMOSSImageEdit")
 

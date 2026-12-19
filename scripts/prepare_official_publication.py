@@ -22,10 +22,12 @@ from dinkster_workers.pack_wheel import pack_manifest_path
 from scripts.build_official_packs import build, library_metadata
 
 
-def prepare_inputs(root: Path, output: Path, packs: list[str]) -> list[dict[str, str]]:
-    """Bind engine selection to the existing development pin, never the pack Git head."""
+def prepare_inputs(
+    root: Path, output: Path, packs: list[str], *, defaults_only: bool = False
+) -> list[dict[str, str]]:
+    """Publication must use the released engine, never the development checkout."""
     project = tomllib.loads((root / "pyproject.toml").read_text())
-    pin = unquote(project["tool"]["uv"]["sources"]["dinkster"]["url"])
+    pin = unquote(project["tool"]["dinkster"]["published"]["dinkster"]["url"])
     match = re.fullmatch(
         r"https://github.com/Kosinkadink/Dinkster/releases/download/([^/]+)/"
         r"dinkster-[^/]+-py3-none-any.whl",
@@ -42,6 +44,15 @@ def prepare_inputs(root: Path, output: Path, packs: list[str]) -> list[dict[str,
         engine = published_engine(work, tag)
         if pin.rsplit("/", 1)[1] not in {row["name"] for row in engine["artifacts"]}:
             raise ValueError("pinned engine wheel is absent from the published manifest")
+        if defaults_only:
+            with zipfile.ZipFile(work / "engine" / pin.rsplit("/", 1)[1]) as wheel:
+                defaults = tomllib.loads(wheel.read("dinkster/default-packs.toml").decode())[
+                    "packs"
+                ]
+            selected = set(defaults) | {"dinkster-pack-helpers"}
+            if len(defaults) != 36 or not selected <= set(packs):
+                raise ValueError("snapshot requires all 36 engine defaults and the helper library")
+            packs = sorted(selected)
         identity = content_digest(work / "engine/release-manifest.json")
         selections = engine.get("dependencies")
         if not isinstance(selections, dict) or not selections:

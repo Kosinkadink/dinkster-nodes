@@ -7,12 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    MODEL_TYPE,
-    SAMPLER_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -21,28 +15,15 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_SAMPLER = TypeExpr.concrete(SAMPLER_TYPE)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 
 _CATEGORY = "model/sampling/samplers"
 
@@ -59,6 +40,7 @@ SAMPLER_NAMES = (
     "dpm_2",
     "dpm_2_ancestral",
     "lms",
+    "ab3",
     "dpm_fast",
     "dpm_adaptive",
     "dpmpp_2s_ancestral",
@@ -151,6 +133,7 @@ class KSamplerSelect(Node):
             _schema(
                 "dinkster.sampling.k_sampler_select",
                 (Input("sampler_name", _COMBO, widget=ComboWidget(options=SAMPLER_NAMES)),),
+                display_name="K Sampler Select",
             ),
             "KSamplerSelect",
         )
@@ -185,6 +168,7 @@ class SamplerEulerAncestral(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler Euler Ancestral",
             ),
             "SamplerEulerAncestral",
         )
@@ -203,7 +187,8 @@ class SamplerEulerAncestralCFGPP(Node):
             _schema(
                 "dinkster.sampling.sampler_euler_ancestral_cfgpp",
                 (_float("eta", 1.0, 1.0), _float("s_noise", 1.0, 10.0)),
-                display_name="SamplerEulerAncestralCFG++",
+                display_name="Sampler Euler Ancestral CFG++",
+                search_terms=("SamplerEulerAncestralCFG++",),
             ),
             "SamplerEulerAncestralCFGPP",
         )
@@ -231,6 +216,7 @@ class SamplerLMS(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler LMS",
             ),
             "SamplerLMS",
         )
@@ -270,6 +256,7 @@ class SamplerDPMPP_3M_SDE(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler DPMPP 3M SDE",
             ),
             "SamplerDPMPP_3M_SDE",
         )
@@ -311,6 +298,7 @@ class SamplerDPMPP_2M_SDE(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler DPMPP 2M SDE",
             ),
             "SamplerDPMPP_2M_SDE",
         )
@@ -362,6 +350,7 @@ class SamplerDPMPP_SDE(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler DPMPP SDE",
             ),
             "SamplerDPMPP_SDE",
         )
@@ -383,6 +372,7 @@ class SamplerDPMPP_2S_Ancestral(Node):
             _schema(
                 "dinkster.sampling.sampler_dpmpp_2_s_ancestral",
                 (_float("eta", 1.0, 100.0), _float("s_noise", 1.0, 100.0)),
+                display_name="Sampler DPMPP 2S Ancestral",
             ),
             "SamplerDPMPP_2S_Ancestral",
         )
@@ -455,6 +445,7 @@ class SamplerDPMAdaptative(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler DPM Adaptative",
             ),
             "SamplerDPMAdaptative",
         )
@@ -535,6 +526,7 @@ class SamplerER_SDE(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler ER SDE",
             ),
             "SamplerER_SDE",
         )
@@ -625,6 +617,7 @@ class SamplerSASolver(Node):
                     ),
                 ),
                 search_terms=("sde",),
+                display_name="Sampler SA Solver",
             ),
             "SamplerSASolver",
         )
@@ -699,6 +692,7 @@ class SamplerSEEDS2(Node):
                     "exp_heun_2_x0_sde\n"
                     "- solver_type=phi_2, r=1.0, eta=1.0, s_noise=1.0"
                 ),
+                display_name="Sampler SEEDS2",
             ),
             "SamplerSEEDS2",
         )

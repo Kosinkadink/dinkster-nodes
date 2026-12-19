@@ -10,11 +10,6 @@ from fractions import Fraction
 from typing import cast
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    VIDEO_TYPE,
     BooleanWidget,
     Choice,
     ComboWidget,
@@ -36,7 +31,6 @@ from dinkster_api.v1 import (
     Row,
     Set,
     State,
-    TypeExpr,
     ValueTransform,
     bind_video_value,
     edit_video,
@@ -45,12 +39,11 @@ from dinkster_api.v1 import (
     save_video_stream,
     video_from_source,
 )
-
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_INT = TypeExpr.concrete(CORE_INT)
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 
 _ROTATE_TURNS = {"0": 0, "90": 1, "180": 2, "270": 3}
 _FLIP_AXES = {
@@ -380,7 +373,7 @@ class SelectVideoFrames(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.select_video_frames",
-            display_name="Select video frames",
+            display_name="Select Video Frames",
             category="video",
             description="Keep a half-open frame range. Invalid bounds or steps stop the run.",
             search_terms=("every nth", "video range", "skip frames"),
@@ -452,7 +445,7 @@ class ReverseVideo(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.reverse_video",
-            display_name="Reverse video",
+            display_name="Reverse Video",
             category="video",
             description=(
                 "Reverse frame intervals and optionally audio. "
@@ -476,7 +469,7 @@ class RepeatVideo(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.repeat_video",
-            display_name="Repeat video",
+            display_name="Repeat Video",
             category="video",
             description="Repeat the clip or each frame without duplicating source pixels.",
             search_terms=("loop video", "repeat frames"),
@@ -528,7 +521,7 @@ class ChangeVideoRate(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.change_video_rate",
-            display_name="Change video rate",
+            display_name="Change Video Rate",
             category="video",
             description="Set an exact rational rate by resampling or changing playback speed.",
             search_terms=("video fps", "frame rate", "resample video", "reinterpret fps"),

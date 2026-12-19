@@ -8,15 +8,12 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    LATENT_TYPE,
     Choice,
     ComboOption,
     ComboWidget,
     Input,
     MappingSource,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -24,36 +21,18 @@ from dinkster_api.v1 import (
     Output,
     Record,
     Section,
-    TypeExpr,
     materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 from .latent import float_input, replacement
 
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
 _MAX_RESOLUTION = 16384
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=1),
-    )
 
 
 def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> Input:
@@ -88,7 +67,7 @@ class LatentMultiply(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_multiply",
-                "LatentMultiply",
+                "Latent Multiply",
                 (
                     Input("samples", _LATENT),
                     Input(
@@ -237,7 +216,7 @@ class LatentConcat(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_concat",
-                "LatentConcat",
+                "Latent Concatenate",
                 (
                     Input("samples1", _LATENT),
                     Input("samples2", _LATENT),
@@ -270,12 +249,12 @@ class LatentCut(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_cut",
-                "LatentCut",
+                "Latent Cut",
                 (
                     Input("samples", _LATENT),
                     _combo("dim", ("x", "y", "t")),
-                    _integer("index", 0, -_MAX_RESOLUTION, _MAX_RESOLUTION),
-                    _integer("amount", 1, 1, _MAX_RESOLUTION),
+                    _integer("index", 0, -_MAX_RESOLUTION, _MAX_RESOLUTION, step=1),
+                    _integer("amount", 1, 1, _MAX_RESOLUTION, step=1),
                 ),
                 "model/latent/advanced",
             ),
@@ -290,6 +269,26 @@ class LatentCut(Node):
         torch = importlib.import_module("torch")
         result = samples.copy()
         source = samples["samples"]
+        if isinstance(source, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], source)
+            if dim == "t":
+                raise ValueError(
+                    "This latent holds sound and video. Separate them before cutting in time."
+                )
+            if "video" not in streams.roles:
+                return cls.outputs(LATENT=result)
+            video = {"samples": streams.by_role("video")}
+            mask = samples.get("noise_mask")
+            if mask is not None:
+                video["noise_mask"] = mask.by_role("video")
+            cut = cast(
+                Mapping[str, Any],
+                cls.execute(samples=video, dim=dim, index=index, amount=amount)["LATENT"],
+            )
+            result["samples"] = streams.replace("video", cut["samples"])
+            if mask is not None:
+                result["noise_mask"] = mask.replace("video", cut["noise_mask"])
+            return cls.outputs(LATENT=result)
         axis = source.ndim - (1 if dim == "x" else 2 if dim == "y" else 3)
         if index >= 0:
             index = min(index, source.shape[axis] - 1)
@@ -317,11 +316,11 @@ class LatentCutToBatch(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_cut_to_batch",
-                "LatentCutToBatch",
+                "Latent Cut to Batch",
                 (
                     Input("samples", _LATENT),
                     _combo("dim", ("t", "x", "y")),
-                    _integer("slice_size", 1, 1, _MAX_RESOLUTION),
+                    _integer("slice_size", 1, 1, _MAX_RESOLUTION, step=1),
                 ),
                 "model/latent/advanced",
             ),
@@ -351,7 +350,7 @@ class LatentBatchSeedBehavior(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.latent.latent_batch_seed_behavior",
-                "LatentBatchSeedBehavior",
+                "Latent Batch Seed Behavior",
                 (
                     Input("samples", _LATENT),
                     _combo("seed_behavior", ("random", "fixed"), "fixed"),

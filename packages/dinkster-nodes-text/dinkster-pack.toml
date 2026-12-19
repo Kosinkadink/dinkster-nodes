@@ -1,4 +1,5 @@
 [pack]
+requires = ["dinkster-pack-helpers>=0.0.18,<1"]
 name = "dinkster-text"
 version = "0.0.8"
 engine = ">=0.0.21,<0.1"

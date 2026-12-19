@@ -2,17 +2,9 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -25,22 +17,15 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CATEGORY = "model/conditioning/wan/scail"
 
@@ -288,6 +273,8 @@ class WanSCAILToVideo(Node):
                     tooltip="Adjusted offset + length. Wire into the next chunk.",
                 ),
             ),
+            occupies=("gpu",),
+            display_name="Wan SCAIL to Video",
         )
         return with_identity_replacement(schema, "WanSCAILToVideo")
 
@@ -317,11 +304,8 @@ class WanSCAILToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        output = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, output["samples"])
         positive = conditioning_set_values(positive, {"ref_mask_flag": not replacement_mode})
         negative = conditioning_set_values(negative, {"ref_mask_flag": not replacement_mode})
         previous: Any = None
@@ -418,7 +402,6 @@ class WanSCAILToVideo(Node):
                 conditioning_set_values(positive, values),
                 conditioning_set_values(negative, values),
             )
-        output: dict[str, Any] = {"samples": latent}
         if previous is not None:
             previous_latent = vae.encode(_upscale(previous, width, height, "bicubic")[:, :, :, :3])
             frames = min(previous_latent.shape[2], latent.shape[2])

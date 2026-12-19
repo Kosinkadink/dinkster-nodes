@@ -8,7 +8,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_INT,
-    IMAGE_TYPE,
     Formula,
     Input,
     Node,
@@ -19,23 +18,8 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-
-def _integer(
-    name: str,
-    default: int,
-    minimum: int,
-    maximum: int,
-    step: int | None = None,
-) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 
 def _schema(
@@ -51,7 +35,7 @@ def _schema(
         category=category,
         body=(
             *inputs,
-            output if output is not None else Output("IMAGE", _IMAGE),
+            output if output is not None else Output("IMAGE", _IMAGE, preserve_precision=False),
         ),
     )
 
@@ -64,7 +48,7 @@ class ImageInvert(Node):
                 "dinkster.image.image_invert",
                 "Invert Image Colors",
                 "image/color",
-                (Input("image", _IMAGE),),
+                (Input("image", _IMAGE, preserve_precision=False),),
             ),
             "ImageInvert",
         )

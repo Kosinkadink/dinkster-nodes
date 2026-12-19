@@ -169,6 +169,7 @@ class RenderSplat(Node):
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), label="image"),
                 Output("MASK", TypeExpr.concrete(MASK_TYPE), label="mask"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "RenderSplat")
 

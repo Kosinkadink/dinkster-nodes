@@ -10,7 +10,6 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_FLOAT,
-    MODEL_TYPE,
     BooleanWidget,
     Input,
     Node,
@@ -22,8 +21,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 def _inference_modules() -> tuple[Any, Any]:

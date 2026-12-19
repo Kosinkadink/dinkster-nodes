@@ -10,15 +10,8 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     COLOR_TYPE,
-    CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     CURVE_TYPE,
-    IMAGE_TYPE,
-    MASK_TYPE,
-    POINTS_TYPE,
     REGION_TYPE,
     BooleanWidget,
     Choice,
@@ -67,15 +60,15 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOL
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import POINTS as POINTS
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from PIL import Image, ImageDraw, ImageFont
 
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-MASK = TypeExpr.concrete(MASK_TYPE)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-BOOL = TypeExpr.concrete(CORE_BOOLEAN)
-STRING = TypeExpr.concrete(CORE_STRING)
-POINTS = TypeExpr.concrete(POINTS_TYPE)
 cv2: Any = importlib.import_module("cv2")
 
 
@@ -116,6 +109,7 @@ def replacement(
     inputs: dict[str, MappingSource],
     output: str = "MASK",
     migration: ReplacementMigration | None = None,
+    source_body: tuple[Input | Output, ...] | None = None,
     **choices: str,
 ) -> NodeSchema:
     rule = ReplacementRule(
@@ -129,6 +123,7 @@ def replacement(
             ),
         ),
         migration=migration,
+        source_body=source_body,
     )
     return replace(
         schema, replacements=(*schema.replacements, rule), search_terms=(*schema.search_terms, core)
@@ -234,24 +229,37 @@ class AdjustMask(Node):
                 Output("mask", MASK),
             ),
         )
-        for core, mappings in (
+        # ComfyUI 9e7bef50 nodes_mask.py defines these saved widget orders.
+        for core, mappings, source_body in (
             (
                 "GrowMask",
                 {
                     "grow": MappingSource.copy("expand"),
                     "tapered_corners": MappingSource.copy("tapered_corners"),
                 },
+                (
+                    Input("mask", MASK),
+                    number("expand", 0, -16384),
+                    Input("tapered_corners", BOOL, default=True),
+                    Output("MASK", MASK),
+                ),
             ),
             (
                 "FeatherMask",
                 {key: MappingSource.copy(key) for key in ("left", "top", "right", "bottom")},
+                (
+                    Input("mask", MASK),
+                    *(number(key, 0) for key in ("left", "top", "right", "bottom")),
+                    Output("MASK", MASK),
+                ),
             ),
-            ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}),
+            ("ThresholdMask", {"threshold.level": MappingSource.copy("value")}, None),
         ):
             schema = replacement(
                 schema,
                 core,
                 {"mask": MappingSource.copy("mask"), **mappings},
+                source_body=source_body,
                 snap="off",
                 threshold="on" if core == "ThresholdMask" else "off",
             )
@@ -440,6 +448,14 @@ class AdjustMask(Node):
                                 "flip_input",
                                 "lerp_alpha",
                                 "decay_factor",
+                            ),
+                            warning_inputs=(
+                                *(
+                                    ("incremental_expandrate", "lerp_alpha", "decay_factor")
+                                    if temporal
+                                    else ()
+                                ),
+                                *(("flip_input",) if flip else ()),
                             ),
                             warning=" ".join(
                                 text

@@ -10,8 +10,6 @@ from typing import Any
 from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
-    MESH_TYPE,
-    VOXEL_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -28,6 +26,8 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import MESH as _MESH
+from dinkster_pack_helpers.declaration_types import VOXEL as _VOXEL
 
 
 def _basic(voxels: Any, threshold: float) -> tuple[Any, Any]:
@@ -263,8 +263,6 @@ def _extract(voxel: object, algorithm: str, threshold: float) -> TriangleMeshBat
     )
 
 
-_VOXEL = TypeExpr.concrete(VOXEL_TYPE)
-_MESH = TypeExpr.concrete(MESH_TYPE)
 _THRESHOLD = Input(
     "threshold",
     TypeExpr.concrete(CORE_FLOAT),

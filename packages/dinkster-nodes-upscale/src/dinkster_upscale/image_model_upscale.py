@@ -11,8 +11,6 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    IMAGE_TYPE,
-    UPSCALE_MODEL_TYPE,
     ComboWidget,
     Input,
     InputFamilyMapping,
@@ -33,9 +31,8 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_UPSCALE_MODEL = TypeExpr.concrete(UPSCALE_MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import UPSCALE_MODEL as _UPSCALE_MODEL
 
 
 class ImageUpscaleWithModel(Node):
@@ -60,6 +57,7 @@ class ImageUpscaleWithModel(Node):
                 Input("image", _IMAGE),
                 Output("IMAGE", _IMAGE),
             ),
+            occupies=("gpu",),
         )
         schema = with_identity_replacement(schema, "ImageUpscaleWithModel")
         return replace(

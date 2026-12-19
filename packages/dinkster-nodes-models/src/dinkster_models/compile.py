@@ -11,7 +11,6 @@ from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_INT,
-    MODEL_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -27,14 +26,12 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _COMPILE_KEY = "torch.compile"
 
 
 _COMPILE_KWARGS_KEY = "torch_compile_kwargs"
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
 
 
 def _skip_transformer_options_guards(guard_entries: Any) -> list[bool]:
@@ -70,12 +67,14 @@ class TorchCompileModel(Node):
                             Input(
                                 "backend",
                                 TypeExpr.concrete(CORE_COMBO),
+                                label="compilation method",
                                 widget=ComboWidget(("inductor", "cudagraphs")),
                             ),
                         ),
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Torch Compile Model",
             ),
             "TorchCompileModel",
         )
@@ -125,6 +124,11 @@ class TorchCompileModel(Node):
                                 },
                                 outputs={"MODEL": "MODEL"},
                                 discard_inputs=(
+                                    "fullgraph",
+                                    "mode",
+                                    *(row.id for row in settings),
+                                ),
+                                warning_inputs=(
                                     "fullgraph",
                                     "mode",
                                     *(row.id for row in settings),

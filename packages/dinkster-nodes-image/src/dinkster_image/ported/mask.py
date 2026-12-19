@@ -7,7 +7,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     IMAGE_TYPE,
-    MASK_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -16,8 +15,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
 
 
 class MaskToImage(Node):
@@ -28,7 +26,10 @@ class MaskToImage(Node):
                 "dinkster.image.mask_to_image",
                 display_name="Convert Mask to Image",
                 category="image/mask",
-                body=(Input("mask", _MASK), Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE))),
+                body=(
+                    Input("mask", _MASK, preserve_precision=False),
+                    Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE), preserve_precision=False),
+                ),
             ),
             "MaskToImage",
         )
@@ -48,7 +49,10 @@ class InvertMask(Node):
                 "dinkster.image.invert_mask",
                 display_name="Invert Mask",
                 category="image/mask",
-                body=(Input("mask", _MASK), Output("MASK", _MASK)),
+                body=(
+                    Input("mask", _MASK, preserve_precision=False),
+                    Output("MASK", _MASK, preserve_precision=False),
+                ),
             ),
             "InvertMask",
         )

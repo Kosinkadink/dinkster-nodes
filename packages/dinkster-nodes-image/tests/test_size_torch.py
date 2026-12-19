@@ -28,6 +28,59 @@ from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 
 
+def test_resize_ffmpeg_matches_source_pixels_and_preserves_native_noop() -> None:
+    source = ((torch.arange(84).reshape(1, 3, 7, 4) * 37 + 11) % 256).float() / 255
+    # FFmpeg crop=4:3,scale=3:2:flags=bicubic,format=rgba64le on uint8 RGBA.
+    expected = (
+        torch.tensor(
+            [
+                [
+                    [
+                        [24235, 33719, 23838, 33438],
+                        [37108, 46598, 23296, 32894],
+                        [49999, 13285, 22732, 32350],
+                    ],
+                    [
+                        [30388, 20513, 29974, 39606],
+                        [43266, 19971, 29426, 39062],
+                        [9955, 19424, 28902, 38518],
+                    ],
+                ]
+            ],
+            dtype=torch.float32,
+        )
+        / 65535
+    )
+    for value, pixels in (
+        (source, expected),
+        (source[..., :3], expected[..., :3]),
+        (1 - source[..., 3], 1 - expected[..., 3]),
+    ):
+        result = Resize.execute(
+            input=value,
+            to=Record("size", {"width": 3, "height": 2, "fit": Record("fill and crop", {})}),
+            method="bicubic (ffmpeg, 8-bit)",
+        )["output"]
+        torch.testing.assert_close(result, pixels, atol=0, rtol=0)
+        native = value * 0.98765
+        unchanged = Resize.execute(
+            input=native,
+            to=Record("size", {"width": 0, "height": 0, "fit": Record("fill and crop", {})}),
+            method="bicubic (ffmpeg, 8-bit)",
+        )["output"]
+        torch.testing.assert_close(unchanged, native, atol=0, rtol=0)
+
+    cropped = Resize.execute(
+        input=source,
+        to=Record("size", {"width": 4, "height": 3, "fit": Record("fill and crop", {})}),
+        method="bicubic (ffmpeg, 8-bit)",
+    )["output"]
+    # A crop-only size change still runs the source pixel conversion.
+    torch.testing.assert_close(
+        cropped[0, 0, 0], torch.tensor([13059, 22530, 32002, 41632]) / 65535, atol=0, rtol=0
+    )
+
+
 def test_resize_keeps_kind_and_pads_only_added_pixels() -> None:
     mask = torch.tensor([[[0.0, 0.5, 1.0], [1.0, 0.5, 0.0]]])
     for source in (mask, mask.unsqueeze(-1).expand(-1, -1, -1, 3)):

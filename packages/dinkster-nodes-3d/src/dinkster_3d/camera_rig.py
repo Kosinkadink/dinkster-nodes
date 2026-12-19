@@ -81,7 +81,7 @@ class CreateCameraOrbit(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.3d.create_camera_orbit",
-                display_name="Create camera orbit",
+                display_name="Create Camera Orbit",
                 category="3d",
                 description="Orbit each camera's target, optionally adding top and bottom views.",
                 body=(
@@ -173,7 +173,7 @@ class BatchCameras(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.3d.batch_cameras",
-                display_name="Batch cameras",
+                display_name="Batch Cameras",
                 category="3d",
                 description="Join cameras and orbits into one camera list, in input order.",
                 body=(

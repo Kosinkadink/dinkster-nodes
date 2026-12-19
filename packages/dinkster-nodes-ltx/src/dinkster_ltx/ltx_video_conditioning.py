@@ -5,51 +5,28 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     BooleanWidget,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CATEGORY = "model/conditioning/ltxv"
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def video_vae_downscale_factors(vae: Any) -> Any:
@@ -74,6 +51,28 @@ def get_noise_mask(latent: Mapping[str, Any], torch: Any) -> Any:
     )
 
 
+def latent_with_guide_samples(
+    source: Mapping[str, Any], samples: Any, noise_mask: Any
+) -> dict[str, Any]:
+    result = {**source, "samples": samples, "noise_mask": noise_mask}
+    description = source.get("description", {})
+    temporal = description.get("temporal", {})
+    old_count, count = source["samples"].shape[2], samples.shape[2]
+    if count == old_count or description.get("kind") != "video" or temporal.get("axis") != 2:
+        return result
+    sizes = temporal.get("sizes")
+    if sizes is None:
+        if "first" not in temporal or "stride" not in temporal:
+            return result
+        sizes = [temporal["first"]] + [temporal["stride"]] * (old_count - 1)
+    # Appended guide cells condition the clip but add no output frames.
+    sizes = list(sizes[:count]) + [0] * max(0, count - old_count)
+    result["description"] = {**description, "temporal": {"axis": 2, "sizes": sizes}}
+    result["frame_count_latent"] = count
+    result["picture_frames"] = sum(sizes)
+    return result
+
+
 class LTXVImgToVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -94,6 +93,8 @@ class LTXVImgToVideo(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
+            display_name="LTXV Image to Video",
         )
         return with_identity_replacement(schema, "LTXVImgToVideo")
 
@@ -113,15 +114,12 @@ class LTXVImgToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         pixels = materialize_image(image)
         upscale = importlib.import_module("dinkster_inference.utils").common_upscale
         pixels = upscale(pixels.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
         encoded = vae.encode(pixels[:, :, :, :3])
-        samples = torch.zeros(
-            [batch_size, 128, ((length - 1) // 8) + 1, height // 32, width // 32],
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 128, length, 8, height, width, 32)
+        samples: Any = latent["samples"]
         samples[:, :, : encoded.shape[2]] = encoded
         noise_mask = torch.ones(
             (batch_size, 1, samples.shape[2], 1, 1), dtype=torch.float32, device=samples.device
@@ -130,7 +128,7 @@ class LTXVImgToVideo(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": samples, "noise_mask": noise_mask},
+            latent={**latent, "noise_mask": noise_mask},
         )
 
 
@@ -154,6 +152,8 @@ class LTXVImgToVideoInplace(Node):
                 ),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
+            display_name="LTXV Image to Video in Place",
         )
         return with_identity_replacement(schema, "LTXVImgToVideoInplace")
 
@@ -178,7 +178,7 @@ class LTXVImgToVideoInplace(Node):
         torch = importlib.import_module("torch")
         noise_mask = get_noise_mask(source, torch)
         noise_mask[:, :, : encoded.shape[2]] = 1.0 - strength
-        return cls.outputs(latent={"samples": samples, "noise_mask": noise_mask})
+        return cls.outputs(latent={**source, "samples": samples, "noise_mask": noise_mask})
 
 
 class LTXVConditioning(Node):
@@ -199,6 +199,7 @@ class LTXVConditioning(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
             ),
+            display_name="LTXV Conditioning",
         )
         return with_identity_replacement(schema, "LTXVConditioning")
 
@@ -230,6 +231,7 @@ class LTXVCropGuides(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            display_name="LTXV Crop Guides",
         )
         return with_identity_replacement(schema, "LTXVCropGuides")
 
@@ -275,5 +277,5 @@ class LTXVCropGuides(Node):
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": samples, "noise_mask": noise_mask},
+            latent=latent_with_guide_samples(source, samples, noise_mask),
         )

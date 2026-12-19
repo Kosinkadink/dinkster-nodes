@@ -10,7 +10,7 @@ import pytest
 from dinkster_api.v1 import with_identity_replacement
 from dinkster_graph import Graph, GraphNode, migrate_node_replacements
 from dinkster_schema import Node, NodeSchema
-from dinkster_schema.replace import validate_replacement_references
+from dinkster_schema.replace import rule_to_wire, validate_replacement_references
 from dinkster_text.text import StringConcatenate, StringFormat
 from dinkster_workers import load_manifest
 from dinkster_workers.catalog import read_catalog
@@ -24,11 +24,15 @@ from dinkster_workers.manifest import resolve_entry
 def test_first_party_catalogs_prepare_for_runtime(manifest_path: Path) -> None:
     report = prepare_catalog(manifest_path)
     assert report.ok, report.to_json()
-    assert read_catalog(load_manifest(manifest_path)) is not None
+    manifest = load_manifest(manifest_path)
+    assert read_catalog(manifest) is not None
+    # The loader drops a [[pack.removed]] entry without an English note.
+    assert not manifest.removed_problems
 
 
-def test_first_party_nodes_show_names_instead_of_ids() -> None:
+def test_first_party_english_names_match_declarations() -> None:
     missing = []
+    mismatched = []
     for path in Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"):
         manifest = load_manifest(path)
         english = next(
@@ -50,7 +54,12 @@ def test_first_party_nodes_show_names_instead_of_ids() -> None:
             )
             if not name.strip() or name == schema.node_type:
                 missing.append(schema.node_type)
+            if name != schema.display_name:
+                mismatched.append(f"{schema.node_type}: {name!r} != {schema.display_name!r}")
     assert not missing, f"First-party nodes displayed by id: {sorted(missing)}"
+    assert not mismatched, "English names differ from declarations:\n" + "\n".join(
+        sorted(mismatched)
+    )
 
 
 def _source_schemas() -> dict[str, NodeSchema]:
@@ -96,6 +105,29 @@ def test_identity_replacement_preserves_authored_id(display_name: str) -> None:
     assert declared.replacements[0].from_type == "ExternalJoin"
     assert declared.replacements[0].cases[0].to == "independent.pack.join"
     assert schema.replacements == ()
+
+
+def test_fixed_conversions_keep_rounding_and_limits_without_arithmetic_nodes() -> None:
+    sources = _source_schemas()
+    schemas = {schema.node_type: schema for schema in sources.values()}
+    graph = Graph(
+        {
+            "save": GraphNode("SaveImageKJ", {"format": "avif", "quality": 50}),
+            "turn": GraphNode("OffsetMask", {"angle": 17}),
+            "ignore": GraphNode("OffsetMask", {"angle": -45}),
+            "repeat": GraphNode("VHS_DuplicateLatents", {"multiply_by": 65}),
+        }
+    )
+    nodes = migrate_node_replacements(graph, schemas).nodes
+    for key, field, expected in (
+        ("save", "format.quality", 68),
+        ("turn", "rotate", -17),
+        ("ignore", "rotate", 0),
+        ("repeat", "amount", 64),
+    ):
+        node = nodes[key]
+        assert isinstance(node, GraphNode)
+        assert node.inputs[field] == expected
 
 
 def test_first_party_rules_preserve_flat_and_group_values() -> None:
@@ -187,3 +219,21 @@ def test_nested_rename_rules_map_only_the_selected_branch_inputs() -> None:
     )
     assert "format.units" not in mappings
     assert len(rule.cases) == 12  # 2 bone modes * 4 shaders, 3 other GLB styles, BVH.
+
+
+def test_first_party_replacement_rules_fit_wire_size_limit() -> None:
+    oversized: list[str] = []
+    for path in sorted(Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml")):
+        manifest = load_manifest(path)
+        nodes = resolve_entry(manifest.nodes_entry)
+        assert isinstance(nodes, (list, tuple))
+        for node in nodes:
+            assert isinstance(node, type) and issubclass(node, Node)
+            schema = node.schema()
+            for rule in schema.replacements:
+                encoded_bytes = len(json.dumps(rule_to_wire(rule)))
+                if encoded_bytes > 200_000:
+                    oversized.append(
+                        f"{rule.from_type} -> {schema.node_type} ({encoded_bytes} bytes)"
+                    )
+    assert not oversized, "Replacement rules over 200,000 bytes:\n" + "\n".join(oversized)

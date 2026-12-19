@@ -10,13 +10,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    MODEL_TYPE,
-    SIGMAS_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
@@ -32,31 +25,16 @@ from dinkster_api.v1 import (
     ReplacementNode,
     ReplacementRule,
     StringWidget,
-    TypeExpr,
     materialize_latent,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _CATEGORY = "model/sampling/sigmas"
 
@@ -74,6 +52,7 @@ class SplitSigmas(Node):
                     Output("high_sigmas", _SIGMAS),
                     Output("low_sigmas", _SIGMAS),
                 ),
+                display_name="Split Sigmas",
             ),
             "SplitSigmas",
         )
@@ -102,6 +81,7 @@ class SplitSigmasDenoise(Node):
                     Output("high_sigmas", _SIGMAS),
                     Output("low_sigmas", _SIGMAS),
                 ),
+                display_name="Split Sigmas Denoise",
             ),
             "SplitSigmasDenoise",
         )
@@ -126,6 +106,7 @@ class FlipSigmas(Node):
                     Input("sigmas", _SIGMAS),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Flip Sigmas",
             ),
             "FlipSigmas",
         )
@@ -189,6 +170,7 @@ class SetFirstSigma(Node):
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Set First Sigma",
             ),
             "SetFirstSigma",
         )
@@ -232,6 +214,7 @@ class ExtendIntermediateSigmas(Node):
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Extend Intermediate Sigmas",
             ),
             "ExtendIntermediateSigmas",
         )
@@ -298,6 +281,7 @@ class SamplingPercentToSigma(Node):
                     ),
                     Output("sigma_value", _FLOAT),
                 ),
+                display_name="Sampling Percent to Sigma",
             ),
             "SamplingPercentToSigma",
         )
@@ -330,6 +314,7 @@ class ManualSigmas(Node):
                     ),
                     Output("sigmas", _SIGMAS),
                 ),
+                display_name="Manual Sigmas",
             ),
             "ManualSigmas",
         )

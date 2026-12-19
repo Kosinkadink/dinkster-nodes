@@ -6,16 +6,13 @@ import importlib
 import json
 from collections.abc import Mapping
 from dataclasses import replace
+from pathlib import PureWindowsPath
 from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    CLIP_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
     CORE_STRING,
-    MODEL_TYPE,
     AssetRef,
     AssetWidget,
     ComboWidget,
@@ -37,22 +34,15 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
+    default_pool,
     initialize_inference_process,
     obtain_resident,
     with_identity_replacement,
 )
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
+from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _MODEL_TOOLTIP = "The diffusion model the LoRA will be applied to."
 
@@ -96,7 +86,9 @@ def _strength(name: str, *, doc: str = "") -> Input:
 
 
 def _asset_input(*, doc: str = _LORA_TOOLTIP) -> Input:
-    return Input("lora_name", _ASSET, widget=AssetWidget(kind="model/lora"), tooltip=doc)
+    return Input(
+        "lora_name", _ASSET, label="LoRA", widget=AssetWidget(kind="model/lora"), tooltip=doc
+    )
 
 
 def _ram_bytes(value: Any) -> int:
@@ -130,11 +122,13 @@ def _load_weights(lora_name: object, *, bypass: bool) -> Any:
         separators=(",", ":"),
     )
     utils = importlib.import_module("dinkster_inference.utils")
-    return obtain_resident(
+    weights = obtain_resident(
         key,
         lambda: utils.load_torch_file(path, safe_load=True, return_metadata=not bypass),
         ram_bytes=_ram_bytes,
     )
+    default_pool().label(weights, f"LoRA: {PureWindowsPath(lora_name.name).name}")
+    return weights
 
 
 def _apply_lora(
@@ -148,6 +142,13 @@ def _apply_lora(
 ) -> tuple[Any, Any]:
     if strength_model == 0 and strength_clip == 0:
         return model, clip
+    native = getattr(model, "with_native_lora", None)
+    if native is not None:
+        if bypass or strength_clip != 0:
+            raise ValueError("Native LoRAs require static model-only loading")
+        if not isinstance(lora_name, (AssetRef, LocalAssetRef)):
+            raise TypeError("lora_name must be an AssetRef or LocalAssetRef")
+        return native(lora_name, strength_model), clip
     loaded = _load_weights(lora_name, bypass=bypass)
     sd = importlib.import_module("dinkster_inference.sd")
     if bypass:
@@ -163,7 +164,7 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
         return NodeSchema(
             node_type=node_type,
             display_name=(
-                "Load LoRA (Bypass, Model Only) (for debugging)" if bypass else "Load LoRA"
+                "Load LoRA (Bypass, Model Only) (for Debugging)" if bypass else "Load LoRA"
             ),
             category="model/loaders",
             description=(
@@ -184,10 +185,11 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
                 _strength("strength_model"),
                 Output("MODEL", _MODEL),
             ),
+            occupies=("gpu",),
         )
     return NodeSchema(
         node_type=node_type,
-        display_name="Load LoRA (Bypass) (For debugging)"
+        display_name="Load LoRA (Bypass) (for Debugging)"
         if bypass
         else "Load LoRA (Model and CLIP)",
         category="model/loaders",
@@ -212,6 +214,7 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
             Output("MODEL", _MODEL, tooltip="The modified diffusion model."),
             Output("CLIP", _CLIP, tooltip="The modified CLIP model."),
         ),
+        occupies=("gpu",),
     )
 
 
@@ -304,6 +307,7 @@ def _stack_family(doc: str) -> Group:
             Input(
                 "lora_name",
                 _ASSET,
+                label="LoRA",
                 widget=AssetWidget(kind="model/lora"),
                 tooltip="The name of the LoRA file to apply.",
             ),
@@ -351,6 +355,7 @@ class LoadLoraModel(Node):
                     _stack_family("Each row applies one LoRA to the model."),
                     Output("MODEL", _MODEL, tooltip="The modified diffusion model."),
                 ),
+                occupies=("gpu",),
             ),
             "LoadLoraModel",
         )
@@ -451,6 +456,10 @@ class LoadLoraModel(Node):
                             },
                             outputs={"MODEL": "model"},
                             discard_inputs=("opt_lora_path", "blocks", *layer_names),
+                            warning_inputs=(
+                                *(("opt_lora_path",) if drop_path else ()),
+                                *(("blocks", *layer_names) if drop_weights else ()),
+                            ),
                             warning=" ".join(
                                 text
                                 for text in (
@@ -510,6 +519,7 @@ class LoadLoraTextEncoder(Node):
                     _stack_family("Each row applies one LoRA to the text encoder."),
                     Output("CLIP", _CLIP, tooltip="The modified CLIP text encoder."),
                 ),
+                occupies=("gpu",),
             ),
             "LoadLoraTextEncoder",
         )

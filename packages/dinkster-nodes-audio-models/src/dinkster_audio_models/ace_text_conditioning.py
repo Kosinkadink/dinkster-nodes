@@ -6,13 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -22,27 +15,20 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _CATEGORY = "model/conditioning/ace"
 
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 _LANGUAGES = (
     "ar",
@@ -143,6 +129,8 @@ class TextEncodeAceStepAudio(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
+            display_name="Text Encode ACE-Step Audio",
         )
         return with_identity_replacement(schema, "TextEncodeAceStepAudio")
 
@@ -247,6 +235,8 @@ class TextEncodeAceStepAudio15(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
+            display_name="Text Encode ACE-Step Audio 1.5",
         )
         return with_identity_replacement(schema, "TextEncodeAceStepAudio1.5")
 

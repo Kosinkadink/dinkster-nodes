@@ -2,17 +2,9 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     ComboWidget,
     Input,
     Node,
@@ -20,7 +12,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
@@ -28,33 +19,17 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CATEGORY = "model/conditioning/hunyuan video"
-
-
-def _integer(name: str, default: int, minimum: int, *, step: int | None = None) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=16384 if name != "batch_size" else 4096, step=step),
-    )
 
 
 def _resized_start_image(start_image: object, length: int, width: int, height: int) -> Any:
@@ -82,10 +57,10 @@ class HunyuanImageToVideo(Node):
             body=(
                 Input("positive", _CONDITIONING),
                 Input("vae", _VAE),
-                _integer("width", 848, 16, step=16),
-                _integer("height", 480, 16, step=16),
-                _integer("length", 53, 1, step=4),
-                _integer("batch_size", 1, 1),
+                _integer("width", 848, 16, 16384, step=16),
+                _integer("height", 480, 16, 16384, step=16),
+                _integer("length", 53, 1, 16384, step=4),
+                _integer("batch_size", 1, 1, 4096, step=None),
                 Input("start_image", _IMAGE, required=False),
                 Section(
                     "advanced",
@@ -103,6 +78,8 @@ class HunyuanImageToVideo(Node):
                 Output("positive", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
+            display_name="Hunyuan Image to Video",
         )
         return with_identity_replacement(schema, "HunyuanImageToVideo")
 
@@ -121,12 +98,8 @@ class HunyuanImageToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
-        result: dict[str, object] = {"samples": latent}
+        result = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, result["samples"])
         if start_image is not None:
             image = _resized_old_start_image(start_image, length, width, height)
             encoded = vae.encode(image)
@@ -160,16 +133,18 @@ class HunyuanVideo15ImageToVideo(Node):
                 Input("positive", _CONDITIONING),
                 Input("negative", _CONDITIONING),
                 Input("vae", _VAE),
-                _integer("width", 848, 16, step=16),
-                _integer("height", 480, 16, step=16),
-                _integer("length", 33, 1, step=4),
-                _integer("batch_size", 1, 1),
+                _integer("width", 848, 16, 16384, step=16),
+                _integer("height", 480, 16, 16384, step=16),
+                _integer("length", 33, 1, 16384, step=4),
+                _integer("batch_size", 1, 1, 4096, step=None),
                 Input("start_image", _IMAGE, required=False),
                 Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
+            display_name="Hunyuan Video 1.5 Image to Video",
         )
         return with_identity_replacement(schema, "HunyuanVideo15ImageToVideo")
 
@@ -190,10 +165,8 @@ class HunyuanVideo15ImageToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [batch_size, 32, ((length - 1) // 4) + 1, height // 16, width // 16],
-            device=management.intermediate_device(),
-        )
+        result = empty_video_latent(batch_size, 32, length, 4, height, width, 16)
+        latent = cast(Any, result["samples"])
         if start_image is not None:
             image = _resized_start_image(start_image, length, width, height)
             encoded = vae.encode(image[:, :, :, :3])
@@ -215,7 +188,7 @@ class HunyuanVideo15ImageToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)
 
 
 class HunyuanVideo15SuperResolution(Node):
@@ -249,6 +222,7 @@ class HunyuanVideo15SuperResolution(Node):
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "HunyuanVideo15SuperResolution")
 

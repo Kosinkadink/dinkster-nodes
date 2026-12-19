@@ -6,8 +6,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
     Input,
     Node,
     NodeSchema,
@@ -16,10 +14,8 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 
 
 def _number(
@@ -65,6 +61,7 @@ class ConditioningStableAudio(Node):
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
             ),
+            display_name="Conditioning Stable Audio",
         )
         return with_identity_replacement(schema, "ConditioningStableAudio")
 

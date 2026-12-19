@@ -207,6 +207,7 @@ class LoadMediaPipeFaceLandmarker(Node):
                 Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     widget=AssetWidget(
                         accept=("application/octet-stream",), kind="model/detection"
                     ),
@@ -214,6 +215,7 @@ class LoadMediaPipeFaceLandmarker(Node):
                 ),
                 Output("FACE_DETECTION_MODEL", TypeExpr.concrete(FACE_DETECTION_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LoadMediaPipeFaceLandmarker")
 
@@ -279,6 +281,7 @@ class MediaPipeFaceLandmarker(Node):
                 ),
                 Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "MediaPipeFaceLandmarker")
         rule = declared.replacements[0]

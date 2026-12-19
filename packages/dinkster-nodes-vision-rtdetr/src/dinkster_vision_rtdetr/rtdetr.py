@@ -11,7 +11,6 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    IMAGE_TYPE,
     MODEL_TYPE,
     REGION_TYPE,
     ComboOption,
@@ -28,6 +27,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 
 _COCO_CLASSES = (
     "person",
@@ -111,7 +111,6 @@ _COCO_CLASSES = (
     "hair drier",
     "toothbrush",
 )
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
 class RTDETR_detect(Node):
@@ -151,6 +150,7 @@ class RTDETR_detect(Node):
                 ),
                 Output("regions", TypeExpr.concrete(REGION_TYPE)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "RTDETR_detect")
         rule = declared.replacements[0]

@@ -6,22 +6,17 @@ from io import BytesIO
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 
 def _encode_single_frame(output_file: BytesIO, image_array: Any, crf: int) -> None:

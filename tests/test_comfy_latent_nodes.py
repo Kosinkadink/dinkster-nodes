@@ -227,7 +227,7 @@ def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
         ),
         (
             "dinkster.sd.empty_sd3_latent_image",
-            "EmptySD3LatentImage",
+            "Empty SD3 Latent Image",
             "/stable diffusion",
             ("width", "height", "batch_size"),
         ),
@@ -239,7 +239,7 @@ def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
         ),
         (
             "dinkster.misc.models.empty_chroma_radiance_latent_image",
-            "EmptyChromaRadianceLatentImage",
+            "Empty Chroma Radiance Latent Image",
             "/chroma radiance",
             ("width", "height", "batch_size"),
         ),
@@ -257,7 +257,7 @@ def test_mochi_interface_is_registered_with_temporal_widget_defaults() -> None:
         ),
         (
             "dinkster.hunyuan.empty_latent_hunyuan3_dv2",
-            "Empty Hunyuan 3D v2 Latent",
+            "Empty Hunyuan 3D V2 Latent",
             "/hunyuan 3d",
             ("resolution", "batch_size"),
         ),

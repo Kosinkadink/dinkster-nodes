@@ -95,6 +95,7 @@ class Trellis2TextureStage(Node):
                 Output("negative", conditioning),
                 Output("LATENT", latent),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Trellis2TextureStage")
 
@@ -167,6 +168,7 @@ class VaeDecodeTextureTrellis(Node):
                 ),
                 Output("voxel_colors", TypeExpr.concrete(VOXEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VaeDecodeTextureTrellis")
 

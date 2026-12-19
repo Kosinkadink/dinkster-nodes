@@ -13,10 +13,10 @@
       "displayName": "HiDream-O1 Reference Images"
     },
     "dinkster.hidream.sense_nova_conditioning": {
-      "displayName": "SenseNova conditioning"
+      "displayName": "SenseNova Conditioning"
     },
     "dinkster.hidream.sense_nova_interleave_decode": {
-      "displayName": "SenseNova interleave decode"
+      "displayName": "SenseNova Interleave Decode"
     }
   },
   "searchTerms": {

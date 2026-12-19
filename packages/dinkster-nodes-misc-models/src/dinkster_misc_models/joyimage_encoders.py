@@ -7,11 +7,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_STRING,
-    IMAGE_TYPE,
-    VAE_TYPE,
     Group,
     Input,
     Item,
@@ -20,13 +15,17 @@ from dinkster_api.v1 import (
     NodeSchema,
     Numbered,
     Output,
-    StringWidget,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 BUCKETS_1024 = (
     (512, 1792),
@@ -80,16 +79,6 @@ BUCKETS_1024 = (
     (2048, 512),
 )
 
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
 
 def _bucket(height: int, width: int) -> tuple[int, int]:
     ratio = height / width
@@ -117,7 +106,7 @@ class TextEncodeJoyImageEdit(Node):
             category="model/conditioning/joyimage",
             body=(
                 Input("clip", _CLIP),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input("vae", _VAE, required=False),
                 Group(
                     "images",
@@ -128,6 +117,8 @@ class TextEncodeJoyImageEdit(Node):
                 ),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            occupies=("gpu",),
+            display_name="Text Encode JoyImage Edit",
         )
         return with_identity_replacement(schema, "TextEncodeJoyImageEdit")
 

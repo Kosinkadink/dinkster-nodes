@@ -7,16 +7,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    GUIDER_TYPE,
-    LATENT_TYPE,
-    MODEL_TYPE,
-    NOISE_TYPE,
-    SAMPLER_TYPE,
-    SIGMAS_TYPE,
     BooleanWidget,
     Input,
     Node,
@@ -24,42 +14,23 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import GUIDER as _GUIDER
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import NOISE as _NOISE
+from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_GUIDER = TypeExpr.concrete(GUIDER_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_NOISE = TypeExpr.concrete(NOISE_TYPE)
-
-
-_SAMPLER = TypeExpr.concrete(SAMPLER_TYPE)
-
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
-
+from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
 
@@ -67,13 +38,6 @@ _MAX_SEED = 0xFFFFFFFFFFFFFFFF
 def _runtime() -> Any:
     initialize_inference_process()
     return importlib.import_module("dinkster_inference.sample")
-
-
-def _capture_x0(output: dict[str, object]) -> Any:
-    def callback(_step: int, x0: object, _samples: object, _total_steps: int) -> None:
-        output["x0"] = x0
-
-    return callback
 
 
 def _prepare_latent(
@@ -122,11 +86,15 @@ def _outputs(
     return {"output": output, "denoised_output": denoised}
 
 
-def _schema(node_type: str, inputs: tuple[Input | Section, ...]) -> NodeSchema:
+def _schema(
+    node_type: str, inputs: tuple[Input | Section, ...], *, display_name: str = ""
+) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         category="model/sampling/custom",
         body=(*inputs, Output("output", _LATENT), Output("denoised_output", _LATENT)),
+        occupies=("gpu",),
+        display_name=display_name,
     )
 
 
@@ -171,6 +139,7 @@ class SamplerCustom(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler Custom",
             ),
             "SamplerCustom",
         )
@@ -197,21 +166,21 @@ class SamplerCustom(Node):
             else sample.prepare_empty_noise(samples)
         )
         x0_output: dict[str, object] = {}
-        callback = _capture_x0(x0_output)
-        sampled = sample.sample_custom(
-            model,
-            noise,
-            cfg,
-            sampler,
-            materialize_latent(sigmas),
-            positive,
-            negative,
-            samples,
-            noise_mask=noise_mask,
-            callback=callback,
-            disable_pbar=True,
-            seed=noise_seed,
-        )
+        with sampling_callback(x0_output) as callback:
+            sampled = sample.sample_custom(
+                model,
+                noise,
+                cfg,
+                sampler,
+                materialize_latent(sigmas),
+                positive,
+                negative,
+                samples,
+                noise_mask=noise_mask,
+                callback=callback,
+                disable_pbar=True,
+                seed=noise_seed,
+            )
         return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
 
 
@@ -228,6 +197,7 @@ class SamplerCustomAdvanced(Node):
                     Input("sigmas", _SIGMAS),
                     Input("latent_image", _LATENT),
                 ),
+                display_name="Sampler Custom Advanced",
             ),
             "SamplerCustomAdvanced",
         )
@@ -241,17 +211,17 @@ class SamplerCustomAdvanced(Node):
             guider.model_patcher, latent_image
         )
         x0_output: dict[str, object] = {}
-        callback = _capture_x0(x0_output)
-        sampled = guider.sample(
-            to_runtime(noise.generate_noise(latent)),
-            samples,
-            sampler,
-            materialize_latent(sigmas),
-            denoise_mask=noise_mask,
-            callback=callback,
-            disable_pbar=True,
-            seed=noise.seed,
-        )
+        with sampling_callback(x0_output) as callback:
+            sampled = guider.sample(
+                to_runtime(noise.generate_noise(latent)),
+                samples,
+                sampler,
+                materialize_latent(sigmas),
+                denoise_mask=noise_mask,
+                callback=callback,
+                disable_pbar=True,
+                seed=noise.seed,
+            )
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())
         return cls.outputs(

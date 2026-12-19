@@ -71,6 +71,49 @@ def test_ordinary_manifest_creates_audio_latents_twice(in_process: bool) -> None
     asyncio.run(scenario())
 
 
+def test_audio_encoder_describes_the_decoded_waveform_timeline() -> None:
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference.ldm.audio.autoencoder import AudioOobleckVAE
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_inference.sd import VAE
+    from dinkster_latent.audio_vae import VAEDecodeAudio, VAEEncodeAudio
+
+    model = AudioOobleckVAE(
+        channels=4, latent_dim=3, c_mults=[1, 2], strides=[2, 4], sample_latent=False
+    ).eval()
+    for parameter in model.parameters():
+        torch.nn.init.constant_(parameter, 0.03)
+    vae = VAE(sd={})
+    vae.first_stage_model = model
+    vae.latent_dim, vae.latent_channels, vae.output_channels = 1, 3, 2
+    vae.upscale_ratio = vae.downscale_ratio = 8
+    vae.audio_sample_rate = 48000
+    vae.device = vae.output_device = torch.device("cpu")
+    vae.vae_dtype = torch.float32
+    vae.process_input = vae.process_output = lambda audio: audio
+    vae.memory_used_encode = vae.memory_used_decode = lambda shape, dtype: 1
+    vae.disable_offload = True
+    vae.patcher = ModelPatcher(model, load_device=vae.device, offload_device=vae.device)
+    waveform = torch.linspace(-0.4, 0.7, 2 * 2 * 35).reshape(2, 2, 35)
+    source = waveform.clone()
+    with torch.inference_mode():
+        latent = VAEEncodeAudio.execute(
+            audio={"waveform": waveform, "sample_rate": 48000}, vae=vae
+        )["LATENT"]
+        decoded = VAEDecodeAudio.execute(samples=latent, vae=vae)["AUDIO"]
+    assert torch.isfinite(latent["samples"]).all()
+    assert torch.isfinite(decoded["waveform"]).all()
+    description = latent["description"]
+    assert description["kind"] == "audio"
+    assert description["sample_rate"] == decoded["sample_rate"] == 48000
+    assert description["temporal"] == {"axis": 2, "first": 8, "stride": 8}
+    assert decoded["waveform"].shape[-1] == 32
+    assert latent["samples"].shape[2] * 8 == 32
+    assert torch.equal(waveform, source)
+
+
 @pytest.mark.parametrize(
     ("shape", "expected"), (((3, 7, 11), (11, 1, 3)), ((2, 8, 5, 13), (13, 5, 2)))
 )

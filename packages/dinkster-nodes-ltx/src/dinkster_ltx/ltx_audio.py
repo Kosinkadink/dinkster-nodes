@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
     CORE_FLOAT,
     CORE_INT,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -21,12 +19,58 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_latent.audio_vae import VAEEncodeAudio
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.latent_description import LatentDescription, TemporalPacking
 
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
 
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+def _describe_audio_latent(latent: Mapping[str, Any], audio_vae: Any) -> dict[str, Any]:
+    first_stage = audio_vae.first_stage_model
+    audio_models = importlib.import_module("dinkster_inference.ldm.lightricks.vae.audio_vae")
+    if not isinstance(first_stage, audio_models.AudioVAE):
+        return dict(latent)
+    vocoder = first_stage.vocoder
+    vocoders = importlib.import_module("dinkster_inference.ldm.lightricks.vocoders.vocoder")
+    if isinstance(vocoder, vocoders.VocoderWithBWE):
+        rate = Fraction(int(vocoder.output_sample_rate), int(vocoder.input_sample_rate))
+        vocoder = vocoder.vocoder
+    else:
+        rate = Fraction(1)
 
-_VAE = TypeExpr.concrete(VAE_TYPE)
+    scale, offset = 1, 0
+    for upsample in vocoder.ups:
+        stride = int(upsample.stride[0])
+        scale *= stride
+        offset = (
+            (offset - 1) * stride
+            - 2 * int(upsample.padding[0])
+            + int(upsample.dilation[0]) * (int(upsample.kernel_size[0]) - 1)
+            + int(upsample.output_padding[0])
+            + 1
+        )
+
+    shape = list(latent["samples"].shape)
+    cells = shape[2]
+    shape[2] = 1
+    first_mel = first_stage.target_shape_from_latents(shape)[2]
+    shape[2] = 2
+    stride_mel = first_stage.target_shape_from_latents(shape)[2] - first_mel
+    first = (first_mel * scale + offset) * rate
+    stride = stride_mel * scale * rate
+    temporal: TemporalPacking = {"axis": 2}
+    if first.denominator == stride.denominator == 1:
+        temporal.update(first=int(first), stride=int(stride))
+    else:
+        # BWE crops to the integer output length after converting the sample rate.
+        ends = [0, *(int(first + index * stride) for index in range(cells))]
+        temporal["sizes"] = [end - start for start, end in zip(ends, ends[1:], strict=False)]
+    description: LatentDescription = {
+        "kind": "audio",
+        "temporal": temporal,
+        "sample_rate": int(first_stage.output_sample_rate),
+    }
+    return {**latent, "description": description}
 
 
 class LTXVAudioVAEEncode(Node):
@@ -50,7 +94,10 @@ class LTXVAudioVAEEncode(Node):
 
     @classmethod
     def execute(cls, *, audio: Any, audio_vae: Any) -> Mapping[str, object]:
-        return VAEEncodeAudio.execute(audio=audio, vae=audio_vae)
+        latent = cast(
+            "Mapping[str, Any]", VAEEncodeAudio.execute(audio=audio, vae=audio_vae)["LATENT"]
+        )
+        return cls.outputs(LATENT=_describe_audio_latent(latent, audio_vae))
 
 
 class LTXVAudioVAEDecode(Node):
@@ -144,4 +191,6 @@ class LTXVEmptyLatentAudio(Node):
             ),
             device=management.intermediate_device(),
         )
-        return cls.outputs(LATENT={"samples": latent, "type": "audio"})
+        return cls.outputs(
+            LATENT=_describe_audio_latent({"samples": latent, "type": "audio"}, audio_vae)
+        )

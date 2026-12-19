@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-models"
-version = "0.0.18"
+version = "0.0.27"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.models", "devices"]
-requires = ["torch", "comfy-kitchen", "dinkster-inference", "dinkster-pack-helpers>=0.0.11,<1"]
+requires = ["torch", "comfy-kitchen", "dinkster-inference", "dinkster-pack-helpers>=0.0.21,<1"]
 
 [pack.sandbox]
 gpu = true
@@ -18,3 +18,11 @@ nodes = "dinkster_models:NODES"
 types = "dinkster_models.types:register_types"
 choices = "dinkster_models.device_routing:device_choices"
 telemetry = "dinkster_models.memory_telemetry:vram_telemetry_snapshot"
+
+[[pack.removed]]
+from = "CheckpointLoader"
+note = "Removed. Use Load Checkpoint with a self-describing checkpoint; a separate config cannot be carried over."
+
+[[pack.removed]]
+from = "DiffusersLoader"
+note = "Removed. Load Diffusers Model has no replacement for model folders. Use a checkpoint with Load Checkpoint."

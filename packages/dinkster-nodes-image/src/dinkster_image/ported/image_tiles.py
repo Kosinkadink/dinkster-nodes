@@ -8,27 +8,21 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
     Input,
     Node,
     NodeSchema,
-    NumberWidget,
     Output,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_image_channels
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _IMAGE_LIST = TypeExpr.list_of(_IMAGE)
-_INT = TypeExpr.concrete(CORE_INT)
+
 _MAX_RESOLUTION = 16_384
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
 
 
 def _grid_coords(

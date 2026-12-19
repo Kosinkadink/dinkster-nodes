@@ -11,7 +11,6 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     LATENT_TYPE,
     MASK_TYPE,
-    MODEL_TYPE,
     Input,
     MappingSource,
     Node,
@@ -26,8 +25,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 class ScaleROPE(Node):
@@ -69,6 +67,7 @@ class ScaleROPE(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Scale ROPE",
             ),
             "ScaleROPE",
         )
@@ -155,6 +154,7 @@ class DifferentialDiffusion(Node):
                             outputs={"MODEL": "MODEL", "mask:LATENT": "LATENT"},
                             discard_inputs=("multiplier",),
                             warning="" if unchanged else "The mask multiplier is not kept.",
+                            warning_inputs=() if unchanged else ("multiplier",),
                         )
                         for unchanged in (True, False)
                     ),

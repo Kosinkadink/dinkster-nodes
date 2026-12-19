@@ -20,7 +20,7 @@ from dinkster_latent.latent import (
     SplitLatentBatch,
     TransformLatent,
 )
-from dinkster_latent.latent_advanced import CombineLatents, LatentConcat
+from dinkster_latent.latent_advanced import CombineLatents, LatentConcat, LatentCut
 from dinkster_latent.latent_operations import LatentApplyOperation, LatentOperationSharpen
 from dinkster_latent.post_processing import BatchLatentsNode
 from dinkster_schema.nest import nest_inputs
@@ -395,3 +395,49 @@ def test_sharpen_refuses_video_latents_and_keeps_picture_values() -> None:
     picture = video[:, :, 1]
     result = LatentApplyOperation.execute(samples={"samples": picture}, operation=operation)
     torch.testing.assert_close(result["LATENT"]["samples"], picture)
+
+
+def test_container_info_and_spatial_cut_preserve_audio_and_refuse_time() -> None:
+    video = load_file(str(Path(__file__).parent / "fixtures/wan21-video.safetensors"))["samples"]
+    audio = torch.arange(70).reshape(1, 2, 35).float()
+    video_mask = torch.arange(video[:, :1].numel()).reshape_as(video[:, :1]).float()
+    audio_mask = torch.arange(35).reshape(1, 1, 35).float()
+    metadata = {
+        "video": {
+            "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 4}},
+            "downscale_ratio_spacial": 8,
+        },
+        "audio": {"description": {"kind": "audio"}, "sample_rate": 44100},
+    }
+    for roles in (("audio", "video"), ("video", "audio")):
+        samples = MultiStreamLatent.from_pairs(
+            (role, {"audio": audio, "video": video}[role]) for role in roles
+        )
+        masks = MultiStreamLatent.from_pairs(
+            (role, {"audio": audio_mask, "video": video_mask}[role]) for role in roles
+        )
+        latent = {"samples": samples, "noise_mask": masks, "stream_metadata": metadata}
+        info = GetLatentSize.execute(latent=latent)
+        assert (info["width"], info["height"], info["frames"], info["channels"]) == (12, 8, 3, 16)
+        assert (info["pixel_width"], info["pixel_height"], info["picture_frames"]) == (96, 64, 9)
+        for dim, selection in (
+            ("x", (..., slice(-3, -1))),
+            ("y", (..., slice(-3, -1), slice(None))),
+        ):
+            result = LatentCut.execute(samples=latent, dim=dim, index=-3, amount=2)["LATENT"]
+            torch.testing.assert_close(
+                result["samples"].by_role("video"), video[selection], atol=0, rtol=0
+            )
+            torch.testing.assert_close(
+                result["noise_mask"].by_role("video"), video_mask[selection], atol=0, rtol=0
+            )
+            torch.testing.assert_close(result["samples"].by_role("audio"), audio, atol=0, rtol=0)
+            torch.testing.assert_close(
+                result["noise_mask"].by_role("audio"), audio_mask, atol=0, rtol=0
+            )
+            assert result["stream_metadata"] == metadata
+        with pytest.raises(
+            ValueError,
+            match="^This latent holds sound and video. Separate them before cutting in time.$",
+        ):
+            LatentCut.execute(samples=latent, dim="t", index=0, amount=2)

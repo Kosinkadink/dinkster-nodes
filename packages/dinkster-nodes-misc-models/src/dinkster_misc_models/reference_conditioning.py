@@ -7,9 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
     IMAGE_TYPE,
-    LATENT_TYPE,
     VAE_TYPE,
     Input,
     Node,
@@ -19,10 +17,8 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 class InstructPixToPixConditioning(Node):
@@ -40,6 +36,8 @@ class InstructPixToPixConditioning(Node):
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
+            display_name="InstructPix2Pix Conditioning",
         )
         return with_identity_replacement(schema, "InstructPixToPixConditioning")
 

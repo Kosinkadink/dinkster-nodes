@@ -22,6 +22,8 @@ class VOIDSampler(Node):
             node_type="dinkster.void.void_sampler",
             category="model/sampling/samplers",
             body=(Output("SAMPLER", TypeExpr.concrete(SAMPLER_TYPE)),),
+            occupies=("gpu",),
+            display_name="VOID Sampler",
         )
         return with_identity_replacement(schema, "VOIDSampler")
 

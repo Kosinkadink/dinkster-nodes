@@ -1,6 +1,7 @@
 """First-party minimax model nodes."""
 
 from dinkster_api.v1 import (
+    ASSET_TYPE,
     AUDIO_TYPE,
     CLIP_TYPE,
     CONDITIONING_TYPE,
@@ -12,6 +13,7 @@ from dinkster_api.v1 import (
     comfy_resident_meta,
     default_pool,
     inference_nodes,
+    register_asset_type,
     register_audio_value_type,
     register_media_types,
     register_resident_type,
@@ -19,16 +21,34 @@ from dinkster_api.v1 import (
 )
 from dinkster_inference_wire.conditioning_wire import register_conditioning_type
 from dinkster_inference_wire.hook_values import normalize_clip_hook_owners
+from dinkster_pack_helpers.native_memory import consumers as consumers
 
 from .audio_generators import EmptyMiniMaxMusic3LatentAudio
 from .audio_music_conditioning import MiniMaxMusic3TextEncode, ReferenceTimbreAudio
 from .context_windows import MiniMaxH3ContextWindows
+from .continuation import MiniMaxH3Continue, MiniMaxH3Join
 from .image_conditioning import MiniMaxH3ImageConditioning, PH3ImageConditioning
 from .latent_upscale import MiniMaxH3LatentUpscaleWithModel
 from .minimax_h3_control import MiniMaxH3FunControlNetApply
 from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, MiniMaxH3AddGuide, MiniMaxH3ImageToVideo
 from .minimax_h3_reference import MiniMaxH3ReferenceToVideo
 from .minimax_h3_sampling import MiniMaxH3SigmaShift
+from .native import (
+    ApplyMiniMaxH3ControlLatent,
+    DecodeMiniMaxH3Audio,
+    DecodeMiniMaxH3Video,
+    LoadNativeMiniMaxH3,
+)
+
+# The ordinary pack does not install the Rust runtime.
+NATIVE_ONLY = (
+    ApplyMiniMaxH3ControlLatent,
+    DecodeMiniMaxH3Audio,
+    DecodeMiniMaxH3Video,
+    LoadNativeMiniMaxH3,
+    MiniMaxH3Continue,
+    MiniMaxH3Join,
+)
 
 NODES = (
     EmptyMiniMaxH3LatentAV,
@@ -50,6 +70,8 @@ NODES = (
 def register_types(registry: TypeRegistry) -> None:
     """Install consumed canonical codecs in this pack's isolated worker."""
     register_media_types(registry)
+    if ASSET_TYPE not in registry:
+        register_asset_type(registry, resolver_from_env())
     if AUDIO_TYPE not in registry:
         register_audio_value_type(registry, AUDIO_TYPE, resolver_from_env())
     if CONDITIONING_TYPE not in registry:
@@ -67,4 +89,4 @@ def register_types(registry: TypeRegistry) -> None:
 
 __all__ = ["NODES", "register_types"]
 
-inference_nodes(NODES)
+inference_nodes(NODES + NATIVE_ONLY)

@@ -2,15 +2,11 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_ENCODER_OUTPUT_TYPE,
     CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
     CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
     LATENT_TYPE,
     MASK_TYPE,
     MODEL_PATCH_TYPE,
@@ -33,14 +29,11 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_AUDIO = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+from dinkster_pack_helpers.declaration_types import AUDIO_ENCODER_OUTPUT as _AUDIO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class WanInfiniteTalkToVideo(Node):
@@ -120,6 +113,8 @@ class WanInfiniteTalkToVideo(Node):
                 Output("latent", TypeExpr.concrete(LATENT_TYPE)),
                 Output("trim_image", _INT),
             ),
+            occupies=("gpu",),
+            display_name="Wan InfiniteTalk to Video",
         )
         return with_identity_replacement(schema, "WanInfiniteTalkToVideo")
 
@@ -148,7 +143,6 @@ class WanInfiniteTalkToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         utils = importlib.import_module("dinkster_inference.utils")
         runtime = importlib.import_module("dinkster_inference.ldm.wan.model_multitalk")
         extension = importlib.import_module("dinkster_inference.patcher_extension")
@@ -168,10 +162,8 @@ class WanInfiniteTalkToVideo(Node):
                 )
             ref_masks = torch.cat([materialize_image(mask_1), materialize_image(mask_2)])
 
-        latent = torch.zeros(
-            [1, 16, ((length - 1) // 4) + 1, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
+        output = empty_video_latent(1, 16, length, 4, height, width, 8)
+        latent = cast(Any, output["samples"])
         concat_latent_image: Any = None
         if start_image is not None:
             image = utils.common_upscale(
@@ -289,6 +281,6 @@ class WanInfiniteTalkToVideo(Node):
             model=patched,
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=output,
             trim_image=trim_image,
         )

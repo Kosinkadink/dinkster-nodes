@@ -149,7 +149,7 @@ class WeVisOneDetect(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.llm.wevisone_detect",
-            display_name="WeVisOne-VL detect",
+            display_name="WeVisOne-VL Detect",
             category="image/detection",
             search_terms=("wevisone", "segment", "matting", "grounding", "pointing", "ocr"),
             body=(
@@ -195,6 +195,7 @@ class WeVisOneDetect(Node):
                 ),
                 Output("text", TypeExpr.concrete(CORE_STRING)),
             ),
+            occupies=("gpu",),
         )
         declared = with_identity_replacement(schema, "WeVisOneDetect")
         rule = declared.replacements[0]

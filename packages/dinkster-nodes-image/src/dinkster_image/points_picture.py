@@ -6,9 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
-    POINTS_TYPE,
     Choice,
     CustomWidgetDescriptor,
     Editor,
@@ -19,14 +16,13 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
-    TypeExpr,
     coerce_points,
     materialize_image,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
 
-_INT = TypeExpr.concrete(CORE_INT)
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_POINTS = TypeExpr.concrete(POINTS_TYPE)
 _EMPTY_POINTS: dict[str, Any] = {"width": 512, "height": 512, "frames": [[]]}
 
 

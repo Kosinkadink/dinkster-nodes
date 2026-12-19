@@ -49,6 +49,7 @@ class FrameInterpolate(Node):
                 ),
                 Output("IMAGE", TypeExpr.concrete(IMAGE_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "FrameInterpolate")
 

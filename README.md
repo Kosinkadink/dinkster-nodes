@@ -1,11 +1,9 @@
 # dinkster-nodes
 
-First-party Dinkster node packs and their shared helper library. Engine and
-extension API dependencies come from published wheels, not an engine checkout.
-The development workspace records their exact artifact URLs and hashes in
-`pyproject.toml` and `uv.lock`. Pack manifests retain their own engine requirements
-and versions. Declaration-branch development overlays the landed engine source
-after the locked install; published-install and admission inputs stay unchanged.
+First-party Dinkster node packs and their shared helper library. The development
+lock builds the engine and API from the same commit so native workers can
+reclaim memory. Publication and upstream compatibility checks use the release
+wheels pinned under `tool.dinkster.published` in `pyproject.toml`.
 
 ## Development
 
@@ -13,29 +11,54 @@ Install uv, then run:
 
 ```sh
 uv sync --locked --all-packages
-uv pip install -r scripts/declaration-development-requirements.txt
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync pyright
 uv run --no-sync pyright --pythonplatform Windows
 CUDA_VISIBLE_DEVICES="" DINKSTER_ACCELERATOR=cpu uv run --no-sync pytest tests
+CUDA_VISIBLE_DEVICES="" DINKSTER_ACCELERATOR=cpu uv run --no-sync pytest packages/dinkster-nodes-*/tests
 ```
 
-Run each package's tests in a separate pytest process, for example:
-
-```sh
-CUDA_VISIBLE_DEVICES="" DINKSTER_ACCELERATOR=cpu uv run --no-sync pytest packages/dinkster-nodes-audio/tests
-```
-
-Package test directories reuse module names and contain package-local fixtures;
-collecting every package in one pytest process creates import collisions.
+Run root and package tests in separate processes because they reuse module names.
 The workspace selects CPU PyTorch wheels on Linux and Windows. Installed engine
 dependencies are ordinary wheels; local editable installs are limited to packs
 and the helper library in `packages/`.
 
 Hosted pull-request and main checks use the same locked workspace. Root and
-package tests each run in four disjoint file shards, with each package in its
-own pytest process. Shader tests use the CPU software renderer.
+package tests each run in two disjoint file shards. Shader tests use the CPU
+software renderer.
+
+## Native MiniMax worker
+
+Use a separate environment for native H3. The local `+native` wheels expose
+the existing H3, model-only LoRA, CLIP Text Encode and KSampler nodes. They
+share package names with the full Torch wheels, so never mix the two sets or
+publish local builds. The engine reads the pack version from the manifest and
+records the local wheel version separately as its source.
+
+On Linux, set `RUNTIME_WHEEL` to the matching platform wheel built from
+`dinkster-runtime` with its CUDA FFI library. Use a new output directory:
+
+```sh
+uv run --script scripts/build_native_worker.py /tmp/native-packs
+UV_PROJECT_ENVIRONMENT=.venv-native uv sync --locked --only-group native-worker --python 3.12
+uv pip install --python .venv-native/bin/python "$RUNTIME_WHEEL" /tmp/native-packs/*.whl
+uv pip check --python .venv-native/bin/python
+.venv-native/bin/python -I -c 'from dinkster_api.v1 import device_reclaimer; import dinkster_minimax, dinkster_runtime, tokenizers'
+```
+
+Keep the engine and API at the locked revision. Two development builds report
+0.0.21, but only the paired build provides `device_reclaimer`. Dependency
+resolution accepts both. The import check rejects the incompatible build
+before worker startup. Verify the hook in the first eligible release before
+using a published version in place of the lock.
+
+Prepare the four installed pack catalogs and serve them in one isolated
+worker group with `require_catalog=True`. This keeps model and encoder handles
+in one process and lets the next job replace a crashed worker. Use the simple
+schedule and full denoise. This setup does not change the server's default pack list.
+
+## Publication
 
 Building or testing a pack does not submit it to the public registry.
 Pull requests, merge groups and forks cannot publish.

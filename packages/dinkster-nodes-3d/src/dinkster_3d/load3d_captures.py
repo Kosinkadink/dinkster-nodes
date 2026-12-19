@@ -72,7 +72,7 @@ class Load3D(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.3d.load3_d",
-            display_name="Load 3D & Animation",
+            display_name="Load 3D and Animation",
             category="3d",
             body=(
                 Input(
@@ -132,6 +132,7 @@ class Load3D(Node):
                     ),
                 ),
             ),
+            search_terms=("Load 3D & Animation",),
         )
         return with_identity_replacement(schema, "Load3D")
 

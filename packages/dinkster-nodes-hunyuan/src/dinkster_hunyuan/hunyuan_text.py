@@ -20,6 +20,7 @@ from dinkster_api.v1 import (
     materialize_clip_vision_output,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 _PROMPT_TEMPLATE_ENCODE_VIDEO_I2V = (
     "<|start_header_id|>system<|end_header_id|>\n\n<image>\n"
@@ -78,7 +79,7 @@ class TextEncodeHunyuanVideo_ImageToVideo(Node):
                 Input(
                     "prompt",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Section(
                     "advanced",
@@ -99,6 +100,7 @@ class TextEncodeHunyuanVideo_ImageToVideo(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Text Encode Hunyuan Video Image to Video",
         )
         return with_identity_replacement(schema, "TextEncodeHunyuanVideo_ImageToVideo")
 

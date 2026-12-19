@@ -31,11 +31,10 @@ from dinkster_api.v1 import (
     report_preview,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
 from PIL import Image
 
 from .native_support import image_array
-
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 
 
 def _compare_images(*, image_a: object = None, image_b: object = None) -> Mapping[str, object]:
@@ -112,6 +111,11 @@ class NativeImageCompare(Node):
                                 "image_b": MappingSource.link("images.image1"),
                             },
                             discard_inputs=("mask", "fps", "images.image2", "images.image3"),
+                            warning_inputs=(
+                                "fps",
+                                *(("images.image2", "images.image3") if extra else ()),
+                                *(("mask",) if mask else ()),
+                            ),
                             warning=" ".join(
                                 (
                                     "The playback rate is not kept.",

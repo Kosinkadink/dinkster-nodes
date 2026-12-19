@@ -5,21 +5,18 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    LATENT_TYPE,
     Input,
     LatentStream,
     MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.latent_description import latent_metadata
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
 
 
 def _streams(value: object) -> tuple[object, object]:
@@ -41,7 +38,7 @@ class LTXVConcatAVLatent(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.ltx.ltxv_concat_av_latent",
-            display_name="Concat AV Latent",
+            display_name="Concatenate AV Latent",
             description=(
                 "Merge a video latent and an audio latent into a joint AV latent "
                 "(any AV model, e.g. LTXV or MiniMax H3)."
@@ -52,6 +49,7 @@ class LTXVConcatAVLatent(Node):
                 Input("audio_latent", _LATENT),
                 Output("LATENT", _LATENT, label="latent"),
             ),
+            search_terms=("Concat AV Latent",),
         )
         return with_identity_replacement(schema, "LTXVConcatAVLatent")
 

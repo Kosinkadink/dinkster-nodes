@@ -33,6 +33,7 @@ class FrameInterpolationModelLoader(Node):
                 Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     tooltip=(
                         "Select a frame interpolation model to load. Models must be placed "
                         "in the 'frame_interpolation' folder."
@@ -43,6 +44,7 @@ class FrameInterpolationModelLoader(Node):
                 ),
                 Output("INTERP_MODEL", TypeExpr.concrete(INTERP_MODEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "FrameInterpolationModelLoader")
 

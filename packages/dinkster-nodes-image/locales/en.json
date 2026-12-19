@@ -1,7 +1,7 @@
 {
   "nodes": {
     "dinkster.image.split_image_channels": {
-      "displayName": "Split image channels"
+      "displayName": "Split Image Channels"
     },
     "dinkster.image.image_compare": {
       "displayName": "Compare Images"
@@ -55,7 +55,7 @@
       "displayName": "Load Images"
     },
     "dinkster.image.image_blur": {
-      "displayName": "Blur Image"
+      "displayName": "Blur Image or Mask"
     },
     "dinkster.image.image_quantize": {
       "displayName": "Quantize Image"

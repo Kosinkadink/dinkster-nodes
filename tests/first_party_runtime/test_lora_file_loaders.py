@@ -14,6 +14,7 @@ from dinkster_models import lora_file_loaders as loaders
 class _VerifiedAsset:
     def __init__(self) -> None:
         self.digest = "digest"
+        self.name = "collection/adapter.safetensors"
         self.local_path_calls = 0
 
     def local_path(self) -> Path:
@@ -24,6 +25,7 @@ class _VerifiedAsset:
 class _LocalAsset:
     def __init__(self) -> None:
         self.binding = "mount:lora.safetensors"
+        self.name = "lora.safetensors"
         self.local_path_calls = 0
 
     def local_path(self) -> Path:
@@ -89,6 +91,7 @@ def test_normal_loader_forwards_metadata_and_revalidates_before_resident_lookup(
         model="model", clip="clip", lora_name=asset, strength_model=-0.5, strength_clip=1.25
     ) == {"MODEL": "patched-model", "CLIP": "patched-clip"}
     assert asset.local_path_calls == 1
+    assert loaders.default_pool().details()[0].display_name == "LoRA: adapter.safetensors"
     assert events[0] == "initialize"
     assert events[1][0] == "resident"
     assert events[1][1] == '{"purpose":"lora-weights","asset":["verified","digest"]}'

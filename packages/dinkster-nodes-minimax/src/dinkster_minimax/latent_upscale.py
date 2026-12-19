@@ -30,7 +30,7 @@ class MiniMaxH3LatentUpscaleWithModel(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.minimax.mini_max_h3_latent_upscale_with_model",
-                display_name="MiniMax H3 latent upscale with model",
+                display_name="MiniMax H3 Latent Upscale with Model",
                 category="model/latent/minimax",
                 description="Resizes the video latent with an upscale model; audio is unchanged.",
                 body=(
@@ -50,6 +50,7 @@ class MiniMaxH3LatentUpscaleWithModel(Node):
                     ),
                     Output("LATENT", latent),
                 ),
+                occupies=("gpu",),
             ),
             "MiniMaxH3LatentUpscaleWithModel",
         )

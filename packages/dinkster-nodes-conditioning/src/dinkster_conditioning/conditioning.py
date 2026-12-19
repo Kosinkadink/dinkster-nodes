@@ -8,11 +8,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    MASK_TYPE,
     ComboWidget,
     Input,
     MappingSource,
@@ -31,23 +26,13 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
 
 _CATEGORY = "model/conditioning/transform"
-
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 
 
 def _number(
@@ -66,7 +51,13 @@ def _number(
     )
 
 
-def _schema(node_type: str, display_name: str, inputs: tuple[Input, ...]) -> NodeSchema:
+def _schema(
+    node_type: str,
+    display_name: str,
+    inputs: tuple[Input, ...],
+    *,
+    search_terms: tuple[str, ...] = (),
+) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         display_name=display_name,
@@ -75,6 +66,7 @@ def _schema(node_type: str, display_name: str, inputs: tuple[Input, ...]) -> Nod
             *inputs,
             Output("CONDITIONING", _CONDITIONING),
         ),
+        search_terms=search_terms,
     )
 
 
@@ -236,11 +228,12 @@ class ConditioningConcat(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.conditioning.conditioning_concat",
-                "Conditioning (Concat)",
+                "Conditioning (Concatenate)",
                 (
                     Input("conditioning_to", _CONDITIONING),
                     Input("conditioning_from", _CONDITIONING),
                 ),
+                search_terms=("Conditioning (Concat)",),
             ),
             "ConditioningConcat",
         )
@@ -513,7 +506,7 @@ class ConditioningSetTimestepRange(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.conditioning.conditioning_set_timestep_range",
-                "",
+                "Conditioning Set Timestep Range",
                 (
                     Input("conditioning", _CONDITIONING),
                     _number("start", _FLOAT, 0.0, 0.0, 1.0, 0.001),

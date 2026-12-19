@@ -7,11 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
     BooleanWidget,
     Choice,
     ComboWidget,
@@ -26,15 +21,14 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementPredicate,
     ReplacementRule,
-    TypeExpr,
     materialize_image,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOL
+from dinkster_pack_helpers.declaration_types import COMBO as COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
 
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-BOOL = TypeExpr.concrete(CORE_BOOLEAN)
-COMBO = TypeExpr.concrete(CORE_COMBO)
 ENCODINGS = ("8-bit RGB", "10-bit RGB (RGB10A2)")
 QUALITY = (
     "BICUBIC",
@@ -174,6 +168,7 @@ class RTXVideoSuperResolution(Node):
                     "upscaled_images",
                 ),
             ),
+            occupies=("gpu",),
         )
 
     @classmethod
@@ -258,6 +253,7 @@ class RTXTrueHDR(Node):
                     ),
                 ),
             ),
+            occupies=("gpu",),
         )
 
     @classmethod
@@ -371,6 +367,7 @@ class RTXVideoFrameGeneration(Node):
                     "interpolated_images",
                 ),
             ),
+            occupies=("gpu",),
         )
 
     @classmethod

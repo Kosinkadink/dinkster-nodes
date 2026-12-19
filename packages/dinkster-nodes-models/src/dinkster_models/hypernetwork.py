@@ -117,6 +117,7 @@ class HypernetworkLoader(Node):
                     Input(
                         "hypernetwork_name",
                         TypeExpr.concrete(ASSET_TYPE),
+                        label="hypernetwork",
                         widget=AssetWidget(
                             kind="model/hypernetwork", accept=("application/octet-stream",)
                         ),
@@ -129,6 +130,7 @@ class HypernetworkLoader(Node):
                     ),
                     Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
                 ),
+                occupies=("gpu",),
             ),
             "HypernetworkLoader",
         )

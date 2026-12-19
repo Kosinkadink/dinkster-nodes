@@ -6,13 +6,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    POINTS_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -25,22 +18,16 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 from .wan_move_tracks import points_tensors
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_POINTS = TypeExpr.concrete(POINTS_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
 
 
 def _positions(tracks: Any, visibility: Any, ratios: list[int], height: int, width: int) -> Any:
@@ -118,6 +105,8 @@ class WanMoveTrackToVideo(Node):
                 Output("negative", _CONDITIONING),
                 Output("latent", _LATENT),
             ),
+            occupies=("gpu",),
+            display_name="WanMove Track to Video",
         )
         return with_identity_replacement(schema, "WanMoveTrackToVideo")
 
@@ -139,11 +128,7 @@ class WanMoveTrackToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         if start_image is not None:
             utils = importlib.import_module("dinkster_inference.utils")
             image = utils.common_upscale(
@@ -162,7 +147,7 @@ class WanMoveTrackToVideo(Node):
             full[: image.shape[0]] = image
             encoded = vae.encode(full[:, :, :, :3])
             mask = torch.ones(
-                (1, 1, latent.shape[2], encoded.shape[-2], encoded.shape[-1]),
+                (1, 1, latent["frame_count_latent"], encoded.shape[-2], encoded.shape[-1]),
                 device=image.device,
                 dtype=image.dtype,
             )
@@ -187,4 +172,4 @@ class WanMoveTrackToVideo(Node):
                 conditioning_set_values(positive, values),
                 conditioning_set_values(negative, values),
             )
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=latent)

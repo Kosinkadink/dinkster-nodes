@@ -10,11 +10,8 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
-    LAYERS_TYPE,
     MASK_TYPE,
     BooleanWidget,
     ComboWidget,
@@ -37,6 +34,9 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LAYERS as _LAYERS
 
 _BLEND_MODES = (
     "normal",
@@ -66,9 +66,8 @@ _BLEND_MODES = (
     "color",
     "luminosity",
 )
-_INT = TypeExpr.concrete(CORE_INT)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_LAYERS = TypeExpr.concrete(LAYERS_TYPE)
+
+
 _MAX_RESOLUTION = 16_384
 
 

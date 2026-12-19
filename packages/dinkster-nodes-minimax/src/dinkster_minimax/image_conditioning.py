@@ -28,13 +28,13 @@ from dinkster_api.v1 import (
     Numbered,
     NumberWidget,
     Output,
-    StringWidget,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 def _rounded_size(width: int, height: int, scale: float) -> tuple[int, int]:
@@ -91,7 +91,7 @@ class MiniMaxH3ImageConditioning(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.minimax.mini_max_h3_image_conditioning",
-                display_name="MiniMax H3 image conditioning",
+                display_name="MiniMax H3 Image Conditioning",
                 category="model/conditioning/minimax",
                 description=(
                     "Text-to-image, or with images an edit guided by them. "
@@ -103,7 +103,7 @@ class MiniMaxH3ImageConditioning(Node):
                     Input(
                         "prompt",
                         TypeExpr.concrete(CORE_STRING),
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        widget=EMBEDDING_PROMPT,
                     ),
                     *tuple(
                         Input(
@@ -163,7 +163,14 @@ class MiniMaxH3ImageConditioning(Node):
         latent = torch.zeros(
             (1, 24, 1, height // 16, width // 16), device=management.intermediate_device()
         )
-        return cls.outputs(positive=cond, LATENT={"samples": latent})
+        return cls.outputs(
+            positive=cond,
+            LATENT={
+                "samples": latent,
+                "description": {"kind": "picture"},
+                "downscale_ratio_spacial": 16,
+            },
+        )
 
 
 class PH3ImageConditioning(Node):
@@ -184,7 +191,7 @@ class PH3ImageConditioning(Node):
             replace(
                 schema,
                 node_type="dinkster.minimax.ph3_image_conditioning",
-                display_name="PH3 image conditioning",
+                display_name="PH3 Image Conditioning",
                 body=body,
                 replacements=(),
                 description=(

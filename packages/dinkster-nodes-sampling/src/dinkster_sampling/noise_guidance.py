@@ -7,9 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
     CORE_INT,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -20,11 +18,8 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 class EpsilonScaling(Node):

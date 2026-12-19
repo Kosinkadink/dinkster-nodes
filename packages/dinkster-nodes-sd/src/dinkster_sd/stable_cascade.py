@@ -7,11 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
     CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -23,14 +19,10 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 _STAGES = (Output("stage_c", _LATENT), Output("stage_b", _LATENT))
 
@@ -102,6 +94,7 @@ class StableCascade_StageC_VAEEncode(Node):
                 Section("advanced", label="Advanced", collapsed=True, rows=(_COMPRESSION,)),
                 *_STAGES,
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "StableCascade_StageC_VAEEncode")
 
@@ -138,6 +131,7 @@ class StableCascade_StageB_Conditioning(Node):
                 Input("stage_c", _LATENT),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            display_name="Stable Cascade Stage B Conditioning",
         )
         return with_identity_replacement(schema, "StableCascade_StageB_Conditioning")
 
@@ -167,6 +161,8 @@ class StableCascade_SuperResolutionControlnet(Node):
                 Output("controlnet_input", _IMAGE),
                 *_STAGES,
             ),
+            occupies=("gpu",),
+            display_name="Stable Cascade Super Resolution ControlNet",
         )
         return with_identity_replacement(schema, "StableCascade_SuperResolutionControlnet")
 

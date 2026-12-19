@@ -7,12 +7,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    LATENT_TYPE,
-    MODEL_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -21,33 +15,23 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_latent,
     prepare_sampling_model,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
 
 
 def _combo(name: str, options: tuple[str, ...]) -> Input:
@@ -55,20 +39,6 @@ def _combo(name: str, options: tuple[str, ...]) -> Input:
         name,
         _COMBO,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
-    )
-
-
-def _integer(
-    name: str,
-    default: int,
-    minimum: int,
-    maximum: int,
-) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum),
     )
 
 
@@ -89,6 +59,28 @@ def _sample(
     last_step: int | None,
     force_full_denoise: bool,
 ) -> Mapping[str, object]:
+    native = getattr(model, "sample_native", None)
+    if native is not None:
+        if (
+            scheduler != "simple"
+            or denoise != 1
+            or disable_noise
+            or start_step is not None
+            or last_step is not None
+            or force_full_denoise
+        ):
+            raise ValueError(
+                "Native sampling requires a simple schedule and full denoise from noise"
+            )
+        return native(
+            latent=latent_image,
+            positive=positive,
+            negative=negative,
+            seed=seed,
+            steps=steps,
+            cfg=cfg,
+            sampler=sampler_name,
+        )
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")
@@ -109,26 +101,27 @@ def _sample(
         if disable_noise
         else sampling.prepare_noise(latent, seed, source.get("batch_index"))
     )
-    result = sampling.sample(
-        model,
-        noise,
-        steps,
-        cfg,
-        sampler_name,
-        scheduler,
-        positive,
-        negative,
-        latent,
-        denoise=denoise,
-        disable_noise=disable_noise,
-        start_step=start_step,
-        last_step=last_step,
-        force_full_denoise=force_full_denoise,
-        noise_mask=to_runtime(source.get("noise_mask")),
-        callback=None,
-        disable_pbar=True,
-        seed=seed,
-    )
+    with sampling_callback() as callback:
+        result = sampling.sample(
+            model,
+            noise,
+            steps,
+            cfg,
+            sampler_name,
+            scheduler,
+            positive,
+            negative,
+            latent,
+            denoise=denoise,
+            disable_noise=disable_noise,
+            start_step=start_step,
+            last_step=last_step,
+            force_full_denoise=force_full_denoise,
+            noise_mask=to_runtime(source.get("noise_mask")),
+            callback=callback,
+            disable_pbar=True,
+            seed=seed,
+        )
     output = dict(source)
     sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
@@ -185,6 +178,8 @@ class KSampler(Node):
                     ),
                     Output("LATENT", _LATENT, tooltip="The denoised latent."),
                 ),
+                occupies=("gpu",),
+                display_name="K Sampler",
             ),
             "KSampler",
         )
@@ -230,7 +225,7 @@ class KSamplerAdvanced(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.k_sampler_advanced",
-                display_name="KSampler (Advanced)",
+                display_name="K Sampler (Advanced)",
                 category="model/sampling",
                 body=(
                     Input("model", _MODEL),
@@ -285,6 +280,8 @@ class KSamplerAdvanced(Node):
                     ),
                     Output("LATENT", _LATENT),
                 ),
+                occupies=("gpu",),
+                search_terms=("KSampler (Advanced)",),
             ),
             "KSamplerAdvanced",
         )

@@ -9,9 +9,7 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
-    CORE_FLOAT,
     CORE_INT,
-    MODEL_TYPE,
     BooleanWidget,
     Input,
     MappingSource,
@@ -27,11 +25,8 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 def optimized_scale(positive: Any, negative: Any) -> Any:
@@ -54,6 +49,7 @@ class CFGZeroStar(Node):
                     Input("model", _MODEL),
                     Output("MODEL", _MODEL, label="patched model"),
                 ),
+                display_name="CFG Zero Star",
             ),
             "CFGZeroStar",
         )
@@ -94,6 +90,7 @@ class CFGZeroStar(Node):
                             inputs={"model": MappingSource.copy("model")},
                             outputs={"MODEL": "MODEL"},
                             discard_inputs=("use_zero_init", "zero_init_steps"),
+                            warning_inputs=() if disabled else ("use_zero_init", "zero_init_steps"),
                             warning=(
                                 "The guidance correction changes, so sampling results change."
                                 + (
@@ -147,6 +144,7 @@ class CFGNorm(Node):
                     ),
                     Output("MODEL", _MODEL, label="patched model"),
                 ),
+                display_name="CFG Norm",
             ),
             "CFGNorm",
         )
@@ -481,6 +479,7 @@ class RenormCFG(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Renorm CFG",
             ),
             "RenormCFG",
         )

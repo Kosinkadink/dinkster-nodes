@@ -24,24 +24,6 @@ processes each mask frame independently. Components use selectable 4- or
 8-neighbor connectivity; areas below `minimum_area` are removed, areas equal to
 the boundary are retained, and all unremoved float values stay unchanged. Hole
 fill treats only 4-neighbor background connected to the frame border as outside.
-Preprocessors cover Canny and pyramid edges, standard line art, scribble and
-XDoG, binary thresholding, palette and grayscale hints, content shuffle, tile
-hints, inpaint sentinels, and pixel-perfect resolution calculation. Operation
-selectors keep related behavior on one node, while adaptive control-hint
-resizing preserves categorical maps, binary edges, and continuous images. The
-pack also owns stable schemas for model-backed HED, realistic/anime/manga line
-art, AnyLine, TEED, M-LSD, and depth preprocessing. Separately installed model
-packs provide their execution and populate their provider selectors. The same
-owner-schema pattern covers the model-backed vision capabilities:
-`dinkster.detection.detect` (prompted object detection producing detections;
-`max_results` limits each frame independently, with default count and
-source-compatible slice-stop modes), `dinkster.detection.segment` (detection boxes
-prompting a segmentation model, returning the detections carrying masks),
-`dinkster.detection.segment_text` (text-prompted detection and segmentation in one
-operation),
-`dinkster.image.matte` (foreground alpha matting), and `dinkster.detection.track`
-(video object tracking producing one per-frame-batched mask per tracked
-object). Each refuses execution until a provider pack is installed.
 
 `dinkster.image.resize` describes the requested result rather than a source node
 pack's mechanics. It accepts images or masks, optional companion masks, and
@@ -53,23 +35,22 @@ native, KJNodes, and Essentials workflows migrate to this single schema.
 `Crop` provides steady or following selections for images, masks and videos.
 `Paste Back` places cropped images into each supplied region, with soft mask
 coverage and optional feathering. A single regions frame applies to every
-image in a batch.
+image in a batch. Saved documents without an antialias setting migrate to off;
+new nodes and executable API graphs that omit it use on. API callers preserving
+the older fitting must send `antialias: false` explicitly.
 
-Graph-native composition uses `dinkster.layers` as the ordered runtime value and
+Graph-native composition uses structural `LAYERS` as the ordered runtime value and
 keeps source pixels in graph topology. Add Layer appends an image batch and its
 native placement, Layers From Bounding Boxes maps image frames to regions or
 detections, and Create Layered Image renders up to 50 expanded layers on a
-bounded canvas. Its strict `dinkster.compositor` value stores only a versioned edit
+bounded canvas. Its `COMPOSITOR` value stores a versioned edit
 recipe. The recipe is replayed when its ordered source fingerprints match;
 otherwise execution reports stale state and renders the native placements.
 Rendering supports per-layer previews, transparency masks, transforms, 20
 blend modes, and perceptual or linear-light color math.
 
 Structural tensor `LAYERS` values use the existing portable tensor materializer
-before conversion to an image document. The separate-worker transport keeper is
-`tests/test_image_compositor.py::test_pack_compositor_executes_tensor_layers_through_separate_worker`.
-It covers engine-encoded empty, default and edited compositor values, exact
-output pixels and masks, and refusal of malformed compositor payloads.
+before conversion to an image document.
 
 The compositor widget codec and recipe normalization live in the shared
 `dinkster-image-document` module and cross the pack-author API. The default
@@ -79,8 +60,8 @@ can wrap literals before starting the isolated image worker.
 The `dinkster.compositor.state` event's `documentDigest` identifies the canonical
 input document, before commands or color-space overrides. Its `document` is
 the post-edit preview. Apply sends the input digest with commands relative to
-that input; preview edits do not change the replay identity. Both compositor
-nodes attach the original canonical bytes to successful execution for host
+that input; preview edits do not change the replay identity. The compositor
+attaches the original canonical bytes to successful execution for host
 validation and digest-based retrieval, without exporting to an output folder.
 
 GLSL Shader executes GLSL ES 3.00 fragment shaders in a fresh ANGLE child
@@ -92,10 +73,8 @@ On passes after the first, `u_image0` reads the previous pass's `fragColor0`.
 available on Linux and Windows x86-64/ARM64 and macOS ARM64; unsupported ANGLE
 platforms refuse with an explicit runtime error.
 
-Preprocessor and pose-rendering parity are pinned to comfyui_controlnet_aux commit
-`59b1fc411ede8623b2997855b8018f0b3b6cf49f`. Content shuffle deliberately uses
-its stored seed for every value, including zero, so cached executions remain
-deterministic instead of inheriting the reference's process-global RNG state.
+Pose-rendering parity is pinned to comfyui_controlnet_aux commit
+`59b1fc411ede8623b2997855b8018f0b3b6cf49f`.
 
 `dinkster-pack.toml` is the public composition boundary. `NODES`
 and `register_types` are host wiring, not stable Python APIs for other packs.

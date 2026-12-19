@@ -107,6 +107,7 @@ class MoGeInference(Node):
                 ),
                 Output("moge_geometry", TypeExpr.concrete(GEOMETRY_TYPE), label="geometry"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "MoGeInference")
 

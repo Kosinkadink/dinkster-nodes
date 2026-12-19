@@ -8,11 +8,6 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_INT,
-    CORE_STRING,
-    MODEL_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -30,26 +25,15 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     StringWidget,
-    TypeExpr,
     ValueTransform,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _SCHEDULES = ("standard_static", "standard_uniform", "looped_uniform", "batched")
 
@@ -337,7 +321,35 @@ class ContextWindowsManual(Node):
         split_conds_to_windows: bool = False,
         latent_retain_index_list: str = "",
         causal_window_fix: bool = True,
+        sequential_steps: int = 0,
+        sequential_carry: int = 2,
     ) -> Mapping[str, object]:
+        native = getattr(model, "with_native_context", None)
+        if native is not None:
+            if (
+                dim != 2
+                or split_conds_to_windows
+                or cond_retain_index_list
+                or latent_retain_index_list
+            ):
+                raise ValueError(
+                    "Native temporal windows require dim 2 without "
+                    "split conditioning or retained indices"
+                )
+            return cls.outputs(
+                MODEL=native(
+                    sequential_steps=sequential_steps,
+                    sequential_carry=sequential_carry,
+                    schedule=context_schedule,
+                    freenoise=freenoise,
+                    fuse_method=fuse_method,
+                    context_length=context_length,
+                    context_overlap=context_overlap,
+                    context_stride=context_stride,
+                    closed_loop=closed_loop,
+                    causal_window_fix=causal_window_fix,
+                )
+            )
         context_windows = _context_windows()
         result = model.clone()
         result.model_options["context_handler"] = context_windows.IndexListContextHandler(
@@ -353,8 +365,10 @@ class ContextWindowsManual(Node):
             split_conds_to_windows=split_conds_to_windows,
             latent_retain_index_list=latent_retain_index_list,
             causal_window_fix=causal_window_fix,
+            sequential_steps=sequential_steps,
+            sequential_carry=sequential_carry,
         )
         context_windows.create_prepare_sampling_wrapper(result)
-        if freenoise:
+        if freenoise or sequential_steps:
             context_windows.create_sampler_sample_wrapper(result)
         return cls.outputs(MODEL=result)

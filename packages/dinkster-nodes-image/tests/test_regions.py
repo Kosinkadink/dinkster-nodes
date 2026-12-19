@@ -80,3 +80,20 @@ def test_tracked_regions_keep_identity_across_frames_and_selection() -> None:
     expected[0, 0, :2] = 1
     expected[1, 0, 2:4] = 1
     np.testing.assert_array_equal(result["combined"], expected)
+
+
+def test_drawn_preview_tells_overlapping_regions_apart() -> None:
+    first, second = RegionItem(Region(4, 4, 30, 26)), RegionItem(Region(20, 14, 36, 30))
+    result = RegionsToMasks.execute(regions=Regions(((first, second),)), width=64, height=48)
+    drawn = result["drawn"]
+    assert drawn.shape == (1, 48, 64, 3)
+    blue = np.array([0x1F, 0x78, 0xB5]) / 255
+    orange = np.array([0xFF, 0x80, 0x0D]) / 255
+    np.testing.assert_allclose(drawn[0, 26, 10], blue / 2, atol=1e-3)
+    np.testing.assert_allclose(drawn[0, 40, 50], orange / 2, atol=1e-3)
+    # Where they overlap both tints show, and the first region's outline stays whole.
+    np.testing.assert_allclose(drawn[0, 27, 32], orange / 2 + blue / 4, atol=1e-3)
+    np.testing.assert_allclose(drawn[0, 22, 33], blue, atol=1e-3)
+    # A region with no id, label or score is numbered at its corner in white.
+    assert drawn[0, 5:20, 5:16].min(axis=-1).max() > 0.9
+    assert drawn[0, 32:42, 40:54].max() < 0.6

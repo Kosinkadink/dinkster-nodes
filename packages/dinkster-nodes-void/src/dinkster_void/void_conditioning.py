@@ -6,11 +6,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
     CORE_INT,
     IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
     NOISE_TYPE,
     VAE_TYPE,
     Input,
@@ -26,12 +23,9 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
 
 
 def _valid_length(length: int) -> int:
@@ -139,6 +133,8 @@ class VOIDInpaintConditioning(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            occupies=("gpu",),
+            display_name="VOID Inpaint Conditioning",
         )
         return with_identity_replacement(schema, "VOIDInpaintConditioning")
 
@@ -224,6 +220,7 @@ class VOIDWarpedNoiseSource(Node):
                 Input("warped_noise", _LATENT, tooltip="Warped noise latent from VOIDWarpedNoise"),
                 Output("NOISE", TypeExpr.concrete(NOISE_TYPE)),
             ),
+            display_name="VOID Warped Noise Source",
         )
         return with_identity_replacement(schema, "VOIDWarpedNoiseSource")
 

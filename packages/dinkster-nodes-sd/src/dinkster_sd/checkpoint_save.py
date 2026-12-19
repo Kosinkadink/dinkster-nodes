@@ -41,7 +41,7 @@ class ImageOnlyCheckpointSave(Node):
         string = TypeExpr.concrete(CORE_STRING)
         schema = NodeSchema(
             node_type="dinkster.sd.image_only_checkpoint_save",
-            display_name="ImageOnlyCheckpointSave",
+            display_name="Image Only Checkpoint Save",
             category="model/merging",
             body=(
                 Input("model", TypeExpr.concrete(MODEL_TYPE)),

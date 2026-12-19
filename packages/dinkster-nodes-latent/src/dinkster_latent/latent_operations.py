@@ -10,9 +10,6 @@ from typing import Any
 from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
-    INFERENCE_LATENT_OPERATION_TYPE,
-    LATENT_TYPE,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -24,15 +21,9 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_OPERATION = TypeExpr.concrete(INFERENCE_LATENT_OPERATION_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
+from dinkster_pack_helpers.declaration_types import INFERENCE_LATENT_OPERATION as _OPERATION
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _CATEGORY = "model/latent/advanced/operations"
 
@@ -67,6 +58,7 @@ class LatentApplyOperation(Node):
                     Input("operation", _OPERATION),
                     Output("LATENT", _LATENT),
                 ),
+                display_name="Latent Apply Operation",
             ),
             "LatentApplyOperation",
         )
@@ -93,6 +85,7 @@ class LatentApplyOperationCFG(Node):
                     _float("end_percent", 1.0, 0.0, 1.0, 0.001, optional=True),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Latent Apply Operation CFG",
             ),
             "LatentApplyOperationCFG",
         )
@@ -168,6 +161,7 @@ class LatentOperationTonemapReinhard(Node):
                     _float("multiplier", 1.0, 0.0, 100.0, 0.01),
                     Output("LATENT_OPERATION", _OPERATION),
                 ),
+                display_name="Latent Operation Tonemap Reinhard",
             ),
             "LatentOperationTonemapReinhard",
         )
@@ -227,6 +221,7 @@ class LatentOperationSharpen(Node):
                     ),
                     Output("LATENT_OPERATION", _OPERATION),
                 ),
+                display_name="Latent Operation Sharpen",
             ),
             "LatentOperationSharpen",
         )

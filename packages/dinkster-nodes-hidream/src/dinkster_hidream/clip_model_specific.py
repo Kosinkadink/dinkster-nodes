@@ -13,10 +13,10 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     Output,
-    StringWidget,
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncodeHiDream(Node):
@@ -33,7 +33,7 @@ class CLIPTextEncodeHiDream(Node):
                     Input(
                         name,
                         TypeExpr.concrete(CORE_STRING),
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        widget=EMBEDDING_PROMPT,
                     )
                     for name in ("clip_l", "clip_g", "t5xxl", "llama")
                 ),

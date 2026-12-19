@@ -9,8 +9,6 @@ from typing import Any
 from dinkster_api.v1 import (
     ASSET_TYPE,
     AUDIO_ENCODER_OUTPUT_TYPE,
-    AUDIO_ENCODER_TYPE,
-    AUDIO_TYPE,
     AssetRef,
     AssetWidget,
     Input,
@@ -23,11 +21,8 @@ from dinkster_api.v1 import (
     materialize_audio,
     with_identity_replacement,
 )
-
-_AUDIO_ENCODER = TypeExpr.concrete(AUDIO_ENCODER_TYPE)
-
-
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import AUDIO_ENCODER as _AUDIO_ENCODER
 
 
 class AudioEncoderLoader(Node):
@@ -42,12 +37,14 @@ class AudioEncoderLoader(Node):
                     Input(
                         "audio_encoder_name",
                         TypeExpr.concrete(ASSET_TYPE),
+                        label="encoder",
                         widget=AssetWidget(
                             accept=("application/octet-stream",), kind="model/audio-encoder"
                         ),
                     ),
                     Output("AUDIO_ENCODER", _AUDIO_ENCODER),
                 ),
+                occupies=("gpu",),
             ),
             "AudioEncoderLoader",
         )
@@ -82,6 +79,8 @@ class AudioEncoderEncode(Node):
                     Input("audio", _AUDIO),
                     Output("AUDIO_ENCODER_OUTPUT", TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)),
                 ),
+                occupies=("gpu",),
+                display_name="Audio Encoder Encode",
             ),
             "AudioEncoderEncode",
         )

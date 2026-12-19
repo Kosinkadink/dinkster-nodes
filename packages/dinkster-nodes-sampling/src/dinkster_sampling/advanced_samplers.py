@@ -7,10 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    SAMPLER_TYPE,
     ComboWidget,
     Input,
     Node,
@@ -18,22 +14,13 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_SAMPLER = TypeExpr.concrete(SAMPLER_TYPE)
-
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 
 _SAMPLER_CATEGORY = "model/sampling/samplers"
 
@@ -156,6 +143,7 @@ def _sampler_schema(
     category: str = _SAMPLER_CATEGORY,
     display_name: str = "",
     description: str = "",
+    search_terms: tuple[str, ...] = (),
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -166,6 +154,7 @@ def _sampler_schema(
             *inputs,
             Output("SAMPLER", _SAMPLER),
         ),
+        search_terms=search_terms,
     )
 
 
@@ -202,6 +191,7 @@ class SamplerLCMUpscale(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler LCM Upscale",
             ),
             "SamplerLCMUpscale",
         )
@@ -260,6 +250,7 @@ class SamplerLCM(Node):
                     "LCM sampler with tunable per-step noise. s_noise is a multiplier on the "
                     "model's training noise scale"
                 ),
+                display_name="Sampler LCM",
             ),
             "SamplerLCM",
         )
@@ -302,7 +293,8 @@ class SamplerEulerCFGpp(Node):
                     ),
                 ),
                 category="experimental",
-                display_name="SamplerEulerCFG++",
+                display_name="Sampler Euler CFG++",
+                search_terms=("SamplerEulerCFG++",),
             ),
             "SamplerEulerCFGpp",
         )

@@ -3,17 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    MASK_TYPE,
     REGION_TYPE,
     Choice,
     ColorWidget,
@@ -24,6 +18,7 @@ from dinkster_api.v1 import (
     NumberChain,
     Option,
     Output,
+    RegionItem,
     Regions,
     ReplacementCase,
     ReplacementLink,
@@ -35,9 +30,14 @@ from dinkster_api.v1 import (
     Use,
     image_math,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from scipy import ndimage
 
-from .migration import with_v1_migration
 from .support import (
     MAX_DIMENSION,
     materialized_inputs,
@@ -72,13 +72,6 @@ from .support import (
 
 overlay_rgba = image_math.overlay_rgba
 text_coverage = image_math.text_coverage
-
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-MASK = TypeExpr.concrete(MASK_TYPE)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-STRING = TypeExpr.concrete(CORE_STRING)
 
 
 def _color_input(
@@ -154,63 +147,61 @@ class MakeImage(Node):
             _number("tile_size", INT, 32, minimum=1, maximum=MAX_DIMENSION, step=1),
         )
         by_id = {item.id: item for item in specs}
-        return with_v1_migration(
-            NodeSchema(
-                node_type="dinkster.image.generate",
-                version=2,
-                display_name="Create Image",
-                category="image/create",
-                body=(
-                    *(
-                        _number(
-                            side,
-                            INT,
-                            512,
-                            minimum=1,
-                            maximum=MAX_DIMENSION,
-                            step=1,
-                            chain=NumberChain(("width", "height"), "keep_ratio"),
-                        )
-                        for side in ("width", "height")
+        return NodeSchema(
+            node_type="dinkster.image.generate",
+            version=2,
+            display_name="Create Image",
+            category="image/create",
+            body=(
+                *(
+                    _number(
+                        side,
+                        INT,
+                        512,
+                        minimum=1,
+                        maximum=MAX_DIMENSION,
+                        step=1,
+                        chain=NumberChain(("width", "height"), "keep_ratio"),
+                    )
+                    for side in ("width", "height")
+                ),
+                _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
+                _combo("channels", ("rgb", "rgba"), "rgb"),
+                Choice(
+                    "color_source",
+                    options=(
+                        Option("hex", rows=(by_id["color_a"],)),
+                        Option("integer", rows=(by_id["color_value"],)),
                     ),
-                    _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
-                    _combo("channels", ("rgb", "rgba"), "rgb"),
-                    Choice(
-                        "color_source",
-                        options=(
-                            Option("hex", rows=(by_id["color_a"],)),
-                            Option("integer", rows=(by_id["color_value"],)),
-                        ),
-                        default="hex",
-                    ),
-                    Choice(
-                        "operation",
-                        options=(
-                            Option("solid"),
-                            Option("linear_gradient", rows=(Use("color_b"), by_id["angle"])),
-                            Option(
-                                "radial_gradient",
-                                rows=(
-                                    Use("color_b"),
-                                    by_id["center_x"],
-                                    by_id["center_y"],
-                                    by_id["radius"],
-                                ),
+                    default="hex",
+                ),
+                Choice(
+                    "operation",
+                    options=(
+                        Option("solid"),
+                        Option("linear_gradient", rows=(Use("color_b"), by_id["angle"])),
+                        Option(
+                            "radial_gradient",
+                            rows=(
+                                Use("color_b"),
+                                by_id["center_x"],
+                                by_id["center_y"],
+                                by_id["radius"],
                             ),
-                            Option("checkerboard", rows=(Use("color_b"), by_id["tile_size"])),
                         ),
-                        shared=(by_id["color_b"],),
-                        default="solid",
+                        Option("checkerboard", rows=(Use("color_b"), by_id["tile_size"])),
                     ),
-                    Output("image", IMAGE, preview=True),
+                    shared=(by_id["color_b"],),
+                    default="solid",
                 ),
-                search_terms=(
-                    "EmptyImage",
-                    "Image Blank",
-                    "Image Generate Gradient",
-                    "solid color image",
-                ),
-            )
+                Output("image", IMAGE, preview=True),
+            ),
+            search_terms=(
+                "EmptyImage",
+                "Image Blank",
+                "Image Generate Gradient",
+                "solid color image",
+            ),
         )
 
     @classmethod
@@ -321,21 +312,105 @@ class DrawText(Node):
         return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
 
 
-class DrawRegions(Node):
-    COLORS = (
-        "#1f78b5",
-        "#ff800d",
-        "#2ba12b",
-        "#d62629",
-        "#9466bd",
-        "#8c574a",
-        "#e378c2",
-        "#808080",
-        "#bdbd21",
-        "#17bfcf",
-        "#f0c20f",
-        "#6badd6",
+REGION_COLORS = (
+    "#1f78b5",
+    "#ff800d",
+    "#2ba12b",
+    "#d62629",
+    "#9466bd",
+    "#8c574a",
+    "#e378c2",
+    "#808080",
+    "#bdbd21",
+    "#17bfcf",
+    "#f0c20f",
+    "#6badd6",
+)
+
+
+def region_color(item: RegionItem, position: int) -> str:
+    """A region's colour: by its track id when it has one, else its place in the frame."""
+    identity = item.track_id
+    index = identity if isinstance(identity, int) else position
+    if isinstance(identity, str):
+        index = sum(identity.encode("utf-8"))
+    return REGION_COLORS[index % len(REGION_COLORS)]
+
+
+def region_caption(item: RegionItem) -> str:
+    parts = [str(item.track_id)] if item.track_id is not None else []
+    if item.label:
+        parts.append(item.label)
+    if item.score is not None:
+        parts.append(f"{item.score:.2f}")
+    return " ".join(parts)
+
+
+def _overlay_caption(
+    frame: np.ndarray, text: str, x: int, y: int, size: int, opacity: float
+) -> np.ndarray:
+    """White text with a black edge whose top-left corner is at x, y."""
+    height, width = int(frame.shape[1]), int(frame.shape[2])
+    coverage = text_coverage(
+        width,
+        height,
+        text,
+        max(0, min(width - 1, x)),
+        max(0, min(height - 1, y)),
+        size,
+        0,
     )
+    frame = _overlay_color(
+        frame, ndimage.maximum_filter(coverage, size=(1, 3, 3)), "#000000", opacity
+    )
+    return _overlay_color(frame, coverage, "#ffffff", opacity)
+
+
+def draw_region_masks(
+    frames: Sequence[Sequence[tuple[RegionItem, np.ndarray]]], width: int, height: int
+) -> np.ndarray:
+    """Every region of each frame on black, told apart where they overlap.
+
+    Each region gets Draw Regions' tint, an outline in the same colour and, at its
+    top-left corner, its caption or else its number in the frame. Outlines and
+    numbers go over every tint so an overlap shows both regions. The text scales
+    with the picture so it still reads when the picture is shrunk to fit a node.
+    """
+    rendered = np.zeros((len(frames), height, width, 3), dtype=np.float32)
+    thickness = max(1, round(min(width, height) / 240))
+    text_size = max(12, round(min(width, height) / 20))
+    for index, frame in enumerate(frames):
+        view = rendered[index : index + 1]
+        shown = [
+            (position, item, pixels)
+            for position, (item, pixels) in enumerate(frame)
+            if np.any(pixels > 0)
+        ]
+        for position, item, pixels in shown:
+            view = _overlay_color(view, pixels[None], region_color(item, position), 0.5)
+        for position, item, pixels in shown:
+            inside = pixels > 0
+            edge = inside & ~ndimage.binary_erosion(inside, iterations=thickness, border_value=0)
+            view = _overlay_color(
+                view, edge[None].astype(np.float32), region_color(item, position), 1.0
+            )
+        for position, item, pixels in shown:
+            rows = np.flatnonzero(np.any(pixels > 0, axis=1))
+            columns = np.flatnonzero(np.any(pixels > 0, axis=0))
+            view = _overlay_caption(
+                view,
+                region_caption(item) or str(position + 1),
+                int(columns[0]) + thickness + 1,
+                int(rows[0]) + thickness + 1,
+                text_size,
+                1.0,
+            )
+        rendered[index : index + 1] = view
+    return rendered
+
+
+class DrawRegions(Node):
+    COLORS = REGION_COLORS
 
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -425,38 +500,19 @@ class DrawRegions(Node):
         height, width = int(source.shape[1]), int(source.shape[2])
         for index in range(count):
             for position, item in enumerate(frames[index % len(frames)]):
-                identity = item.track_id
-                color_index = identity if isinstance(identity, int) else position
-                if isinstance(identity, str):
-                    color_index = sum(identity.encode("utf-8"))
-                color = cls.COLORS[color_index % len(cls.COLORS)]
                 pixels = item.to_mask(width, height)
                 rendered[index : index + 1] = _overlay_color(
-                    rendered[index : index + 1], pixels[None], color, opacity
+                    rendered[index : index + 1], pixels[None], region_color(item, position), opacity
                 )
-                parts = [str(identity)] if identity is not None else []
-                if item.label:
-                    parts.append(item.label)
-                if item.score is not None:
-                    parts.append(f"{item.score:.2f}")
-                if parts and np.any(pixels > 0):
-                    text = text_coverage(
-                        width,
-                        height,
-                        " ".join(parts),
-                        max(0, min(width - 1, round(item.box.x))),
-                        max(0, min(height - 1, round(item.box.y))),
-                        max(12, height // 40),
-                        0,
-                    )
-                    rendered[index : index + 1] = _overlay_color(
+                caption = region_caption(item)
+                if caption and np.any(pixels > 0):
+                    rendered[index : index + 1] = _overlay_caption(
                         rendered[index : index + 1],
-                        ndimage.maximum_filter(text, size=(1, 3, 3)),
-                        "#000000",
+                        caption,
+                        round(item.box.x),
+                        round(item.box.y),
+                        max(12, height // 40),
                         opacity,
-                    )
-                    rendered[index : index + 1] = _overlay_color(
-                        rendered[index : index + 1], text, "#ffffff", opacity
                     )
         return cls.outputs(image=rendered)
 

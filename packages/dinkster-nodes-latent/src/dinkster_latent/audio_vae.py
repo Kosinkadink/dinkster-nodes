@@ -7,32 +7,23 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
-    CORE_INT,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     initialize_inference_process,
     materialize_audio,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.latent_description import LatentDescription
 
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from .vae import decode_stream
 
 
 def _decode_audio(
@@ -40,9 +31,7 @@ def _decode_audio(
 ) -> dict[str, object]:
     initialize_inference_process()
     samples = cast("Mapping[str, Any]", materialize_latent(samples))
-    latent = samples["samples"]
-    if latent.is_nested:
-        latent = latent.unbind()[-1]
+    latent = decode_stream(samples["samples"], "audio")
 
     if tile is None:
         audio = vae.decode(latent).movedim(-1, 1)
@@ -73,6 +62,7 @@ class VAEEncodeAudio(Node):
                     Input("vae", _VAE),
                     Output("LATENT", _LATENT),
                 ),
+                occupies=("gpu",),
             ),
             "VAEEncodeAudio",
         )
@@ -91,7 +81,16 @@ class VAEEncodeAudio(Node):
         if vae_sample_rate != sample_rate:
             inference_audio: Any = importlib.import_module("dinkster_inference.audio")
             waveform = inference_audio.resample(waveform, sample_rate, vae_sample_rate)
-        return cls.outputs(LATENT={"samples": vae.encode(waveform.movedim(1, -1))})
+        samples = vae.encode(waveform.movedim(1, -1))
+        description: LatentDescription = {"kind": "audio"}
+        autoencoder: Any = importlib.import_module("dinkster_inference.ldm.audio.autoencoder")
+        if isinstance(vae.first_stage_model, autoencoder.AudioOobleckVAE):
+            ratio = int(vae.upscale_ratio)
+            description["temporal"] = {"axis": 2, "first": ratio, "stride": ratio}
+            description["sample_rate"] = int(
+                getattr(vae, "audio_sample_rate_output", vae_sample_rate)
+            )
+        return cls.outputs(LATENT={"samples": samples, "description": description})
 
 
 class VAEDecodeAudio(Node):
@@ -108,6 +107,7 @@ class VAEDecodeAudio(Node):
                     Input("vae", _VAE),
                     Output("AUDIO", _AUDIO),
                 ),
+                occupies=("gpu",),
             ),
             "VAEDecodeAudio",
         )
@@ -140,6 +140,7 @@ class VAEDecodeAudioTiled(Node):
                     ),
                     Output("AUDIO", _AUDIO),
                 ),
+                occupies=("gpu",),
             ),
             "VAEDecodeAudioTiled",
         )

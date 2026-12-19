@@ -8,15 +8,12 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
+    DiscardInputRange,
     Formula,
     Group,
     Input,
@@ -35,6 +32,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Section,
@@ -49,28 +47,14 @@ from dinkster_pack_helpers.batch_resize import (
     match_image_channels,
     resize_spatial,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_INT = TypeExpr.concrete(CORE_INT)
 _MAX_RESOLUTION = 16384
-
-
-def _integer(
-    name: str,
-    default: int,
-    minimum: int,
-    maximum: int,
-    step: int | None = None,
-) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def _combo(
@@ -318,6 +302,16 @@ class ImageStitch(Node):
             ),
         ]
         multi_inputs = tuple(f"image_{index}" for index in range(1, 1001))
+        holes_notice = ReplacementNotice(
+            when=ReplacementPredicate.indexed_input_unconnected(
+                prefix="image_",
+                first=2,
+                count_input="inputcount",
+                max=1000,
+                default_count=2,
+            ),
+            text="Unwired inputs are skipped instead of filled with black.",
+        )
         multi_cases: list[ReplacementCase] = []
         for count in range(2, 51):
             count_guard = ReplacementPredicate.value_equals("inputcount", count)
@@ -326,45 +320,35 @@ class ImageStitch(Node):
                     ReplacementPredicate.value_equals("inputcount", 2),
                     ReplacementPredicate.not_(ReplacementPredicate.value_present("inputcount")),
                 )
-            holes = ReplacementPredicate.any_of(
-                *(
-                    ReplacementPredicate.not_(ReplacementPredicate.input_connected(name))
-                    for name in multi_inputs[1:count]
+            multi_cases.append(
+                ReplacementCase.build(
+                    schema.node_type,
+                    when=count_guard,
+                    inputs={
+                        "direction": MappingSource.copy("direction"),
+                        "match_image_size": MappingSource.copy("match_image_size"),
+                        "method": MappingSource.constant("bicubic"),
+                        "antialias": MappingSource.constant(True),
+                        "spacing_color": MappingSource.constant("black"),
+                    },
+                    input_families={
+                        "items": InputFamilyMapping.indexed(
+                            member_prefix="item",
+                            member_first=0,
+                            member_input="item",
+                            source_prefix="image_",
+                            source_first=1,
+                            count=count,
+                        )
+                    },
+                    outputs={"IMAGE": "output"},
+                    discard_inputs=("inputcount",),
+                    discard_input_ranges=(
+                        DiscardInputRange(prefix="image_", first=count + 1, last=1000),
+                    ),
+                    notices=(holes_notice,),
                 )
             )
-            for has_holes in (True, False):
-                guards = tuple(
-                    guard for guard in (count_guard, holes if has_holes else None) if guard
-                )
-                warning = (
-                    "Unwired inputs are skipped instead of filled with black." if has_holes else ""
-                )
-                multi_cases.append(
-                    ReplacementCase.build(
-                        schema.node_type,
-                        when=ReplacementPredicate.all_of(*guards) if guards else None,
-                        inputs={
-                            "direction": MappingSource.copy("direction"),
-                            "match_image_size": MappingSource.copy("match_image_size"),
-                            "method": MappingSource.constant("bicubic"),
-                            "antialias": MappingSource.constant(True),
-                            "spacing_color": MappingSource.constant("black"),
-                        },
-                        input_families={
-                            "items": InputFamilyMapping.from_members(
-                                *(
-                                    InputFamilyMember.build(
-                                        f"item{index}", inputs={"item": MappingSource.copy(name)}
-                                    )
-                                    for index, name in enumerate(multi_inputs[:count])
-                                )
-                            )
-                        },
-                        outputs={"IMAGE": "output"},
-                        discard_inputs=("inputcount", *multi_inputs[count:]),
-                        warning=warning,
-                    )
-                )
         rules.append(
             ReplacementRule(
                 "ImageConcatMulti",

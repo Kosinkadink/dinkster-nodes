@@ -12,12 +12,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
     CORE_INT,
-    CORE_STRING,
-    MODEL_TYPE,
     MOUNT_TYPE,
     AssetError,
     AssetWriter,
@@ -39,17 +36,11 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 CLAMP_QUANTILE = 0.99
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 
 def _writer() -> AssetWriter:
@@ -172,7 +163,7 @@ class LoraSave(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.lora_save",
-                display_name="Extract and Save Lora",
+                display_name="Extract and Save LoRA",
                 category="experimental",
                 search_terms=("export lora",),
                 body=(

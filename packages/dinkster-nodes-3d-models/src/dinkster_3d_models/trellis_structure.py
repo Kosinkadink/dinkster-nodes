@@ -41,6 +41,7 @@ class VaeDecodeStructureTrellis2(Node):
                 ),
                 Output("voxel", TypeExpr.concrete(VOXEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VaeDecodeStructureTrellis2")
 

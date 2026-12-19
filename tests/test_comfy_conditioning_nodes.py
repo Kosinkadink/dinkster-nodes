@@ -283,7 +283,7 @@ def test_registered_classes_have_exact_ids_atoms_and_ordered_interfaces() -> Non
         ),
         (
             "dinkster.conditioning.conditioning_concat",
-            "Conditioning (Concat)",
+            "Conditioning (Concatenate)",
             ("conditioning_to", "conditioning_from"),
         ),
         (
@@ -319,12 +319,12 @@ def test_registered_classes_have_exact_ids_atoms_and_ordered_interfaces() -> Non
         ("dinkster.conditioning.conditioning_zero_out", "Conditioning Zero Out", ("conditioning",)),
         (
             "dinkster.conditioning.conditioning_set_timestep_range",
-            "ConditioningSetTimestepRange",
+            "Conditioning Set Timestep Range",
             ("conditioning", "start", "end"),
         ),
         (
             "dinkster.audio.models.conditioning_stable_audio",
-            "ConditioningStableAudio",
+            "Conditioning Stable Audio",
             ("positive", "negative", "seconds_start", "seconds_total"),
         ),
     )
@@ -565,6 +565,7 @@ def test_manifest_links_raw_conditioning_through_the_resident_codec_without_host
                 "from test_comfy_conditioning_nodes import ConditioningScalarInspector\n"
                 "from test_comfy_conditioning_nodes import ConditioningScalarSource\n"
                 "from dinkster_conditioning import NODES as CONDITIONING_NODES\n"
+                "from dinkster_conditioning import consumers, plan_reservations\n"
                 "from dinkster_conditioning.types import register_types\n"
                 "NODES = (*CONDITIONING_NODES, ConditioningScalarSource, "
                 "ConditioningScalarInspector)\n",
@@ -574,7 +575,7 @@ def test_manifest_links_raw_conditioning_through_the_resident_codec_without_host
             source_manifest.write_text(
                 manifest.read_text(encoding="ascii")
                 .replace("namespaces = [", 'namespaces = ["conditioning-fixture",')
-                .replace("dinkster_conditioning:NODES", "conditioning_fixture_sources:NODES")
+                .replace("dinkster_conditioning:", "conditioning_fixture_sources:")
                 .replace(
                     "dinkster_conditioning.types:register_types",
                     "conditioning_fixture_sources:register_types",

@@ -7,38 +7,23 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_VISION_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 _ZERO123_CATEGORY = "model/conditioning/stable zero123"
 
@@ -56,15 +41,6 @@ def camera_embeddings(elevation: float, azimuth: float) -> Any:
         ],
         dim=-1,
     ).unsqueeze(1)
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def _angle(
@@ -117,6 +93,7 @@ class StableZero123_Conditioning(Node):
                 _angle("azimuth", -180.0, 180.0),
                 *_conditioning_outputs(),
             ),
+            display_name="Stable Zero123 Conditioning",
         )
         return with_identity_replacement(schema, "StableZero123_Conditioning")
 
@@ -182,6 +159,7 @@ class StableZero123_Conditioning_Batched(Node):
                 ),
                 *_conditioning_outputs(),
             ),
+            display_name="Stable Zero123 Conditioning Batched",
         )
         return with_identity_replacement(schema, "StableZero123_Conditioning_Batched")
 
@@ -239,6 +217,7 @@ class SV3D_Conditioning(Node):
                 _angle("elevation", -90.0, 90.0),
                 *_conditioning_outputs(),
             ),
+            display_name="SV3D Conditioning",
         )
         return with_identity_replacement(schema, "SV3D_Conditioning")
 

@@ -9,12 +9,7 @@ from dataclasses import replace
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    MASK_TYPE,
-    REGION_TYPE,
+    IMAGE_TYPE,
     BooleanWidget,
     Input,
     InputFamilyMapping,
@@ -35,20 +30,21 @@ from dinkster_api.v1 import (
     StringWidget,
     TypeExpr,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import REGION as REGIONS
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 from scipy import ndimage
 
+from .drawing import draw_region_masks
 from .support import MAX_DIMENSION
 from .support import combo_input as _combo
 from .support import mask_array as _mask_array
 from .support import number_input as _number
 from .support import validate_canvas as _validate_canvas
 
-MASK = TypeExpr.concrete(MASK_TYPE)
-REGIONS = TypeExpr.concrete(REGION_TYPE)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-STRING = TypeExpr.concrete(CORE_STRING)
 _SEARCH = ("box", "bbox", "bounding box", "detection", "region", "segs")
 _SORT_KEYS = ("score", "area", "left", "top", "label")
 
@@ -376,7 +372,15 @@ class RegionsToMasks(Node):
                     widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
                 Output("masks", TypeExpr.list_of(TypeExpr.list_of(MASK))),
-                Output("combined", MASK, preview=True),
+                Output("combined", MASK),
+                # The node shows every region of a frame told apart, without a socket.
+                Output(
+                    "drawn",
+                    TypeExpr.concrete(IMAGE_TYPE),
+                    preview=True,
+                    visible=False,
+                    optional=True,
+                ),
             ),
         )
         selected = ReplacementCase.build(
@@ -432,6 +436,7 @@ class RegionsToMasks(Node):
             height, width = regions.image_size
         _validate_canvas(width, height, max(1, len(regions.frames)))
         masks: list[list[np.ndarray]] = []
+        shown: list[list[tuple[RegionItem, np.ndarray]]] = []
         combined = np.zeros((len(regions.frames), height, width), dtype=np.float32)
         for index, frame in enumerate(regions.frames):
             frame_masks: list[np.ndarray] = []
@@ -445,7 +450,9 @@ class RegionsToMasks(Node):
                 frame_masks.append(pixels[None])
                 np.maximum(combined[index], pixels, out=combined[index])
             masks.append(frame_masks)
-        return cls.outputs(masks=masks, combined=combined)
+            shown.append([(item, mask[0]) for item, mask in zip(frame, frame_masks, strict=True)])
+        drawn = draw_region_masks(shown, width, height) if shown else ABSENT
+        return cls.outputs(masks=masks, combined=combined, drawn=drawn)
 
 
 REGION_NODES: tuple[type[Node], ...] = (

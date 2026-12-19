@@ -6,9 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
-    CORE_STRING,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -16,16 +13,12 @@ from dinkster_api.v1 import (
     Output,
     Section,
     StringWidget,
-    TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_sampling.attention_guidance import SkipLayerGuidanceDiT
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 
 class SkipLayerGuidanceSD3(Node):
@@ -69,6 +62,7 @@ class SkipLayerGuidanceSD3(Node):
                 ),
                 Output("MODEL", _MODEL),
             ),
+            display_name="Skip Layer Guidance SD3",
         )
         return with_identity_replacement(schema, "SkipLayerGuidanceSD3")
 

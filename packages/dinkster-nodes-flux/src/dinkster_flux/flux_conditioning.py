@@ -19,11 +19,11 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    StringWidget,
     TypeExpr,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncodeFlux(Node):
@@ -37,12 +37,12 @@ class CLIPTextEncodeFlux(Node):
                 Input(
                     "clip_l",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Input(
                     "t5xxl",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 Input(
                     "guidance",
@@ -52,6 +52,7 @@ class CLIPTextEncodeFlux(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="CLIP Text Encode Flux",
         )
         return with_identity_replacement(schema, "CLIPTextEncodeFlux")
 
@@ -82,6 +83,7 @@ class FluxGuidance(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Flux Guidance",
         )
         return with_identity_replacement(schema, "FluxGuidance")
 
@@ -105,6 +107,7 @@ class FluxDisableGuidance(Node):
                 Input("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Flux Disable Guidance",
         )
         return with_identity_replacement(schema, "FluxDisableGuidance")
 

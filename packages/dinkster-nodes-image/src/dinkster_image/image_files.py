@@ -7,7 +7,8 @@ import importlib
 import json
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path, PurePosixPath
@@ -15,19 +16,15 @@ from typing import Any, Literal, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
     ENCODED_MEDIA_LIMIT_BYTES,
     IMAGE_TYPE,
-    MASK_TYPE,
+    IMAGE_WORKING_SET_LIMIT_BYTES,
     MOUNT_TYPE,
     AssetRef,
     AssetWidget,
     BooleanWidget,
     Choice,
+    ComboOption,
     ComboWidget,
     Editor,
     FileReader,
@@ -50,9 +47,11 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Row,
+    Rule,
     SaveTargetWidget,
     Section,
     SlotValue,
@@ -64,23 +63,28 @@ from dinkster_api.v1 import (
     Use,
     ValueTransform,
     Variant,
+    annotate_mask,
     attach_saved_artifact,
     current_export_snapshot,
-    image_place_files,
+    is_edited_image,
+    media_semantics,
     needed_outputs,
+    open_media_window,
     pack_logger,
+    place_files,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOL
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 from .ported import advanced_image_encoding as encoders
 from .ported.image_file_tools import image_batch, image_writer, load_image, load_image_batch
 
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_STRING = TypeExpr.concrete(CORE_STRING)
-_INT = TypeExpr.concrete(CORE_INT)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_BOOL = TypeExpr.concrete(CORE_BOOLEAN)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 _IMAGE_TYPES = (
     "image/png",
     "image/jpeg",
@@ -96,10 +100,6 @@ _IMAGE_TYPES = (
 
 def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> Input:
     return Input(name, _COMBO, default=default or options[0], widget=ComboWidget(options=options))
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(name, _INT, default=default, widget=NumberWidget(min=minimum, max=maximum))
 
 
 _BIT_DEPTHS = {
@@ -386,6 +386,22 @@ def _hash_model(model: AssetRef) -> None:
             _log.debug("could not keep model hashes in %s: %s", path, error)
 
 
+_KEEP_ALPHA = "Keep source alpha"
+_RGB_ONLY = "RGB only"
+
+
+def _load_channels() -> Input:
+    return Input(
+        "channels",
+        _COMBO,
+        label="Alpha",
+        default=_KEEP_ALPHA,
+        widget=ComboWidget(
+            (ComboOption(_KEEP_ALPHA, label="Keep"), ComboOption(_RGB_ONLY, label="Discard"))
+        ),
+    )
+
+
 class LoadImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -402,6 +418,7 @@ class LoadImage(Node):
                     source_filename=SourceFilenameSpec("media/image", "input"),
                     file_reader=FileReader(target, "image", "images"),
                 ),
+                _load_channels(),
                 Section(
                     "mask",
                     label="Mask",
@@ -411,9 +428,16 @@ class LoadImage(Node):
                 Output(
                     "images",
                     _IMAGE,
-                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
+                    preserve_precision=False,
+                    represents=OutputRepresents(
+                        input="image",
+                        rendition=Formula(
+                            f"'decoded-image' if channels == '{_KEEP_ALPHA}' "
+                            f"else 'decoded-image-rgb' if channels == '{_RGB_ONLY}' else ''"
+                        ),
+                    ),
                 ),
-                Output("mask", _MASK),
+                Output("mask", _MASK, preserve_precision=False),
             ),
             search_terms=(
                 "open image",
@@ -432,7 +456,10 @@ class LoadImage(Node):
                     cases=(
                         ReplacementCase.build(
                             target,
-                            inputs={"image": MappingSource.copy("image")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
+                            },
                             outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
@@ -447,7 +474,10 @@ class LoadImage(Node):
                     cases=(
                         ReplacementCase.build(
                             target,
-                            inputs={"image": MappingSource.copy("image")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
+                            },
                             outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
@@ -487,6 +517,9 @@ class LoadImage(Node):
                         ReplacementCase.build(
                             target,
                             when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.output_connected("mask")
+                                ),
                                 *(
                                     (
                                         ReplacementPredicate.value_equals("custom_width", 0),
@@ -501,10 +534,12 @@ class LoadImage(Node):
                                     if not resized
                                     else ()
                                 ),
-                                *((ReplacementPredicate.input_connected("vae"),) if encode else ()),
-                            )
-                            if not resized or encode
-                            else None,
+                                ReplacementPredicate.input_connected("vae")
+                                if encode
+                                else ReplacementPredicate.not_(
+                                    ReplacementPredicate.input_connected("vae")
+                                ),
+                            ),
                             nodes={
                                 **(
                                     {"resize": ReplacementNode.build("dinkster.image.resize")}
@@ -525,12 +560,16 @@ class LoadImage(Node):
                                 ),
                             },
                             inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
                                 **(
                                     {
                                         "resize:to.width": MappingSource.copy("custom_width"),
                                         "resize:to.height": MappingSource.copy("custom_height"),
-                                        "resize:multiple": MappingSource.constant(8),
-                                        "resize:method": MappingSource.constant("lanczos"),
+                                        "resize:multiple": MappingSource.constant(1),
+                                        "resize:method": MappingSource.constant(
+                                            "bicubic (ffmpeg, 8-bit)"
+                                        ),
                                     }
                                     if resized
                                     else {}
@@ -565,24 +604,28 @@ class LoadImage(Node):
                                 else "images": "IMAGE",
                                 "mask": "mask",
                             },
-                            discard_inputs=("image",),
-                            warning="The file must be chosen again.",
                         )
                         for resized in (False, True)
                         for encode in (True, False)
+                        if not (resized and encode)
                     ),
                 ),
             ),
         )
 
     @classmethod
-    def execute(cls, *, image: object, mask_from: str = "alpha") -> Mapping[str, object]:
-        images, mask = load_image(image)
+    def execute(
+        cls, *, image: object, channels: str = _KEEP_ALPHA, mask_from: str = "alpha"
+    ) -> Mapping[str, object]:
+        images, mask = load_image(image, keep_alpha=channels == _KEEP_ALPHA)
         if mask_from != "alpha":
-            channels = {"red": 0, "green": 1, "blue": 2}
-            if mask_from not in channels:
+            indices = {"red": 0, "green": 1, "blue": 2}
+            if mask_from not in indices:
                 raise ValueError("mask from must be alpha, red, green or blue")
-            mask = images[..., channels[mask_from]].clone()
+            mask = annotate_mask(
+                images[..., indices[mask_from]].clone(),
+                preserve_precision=media_semantics(images).get("preserve_precision") is not False,
+            )
         return cls.outputs(images=images, mask=mask)
 
 
@@ -591,74 +634,34 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
     for source in ("VHS_LoadImages", "VHS_LoadImagesPath"):
         path = source.endswith("Path")
         cases: list[ReplacementCase] = []
-        for mode, condition_input, condition_default in (
-            ("all", "select_every_nth", 1),
-            ("wired cap", "image_load_cap", 0),
-            ("every nth", "image_load_cap", 0),
-            ("capped", "image_load_cap", 0),
-        ):
-            picked = mode != "all"
-            wired_cap = mode == "wired cap"
-            capped = mode in {"capped", "wired cap"}
-            image = "cap:batch" if capped else "pick:batch" if picked else "load_as.images"
-            warning = "The transparency mask was not kept."
-            if path:
-                warning = "The folder must be chosen again. " + warning
-            if picked:
-                warning += (
-                    " Every picture is loaded before every nth is picked, which uses more memory."
-                )
+        for picked in (False, True):
             cases.append(
                 ReplacementCase.build(
                     "dinkster.image.load_images",
                     when=ReplacementPredicate.all_of(
                         ReplacementPredicate.not_(
-                            ReplacementPredicate.input_connected(condition_input)
+                            ReplacementPredicate.input_connected("select_every_nth")
                         ),
                         ReplacementPredicate.any_of(
-                            ReplacementPredicate.value_equals(condition_input, condition_default),
+                            ReplacementPredicate.value_equals("select_every_nth", 1),
                             ReplacementPredicate.not_(
-                                ReplacementPredicate.value_present(condition_input)
+                                ReplacementPredicate.value_present("select_every_nth")
                             ),
                         ),
                     )
-                    if mode in {"all", "every nth"}
-                    else ReplacementPredicate.input_connected("image_load_cap")
-                    if wired_cap
+                    if not picked
                     else None,
                     nodes={
                         "info": ReplacementNode.build("dinkster.image.info"),
-                        **(
-                            {"pick": ReplacementNode.build("dinkster.image.pick_from_batch")}
-                            if picked
-                            else {}
-                        ),
-                        **(
-                            {"cap": ReplacementNode.build("dinkster.image.pick_from_batch")}
-                            if capped
-                            else {}
-                        ),
-                        **(
-                            {
-                                "selected": ReplacementNode.build("dinkster.image.info"),
-                                "count": ReplacementNode.build(
-                                    "dinkster.utilities.math_expression"
-                                ),
-                            }
-                            if wired_cap
-                            else {}
-                        ),
                     },
                     slot_variants={
                         "load_as": "batch",
-                        **({"pick:pick": "every nth"} if picked else {}),
-                        **({"cap:pick": "range"} if capped else {}),
+                        "pick": "every-nth" if picked else "every-file",
                     },
                     inputs={
+                        "channels": MappingSource.constant(_RGB_ONLY),
                         "start": MappingSource.copy("skip_first_images"),
-                        "limit": MappingSource.constant(0)
-                        if picked
-                        else MappingSource.copy("image_load_cap"),
+                        "limit": MappingSource.copy("image_load_cap"),
                         **(
                             {}
                             if path
@@ -668,62 +671,17 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                                 )
                             }
                         ),
-                        **(
-                            {
-                                "pick:pick.nth": MappingSource.copy("select_every_nth"),
-                            }
-                            if picked
-                            else {}
-                        ),
-                        **(
-                            {
-                                "cap:skip_missing": MappingSource.constant(True),
-                            }
-                            if capped
-                            else {}
-                        ),
-                        **(
-                            {"cap:pick.count": MappingSource.copy("image_load_cap")}
-                            if mode == "capped"
-                            else {}
-                        ),
-                        **(
-                            {
-                                "count:expression": MappingSource.constant(
-                                    "max(1, a if a > 0 else b)"
-                                )
-                            }
-                            if wired_cap
-                            else {}
-                        ),
+                        **({"pick.nth": MappingSource.copy("select_every_nth")} if picked else {}),
                     },
-                    input_families={
-                        "count:values": InputFamilyMapping.from_members(
-                            InputFamilyMember.build(
-                                "a", inputs={"value": MappingSource.link("image_load_cap")}
-                            ),
-                            InputFamilyMember.build("b", inputs={}),
-                        ),
-                    }
-                    if wired_cap
-                    else {},
-                    links=(
-                        ReplacementLink(image, "info:image"),
-                        *((ReplacementLink("load_as.images", "pick:batch"),) if picked else ()),
-                        *((ReplacementLink("pick:batch", "cap:batch"),) if capped else ()),
-                        *(
-                            (
-                                ReplacementLink("pick:batch", "selected:image"),
-                                ReplacementLink("selected:count", "count:values.b"),
-                                ReplacementLink("count:INT", "cap:pick.count"),
-                            )
-                            if wired_cap
-                            else ()
-                        ),
-                    ),
-                    outputs={image: "IMAGE", "info:count": "frame_count"},
-                    warning=warning,
+                    links=(ReplacementLink("load_as.images", "info:image"),),
+                    outputs={
+                        "load_as.images": "IMAGE",
+                        "load_as.masks": "MASK",
+                        "info:count": "frame_count",
+                    },
+                    warning="The folder must be chosen again." if path else "",
                     discard_inputs=("meta_batch", "directory") if path else ("meta_batch",),
+                    warning_inputs=("directory",) if path else (),
                 )
             )
         rules.append(
@@ -762,6 +720,7 @@ class LoadImages(Node):
                     _STRING,
                     widget=AssetWidget(_IMAGE_TYPES, kind="media/image", place=True),
                 ),
+                _load_channels(),
                 Section(
                     "folder",
                     label="Folder",
@@ -774,6 +733,25 @@ class LoadImages(Node):
                             _INT,
                             default=0,
                             widget=NumberWidget(min=0, max=2**31 - 1, special={0: "all"}),
+                        ),
+                        Choice(
+                            "pick",
+                            default="every-file",
+                            options=(
+                                Option("every-file", label="every file"),
+                                Option(
+                                    "every-nth",
+                                    label="every nth",
+                                    rows=(
+                                        Input(
+                                            "nth",
+                                            _INT,
+                                            default=2,
+                                            widget=NumberWidget(min=1, step=1),
+                                        ),
+                                    ),
+                                ),
+                            ),
                         ),
                         Input(
                             "include_subfolders",
@@ -791,50 +769,39 @@ class LoadImages(Node):
                         Option(
                             "list",
                             rows=(
-                                Output("images", TypeExpr.list_of(_IMAGE)),
-                                Output("masks", TypeExpr.list_of(_MASK)),
+                                Output(
+                                    "images", TypeExpr.list_of(_IMAGE), preserve_precision=False
+                                ),
+                                Output("masks", TypeExpr.list_of(_MASK), preserve_precision=False),
                             ),
                         ),
-                        Option("batch", rows=(Output("images", _IMAGE), Output("masks", _MASK))),
+                        Option(
+                            "batch",
+                            rows=(
+                                Output("images", _IMAGE, preserve_precision=False),
+                                Output("masks", _MASK, preserve_precision=False),
+                            ),
+                        ),
                     ),
                 ),
                 Output("file_names", TypeExpr.list_of(_STRING)),
             ),
             idempotent=False,
             search_terms=("image folder", "load directory", "image files"),
+            validate=(
+                Rule(
+                    Formula(
+                        'load_as != "batch" '
+                        "or file_count(place, include_subfolders, start + 1) > start"
+                    ),
+                    "No pictures in this folder.",
+                    severity="warning",
+                ),
+            ),
         )
         return replace(
             schema,
-            replacements=(
-                ReplacementRule(
-                    from_type=schema.node_type,
-                    from_signature="49862e1b1f0ba3483a9c6d9b31a07a91af56a413",
-                    note="Keep the image list and its wires under the as choice.",
-                    source_body=(
-                        *schema.body[:2],
-                        Output("images", TypeExpr.list_of(_IMAGE)),
-                        Output("file_names", TypeExpr.list_of(_STRING)),
-                    ),
-                    cases=(
-                        ReplacementCase.build(
-                            schema.node_type,
-                            slot_variants={"load_as": "list"},
-                            inputs={
-                                name: MappingSource.copy(name)
-                                for name in (
-                                    "place",
-                                    "sort",
-                                    "start",
-                                    "limit",
-                                    "include_subfolders",
-                                )
-                            },
-                            outputs={"load_as.images": "images", "file_names": "file_names"},
-                        ),
-                    ),
-                ),
-                *_vhs_folder_rules(),
-            ),
+            replacements=(*_vhs_folder_rules(),),
         )
 
     @classmethod
@@ -842,31 +809,81 @@ class LoadImages(Node):
         cls,
         *,
         place: str,
+        channels: str = _KEEP_ALPHA,
         load_as: Record | None = None,
         sort: str = "name",
         start: int = 0,
         limit: int = 0,
+        pick: Record | None = None,
         include_subfolders: bool = False,
     ) -> Mapping[str, object]:
-        files = image_place_files(
-            place, recursive=include_subfolders, sort=sort, start=start, limit=limit
-        )
+        nth = cast(int, pick.get("nth", 2)) if pick is not None and pick.key == "every-nth" else 1
+        if nth < 1:
+            raise ValueError("nth must be at least 1")
+        files = place_files(
+            place,
+            accept=_IMAGE_TYPES,
+            recursive=include_subfolders,
+            sort=sort,
+            start=start,
+            limit=limit * nth,
+        )[::nth]
         if load_as is not None and load_as.key == "batch" and not files:
             raise ValueError("input 'place': No pictures in this folder.")
         needed = needed_outputs()
         want_masks = needed is None or "load_as.masks" in needed
+        keep_alpha = channels == _KEEP_ALPHA
         batch = load_as is not None and load_as.key == "batch"
         if not batch:
-            loaded = [load_image(ref, include_mask=want_masks) for _, ref in files]
+            loaded = [
+                load_image(ref, include_mask=want_masks, keep_alpha=keep_alpha) for _, ref in files
+            ]
             result = {"images": [image for image, _ in loaded]}
             if want_masks:
                 result["masks"] = [mask for _, mask in loaded]
             return cls.outputs(load_as=result, file_names=[name for name, _ in files])
-        images, masks = load_image_batch([ref for _, ref in files], include_masks=want_masks)
+        images, masks = load_image_batch(
+            [ref for _, ref in files], include_masks=want_masks, keep_alpha=keep_alpha
+        )
         result = {"images": images}
         if want_masks:
             result["masks"] = masks
         return cls.outputs(load_as=result, file_names=[name for name, _ in files])
+
+
+@contextmanager
+def _save_frames(source: Any) -> Generator[tuple[Any, Iterator[Any]]]:
+    if is_edited_image(source):
+        with open_media_window(source, max_window_bytes=IMAGE_WORKING_SET_LIMIT_BYTES) as reader:
+            frames = (
+                frame
+                for chunk in reader.iter_chunks(chunk_frames=1, normalize=True)
+                for frame in image_batch(chunk)
+            )
+            yield source.shape, frames
+    else:
+        batch = image_batch(source, allow_empty=True)
+        yield batch.shape, iter(batch)
+
+
+def _avif_quality_cases() -> Iterator[tuple[ReplacementPredicate, MappingSource | None]]:
+    p = ReplacementPredicate
+    yield p.any_of(p.input_connected("quality"), p.input_controlled("quality")), None
+    # Group the exact integer conversion by offset from 5/8, the closest
+    # eighth to 63/100. Binary-exact scales keep the rule small without
+    # relying on floating-point rounding at import (notably quality 50).
+    offsets: dict[float, list[ReplacementPredicate]] = {}
+    for quality in range(1, 101):
+        converted = 100 - max(1, ((100 - quality) * 63 + 50) // 100)
+        offsets.setdefault(converted - quality * 5 / 8, []).append(
+            p.value_equals("quality", quality)
+        )
+    for offset, matches in offsets.items():
+        yield (
+            p.any_of(*matches),
+            MappingSource.from_value("quality", ValueTransform.scale(5 / 8, offset)),
+        )
+    yield p.always(), None
 
 
 class SaveImage(Node):
@@ -882,6 +899,10 @@ class SaveImage(Node):
                     variants=(Variant("one", _IMAGE), Variant("many", TypeExpr.list_of(_IMAGE))),
                     default="one",
                     type_variable="T",
+                    allow_rounding_when={
+                        "format": ("png", "jpeg", "webp"),
+                        "png_bit_depth": ("auto", "8-bit"),
+                    },
                 ),
                 *_target(),
                 Choice(
@@ -954,7 +975,7 @@ class SaveImage(Node):
                         ),
                     ),
                 ),
-                Output("images", TypeExpr.variable("T")),
+                Output("images", TypeExpr.variable("T"), preserve_precision=False),
             ),
             idempotent=False,
             output_node=True,
@@ -1012,11 +1033,7 @@ class SaveImage(Node):
                                     if extension != "other"
                                     else ()
                                 ),
-                                *(
-                                    (ReplacementPredicate.output_connected("filename"),)
-                                    if filename_connected
-                                    else ()
-                                ),
+                                *((quality_guard,) if quality_guard is not None else ()),
                                 *(
                                     (
                                         ReplacementPredicate.any_of(
@@ -1028,8 +1045,7 @@ class SaveImage(Node):
                                     else ()
                                 ),
                             )
-                            if (file_format, extension, filename_connected, caption_present)
-                            != ("png", "other", False, False)
+                            if (file_format, extension, caption_present) != ("png", "other", False)
                             else None,
                             slot_variants={
                                 "format": "jpeg"
@@ -1046,7 +1062,7 @@ class SaveImage(Node):
                                             "dinkster.utilities.math_expression"
                                         ),
                                     }
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else {}
                                 ),
                                 **(
@@ -1073,8 +1089,11 @@ class SaveImage(Node):
                                             "100 - max(1, ((100 - a) * 63 + 50) // 100)"
                                         ),
                                     }
-                                    if file_format == "avif"
-                                    else {"format.quality": MappingSource.copy("quality")}
+                                    if runtime_quality
+                                    else {
+                                        "format.quality": quality_mapping
+                                        or MappingSource.copy("quality")
+                                    }
                                     if file_format != "png"
                                     else {}
                                 ),
@@ -1086,7 +1105,7 @@ class SaveImage(Node):
                                             InputFamilyMember.build("a", inputs={})
                                         )
                                     }
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else {}
                                 ),
                                 **(
@@ -1108,7 +1127,7 @@ class SaveImage(Node):
                                         ReplacementLink("quality:INT", "math:values.a"),
                                         ReplacementLink("math:INT", "format.quality"),
                                     )
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else ()
                                 ),
                                 *(
@@ -1117,18 +1136,31 @@ class SaveImage(Node):
                                     else ()
                                 ),
                             ),
-                            warning="The output folder is not preserved."
-                            + (" The file name output is not kept." if filename_connected else "")
-                            + (
-                                " The caption file extension is not preserved;"
-                                " captions are saved as .txt."
-                                if caption_present and extension in ("wired", "other")
-                                else ""
+                            warning="The output folder is not preserved.",
+                            notices=(
+                                ReplacementNotice(
+                                    ReplacementPredicate.output_connected("filename"),
+                                    "The file name output is not kept.",
+                                ),
+                                *(
+                                    (
+                                        ReplacementNotice(
+                                            ReplacementPredicate.always(),
+                                            "The caption file extension is not preserved;"
+                                            " captions are saved as .txt.",
+                                        ),
+                                    )
+                                    if caption_present and extension in ("wired", "other")
+                                    else ()
+                                ),
                             ),
                         )
                         for file_format in ("avif", "jpeg (no metadata)", "webp", "png")
+                        for quality_guard, quality_mapping in (
+                            _avif_quality_cases() if file_format == "avif" else ((None, None),)
+                        )
+                        for runtime_quality in (file_format == "avif" and quality_mapping is None,)
                         for extension in ("wired", "caption", "txt", "other")
-                        for filename_connected in (True, False)
                         for caption_present in (True, False)
                     ),
                 ),
@@ -1274,6 +1306,16 @@ class SaveImage(Node):
                                     ReplacementPredicate.value_equals(
                                         "format.save_mode", "animated"
                                     ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_connected(
+                                            "format.save_mode.loop_count"
+                                        )
+                                    ),
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.input_controlled(
+                                            "format.save_mode.loop_count"
+                                        )
+                                    ),
                                     *(
                                         (ReplacementPredicate.input_connected("images"),)
                                         if wired
@@ -1289,9 +1331,6 @@ class SaveImage(Node):
                                         else ()
                                     ),
                                 ),
-                                warning=""
-                                if count is not None
-                                else "A set number of loops is not offered; this plays once.",
                                 inputs={
                                     "video": MappingSource.copy("images"),
                                     **(
@@ -1301,6 +1340,15 @@ class SaveImage(Node):
                                     ),
                                     "filename_prefix": MappingSource.copy("filename_prefix"),
                                     "format.loop": MappingSource.constant(loop),
+                                    **(
+                                        {
+                                            "format.plays": MappingSource.copy(
+                                                "format.save_mode.loop_count"
+                                            )
+                                        }
+                                        if loop == "set number"
+                                        else {}
+                                    ),
                                     **_avif_import("format"),
                                 },
                                 slot_variants={"video": "images", "format": "avif"},
@@ -1308,14 +1356,26 @@ class SaveImage(Node):
                             )
                             # Save Video's fps row exists only while images are wired.
                             for wired in (True, False)
-                            for count, loop in ((0, "forever"), (1, "once"), (None, "once"))
+                            for count, loop in ((0, "forever"), (1, "once"), (None, "set number"))
                         ),
                         *(
                             ReplacementCase.build(
                                 "dinkster.image.save_image",
-                                when=None
-                                if key == "png"
-                                else ReplacementPredicate.value_equals("format", key),
+                                when=ReplacementPredicate.all_of(
+                                    ReplacementPredicate.not_(
+                                        ReplacementPredicate.all_of(
+                                            ReplacementPredicate.value_equals("format", "avif"),
+                                            ReplacementPredicate.value_equals(
+                                                "format.save_mode", "animated"
+                                            ),
+                                        )
+                                    ),
+                                    *(
+                                        (ReplacementPredicate.value_equals("format", key),)
+                                        if key != "png"
+                                        else ()
+                                    ),
+                                ),
                                 inputs={
                                     **{
                                         name: MappingSource.copy(name)
@@ -1422,132 +1482,134 @@ class SaveImage(Node):
         pil = importlib.import_module("PIL.Image")
         torch = importlib.import_module("torch")
         for index, source in enumerate(items):
-            batch = image_batch(source, allow_empty=True)
-            prefix = filename_prefix
-            if file_names is not None:
-                name = file_names[index].replace("\\", "/").rsplit("/", 1)[-1]
-                if not name or name in {".", ".."}:
-                    raise ValueError("file names must contain a filename")
-                prefix = str(PurePosixPath(filename_prefix).parent / PurePosixPath(name).stem)
-            target = writer.output_target(
-                prefix,
-                mount=mount,
-                image_width=int(batch.shape[2]),
-                image_height=int(batch.shape[1]),
-            )
-            text = (
-                automatic1111_text(
-                    int(batch.shape[2]),
-                    int(batch.shape[1]),
-                    prompt=prompt,
-                    negative_prompt=negative_prompt,
-                    seed=seed,
-                    steps=steps,
-                    cfg=cfg,
-                    sampler=sampler,
-                    scheduler=scheduler,
-                    model=model,
+            with _save_frames(source) as (shape, frames):
+                prefix = filename_prefix
+                if file_names is not None:
+                    name = file_names[index].replace("\\", "/").rsplit("/", 1)[-1]
+                    if not name or name in {".", ".."}:
+                        raise ValueError("file names must contain a filename")
+                    prefix = str(PurePosixPath(filename_prefix).parent / PurePosixPath(name).stem)
+                target = writer.output_target(
+                    prefix,
+                    mount=mount,
+                    image_width=int(shape[2]),
+                    image_height=int(shape[1]),
                 )
-                if settings_text and format.key in {"png", "jpeg", "webp"}
-                else None
-            )
-            for frame in batch:
-                with BytesIO() as stream:
-                    if format.key == "exr":
-                        encoded = encoders.encode_image(frame, "exr", bit_depth, color_space)
-                        stream.write(
-                            encoders.inject_exr_metadata(encoded, None, metadata, color_space)
-                        )
-                    elif format.key == "png" and bit_depth == "16-bit":
-                        encoded = encoders.encode_image(
-                            frame,
-                            "png",
-                            "16-bit",
-                            "sRGB",
-                            compression=cast(int, format.get("compression", 4)),
-                        )
-                        stream.write(
-                            encoders.inject_png_metadata(
-                                encoded,
-                                metadata if text is None else {**metadata, "parameters": text},
-                            )
-                        )
-                    elif format.key == "avif" and bit_depth == "10-bit":
-                        stream.write(
-                            encoders.encode_avif(
-                                frame.unsqueeze(0),
-                                "10-bit YUV420",
-                                color_space,
-                                avif_crf(cast(int, format.get("quality", 80))),
-                                metadata=metadata,
-                            )
-                        )
-                    else:
-                        pixels = (frame.clamp(0, 1) * 255).to(torch.uint8).cpu().numpy()
-                        image = pil.fromarray(pixels[..., 0] if pixels.shape[-1] == 1 else pixels)
-                        options: dict[str, Any] = {}
-                        if format.key == "png":
-                            info = importlib.import_module("PIL.PngImagePlugin").PngInfo()
-                            for key, value in metadata.items():
-                                info.add_text(key, value)
-                            if text is not None:
-                                # Pillow writes iTXt when the text is not Latin-1.
-                                info.add_text("parameters", text)
-                            options.update(
-                                compress_level=format.get("compression", 4), pnginfo=info
-                            )
-                        elif format.key in {"jpeg", "webp", "avif"}:
-                            options["quality"] = format.get("quality", 80)
-                            if format.key == "webp":
-                                options["lossless"] = format.get("lossless", False)
-                            if text is not None:
-                                # UserComment in the Exif IFD as Automatic1111 writes it
-                                # through piexif, so the metadata moves to where ComfyUI
-                                # writes it for webp: prompt in 0x0110, workflow first
-                                # from 0x010F down.
-                                exif = image.getexif()
-                                exif.get_ifd(0x8769)[0x9286] = b"UNICODE\x00" + text.encode(
-                                    "utf-16-be"
-                                )
-                                tag = 0x010F
-                                for key in sorted(metadata, key=lambda key: key != "workflow"):
-                                    if key == "prompt":
-                                        exif[0x0110] = f"prompt:{metadata[key]}"
-                                    else:
-                                        exif[tag] = f"{key}:{metadata[key]}"
-                                        tag -= 1
-                                options["exif"] = exif
-                            elif metadata:
-                                exif = image.getexif()
-                                exif[0x9286] = json.dumps(metadata).encode("utf-8")
-                                options["exif"] = exif
-                            if format.key == "jpeg":
-                                image = image.convert("RGB")
-                        image.save(stream, format=format.key.upper(), **options)
-                    ref = writer.save_stream(
-                        target,
-                        stream,
-                        suffix=f".{format.key}",
-                        media_type=f"image/{format.key}",
-                        limit=ENCODED_MEDIA_LIMIT_BYTES,
-                        counter_position=counter,
-                        counter_digits=digits,
+                text = (
+                    automatic1111_text(
+                        int(shape[2]),
+                        int(shape[1]),
+                        prompt=prompt,
+                        negative_prompt=negative_prompt,
+                        seed=seed,
+                        steps=steps,
+                        cfg=cfg,
+                        sampler=sampler,
+                        scheduler=scheduler,
+                        model=model,
                     )
-                attach_saved_artifact(ref.to_wire())
-                if captions is not None:
-                    caption_target = {
-                        "mount": target["mount"],
-                        "prefix": str(
-                            PurePosixPath(ref.virtual_path.split("/", 2)[2]).with_suffix(
-                                f".{file_type}"
+                    if settings_text and format.key in {"png", "jpeg", "webp"}
+                    else None
+                )
+                for frame in frames:
+                    with BytesIO() as stream:
+                        if format.key == "exr":
+                            encoded = encoders.encode_image(frame, "exr", bit_depth, color_space)
+                            stream.write(
+                                encoders.inject_exr_metadata(encoded, None, metadata, color_space)
                             )
-                        ),
-                    }
-                    with BytesIO(captions[index].encode("utf-8")) as stream:
-                        writer.save_named_stream(
-                            caption_target,
+                        elif format.key == "png" and bit_depth == "16-bit":
+                            encoded = encoders.encode_image(
+                                frame,
+                                "png",
+                                "16-bit",
+                                "sRGB",
+                                compression=cast(int, format.get("compression", 4)),
+                            )
+                            stream.write(
+                                encoders.inject_png_metadata(
+                                    encoded,
+                                    metadata if text is None else {**metadata, "parameters": text},
+                                )
+                            )
+                        elif format.key == "avif" and bit_depth == "10-bit":
+                            stream.write(
+                                encoders.encode_avif(
+                                    frame.unsqueeze(0),
+                                    "10-bit YUV420",
+                                    color_space,
+                                    avif_crf(cast(int, format.get("quality", 80))),
+                                    metadata=metadata,
+                                )
+                            )
+                        else:
+                            pixels = (frame.clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
+                            image = pil.fromarray(
+                                pixels[..., 0] if pixels.shape[-1] == 1 else pixels
+                            )
+                            options: dict[str, Any] = {}
+                            if format.key == "png":
+                                info = importlib.import_module("PIL.PngImagePlugin").PngInfo()
+                                for key, value in metadata.items():
+                                    info.add_text(key, value)
+                                if text is not None:
+                                    # Pillow writes iTXt when the text is not Latin-1.
+                                    info.add_text("parameters", text)
+                                options.update(
+                                    compress_level=format.get("compression", 4), pnginfo=info
+                                )
+                            elif format.key in {"jpeg", "webp", "avif"}:
+                                options["quality"] = format.get("quality", 80)
+                                if format.key == "webp":
+                                    options["lossless"] = format.get("lossless", False)
+                                if text is not None:
+                                    # UserComment in the Exif IFD as Automatic1111 writes it
+                                    # through piexif, so the metadata moves to where ComfyUI
+                                    # writes it for webp: prompt in 0x0110, workflow first
+                                    # from 0x010F down.
+                                    exif = image.getexif()
+                                    exif.get_ifd(0x8769)[0x9286] = b"UNICODE\x00" + text.encode(
+                                        "utf-16-be"
+                                    )
+                                    tag = 0x010F
+                                    for key in sorted(metadata, key=lambda key: key != "workflow"):
+                                        if key == "prompt":
+                                            exif[0x0110] = f"prompt:{metadata[key]}"
+                                        else:
+                                            exif[tag] = f"{key}:{metadata[key]}"
+                                            tag -= 1
+                                    options["exif"] = exif
+                                elif metadata:
+                                    exif = image.getexif()
+                                    exif[0x9286] = json.dumps(metadata).encode("utf-8")
+                                    options["exif"] = exif
+                                if format.key == "jpeg":
+                                    image = image.convert("RGB")
+                            image.save(stream, format=format.key.upper(), **options)
+                        ref = writer.save_stream(
+                            target,
                             stream,
-                            media_type="text/plain",
+                            suffix=f".{format.key}",
+                            media_type=f"image/{format.key}",
                             limit=ENCODED_MEDIA_LIMIT_BYTES,
+                            counter_position=counter,
+                            counter_digits=digits,
                         )
+                    attach_saved_artifact(ref.to_wire())
+                    if captions is not None:
+                        caption_target = {
+                            "mount": target["mount"],
+                            "prefix": str(
+                                PurePosixPath(ref.virtual_path.split("/", 2)[2]).with_suffix(
+                                    f".{file_type}"
+                                )
+                            ),
+                        }
+                        with BytesIO(captions[index].encode("utf-8")) as stream:
+                            writer.save_named_stream(
+                                caption_target,
+                                stream,
+                                media_type="text/plain",
+                                limit=ENCODED_MEDIA_LIMIT_BYTES,
+                            )
         return cls.outputs(images=original)

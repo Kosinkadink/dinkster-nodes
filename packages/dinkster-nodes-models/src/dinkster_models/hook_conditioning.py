@@ -8,14 +8,6 @@ from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    HOOKS_TYPE,
-    MASK_TYPE,
-    TIMESTEPS_RANGE_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -31,39 +23,22 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import HOOKS as _HOOKS
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import TIMESTEPS_RANGE as _TIMESTEPS_RANGE
 
 from .hook_scheduling import retain_hook_weights
 
 _CATEGORY = "advanced/hooks"
-
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-
-_HOOKS = TypeExpr.concrete(HOOKS_TYPE)
-
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-
-_TIMESTEPS_RANGE = TypeExpr.concrete(TIMESTEPS_RANGE_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 
 
 def _hooks() -> Any:
@@ -127,12 +102,13 @@ class ConditioningSetProperties(Node):
         schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.conditioning_set_properties",
-                display_name="Cond Set Props",
+                display_name="Conditioning Set Properties",
                 category=f"{_CATEGORY}/cond single",
                 body=(
                     *_properties_inputs(Input("cond_NEW", _CONDITIONING)),
                     Output("conditioning", _CONDITIONING),
                 ),
+                search_terms=("Cond Set Props",),
             ),
             "ConditioningSetProperties",
         )
@@ -306,7 +282,7 @@ class ConditioningSetPropertiesAndCombine(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.conditioning_set_properties_and_combine",
-                display_name="Cond Set Props Combine",
+                display_name="Conditioning Set Properties Combine",
                 category=f"{_CATEGORY}/cond single",
                 body=(
                     *_properties_inputs(
@@ -314,6 +290,7 @@ class ConditioningSetPropertiesAndCombine(Node):
                     ),
                     Output("conditioning", _CONDITIONING),
                 ),
+                search_terms=("Cond Set Props Combine",),
             ),
             "ConditioningSetPropertiesAndCombine",
         )
@@ -350,7 +327,7 @@ class PairConditioningSetProperties(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.pair_conditioning_set_properties",
-                display_name="Cond Pair Set Props",
+                display_name="Conditioning Pair Set Properties",
                 category=f"{_CATEGORY}/cond pair",
                 body=(
                     *_properties_inputs(
@@ -360,6 +337,7 @@ class PairConditioningSetProperties(Node):
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                 ),
+                search_terms=("Cond Pair Set Props",),
             ),
             "PairConditioningSetProperties",
         )
@@ -388,7 +366,7 @@ class PairConditioningSetPropertiesAndCombine(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.pair_conditioning_set_properties_and_combine",
-                display_name="Cond Pair Set Props Combine",
+                display_name="Conditioning Pair Set Properties Combine",
                 category=f"{_CATEGORY}/cond pair",
                 body=(
                     *_properties_inputs(
@@ -400,6 +378,7 @@ class PairConditioningSetPropertiesAndCombine(Node):
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                 ),
+                search_terms=("Cond Pair Set Props Combine",),
             ),
             "PairConditioningSetPropertiesAndCombine",
         )
@@ -439,7 +418,7 @@ class ConditioningSetDefaultCombine(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.conditioning_set_default_combine",
-                display_name="Cond Set Default Combine",
+                display_name="Conditioning Set Default Combine",
                 category=f"{_CATEGORY}/cond single",
                 body=(
                     Input("cond", _CONDITIONING),
@@ -447,6 +426,7 @@ class ConditioningSetDefaultCombine(Node):
                     Input("hooks", _HOOKS, required=False),
                     Output("conditioning", _CONDITIONING),
                 ),
+                search_terms=("Cond Set Default Combine",),
             ),
             "ConditioningSetDefaultCombine",
         )
@@ -471,7 +451,7 @@ class PairConditioningSetDefaultCombine(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.pair_conditioning_set_default_combine",
-                display_name="Cond Pair Set Default Combine",
+                display_name="Conditioning Pair Set Default Combine",
                 category=f"{_CATEGORY}/cond pair",
                 body=(
                     Input("positive", _CONDITIONING),
@@ -482,6 +462,7 @@ class PairConditioningSetDefaultCombine(Node):
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                 ),
+                search_terms=("Cond Pair Set Default Combine",),
             ),
             "PairConditioningSetDefaultCombine",
         )
@@ -511,7 +492,7 @@ class PairConditioningCombine(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.pair_conditioning_combine",
-                display_name="Cond Pair Combine",
+                display_name="Conditioning Pair Combine",
                 category=f"{_CATEGORY}/cond pair",
                 body=(
                     Input("positive_A", _CONDITIONING),
@@ -521,6 +502,7 @@ class PairConditioningCombine(Node):
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                 ),
+                search_terms=("Cond Pair Combine",),
             ),
             "PairConditioningCombine",
         )

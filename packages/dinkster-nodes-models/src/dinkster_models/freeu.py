@@ -9,7 +9,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_FLOAT,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -19,9 +18,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _CATEGORY = "model/patch/unet"
 
@@ -66,6 +63,7 @@ def _filter_skip(skip: Any, scale: float, cpu_devices: set[Any]) -> Any:
 class _FreeU(Node):
     node_type: str
     source_type: str
+    display_name = "FreeU"
     defaults: tuple[float, float, float, float]
     normalized = False
 
@@ -74,6 +72,7 @@ class _FreeU(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type=cls.node_type,
+                display_name=cls.display_name,
                 category=_CATEGORY,
                 body=(
                     Input("model", _MODEL),
@@ -136,5 +135,6 @@ class FreeU(_FreeU):
 class FreeU_V2(_FreeU):
     node_type = "dinkster.models.free_u_v2"
     source_type = "FreeU_V2"
+    display_name = "FreeU V2"
     defaults = (1.3, 1.4, 0.9, 0.2)
     normalized = True

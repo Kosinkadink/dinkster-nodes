@@ -8,13 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     CURVE_TYPE,
-    HOOK_KEYFRAMES_TYPE,
-    HOOKS_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
@@ -30,24 +24,12 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_HOOK_KEYFRAMES = TypeExpr.concrete(HOOK_KEYFRAMES_TYPE)
-
-
-_HOOKS = TypeExpr.concrete(HOOKS_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import HOOK_KEYFRAMES as _HOOK_KEYFRAMES
+from dinkster_pack_helpers.declaration_types import HOOKS as _HOOKS
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 _CATEGORY = "advanced/hooks/scheduling"
 
@@ -121,7 +103,7 @@ class HookKeyframesFromCurve(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.models.hook_keyframes_from_curve",
-            display_name="Hook keyframes from curve",
+            display_name="Hook Keyframes from Curve",
             category=_CATEGORY,
             body=(
                 Input(
@@ -221,12 +203,15 @@ class CreateHookKeyframesInterpolated(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.create_hook_keyframes_interpolated",
-                display_name="Create Hook Keyframes Interp.",
+                display_name="Create Hook Keyframes Interpolated",
                 category=_CATEGORY,
                 search_terms=(
-                    "ease hook strength",
-                    "smooth hook transition",
-                    "interpolate keyframes",
+                    *(
+                        "ease hook strength",
+                        "smooth hook transition",
+                        "interpolate keyframes",
+                    ),
+                    "Create Hook Keyframes Interp.",
                 ),
                 body=(
                     Input(
@@ -324,7 +309,7 @@ class CreateHookKeyframesFromFloats(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.create_hook_keyframes_from_floats",
-                display_name="Create Hook Keyframes From Floats",
+                display_name="Create Hook Keyframes from Floats",
                 category=_CATEGORY,
                 search_terms=("batch keyframes", "strength list to keyframes"),
                 body=(

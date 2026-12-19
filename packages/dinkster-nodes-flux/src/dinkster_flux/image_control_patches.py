@@ -8,8 +8,6 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
-    MODEL_PATCH_TYPE,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
@@ -19,10 +17,8 @@ from dinkster_api.v1 import (
     materialize_clip_vision_output,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_MODEL_PATCH = TypeExpr.concrete(MODEL_PATCH_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import MODEL_PATCH as _MODEL_PATCH
 
 
 def _modules() -> tuple[Any, Any, Any, Any, Any, Any, Any]:

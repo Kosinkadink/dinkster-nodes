@@ -8,11 +8,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    MODEL_TYPE,
     VAE_TYPE,
     BooleanWidget,
     ComboOption,
@@ -27,21 +22,11 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _MAX_RESOLUTION = 16384
 
@@ -86,6 +71,7 @@ def _sampling_schema(
     inputs: tuple[Input | Section, ...],
     *,
     search_terms: tuple[str, ...] = (),
+    display_name: str = "",
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -96,6 +82,7 @@ def _sampling_schema(
             *inputs,
             Output("MODEL", _MODEL),
         ),
+        display_name=display_name,
     )
 
 
@@ -136,6 +123,7 @@ class ModelSamplingDiscrete(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Discrete",
             ),
             "ModelSamplingDiscrete",
         )
@@ -235,6 +223,7 @@ class ModelSamplingContinuousEDM(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Continuous EDM",
             ),
             "ModelSamplingContinuousEDM",
         )
@@ -290,6 +279,7 @@ class ModelSamplingContinuousV(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Continuous V",
             ),
             "ModelSamplingContinuousV",
         )
@@ -315,6 +305,7 @@ class ModelSamplingStableCascade(Node):
                 "dinkster.models.model_sampling_stable_cascade",
                 "model/patch/stable cascade",
                 (_float("shift", 2.0),),
+                display_name="Model Sampling Stable Cascade",
             ),
             "ModelSamplingStableCascade",
         )
@@ -336,6 +327,7 @@ class ModelSamplingSD3(Node):
                 "dinkster.models.model_sampling_sd3",
                 "model/patch/stable diffusion",
                 (_float("shift", 3.0),),
+                display_name="Model Sampling SD3",
             ),
             "ModelSamplingSD3",
         )
@@ -393,6 +385,7 @@ class ModelSamplingAuraFlow(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling AuraFlow",
             ),
             "ModelSamplingAuraFlow",
         )
@@ -438,6 +431,7 @@ class ModelSamplingFlux(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Flux",
             ),
             "ModelSamplingFlux",
         )
@@ -475,6 +469,7 @@ class ModelNoiseScale(Node):
                         widget=NumberWidget(min=0.0, max=64.0, step=0.01),
                     ),
                 ),
+                display_name="Model Noise Scale",
             ),
             "ModelNoiseScale",
         )
@@ -505,6 +500,7 @@ class RescaleCFG(Node):
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
                 ),
+                display_name="Rescale CFG",
             ),
             "RescaleCFG",
         )
@@ -570,6 +566,7 @@ class ModelComputeDtype(Node):
                     ),
                 ),
                 search_terms=("model precision", "change dtype"),
+                display_name="Model Compute Data Type",
             ),
             "ModelComputeDtype",
         )
@@ -593,7 +590,7 @@ class VAEComputeDtype(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.vae_compute_dtype",
-                display_name="VAE calculation format",
+                display_name="VAE Calculation Format",
                 category="advanced/debug",
                 description=(
                     "Chooses the number format used to encode and decode images with this VAE. "
@@ -645,12 +642,12 @@ class ModelAttentionBackend(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.model_attention_backend",
-                display_name="Model Attention Backend",
+                display_name="Model Attention Method",
                 category="model/patch",
                 description=(
                     "Selects the dense attention implementation for the model. "
                     "When used with Block "
-                    "Sparse Attention, this backend is used whenever sparse attention "
+                    "Sparse Attention, this method is used whenever sparse attention "
                     "is inactive or "
                     "unsupported."
                 ),
@@ -661,9 +658,9 @@ class ModelAttentionBackend(Node):
                         "attention",
                         _COMBO,
                         default="pytorch attention",
-                        label="backend",
+                        label="attention method",
                         tooltip=(
-                            "The dense attention backend. "
+                            "The dense attention method. "
                             "Comfy Kitchen attention uses quantized INT8 "
                             "attention and is available only on Nvidia and AMD GPUs."
                         ),
@@ -673,7 +670,7 @@ class ModelAttentionBackend(Node):
                         "MODEL",
                         _MODEL,
                         label="model",
-                        tooltip="The model with the selected attention backend.",
+                        tooltip="The model with the selected attention method.",
                     ),
                 ),
             ),
@@ -691,7 +688,7 @@ class ModelAttentionBackend(Node):
         function = module.get_attention_function(backends.get(attention), None)
         if function is None:
             logging.warning(
-                "Attention backend '%s' is unavailable; using PyTorch attention.", attention
+                "Attention method '%s' is unavailable; using PyTorch attention.", attention
             )
             function = module.get_attention_function("pytorch")
         result = model.clone()

@@ -35,7 +35,7 @@ class UltraTexConditioning(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.flux.ultra_tex_conditioning",
-                display_name="UltraTex conditioning",
+                display_name="UltraTex Conditioning",
                 category="3d/texturing",
                 description=(
                     "Paint a reference image's look onto a mesh with FLUX.2 Klein 9B and the "
@@ -64,6 +64,7 @@ class UltraTexConditioning(Node):
                     ),
                     Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
                 ),
+                occupies=("gpu",),
             ),
             "UltraTexConditioning",
         )

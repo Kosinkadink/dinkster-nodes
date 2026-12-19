@@ -22,6 +22,8 @@ from dinkster_api.v1 import (
 )
 from dinkster_models.context_windows import ContextWindowsManual
 
+from .minimax_h3_latent import video_latent_frames
+
 
 class MiniMaxH3ContextWindows(Node):
     @classmethod
@@ -32,7 +34,7 @@ class MiniMaxH3ContextWindows(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.minimax.mini_max_h3_context_windows",
-                display_name="MiniMax H3 context windows",
+                display_name="MiniMax H3 Context Windows",
                 category="model/patch/minimax",
                 description=(
                     "Windows start on the model's 17-frame chunks to keep video and audio in sync."
@@ -66,6 +68,26 @@ class MiniMaxH3ContextWindows(Node):
                         rows=(
                             Input("freenoise", boolean, default=True),
                             Input("split_conds_to_windows", boolean, default=False),
+                            Input(
+                                "sequential_steps",
+                                integer,
+                                default=0,
+                                widget=NumberWidget(min=0, max=10000),
+                                tooltip=(
+                                    "Start windows in order before sampling them together. "
+                                    "Replaces FreeNoise when above zero."
+                                ),
+                            ),
+                            Input(
+                                "carry_frames",
+                                integer,
+                                default=5,
+                                widget=NumberWidget(min=5, max=16384, step=17),
+                                tooltip=(
+                                    "Video frames held from the end of the previous window "
+                                    "during sequential steps, up to the overlap."
+                                ),
+                            ),
                         ),
                     ),
                     Output("MODEL", model),
@@ -84,9 +106,11 @@ class MiniMaxH3ContextWindows(Node):
         fuse_method: str,
         freenoise: bool,
         split_conds_to_windows: bool = False,
+        sequential_steps: int = 0,
+        carry_frames: int = 5,
     ) -> Mapping[str, object]:
-        length = 2 if context_length <= 5 else ((context_length - 5) // 17) * 5 + 2
-        overlap = 2 if context_overlap <= 5 else ((context_overlap - 5) // 17) * 5 + 2
+        length = video_latent_frames(context_length)
+        overlap = video_latent_frames(context_overlap)
         return ContextWindowsManual.execute(
             model=model,
             context_length=length,
@@ -96,7 +120,9 @@ class MiniMaxH3ContextWindows(Node):
             closed_loop=False,
             fuse_method=fuse_method,
             dim=2,
-            freenoise=freenoise,
+            freenoise=freenoise and sequential_steps == 0,
+            sequential_steps=sequential_steps,
+            sequential_carry=video_latent_frames(carry_frames),
             split_conds_to_windows=split_conds_to_windows,
             causal_window_fix=False,
         )

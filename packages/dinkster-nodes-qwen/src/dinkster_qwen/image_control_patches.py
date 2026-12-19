@@ -7,36 +7,23 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
-    IMAGE_TYPE,
-    MASK_TYPE,
-    MODEL_PATCH_TYPE,
-    MODEL_TYPE,
-    VAE_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_MODEL_PATCH = TypeExpr.concrete(MODEL_PATCH_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import MODEL_PATCH as _MODEL_PATCH
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
 def _range() -> tuple[Input, Input]:

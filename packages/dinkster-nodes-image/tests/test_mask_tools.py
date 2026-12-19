@@ -4,9 +4,11 @@ import asyncio
 
 import numpy as np
 import pytest
+import torch
 from dinkster_api.v1 import (
     IMAGE_TYPE,
     MASK_TYPE,
+    REGION_TYPE,
     Curve,
     Item,
     Members,
@@ -274,6 +276,250 @@ def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
         expected[1, :3, 4:6] = 0.5
         expected[-1, last_box[0], last_box[1]] = last_value
         np.testing.assert_array_equal(actual, expected)
+
+    wired = np.array([[[0.25]], [[0.75]]], dtype="f")
+    embedded = Regions(((RegionItem(Region(1, 1, 3, 2), mask=np.zeros((4, 7))),),))
+    for policy, weights in (
+        ("repeat the last", [0.25, 0.75, 0.75]),
+        ("cycle", [0.25, 0.75, 0.25]),
+        ("stop at the shorter", [0.25]),
+    ):
+        actual = PasteBack.execute(
+            original=three,
+            crop=crop[:1],
+            region=embedded,
+            mask=wired,
+            if_counts_differ=policy,
+        )["image"]
+        expected = three[: len(weights)].copy()
+        for index, weight in enumerate(weights):
+            expected[index, 1:3, 1:4] = weight
+        np.testing.assert_array_equal(actual, expected)
+
+    weight = np.array([[[0, 0.5], [1, 0.25]]], dtype="f")
+    for background_channels, crop_channels in ((3, 3), (3, 4), (4, 3), (4, 4)):
+        background = np.broadcast_to([0.25, 0.5, 0.75, 0.5], (1, 4, 5, 4)).copy()
+        piece = np.broadcast_to([0.75, 0.25, 0.5, 0.25], (1, 2, 2, 4)).copy()
+        if background_channels == 3:
+            background[..., 3] = 1
+        if crop_channels == 3:
+            piece[..., 3] = 1
+        for policy in ("show the original", "stay see-through"):
+            expected = background.copy()
+            if policy == "stay see-through":
+                patch = (
+                    background[:, 1:3, 2:4] * (1 - weight[..., None]) + piece * weight[..., None]
+                )
+            else:
+                alpha = piece[..., 3:] * weight[..., None]
+                output_alpha = alpha + background[:, 1:3, 2:4, 3:] * (1 - alpha)
+                colors = (
+                    piece[..., :3] * alpha
+                    + background[:, 1:3, 2:4, :3] * background[:, 1:3, 2:4, 3:] * (1 - alpha)
+                ) / output_alpha
+                patch = np.concatenate((colors, output_alpha), axis=-1)
+            expected[:, 1:3, 2:4] = patch
+            if background_channels == 3 and (policy == "show the original" or crop_channels == 3):
+                expected = expected[..., :3]
+            actual = PasteBack.execute(
+                original=background[..., :background_channels],
+                crop=piece[..., :crop_channels],
+                region=Regions(((RegionItem(Region(2, 1, 2, 2)),),)),
+                mask=weight,
+                see_through_parts=policy,
+            )["image"]
+            np.testing.assert_allclose(actual, expected)
+            if policy == "stay see-through":
+                graph = migrate_node_replacements(
+                    Graph(
+                        {
+                            "paste": GraphNode(
+                                "ImageUncropByMask",
+                                {
+                                    "destination": background[..., :background_channels],
+                                    "source": piece[..., :crop_channels],
+                                    "bbox": Regions(((RegionItem(Region(2, 1, 2, 2)),),)),
+                                    "mask": weight,
+                                },
+                            )
+                        }
+                    ),
+                    {PasteBack.schema().node_type: PasteBack.schema()},
+                )
+                imported = PasteBack.execute(**graph.nodes["paste"].inputs)["image"]
+                np.testing.assert_allclose(imported, expected)
+
+    original = np.full((1, 9, 11, 3), 0.2, dtype="f")
+    piece = torch.arange(7 * 5 * 3).reshape(1, 7, 5, 3).remainder(5).float() / 4
+    schema = PasteBack.schema()
+    graph = migrate_node_replacements(
+        Graph(
+            {
+                "paste": GraphNode(
+                    "BatchUncrop",
+                    {
+                        "original_images": original,
+                        "cropped_images": piece,
+                        "bboxes": Regions(((RegionItem(Region(2, 3, 4, 3)),),)),
+                        "border_blending": 0,
+                        "crop_rescale": 1,
+                        "border_top": False,
+                        "border_bottom": False,
+                        "border_left": False,
+                        "border_right": False,
+                    },
+                )
+            }
+        ),
+        {schema.node_type: schema},
+    )
+    for settings, antialias in (({}, True), ({"antialias": False}, False)):
+        actual = PasteBack.execute(**{**graph.nodes["paste"].inputs, **settings})["image"]
+        expected = original.copy()
+        expected[:, 3:6, 2:6] = (
+            torch.nn.functional.interpolate(
+                piece.permute(0, 3, 1, 2),
+                size=(3, 4),
+                mode="bicubic",
+                align_corners=False,
+                antialias=antialias,
+            )
+            .permute(0, 2, 3, 1)
+            .clamp(0, 1)
+            .numpy()
+        )
+        np.testing.assert_allclose(actual, expected, atol=1e-7)
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.paste_source",
+                body=(
+                    Output("original", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("crop", TypeExpr.concrete(IMAGE_TYPE)),
+                    Output("mask", TypeExpr.concrete(MASK_TYPE)),
+                    Output("region", TypeExpr.concrete(REGION_TYPE)),
+                ),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(
+                original=original,
+                crop=piece,
+                mask=np.arange(35, dtype="f").reshape(1, 7, 5) % 7 / 6,
+                region=Regions(((RegionItem(Region(2, 3, 4, 3)),),)),
+            )
+
+    async def current_graph_defaults():
+        nodes = (PasteBack, Source)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        for method in ("bilinear", "bicubic"):
+            for settings, antialias in (({}, True), ({"antialias": False}, False)):
+                graph = migrate_node_replacements(
+                    Graph(
+                        {
+                            "source": GraphNode("test.paste_source"),
+                            "paste": GraphNode(
+                                schema.node_type,
+                                {
+                                    **{
+                                        key: Link("source", key)
+                                        for key in ("original", "crop", "region")
+                                    },
+                                    "method": method,
+                                    **settings,
+                                },
+                            ),
+                        }
+                    ),
+                    schemas,
+                )
+                result = await engine.run(graph, ["paste"], cache_enabled=False)
+                actual = result.outputs["paste"]["image"].resolve()
+                expected = original.copy()
+                expected[:, 3:6, 2:6] = (
+                    torch.nn.functional.interpolate(
+                        piece.permute(0, 3, 1, 2),
+                        size=(3, 4),
+                        mode=method,
+                        align_corners=False,
+                        antialias=antialias,
+                    )
+                    .permute(0, 2, 3, 1)
+                    .clamp(0, 1)
+                    .numpy()
+                )
+                np.testing.assert_allclose(actual, expected, atol=1e-7)
+
+        for square in (False, True):
+            graph = migrate_node_replacements(
+                Graph(
+                    {
+                        "source": GraphNode("test.paste_source"),
+                        "paste": GraphNode(
+                            "BatchUncropAdvanced",
+                            {
+                                "original_images": Link("source", "original"),
+                                "cropped_images": Link("source", "crop"),
+                                "cropped_masks": Link("source", "mask"),
+                                "combined_crop_mask": Link("source", "mask"),
+                                "combined_bounding_box": Link("source", "region"),
+                                "bboxes": Link("source", "region"),
+                                "border_blending": 0,
+                                "crop_rescale": 1,
+                                "use_combined_mask": False,
+                                "use_square_mask": square,
+                            },
+                        ),
+                    }
+                ),
+                schemas,
+            )
+            result = await engine.run(graph, ["paste"], cache_enabled=False)
+            expected = original.copy()
+            fitted = (
+                torch.nn.functional.interpolate(
+                    piece.permute(0, 3, 1, 2),
+                    size=(3, 4),
+                    mode="bicubic",
+                    align_corners=False,
+                    antialias=True,
+                )
+                .permute(0, 2, 3, 1)
+                .clamp(0, 1)
+                .numpy()
+            )
+            coverage = (
+                1
+                if square
+                else torch.nn.functional.interpolate(
+                    torch.from_numpy(np.arange(35, dtype="f").reshape(1, 1, 7, 5) % 7 / 6),
+                    size=(3, 4),
+                    mode="bicubic",
+                    align_corners=False,
+                    antialias=True,
+                )
+                .clamp(0, 1)
+                .permute(0, 2, 3, 1)
+                .numpy()
+            )
+            expected[:, 3:6, 2:6] = fitted * coverage + 0.2 * (1 - coverage)
+            np.testing.assert_allclose(
+                result.outputs["paste"]["image"].resolve(), expected, atol=1e-7
+            )
+
+    asyncio.run(current_graph_defaults())
 
 
 def test_composite_images_uses_corner_margin_mask_and_opacity() -> None:

@@ -1,0 +1,5 @@
+{
+  "removed": {
+    "wanBlockSwap": "已移除。Block swap 不执行任何操作。请将其模型输入直接连接到原先使用其输出的节点。"
+  }
+}

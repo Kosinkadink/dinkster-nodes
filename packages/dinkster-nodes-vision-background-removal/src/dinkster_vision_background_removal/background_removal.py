@@ -38,11 +38,13 @@ class LoadBackgroundRemovalModel(Node):
                 Input(
                     "bg_removal_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     widget=AssetWidget(kind="model/background-removal"),
                     tooltip="The model used to remove backgrounds from images",
                 ),
                 Output("bg_model", TypeExpr.concrete(BACKGROUND_REMOVAL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "LoadBackgroundRemovalModel")
 
@@ -97,6 +99,7 @@ class RemoveBackground(Node):
                 ),
                 Output("mask", TypeExpr.concrete(MASK_TYPE), tooltip="Generated foreground mask"),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "RemoveBackground")
 

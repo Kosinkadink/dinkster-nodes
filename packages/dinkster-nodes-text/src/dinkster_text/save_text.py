@@ -8,8 +8,6 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_STRING,
     MOUNT_TYPE,
     AssetError,
     AssetWriter,
@@ -33,9 +31,9 @@ from dinkster_api.v1 import (
     attach_saved_artifact,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
-_STRING = TypeExpr.concrete(CORE_STRING)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 _FORMATS = ("txt", "csv", "md", "json")
 
 

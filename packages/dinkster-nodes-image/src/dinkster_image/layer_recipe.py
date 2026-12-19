@@ -1,8 +1,7 @@
-"""Compositor delta codec and legacy widget migration."""
+"""Compositor delta replay against the input image document."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -13,37 +12,17 @@ from dinkster_api.v1 import (
     publish_image_document,
 )
 
-from .compositor_types import (
-    CompositorRecipe,
-    LayerStack,
-    coerce_compositor_recipe,
-    source_layer_fingerprint,
-)
-
 
 def prepare_compositor(source: object, obj: object) -> tuple[ImageDocument, str, bool]:
     from .layer_document import migrate_layers
 
-    native = source
-    if obj is not None and isinstance(source, LayerStack):
-        value = coerce_delta(obj)
-        if value["version"] == 1 and "width" in value.get("canvas", {}):
-            legacy = coerce_compositor_recipe(value)
-            if legacy.input_fingerprints == tuple(
-                source_layer_fingerprint(layer) for layer in source.expanded()
-            ):
-                native = replace(
-                    source, canvas_width=legacy.canvas_width, canvas_height=legacy.canvas_height
-                )
-    input_document = migrate_layers(native)
+    input_document = migrate_layers(source)
     publish_image_document(input_document.data)
-    document, stale = replay_compositor(input_document, obj, source)
+    document, stale = replay_compositor(input_document, obj)
     return document, digest_bytes(input_document.data), stale
 
 
-def replay_compositor(
-    document: ImageDocument, obj: object, source: object
-) -> tuple[ImageDocument, bool]:
+def replay_compositor(document: ImageDocument, obj: object) -> tuple[ImageDocument, bool]:
     if obj is None:
         return document, False
     delta = coerce_delta(obj)
@@ -95,52 +74,7 @@ def replay_compositor(
             background.get("opacity", 1) if background.get("visible", False) else 0,
         )
         return apply_commands(ImageDocument.from_record(record, document.bind), commands), False
-    legacy: CompositorRecipe = coerce_compositor_recipe(delta)
-    record = document.to_record()
-    expected = (
-        tuple(source_layer_fingerprint(layer) for layer in source.expanded())
-        if isinstance(source, LayerStack)
-        else tuple(record.get("extensions", {}).get("legacyLayerInputs", []))
-    )
-    if legacy.input_fingerprints != expected:
-        return document, True
-    identifiers = record["rootLayerIds"]
-    if len(identifiers) != len(legacy.layers):
-        return document, True
-    commands: list[dict[str, Any]] = []
-    for edit in legacy.layers:
-        identifier = identifiers[edit.source_index]
-        rectangle = record["layers"][identifier]["sourceRect"]
-        components = {
-            **edit.transform.to_record(),
-            "sourceWidth": rectangle["width"],
-            "sourceHeight": rectangle["height"],
-            "flipHorizontal": edit.flip_horizontal,
-            "flipVertical": edit.flip_vertical,
-        }
-        commands.extend(
-            [
-                *_placement_commands(record, identifier, components),
-                {
-                    "op": "layer",
-                    "id": identifier,
-                    "changes": {
-                        "name": edit.name,
-                        "visible": edit.visible,
-                        "opacity": round(edit.opacity * 65535),
-                        "blendMode": edit.blend_mode,
-                    },
-                },
-            ]
-        )
-    commands.append(
-        {"op": "reorder", "ids": [identifiers[edit.source_index] for edit in legacy.layers]}
-    )
-    record["canvas"].update(width=legacy.canvas_width, height=legacy.canvas_height)
-    record["canvas"]["background"] = _background(
-        legacy.background_color, legacy.background_opacity if legacy.background_visible else 0
-    )
-    return apply_commands(ImageDocument.from_record(record, document.bind), commands), False
+    raise ValueError("compositor delta must be version 2 or a ComfyUI layer edit")
 
 
 def _placement_commands(

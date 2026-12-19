@@ -20,6 +20,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_image_channels
 
 
 class VOIDWarpedNoise(Node):
@@ -65,6 +66,8 @@ class VOIDWarpedNoise(Node):
                 Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE), label="warped noise"),
             ),
+            occupies=("gpu",),
+            display_name="VOID Warped Noise",
         )
         return with_identity_replacement(schema, "VOIDWarpedNoise")
 
@@ -100,7 +103,9 @@ class VOIDWarpedNoise(Node):
         device = management.get_torch_device()
         management.load_model_gpu(optical_flow)
         raft = warp.RaftOpticalFlow(optical_flow.model)
-        frames = materialize_image(video)[:length].to(device)
+        frames = match_image_channels(
+            [materialize_image(video)[:length]], kind="color", node="VOIDWarpedNoise"
+        )[0].to(device)
         frames = utils.common_upscale(
             frames.movedim(-1, 1), width, height, "bilinear", "center"
         ).movedim(1, -1)

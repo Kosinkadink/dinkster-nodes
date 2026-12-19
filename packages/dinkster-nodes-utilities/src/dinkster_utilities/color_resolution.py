@@ -6,11 +6,8 @@ import math
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    COLOR_TYPE,
     CORE_BOOLEAN,
     CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
     BooleanWidget,
     ColorWidget,
     ComboOption,
@@ -27,6 +24,9 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import COLOR as _COLOR
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 _ASPECT_RATIOS = {
     "1:1 (Square)": (1, 1),
@@ -95,11 +95,6 @@ def _side_formula(side: int) -> Formula:
         " / (aspect_ratios[aspect_ratio][0] * aspect_ratios[aspect_ratio][1]))"
         " / multiple) * multiple"
     )
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_COLOR = TypeExpr.concrete(COLOR_TYPE)
 
 
 class ColorToRGBInt(Node):

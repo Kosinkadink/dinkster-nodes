@@ -163,7 +163,7 @@ class BakeTextureFromVoxel(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.3d.bake_texture_from_voxel",
-            display_name="Bake Texture From Voxel",
+            display_name="Bake Texture from Voxel",
             category="3d/texturing",
             description=(
                 "Bakes PBR textures onto the mesh's existing UV layout (trilinear-sample the "
@@ -194,6 +194,7 @@ class BakeTextureFromVoxel(Node):
                     for name in ("base_color", "metallic", "roughness")
                 ),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "BakeTextureFromVoxel")
 

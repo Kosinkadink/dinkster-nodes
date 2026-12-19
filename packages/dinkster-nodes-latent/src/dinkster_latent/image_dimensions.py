@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ABSENT,
@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     Output,
@@ -30,8 +31,8 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
-
-from .scale import latent_scale
+from dinkster_pack_helpers.latent_description import latent_metadata
+from dinkster_pack_helpers.latent_scale import latent_scale
 
 
 class GetLatentSize(Node):
@@ -66,6 +67,7 @@ class GetLatentSize(Node):
                     ),
                 ),
                 description=(
+                    "Reads a latent's size, frame count and channels. "
                     "Unknown pixel dimensions and picture frames are not returned. "
                     "Connect a VAE to resolve them."
                 ),
@@ -137,12 +139,33 @@ class GetLatentSize(Node):
     def execute(cls, *, latent: Any, vae: Any = None) -> Mapping[str, object]:
         latent = materialize_latent(latent)
         samples = latent["samples"]
+        if isinstance(samples, MultiStreamLatent):
+            streams = cast(MultiStreamLatent[Any], samples)
+            role = "video" if "video" in streams.roles else streams.roles[0]
+            samples = streams.by_role(role)
+            latent = {**latent, "samples": samples}
+            if "stream_metadata" in latent:
+                metadata = latent["stream_metadata"].get(role, {})
+                for key in latent_metadata(latent):
+                    latent.pop(key, None)
+                latent.update(metadata)
         if samples.is_nested:
             samples = samples.unbind()[0]
             latent = {**latent, "samples": samples}
         spatial, picture_frames = latent_scale(latent, vae)
         height, width = samples.shape[-2:]
         frames = samples.shape[-3] if samples.ndim == 5 else 1
+        description = latent.get("description", {})
+        kind = description.get("kind")
+        is_video = kind == "video" if kind is not None else samples.ndim == 5
+        batch_size = samples.shape[0]
+        if kind == "video" and "temporal" in description:
+            axis = description["temporal"]["axis"]
+            frames = samples.shape[axis]
+            if axis == 0:
+                batch_size = 1
+        elif kind is not None and not is_video:
+            frames = 1
         text = f"latent: {width} x {height}, {frames} frames, {samples.shape[1]} channels"
         if spatial is not None:
             text += f"; pixels: {width * spatial} x {height * spatial}"
@@ -155,8 +178,8 @@ class GetLatentSize(Node):
             width=width,
             height=height,
             frames=frames,
-            is_video=samples.ndim == 5,
-            batch_size=samples.shape[0],
+            is_video=is_video,
+            batch_size=batch_size,
             channels=samples.shape[1],
             pixel_width=width * spatial if spatial is not None else ABSENT,
             pixel_height=height * spatial if spatial is not None else ABSENT,

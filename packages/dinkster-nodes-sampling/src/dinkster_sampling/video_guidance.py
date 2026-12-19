@@ -7,22 +7,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
-    MODEL_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     with_identity_replacement,
 )
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 def _schema(node_type: str, display_name: str) -> NodeSchema:

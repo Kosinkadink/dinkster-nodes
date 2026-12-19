@@ -7,13 +7,6 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
     Group,
     Input,
     Item,
@@ -24,27 +17,19 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    StringWidget,
-    TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class TextEncodeMageFlowEdit(Node):
@@ -55,7 +40,7 @@ class TextEncodeMageFlowEdit(Node):
             category="model/conditioning/mage",
             body=(
                 Input("clip", _CLIP),
-                Input("prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
                 Input("vae", _VAE, required=False),
                 Output("latent", _LATENT, own_row=True),
                 Group(
@@ -75,13 +60,15 @@ class TextEncodeMageFlowEdit(Node):
                         Input(
                             "negative_prompt",
                             _STRING,
-                            widget=StringWidget(multiline=True, dynamic_prompts=True),
+                            widget=EMBEDDING_PROMPT,
                         ),
                     ),
                 ),
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
             ),
+            occupies=("gpu",),
+            display_name="Text Encode MageFlow Edit",
         )
         return with_identity_replacement(schema, "TextEncodeMageFlowEdit")
 

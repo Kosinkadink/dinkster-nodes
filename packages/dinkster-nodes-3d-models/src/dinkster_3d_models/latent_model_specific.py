@@ -6,46 +6,12 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    Input,
     Node,
     NodeSchema,
-    NumberWidget,
-    Output,
-    TypeExpr,
     with_identity_replacement,
 )
-
-
-def _integer(
-    name: str, default: int, maximum: int, minimum: int = 1, step: int | None = None
-) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
-
-
-def _schema(
-    name: str,
-    category: str,
-    inputs: tuple[Input, ...],
-    display: str | None = None,
-    description: str = "",
-) -> NodeSchema:
-    return NodeSchema(
-        node_type=name,
-        display_name=display or name,
-        category=category,
-        description=description,
-        body=(
-            *inputs,
-            Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
-        ),
-    )
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.declarations import latent_schema as _schema
 
 
 class EmptyTrellis2LatentStructure(Node):
@@ -54,7 +20,7 @@ class EmptyTrellis2LatentStructure(Node):
         schema = _schema(
             "dinkster.3d.models.empty_trellis2_latent_structure",
             "model/latent/trellis",
-            (_integer("batch_size", 1, 4096),),
+            (_integer("batch_size", 1, 1, 4096, step=None),),
             "Empty Trellis2 Latent Structure",
         )
         return with_identity_replacement(schema, "EmptyTrellis2LatentStructure")

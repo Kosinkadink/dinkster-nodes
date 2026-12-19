@@ -14,12 +14,6 @@ from typing import cast
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    CURVE_TYPE,
-    IMAGE_TYPE,
     Choice,
     CurveWidget,
     Group,
@@ -43,15 +37,14 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import CURVE as CURVE
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import STRING as STRING
 
 from .native_support import MAX_DIMENSION, check_output_size, image_array, resize_array
-
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-CURVE = TypeExpr.concrete(CURVE_TYPE)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-INT = TypeExpr.concrete(CORE_INT)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-STRING = TypeExpr.concrete(CORE_STRING)
 
 MAX_GLSL_SOURCE_BYTES = 65_536
 MAX_GLSL_PASSES = 32

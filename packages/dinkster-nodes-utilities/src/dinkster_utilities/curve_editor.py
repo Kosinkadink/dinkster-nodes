@@ -60,7 +60,7 @@ class SampleCurve(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.utilities.sample_curve",
-            display_name="Sample curve",
+            display_name="Sample Curve",
             category="utilities",
             body=(
                 Input(

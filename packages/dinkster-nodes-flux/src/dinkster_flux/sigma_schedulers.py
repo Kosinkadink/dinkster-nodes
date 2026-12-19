@@ -7,31 +7,18 @@ import math
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    SIGMAS_TYPE,
     Input,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
-    TypeExpr,
     with_identity_replacement,
 )
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 _CATEGORY = "model/sampling/schedulers"
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum),
-    )
 
 
 class Flux2Scheduler(Node):
@@ -46,6 +33,7 @@ class Flux2Scheduler(Node):
                 Input("height", _INT, default=1024, widget=NumberWidget(min=16, max=16384, step=1)),
                 Output("SIGMAS", _SIGMAS),
             ),
+            display_name="Flux 2 Scheduler",
         )
         return with_identity_replacement(schema, "Flux2Scheduler")
 

@@ -8,11 +8,6 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    MODEL_TYPE,
     BooleanWidget,
     ComboOption,
     ComboWidget,
@@ -22,25 +17,14 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _CATEGORY = "model/patch/unet"
 
@@ -212,6 +196,7 @@ class TomePatchModel(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="ToMe Patch Model",
             ),
             "TomePatchModel",
         )
@@ -381,7 +366,7 @@ class PatchModelAddDownscale(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.patch_model_add_downscale",
-                display_name="PatchModelAddDownscale (Kohya Deep Shrink)",
+                display_name="Patch Model Add Downscale (Kohya Deep Shrink)",
                 category=_CATEGORY,
                 body=(
                     Input("model", _MODEL),
@@ -425,6 +410,7 @@ class PatchModelAddDownscale(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                search_terms=("PatchModelAddDownscale (Kohya Deep Shrink)",),
             ),
             "PatchModelAddDownscale",
         )

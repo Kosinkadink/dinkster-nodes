@@ -10,8 +10,6 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
-    CONDITIONING_TYPE,
-    CORE_STRING,
     MOUNT_TYPE,
     AssetError,
     AssetRef,
@@ -33,11 +31,8 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 
 class ConditioningLoader(Node):
@@ -54,6 +49,7 @@ class ConditioningLoader(Node):
                     Input(
                         "conditioning_name",
                         TypeExpr.concrete(ASSET_TYPE),
+                        label="conditioning",
                         widget=AssetWidget(
                             accept=("application/octet-stream",), kind="model/embedding"
                         ),

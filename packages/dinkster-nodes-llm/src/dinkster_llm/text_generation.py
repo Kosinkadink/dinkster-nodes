@@ -17,7 +17,6 @@ from dinkster_api.v1 import (
     CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
-    CORE_STRING,
     IMAGE_TYPE,
     BooleanWidget,
     Choice,
@@ -42,10 +41,9 @@ from dinkster_api.v1 import (
     report_progress,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 from .model_state import MODEL_STATE_TYPE
-
-_STRING = TypeExpr.concrete(CORE_STRING)
 
 
 class TextGenerate(Node):
@@ -203,6 +201,7 @@ class TextGenerate(Node):
                 Output("thinking", _STRING, label="thinking"),
                 Output("model_state", TypeExpr.concrete(MODEL_STATE_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextGenerate")
 
@@ -342,7 +341,7 @@ class TextGenerateV2(Node):
             replace(
                 parent,
                 node_type="dinkster.llm.text_generate_v2",
-                display_name="Generate text with media",
+                display_name="Generate Text with Media",
                 body=body,
                 replacements=(),
             ),

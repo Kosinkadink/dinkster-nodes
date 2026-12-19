@@ -33,6 +33,7 @@ class OpticalFlowLoader(Node):
                 Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     widget=AssetWidget(
                         accept=("application/octet-stream",), kind="model/optical-flow"
                     ),
@@ -43,6 +44,7 @@ class OpticalFlowLoader(Node):
                 ),
                 Output("OPTICAL_FLOW", TypeExpr.concrete(OPTICAL_FLOW_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "OpticalFlowLoader")
 

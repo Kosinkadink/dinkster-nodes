@@ -10,7 +10,6 @@ from collections.abc import Mapping
 
 from dinkster_api.v1 import (
     ABSENT,
-    CORE_BOOLEAN,
     CORE_INT,
     AbsentOutput,
     Ask,
@@ -37,9 +36,9 @@ from dinkster_api.v1 import (
     member_id,
     report_log,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
 
 T = TypeExpr.variable("T")
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
 
 
 _ABSENT_TYPE = "core.absent"
@@ -60,7 +59,7 @@ class OrElse(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.utilities.or_else",
-            display_name="Or else",
+            display_name="Or Else",
             category="utilities/flow",
             description="Gives the first input, top to bottom, that has a value.",
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
@@ -112,7 +111,7 @@ class HasValue(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.utilities.has_value",
-            display_name="Has value",
+            display_name="Has Value",
             category="utilities/flow",
             description="Yes when the input has a value, No when it is nothing.",
             mirror_bindings={

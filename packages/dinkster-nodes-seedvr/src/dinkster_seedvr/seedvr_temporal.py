@@ -5,9 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_INT,
     GIBIBYTE,
-    LATENT_TYPE,
     Choice,
     Input,
     Node,
@@ -21,12 +19,12 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 _LATENT_LIST = TypeExpr.list_of(_LATENT)
 
-_INT = TypeExpr.concrete(CORE_INT)
 
 _LATENT_CHANNELS = 16
 
@@ -41,15 +39,6 @@ _CHUNK_SIGMA_GIB = 0.55
 _CHUNK_SIGMA_K = 4
 
 _MAX_FRAMES = 16384
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None = None) -> Input:
-    return Input(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def _samples(latent: object, node_name: str) -> tuple[Mapping[str, object], Any]:
@@ -95,6 +84,7 @@ class SeedVR2TemporalChunk(Node):
                 Output("latents", _LATENT_LIST, tooltip="Temporal chunks in sequence order."),
                 Output("temporal_overlap", _INT, tooltip="Effective latent-frame overlap."),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "SeedVR2TemporalChunk")
 

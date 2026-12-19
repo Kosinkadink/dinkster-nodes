@@ -24,6 +24,7 @@ _SD1_BLOCK_NAMES = (
 class ModelMergeSD1(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_sd1"
     SOURCE = "ModelMergeSD1"
+    DISPLAY_NAME = "Model Merge SD1"
     CATEGORY = _CATEGORY
     BLOCKS = _SD1_BLOCK_NAMES
 
@@ -31,6 +32,7 @@ class ModelMergeSD1(ModelMergeBlocks):
 class ModelMergeSD2(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_sd2"
     SOURCE = "ModelMergeSD2"
+    DISPLAY_NAME = "Model Merge SD2"
     CATEGORY = _CATEGORY
     BLOCKS = _SD1_BLOCK_NAMES
 
@@ -38,6 +40,7 @@ class ModelMergeSD2(ModelMergeBlocks):
 class ModelMergeSDXL(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_sdxl"
     SOURCE = "ModelMergeSDXL"
+    DISPLAY_NAME = "Model Merge SDXL"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "time_embed.",
@@ -52,6 +55,7 @@ class ModelMergeSDXL(ModelMergeBlocks):
 class ModelMergeSD3_2B(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_sd3_2_b"
     SOURCE = "ModelMergeSD3_2B"
+    DISPLAY_NAME = "Model Merge SD3 2B"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embed.",
@@ -67,6 +71,7 @@ class ModelMergeSD3_2B(ModelMergeBlocks):
 class ModelMergeAuraflow(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_auraflow"
     SOURCE = "ModelMergeAuraflow"
+    DISPLAY_NAME = "Model Merge AuraFlow"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "init_x_linear.",
@@ -84,6 +89,7 @@ class ModelMergeAuraflow(ModelMergeBlocks):
 class ModelMergeFlux1(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_flux1"
     SOURCE = "ModelMergeFlux1"
+    DISPLAY_NAME = "Model Merge Flux 1"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "img_in.",
@@ -100,6 +106,7 @@ class ModelMergeFlux1(ModelMergeBlocks):
 class ModelMergeSD35_Large(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_sd35_large"
     SOURCE = "ModelMergeSD35_Large"
+    DISPLAY_NAME = "Model Merge SD3.5 Large"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embed.",
@@ -115,6 +122,7 @@ class ModelMergeSD35_Large(ModelMergeBlocks):
 class ModelMergeMochiPreview(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_mochi_preview"
     SOURCE = "ModelMergeMochiPreview"
+    DISPLAY_NAME = "Model Merge Mochi Preview"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_frequencies.",
@@ -129,6 +137,7 @@ class ModelMergeMochiPreview(ModelMergeBlocks):
 class ModelMergeLTXV(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_ltxv"
     SOURCE = "ModelMergeLTXV"
+    DISPLAY_NAME = "Model Merge LTXV"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "patchify_proj.",
@@ -143,6 +152,7 @@ class ModelMergeLTXV(ModelMergeBlocks):
 class ModelMergeCosmos7B(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_cosmos7_b"
     SOURCE = "ModelMergeCosmos7B"
+    DISPLAY_NAME = "Model Merge Cosmos 7B"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embedder.",
@@ -158,6 +168,7 @@ class ModelMergeCosmos7B(ModelMergeBlocks):
 class ModelMergeCosmos14B(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_cosmos14_b"
     SOURCE = "ModelMergeCosmos14B"
+    DISPLAY_NAME = "Model Merge Cosmos 14B"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embedder.",
@@ -173,6 +184,7 @@ class ModelMergeCosmos14B(ModelMergeBlocks):
 class ModelMergeWAN2_1(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_wan2_1"
     SOURCE = "ModelMergeWAN2_1"
+    DISPLAY_NAME = "Model Merge Wan 2.1"
     CATEGORY = _CATEGORY
     DESCRIPTION = (
         "1.3B model has 30 blocks, 14B model has 40 blocks. "
@@ -192,6 +204,7 @@ class ModelMergeWAN2_1(ModelMergeBlocks):
 class ModelMergeCosmosPredict2_2B(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_cosmos_predict2_2_b"
     SOURCE = "ModelMergeCosmosPredict2_2B"
+    DISPLAY_NAME = "Model Merge Cosmos Predict2 2B"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embedder.",
@@ -206,6 +219,7 @@ class ModelMergeCosmosPredict2_2B(ModelMergeBlocks):
 class ModelMergeCosmosPredict2_14B(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_cosmos_predict2_14_b"
     SOURCE = "ModelMergeCosmosPredict2_14B"
+    DISPLAY_NAME = "Model Merge Cosmos Predict2 14B"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embedder.",
@@ -220,6 +234,7 @@ class ModelMergeCosmosPredict2_14B(ModelMergeBlocks):
 class ModelMergeQwenImage(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_qwen_image"
     SOURCE = "ModelMergeQwenImage"
+    DISPLAY_NAME = "Model Merge Qwen Image"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "pos_embeds.",
@@ -235,6 +250,7 @@ class ModelMergeQwenImage(ModelMergeBlocks):
 class ModelMergeKrea2(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_krea2"
     SOURCE = "ModelMergeKrea2"
+    DISPLAY_NAME = "Model Merge Krea 2"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "first.",
@@ -252,7 +268,7 @@ class ModelMergeKrea2(ModelMergeBlocks):
 class ModelMergeMOSSImage(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_moss_image"
     SOURCE = "ModelMergeMOSSImage"
-    DISPLAY_NAME = "Merge MOSS image models"
+    DISPLAY_NAME = "Merge MOSS Image Models"
     CATEGORY = _CATEGORY
     BLOCKS = (
         "video_embedder.",
@@ -270,7 +286,7 @@ class ModelMergeMOSSImage(ModelMergeBlocks):
 class ModelMergeMiniMaxH3(ModelMergeBlocks):
     NODE_TYPE = "dinkster.models.model_merge_minimax_h3"
     SOURCE = "ModelMergeMiniMaxH3"
-    DISPLAY_NAME = "Merge MiniMax H3 models"
+    DISPLAY_NAME = "Merge MiniMax H3 Models"
     CATEGORY = _CATEGORY
     DESCRIPTION = (
         "Merge two compatible MiniMax H3 models by component. "

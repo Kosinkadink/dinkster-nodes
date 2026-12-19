@@ -4,16 +4,15 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    VAE_TYPE,
     Node,
     NodeSchema,
     Output,
     Section,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.model_file_loaders import (
     asset_input as _asset,
 )
@@ -30,10 +29,6 @@ from dinkster_pack_helpers.model_file_loaders import (
     embedding_roots as _embedding_roots,
 )
 
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
 
 class LTXVAudioVAELoader(Node):
     @classmethod
@@ -43,7 +38,12 @@ class LTXVAudioVAELoader(Node):
             display_name="Load LTXV Audio VAE",
             category="model/loaders",
             body=(
-                _asset("ckpt_name", "model/checkpoint", doc="Audio VAE checkpoint to load."),
+                _asset(
+                    "ckpt_name",
+                    "model/checkpoint",
+                    label="ckpt",
+                    doc="Audio VAE checkpoint to load.",
+                ),
                 Output("VAE", _VAE, label="audio vae"),
             ),
         )
@@ -74,7 +74,7 @@ class LTXAVTextEncoderLoader(Node):
             description="Recipes:\nltxav: gemma 3 12B or matching gemma 4 model",
             body=(
                 _asset("text_encoder", "model/text-encoder"),
-                _asset("ckpt_name", "model/checkpoint"),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Section(
                     "advanced",
                     label="Advanced",

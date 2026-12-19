@@ -5,16 +5,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
-    MODEL_TYPE,
-    VAE_TYPE,
     ComboWidget,
     Input,
     Node,
@@ -28,26 +18,17 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CATEGORY = "model/conditioning/wan/animate"
 
@@ -115,6 +96,8 @@ class WanAnimateToVideo(Node):
                 Output("trim_image", _INT),
                 Output("video_frame_offset", _INT),
             ),
+            occupies=("gpu",),
+            display_name="WanAnimate to Video",
         )
         return with_identity_replacement(schema, "WanAnimateToVideo")
 
@@ -141,7 +124,6 @@ class WanAnimateToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         latent_length = ((length - 1) // 4) + 1
         trim_latent = 0
         reference = (
@@ -260,14 +242,13 @@ class WanAnimateToVideo(Node):
             conditioning_set_values(positive, values),
             conditioning_set_values(negative, values),
         )
-        latent = torch.zeros(
-            (batch_size, 16, latent_length + trim_latent, height // 8, width // 8),
-            device=management.intermediate_device(),
+        latent = empty_video_latent(
+            batch_size, 16, length, 4, height, width, 8, reference_cells=trim_latent
         )
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=latent,
             trim_latent=trim_latent,
             trim_image=max(0, ref_motion_latent_length * 4 - 3),
             video_frame_offset=video_frame_offset + length,
@@ -413,6 +394,8 @@ class WanAnimate2ToVideo(Node):
                     tooltip="Frames to seek into the pose video.",
                 ),
             ),
+            occupies=("gpu",),
+            display_name="WanAnimate 2 to Video",
         )
         return with_identity_replacement(schema, "WanAnimate2ToVideo")
 
@@ -446,7 +429,6 @@ class WanAnimate2ToVideo(Node):
             )
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         latent_length = ((length - 1) // 4) + 1
         reference = (
             torch.zeros((1, height, width, 3))
@@ -549,14 +531,13 @@ class WanAnimate2ToVideo(Node):
                 conditioning_set_values(positive, pose_values),
                 conditioning_set_values(negative, pose_values),
             )
-        latent = torch.zeros(
-            (batch_size, 16, latent_length + trim_latent, height // 8, width // 8),
-            device=management.intermediate_device(),
+        latent = empty_video_latent(
+            batch_size, 16, length, 4, height, width, 8, reference_cells=trim_latent
         )
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=latent,
             trim_latent=trim_latent,
             trim_image=max(0, ref_motion_latent_length * 4 - 3),
             video_frame_offset=video_frame_offset + length,
@@ -604,6 +585,8 @@ class WanAnimate2Cache(Node):
                 ),
                 Output("MODEL", _MODEL),
             ),
+            occupies=("gpu",),
+            display_name="WanAnimate 2 Cache",
         )
         return with_identity_replacement(schema, "WanAnimate2Cache")
 

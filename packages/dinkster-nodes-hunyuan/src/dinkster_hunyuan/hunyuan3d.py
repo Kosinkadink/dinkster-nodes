@@ -36,6 +36,7 @@ class Hunyuan3Dv2Conditioning(Node):
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Hunyuan 3D V2 Conditioning",
         )
         return with_identity_replacement(schema, "Hunyuan3Dv2Conditioning")
 
@@ -63,6 +64,7 @@ class Hunyuan3Dv2ConditioningMultiView(Node):
                 Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Hunyuan 3D V2 Conditioning Multi View",
         )
         return with_identity_replacement(schema, "Hunyuan3Dv2ConditioningMultiView")
 
@@ -121,6 +123,7 @@ class VAEDecodeHunyuan3D(Node):
                 ),
                 Output("VOXEL", TypeExpr.concrete(VOXEL_TYPE)),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "VAEDecodeHunyuan3D")
 

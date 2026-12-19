@@ -11,7 +11,9 @@ import numpy as np
 from dinkster_api.v1 import (
     CORE_STRING,
     REGION_TYPE,
+    BooleanWidget,
     Choice,
+    Formula,
     Input,
     MappingSource,
     Node,
@@ -33,14 +35,16 @@ from dinkster_api.v1 import (
     blend,
 )
 from dinkster_pack_helpers.batch_resize import (
+    RESIZE_METHODS,
     batch_count_input,
     composite_output_channels,
     match_batch_counts,
     match_image_channels,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOL
 
-from .mask_tools import BOOL, IMAGE, MASK, array, combo, feather_mask, number, replacement
+from .mask_tools import IMAGE, MASK, array, combo, feather_mask, number, replacement
 from .ported.image_layers import _BLEND_MODES  # pyright: ignore[reportPrivateUsage]
 
 cv2: Any = importlib.import_module("cv2")
@@ -54,6 +58,7 @@ def place(
     mask: Any = None,
     opacity: float = 1,
     mode: str = "normal",
+    preserve_transparency: bool = False,
 ) -> Any:
     """Clip source coordinates before blending, including negative placements."""
     result = destination.copy()
@@ -65,6 +70,14 @@ def place(
     sx, sy = left - x, top - y
     src = source[sy : sy + bottom - top, sx : sx + right - left]
     dst = result[top:bottom, left:right]
+    if preserve_transparency:
+        weight = (
+            opacity
+            if mask is None
+            else opacity * mask[sy : sy + bottom - top, sx : sx + right - left, None]
+        )
+        dst[...] = dst * (1 - weight) + src * weight
+        return np.clip(result, 0, 1)
     alpha = src[..., 3:4] if src.shape[-1] == 4 else np.ones((*src.shape[:2], 1), dtype="f")
     alpha = alpha * opacity
     if mask is not None:
@@ -90,6 +103,7 @@ class PasteBack(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             "dinkster.image.paste_back",
+            version=2,
             display_name="Paste Back",
             category="image/compositing",
             search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
@@ -97,8 +111,36 @@ class PasteBack(Node):
                 Input("original", IMAGE),
                 Input("crop", IMAGE),
                 Input("region", TypeExpr.concrete(REGION_TYPE), label="regions"),
+                Input("mask", MASK, required=False),
                 number("feather", 0),
-                Section("details", label="Details", collapsed=True, rows=(batch_count_input(),)),
+                Section(
+                    "details",
+                    label="Details",
+                    collapsed=True,
+                    rows=(
+                        replace(
+                            combo("method", (*RESIZE_METHODS, "lanczos (full precision)")),
+                            default="bilinear",
+                        ),
+                        Input(
+                            "antialias",
+                            BOOL,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                            disabled=Formula("method not in ['bilinear', 'bicubic']"),
+                        ),
+                        replace(
+                            combo("mask_method", ("bilinear", "same as the piece")),
+                            label="mask method",
+                            visible=Formula("linked(mask)"),
+                        ),
+                        replace(
+                            combo("see_through_parts", ("show the original", "stay see-through")),
+                            label="see-through parts",
+                        ),
+                        batch_count_input(),
+                    ),
+                ),
                 Output("image", IMAGE),
             ),
         )
@@ -123,17 +165,60 @@ class PasteBack(Node):
                 )
             ),
         )
-        mask_shape_changed = ReplacementPredicate.any_of(
-            ReplacementPredicate.input_connected("use_square_mask"),
-            ReplacementPredicate.value_equals("use_square_mask", False),
-        )
-        combined_box_changed = ReplacementPredicate.any_of(
-            ReplacementPredicate.input_connected("use_combined_mask"),
-            ReplacementPredicate.value_equals("use_combined_mask", True),
+        saved_inputs = tuple(
+            row.id for row in schema.inputs if row.id not in {"antialias", "mask_method"}
         )
         return replace(
             schema,
             replacements=(
+                ReplacementRule(
+                    schema.node_type,
+                    migration=ReplacementMigration(saved_inputs),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.not_(
+                                ReplacementPredicate.any_of(
+                                    ReplacementPredicate.value_present("antialias"),
+                                    ReplacementPredicate.input_connected("antialias"),
+                                    ReplacementPredicate.input_controlled("antialias"),
+                                )
+                            ),
+                            inputs={
+                                **{name: MappingSource.copy(name) for name in saved_inputs},
+                                "antialias": MappingSource.constant(False),
+                            },
+                            outputs={"image": "image"},
+                        ),
+                    ),
+                ),
+                ReplacementRule(
+                    "ImageUncropByMask",
+                    migration=ReplacementMigration(("destination", "source", "mask", "bbox")),
+                    source_body=(
+                        Input("destination", IMAGE),
+                        Input("source", IMAGE),
+                        Input("mask", MASK),
+                        Input("bbox", TypeExpr.concrete(REGION_TYPE)),
+                        Output("image", IMAGE),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "original": MappingSource.copy("destination"),
+                                "crop": MappingSource.copy("source"),
+                                "mask": MappingSource.copy("mask"),
+                                "region": MappingSource.copy("bbox"),
+                                "method": MappingSource.constant("lanczos"),
+                                "antialias": MappingSource.constant(False),
+                                "mask_method": MappingSource.constant("bilinear"),
+                                "see_through_parts": MappingSource.constant("stay see-through"),
+                            },
+                            outputs={"image": "image"},
+                        ),
+                    ),
+                ),
                 ReplacementRule(
                     "BatchUncrop",
                     migration=ReplacementMigration(
@@ -188,6 +273,8 @@ class PasteBack(Node):
                                 "original": MappingSource.copy("original_images"),
                                 "crop": MappingSource.copy("cropped_images"),
                                 "region": MappingSource.copy("bboxes"),
+                                "method": MappingSource.constant("bicubic"),
+                                "antialias": MappingSource.constant(True),
                             },
                             outputs={"image": "IMAGE"},
                             warning=" ".join(
@@ -196,11 +283,6 @@ class PasteBack(Node):
                                     (blend_loss, "Edge blending is not kept."),
                                     (scale_loss, "The crop is not rescaled."),
                                     (edges_loss, "The edge switches are not kept."),
-                                    (
-                                        True,
-                                        "When the crop is resized to fit, "
-                                        "a different resize filter is used.",
-                                    ),
                                 )
                                 if changed
                             ),
@@ -244,55 +326,57 @@ class PasteBack(Node):
                     cases=tuple(
                         ReplacementCase.build(
                             schema.node_type,
-                            when=(
-                                ReplacementPredicate.all_of(
-                                    *(
-                                        predicate
-                                        for changed, predicate in (
-                                            (blend_loss, blend_changed),
-                                            (scale_loss, scale_changed),
-                                            (mask_loss, mask_shape_changed),
-                                            (combined_loss, combined_box_changed),
-                                        )
-                                        if changed
+                            when=ReplacementPredicate.all_of(
+                                ReplacementPredicate.not_(
+                                    ReplacementPredicate.any_of(
+                                        ReplacementPredicate.input_connected("use_square_mask"),
+                                        ReplacementPredicate.input_controlled("use_square_mask"),
+                                        ReplacementPredicate.input_connected("use_combined_mask"),
+                                        ReplacementPredicate.input_controlled("use_combined_mask"),
                                     )
-                                )
-                                if blend_loss or scale_loss or mask_loss or combined_loss
-                                else None
+                                ),
+                                ReplacementPredicate.value_equals("use_combined_mask", False),
+                                ReplacementPredicate.value_equals("use_square_mask", not use_mask),
+                                *(
+                                    predicate
+                                    for changed, predicate in (
+                                        (blend_loss, blend_changed),
+                                        (scale_loss, scale_changed),
+                                    )
+                                    if changed
+                                ),
                             ),
                             inputs={
                                 "original": MappingSource.copy("original_images"),
                                 "crop": MappingSource.copy("cropped_images"),
                                 "region": MappingSource.copy("bboxes"),
+                                **(
+                                    {"mask": MappingSource.copy("cropped_masks")}
+                                    if use_mask
+                                    else {}
+                                ),
+                                "method": MappingSource.constant("bicubic"),
+                                "antialias": MappingSource.constant(True),
+                                "mask_method": MappingSource.constant("same as the piece"),
                             },
                             outputs={"image": "IMAGE"},
+                            discard_inputs=(
+                                "combined_crop_mask",
+                                "combined_bounding_box",
+                                *(("cropped_masks",) if not use_mask else ()),
+                            ),
                             warning=" ".join(
                                 sentence
                                 for changed, sentence in (
                                     (blend_loss, "Edge blending is not kept."),
                                     (scale_loss, "The crop is not rescaled."),
-                                    (
-                                        mask_loss,
-                                        "The mask shape is not used; the whole box is pasted.",
-                                    ),
-                                    (
-                                        combined_loss,
-                                        "Each frame is pasted at its own box, "
-                                        "not one combined box.",
-                                    ),
-                                    (
-                                        True,
-                                        "When the crop is resized to fit, "
-                                        "a different resize filter is used.",
-                                    ),
                                 )
                                 if changed
                             ),
                         )
                         for blend_loss in (True, False)
                         for scale_loss in (True, False)
-                        for mask_loss in (True, False)
-                        for combined_loss in (True, False)
+                        for use_mask in (True, False)
                     ),
                 ),
             ),
@@ -305,14 +389,23 @@ class PasteBack(Node):
         original: Any,
         crop: Any,
         region: Regions,
+        mask: Any = None,
         feather: int = 0,
+        method: str = "bilinear",
+        antialias: bool = True,
+        mask_method: str = "bilinear",
+        see_through_parts: str = "show the original",
         if_counts_differ: str = "repeat the last",
     ) -> Mapping[str, object]:
         original, crop = array(original), array(crop)
         images, crops = match_image_channels([original, crop], kind="alpha", node="Paste Back")
-        images, crops, regions = match_batch_counts(
-            [images, crops, region.frames], if_counts_differ, count=len(images)
+        matched = match_batch_counts(
+            [images, crops, region.frames, *([array(mask)] if mask is not None else [])],
+            if_counts_differ,
+            count=len(images),
         )
+        images, crops, regions = matched[:3]
+        masks = matched[3] if mask is not None else None
         result: list[Any] = []
         for index, image in enumerate(images):
             placed = image.copy()
@@ -321,18 +414,56 @@ class PasteBack(Node):
                 x, y, w, h = int(box.x), int(box.y), int(box.width), int(box.height)
                 if w <= 0 or h <= 0:
                     continue
-                source = cv2.resize(crops[index], (w, h), interpolation=cv2.INTER_LINEAR)
-                mask = np.ones((h, w), dtype="f")
-                if item.mask is not None:
-                    mask = cv2.warpAffine(
+                source = match_media_sizes(
+                    [crops[index : index + 1]],
+                    Record(
+                        "resize to the first",
+                        {"method": method, "fit": "stretch", "antialias": antialias},
+                    ),
+                    target_size=(h, w),
+                )[0][0]
+                weight = np.ones((h, w), dtype="f")
+                if masks is not None:
+                    weight = match_media_sizes(
+                        [masks[index : index + 1]],
+                        Record(
+                            "resize to the first",
+                            {
+                                "method": method
+                                if mask_method == "same as the piece"
+                                else "bilinear",
+                                "fit": "stretch",
+                                "antialias": antialias
+                                if mask_method == "same as the piece"
+                                else False,
+                            },
+                        ),
+                        target_size=(h, w),
+                    )[0][0]
+                elif item.mask is not None:
+                    weight = cv2.warpAffine(
                         item.to_mask(image.shape[1], image.shape[0]),
                         np.array([[1, 0, -x], [0, 1, -y]], dtype="f"),
                         (w, h),
                     )
-                mask = feather_mask(mask[None], *([feather] * 4))[0]
-                placed = place(placed, source, x, y, mask)
+                weight = feather_mask(weight[None], *([feather] * 4))[0]
+                placed = place(
+                    placed,
+                    source,
+                    x,
+                    y,
+                    weight,
+                    preserve_transparency=see_through_parts == "stay see-through",
+                )
             result.append(placed)
-        return cls.outputs(image=composite_output_channels(np.stack(result), original, crop))
+        return cls.outputs(
+            image=composite_output_channels(
+                np.stack(result),
+                original,
+                crop,
+                preserve_foreground_alpha=see_through_parts == "stay see-through",
+            )
+        )
 
 
 class CompositeImages(Node):
@@ -344,8 +475,8 @@ class CompositeImages(Node):
             category="image/compositing",
             search_terms=("Blend Images", "Image Composite Masked"),
             body=(
-                Input("background", IMAGE),
-                Input("foreground", IMAGE),
+                Input("background", IMAGE, preserve_precision=False),
+                Input("foreground", IMAGE, preserve_precision=False),
                 Choice(
                     "at",
                     default="position",
@@ -373,7 +504,7 @@ class CompositeImages(Node):
                     collapsed=True,
                     rows=(combo("fit", ("original size", "stretch", "fill")), batch_count_input()),
                 ),
-                Output("image", IMAGE),
+                Output("image", IMAGE, preserve_precision=False),
             ),
         )
         schema = replacement(
@@ -389,7 +520,10 @@ class CompositeImages(Node):
             output="IMAGE",
             at="position",
         )
-        base = schema.replacements[0].cases[0]
+        base = replace(
+            schema.replacements[0].cases[0],
+            warning="See-through parts of the top picture now show what is behind them.",
+        )
         resized = replace(
             base,
             when=ReplacementPredicate.value_equals("resize_source", True),
@@ -398,7 +532,20 @@ class CompositeImages(Node):
         return replace(
             schema,
             replacements=(
-                ReplacementRule("ImageCompositeMasked", cases=(resized, base)),
+                ReplacementRule(
+                    "ImageCompositeMasked",
+                    # ComfyUI 9e7bef50 nodes_mask.py: x, y, resize_source.
+                    source_body=(
+                        Input("destination", IMAGE),
+                        Input("source", IMAGE),
+                        number("x", 0),
+                        number("y", 0),
+                        Input("resize_source", BOOL, default=False),
+                        Input("mask", MASK, required=False),
+                        Output("IMAGE", IMAGE),
+                    ),
+                    cases=(resized, base),
+                ),
                 ReplacementRule(
                     "DrawMaskOnImage",
                     migration=ReplacementMigration(("image", "mask", "color", "device")),
@@ -519,6 +666,8 @@ class CompositeImages(Node):
                                 ReplacementLink("scaled:image", "foreground"),
                             ),
                             outputs={"image": "IMAGE"},
+                            warning="See-through parts of the top picture "
+                            "now show what is behind them.",
                         ),
                         ReplacementCase.build(
                             schema.node_type,
@@ -542,6 +691,8 @@ class CompositeImages(Node):
                                 "fit": MappingSource.constant("fill"),
                             },
                             outputs={"image": "IMAGE"},
+                            warning="See-through parts of the top picture "
+                            "now show what is behind them.",
                         ),
                     ),
                 ),

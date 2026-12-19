@@ -8,13 +8,9 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CONTROL_NET_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
-    IMAGE_TYPE,
     MASK_TYPE,
-    VAE_TYPE,
     ComboOption,
     ComboWidget,
     Input,
@@ -34,18 +30,10 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.batch_resize import match_batch_counts
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_CONTROL_NET = TypeExpr.concrete(CONTROL_NET_TYPE)
-
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import CONTROL_NET as _CONTROL_NET
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 _CATEGORY = "model/conditioning/controlnet"
 

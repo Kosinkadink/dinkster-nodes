@@ -2,74 +2,26 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
-from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    Input,
     Node,
     NodeSchema,
-    NumberWidget,
-    Output,
-    TypeExpr,
-    initialize_inference_process,
     with_identity_replacement,
 )
-
-
-def _integer(
-    name: str, default: int, maximum: int, minimum: int = 1, step: int | None = None
-) -> Input:
-    return Input(
-        name,
-        TypeExpr.concrete(CORE_INT),
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
-
-
-def _image_inputs() -> tuple[Input, ...]:
-    return (
-        _integer("width", 1024, 16384, 16, 16),
-        _integer("height", 1024, 16384, 16, 16),
-        _integer("batch_size", 1, 4096),
-    )
-
-
-def _schema(
-    name: str,
-    category: str,
-    inputs: tuple[Input, ...],
-    display: str | None = None,
-    description: str = "",
-) -> NodeSchema:
-    return NodeSchema(
-        node_type=name,
-        display_name=display or "",
-        category=category,
-        description=description,
-        body=(
-            *inputs,
-            Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
-        ),
-    )
-
-
-def _runtime() -> tuple[Any, Any]:
-    initialize_inference_process()
-    return importlib.import_module("torch"), importlib.import_module(
-        "dinkster_inference.model_management"
-    )
+from dinkster_pack_helpers.declarations import image_latent_inputs as _image_inputs
+from dinkster_pack_helpers.declarations import latent_runtime as _runtime
+from dinkster_pack_helpers.declarations import latent_schema as _schema
 
 
 class EmptySD3LatentImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = _schema(
-            "dinkster.sd.empty_sd3_latent_image", "model/latent/stable diffusion", _image_inputs()
+            "dinkster.sd.empty_sd3_latent_image",
+            "model/latent/stable diffusion",
+            _image_inputs(),
+            display="Empty SD3 Latent Image",
         )
         return with_identity_replacement(schema, "EmptySD3LatentImage")
 

@@ -16,34 +16,34 @@
       "displayName": "Crop Latent"
     },
     "dinkster.latent.latent_multiply": {
-      "displayName": "LatentMultiply"
+      "displayName": "Latent Multiply"
     },
     "dinkster.latent.latent_concat": {
-      "displayName": "LatentConcat"
+      "displayName": "Latent Concatenate"
     },
     "dinkster.latent.latent_cut": {
-      "displayName": "LatentCut"
+      "displayName": "Latent Cut"
     },
     "dinkster.latent.latent_cut_to_batch": {
-      "displayName": "LatentCutToBatch"
+      "displayName": "Latent Cut to Batch"
     },
     "dinkster.latent.latent_batch_seed_behavior": {
-      "displayName": "LatentBatchSeedBehavior"
+      "displayName": "Latent Batch Seed Behavior"
     },
     "dinkster.latent.latent_apply_operation": {
-      "displayName": "LatentApplyOperation"
+      "displayName": "Latent Apply Operation"
     },
     "dinkster.latent.latent_apply_operation_cfg": {
-      "displayName": "LatentApplyOperationCFG"
+      "displayName": "Latent Apply Operation CFG"
     },
     "dinkster.latent.latent_operation_blend": {
       "displayName": "Latent Operation Blend"
     },
     "dinkster.latent.latent_operation_tonemap_reinhard": {
-      "displayName": "LatentOperationTonemapReinhard"
+      "displayName": "Latent Operation Tonemap Reinhard"
     },
     "dinkster.latent.latent_operation_sharpen": {
-      "displayName": "LatentOperationSharpen"
+      "displayName": "Latent Operation Sharpen"
     },
     "dinkster.latent.replace_video_latent_frames": {
       "displayName": "Replace Video Latent Frames"
@@ -58,13 +58,13 @@
       "displayName": "VAE Encode (for Inpainting)"
     },
     "dinkster.latent.get_latent_size": {
-      "displayName": "Get Image/Video Latent Size"
+      "displayName": "Latent Info"
     },
     "dinkster.latent.trim_video_latent": {
       "displayName": "Trim Video Latent"
     },
     "dinkster.latent.normalize_video_latent_start": {
-      "displayName": "NormalizeVideoLatentStart"
+      "displayName": "Normalize Video Latent Start"
     },
     "dinkster.latent.batch_latents": {
       "displayName": "Batch Latents"

@@ -10,13 +10,8 @@ from typing import Any, cast
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    MASK_TYPE,
-    REGION_TYPE,
-    VIDEO_TYPE,
+    CORE_BOOLEAN,
+    MEDIA_DEFAULT_WINDOW_BYTES,
     Choice,
     ComboOption,
     ComboWidget,
@@ -24,7 +19,6 @@ from dinkster_api.v1 import (
     Editor,
     Formula,
     Input,
-    Keep,
     MappingSource,
     Node,
     NodeSchema,
@@ -55,12 +49,15 @@ from dinkster_api.v1 import (
     assemble_video,
     bind_video_value,
     coerce_video,
+    copy_media_semantics,
     crop_edit,
     disassemble_video,
     edit_video,
     effective_video_facts,
+    is_edited_media,
     iter_video_pixels,
     materialize_image,
+    open_media_window,
     resolver_from_env,
 )
 from dinkster_pack_helpers.batch_resize import (
@@ -68,16 +65,15 @@ from dinkster_pack_helpers.batch_resize import (
     match_batch_counts,
     match_media_sizes,
 )
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import REGION as _REGIONS
+from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 
 from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-_MASK = TypeExpr.concrete(MASK_TYPE)
-_VIDEO = TypeExpr.concrete(VIDEO_TYPE)
-_REGIONS = TypeExpr.concrete(REGION_TYPE)
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-_INT = TypeExpr.concrete(CORE_INT)
-_COMBO = TypeExpr.concrete(CORE_COMBO)
 
 RATIOS = ("free", "1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16")
 RECTANGLE = ("x", "y", "width", "height")
@@ -97,16 +93,42 @@ def _combo(name: str, options: Sequence[str], default: str, tooltip: str) -> Inp
     )
 
 
-def _number(
-    name: str, tooltip: str, *, minimum: float | None = None, chain: NumberChain | None = None
-) -> Input:
+def _number(name: str, tooltip: str, *, chain: NumberChain | None = None) -> Input:
+    size = _side(name)
+    pixel = (
+        f"((ceil(1000 / {size}) / 10 "
+        f"if known({size}) and {size} != None and {size} > 0 else 0.1) "
+        "if set_by.unit == 'percent' else 1)"
+    )
+    extent = f"(100 if set_by.unit == 'percent' else {size})"
+    maximum = None
+    lower: float | Formula | None = None
+    if name in ("left", "top"):
+        maximum = Formula(f"{extent} - {pixel}")
+    elif name in ("right", "bottom"):
+        opposite = "left" if name == "right" else "top"
+        removed = f"max(0, floor(set_by.{opposite} * {size} / 100 + 0.5))"
+        maximum = Formula(
+            f"(floor(({size} - {removed} - 1) * 1000 / {size}) / 10 "
+            f"if known({size}) and {size} != None and {size} > 0 "
+            f"else 100 - max(0, set_by.{opposite}) - 0.1) "
+            "if set_by.unit == 'percent' else "
+            f"{size} - max(0, floor(set_by.{opposite} + 0.5)) - 1"
+        )
+    elif name in ("x", "y"):
+        length = "width" if name == "x" else "height"
+        lower = Formula(f"min(0, {pixel} - set_by.{length})")
+        maximum = Formula(f"{extent} - {pixel}")
+    else:
+        lower = Formula(pixel)
     return Input(
         name,
         _FLOAT,
         default=0.0,
         # Whole pixels, or percent in tenths.
         widget=NumberWidget(
-            min=minimum,
+            min=lower,
+            max=maximum,
             step=Formula("1 if set_by.unit == 'pixels' else 0.1"),
             precision=Formula("0 if set_by.unit == 'pixels' else 1"),
             unit=Formula("'%' if set_by.unit == 'percent' else ''"),
@@ -303,19 +325,10 @@ def _cut_media(value: Any, boxes: Sequence[Box], *, is_mask: bool) -> Any:
     return _cut(frames, boxes)
 
 
-def _sized_crop(value: Any, kind: str, size: Record) -> Any:
-    if size.key == "as_cropped":
-        return value
-    import torch
-
+def _resize_batch_tensor(pixels: Any, width: int, height: int, fit: str) -> Any:
     from .size import resize
 
-    parts = disassemble_video(coerce_video(value)) if kind == "video" else None
-    pixels = torch.as_tensor(parts["images"]) if parts else materialize_image(value)
-    if kind == "mask":
-        pixels = pixels.unsqueeze(-1)
-    width, height = int(cast(int, size["width"])), int(cast(int, size["height"]))
-    if str(size["fit"]) == "pad":
+    if fit == "pad":
         scale = min(width / pixels.shape[2], height / pixels.shape[1])
         kept_width = max(1, min(width, round_half_up(pixels.shape[2] * scale)))
         kept_height = max(1, min(height, round_half_up(pixels.shape[1] * scale)))
@@ -323,16 +336,58 @@ def _sized_crop(value: Any, kind: str, size: Record) -> Any:
         result = pixels.new_zeros((pixels.shape[0], height, width, pixels.shape[-1]))
         left, top = (width - kept_width) // 2, (height - kept_height) // 2
         result[:, top : top + kept_height, left : left + kept_width] = kept
-    else:
-        result = resize(pixels, width, height, "bilinear")
-    if parts:
+        return result
+    return resize(pixels, width, height, "bilinear")
+
+
+def _sized_crop(value: Any, kind: str, size: Record) -> Any:
+    if size.key == "as_cropped":
+        return value
+    import torch
+
+    width, height = int(cast(int, size["width"])), int(cast(int, size["height"]))
+    fit = str(size["fit"])
+    if kind == "video":
+        parts = disassemble_video(coerce_video(value), deferred=True)
+        images = parts["images"]
+        if is_edited_media(images):
+            edited = cast(Any, images)
+            total = int(edited.shape[0])
+            channels = int(edited.shape[3])
+            frame_bytes = max(1, int(edited.max_stage_frame_bytes))
+            window_bytes = max(MEDIA_DEFAULT_WINDOW_BYTES, frame_bytes)
+            chunk_size = max(1, MEDIA_DEFAULT_WINDOW_BYTES // frame_bytes)
+            out: np.ndarray | None = None
+            with open_media_window(edited, max_window_bytes=window_bytes) as reader:
+                for start in range(0, total, chunk_size):
+                    count = min(chunk_size, total - start)
+                    chunk = torch.as_tensor(reader.read(start, count, normalize=False))
+                    resized_chunk = _resize_batch_tensor(chunk, width, height, fit).cpu().numpy()
+                    if out is None:
+                        out = np.empty((total, height, width, channels), dtype=resized_chunk.dtype)
+                    out[start : start + count] = resized_chunk
+            resized_images: Any = copy_media_semantics(
+                images,
+                out
+                if out is not None
+                else np.empty((0, height, width, channels), dtype=np.float32),
+            )
+        else:
+            resized_images = copy_media_semantics(
+                images,
+                _resize_batch_tensor(torch.as_tensor(images), width, height, fit).cpu().numpy(),
+            )
         return assemble_video(
-            result.cpu().numpy(),
+            resized_images,
             audio=parts["audio"],
             fps=parts["fps"],
             bit_depth=str(parts["bit_depth"] or "auto"),
             color_space="sRGB",
         )
+    pixels = materialize_image(value)
+    if kind == "mask":
+        pixels = pixels.unsqueeze(-1)
+    result = _resize_batch_tensor(pixels, width, height, fit)
     return result[..., 0] if kind == "mask" else result
 
 
@@ -347,9 +402,7 @@ def _crop_regions(
     multiple: int,
 ) -> Mapping[str, object]:
     regions = cast(Regions, set_by["regions"])
-    if len(regions.frames) not in (1, frame_count):
-        raise ValueError("Crop expects regions for one frame or for every input frame")
-    frames = regions.frames * frame_count if len(regions.frames) == 1 else regions.frames
+    frames = match_batch_counts([regions.frames], count=frame_count)[0]
     areas = cast(Record, set_by["areas"])
     size = cast(Record, areas["size"])
     each = areas.key == "each_one"
@@ -458,6 +511,11 @@ def _set_by_steps() -> tuple[Step, ...]:
     def full(name: str) -> str:
         return f"(100 if set_by.unit == 'percent' else {_side(name)})"
 
+    first_rectangle = (
+        "set_by == 'rectangle' and not rectangle_initialized "
+        "and set_by.x == 0 and set_by.y == 0 "
+        "and set_by.width == 0 and set_by.height == 0"
+    )
     pairs = {
         ("rectangle", "edges"): {
             "left": "set_by.x",
@@ -476,26 +534,26 @@ def _set_by_steps() -> tuple[Step, ...]:
     for (before, after), fields in pairs.items():
         for name, value in fields.items():
             field = f"set_by.{name}"
+            initial = (
+                "(100 if set_by.unit == 'percent' else "
+                f"({_side(name)} if known({_side(name)}) else 0))"
+                if after == "rectangle" and name in ("width", "height")
+                else "0"
+            )
             steps.append(
                 Set(
                     field,
                     Formula(
                         f"({value}) if previous(set_by) == '{before}' and set_by == '{after}' "
+                        f"else {initial} if {first_rectangle} "
+                        f"and set_by == '{after}' "
                         f"else {field}"
                     ),
                 )
             )
-    for source in ("mask", "region"):
-        for destination, names in (("rectangle", RECTANGLE), ("edges", EDGES)):
-            steps.append(
-                Keep(
-                    tuple(f"set_by.{name}" for name in names),
-                    Formula(f"previous(set_by) == '{source}' and set_by == '{destination}'"),
-                    "a mask has no box to convert."
-                    if source == "mask"
-                    else "region values are not converted to manual coordinates.",
-                )
-            )
+    steps.append(
+        Set("rectangle_initialized", Formula("rectangle_initialized or set_by == 'rectangle'"))
+    )
     return tuple(steps)
 
 
@@ -612,13 +670,11 @@ class Crop(Node):
                                         _number(
                                             "width",
                                             "Width kept.",
-                                            minimum=0.0,
                                             chain=NumberChain(("width", "height"), "keep_ratio"),
                                         ),
                                         _number(
                                             "height",
                                             "Height kept.",
-                                            minimum=0.0,
                                             chain=NumberChain(("width", "height"), "keep_ratio"),
                                         ),
                                     )
@@ -735,6 +791,14 @@ class Crop(Node):
                 ),
                 State("last_width", _INT, part_of_run=False),
                 State("last_height", _INT, part_of_run=False),
+                Input(
+                    "rectangle_initialized",
+                    TypeExpr.concrete(CORE_BOOLEAN),
+                    default=False,
+                    hidden=True,
+                    pin=False,
+                    sent=False,
+                ),
                 Choice(
                     "result_kind",
                     leader=Formula(
@@ -901,6 +965,37 @@ def _even_video_box(box: Box, width: int, height: int) -> Box:
     return (x, y, x + w, y + h) if w and h else (0, 0, width, height)
 
 
+def _cut_windowed_video_images(images: Any, boxes: Sequence[Box]) -> Any:
+    if not is_edited_media(images):
+        return _cut(images, boxes)
+    total = int(images.shape[0])
+    channels = int(images.shape[3])
+    first_left, first_top, first_right, first_bottom = boxes[0]
+    box_w = first_right - first_left
+    box_h = first_bottom - first_top
+    same_size = all((b[2] - b[0]) == box_w and (b[3] - b[1]) == box_h for b in boxes)
+    if not same_size:
+        return _cut(materialize_image(images).detach().cpu().numpy(), boxes)
+    frame_bytes = max(1, int(images.max_stage_frame_bytes))
+    window_bytes = max(MEDIA_DEFAULT_WINDOW_BYTES, frame_bytes)
+    chunk_size = max(1, MEDIA_DEFAULT_WINDOW_BYTES // frame_bytes)
+    out: np.ndarray | None = None
+    with open_media_window(images, max_window_bytes=window_bytes) as reader:
+        for start in range(0, total, chunk_size):
+            count = min(chunk_size, total - start)
+            chunk = reader.read(start, count, normalize=False)
+            if out is None:
+                out = np.empty((total, box_h, box_w, channels), dtype=chunk.dtype)
+            for local_idx in range(count):
+                idx = start + local_idx
+                left, top, right, bottom = boxes[min(idx, len(boxes) - 1)]
+                out[idx] = chunk[local_idx, top:bottom, left:right, ...]
+    return copy_media_semantics(
+        images,
+        out if out is not None else np.empty((0, box_h, box_w, channels), dtype=np.float32),
+    )
+
+
 def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
     """One box is recorded on the video and cut when it is saved or decoded;
     a box per frame needs the frames."""
@@ -914,21 +1009,30 @@ def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
         )
         if "components" not in value or value["edits"]:
             return edited
-        # Frames held in memory are cut now; the whole sound is kept.
+        # Record a lazy crop edit on EditedImage components or slice dense arrays in place.
         components = dict(cast("Mapping[str, object]", value["components"]))
-        pixels = coerce_video(
-            {"components": {**components, "audio": None}, "edits": edited["edits"]}
-        )
+        raw_images = components["images"]
+        if is_edited_media(raw_images):
+            cut_images: Any = record_media_edits(
+                raw_images,
+                (crop_edit(left, top, right - left, bottom - top),),
+                is_mask=False,
+            )
+        else:
+            cut_images = copy_media_semantics(
+                raw_images,
+                np.ascontiguousarray(cast(Any, raw_images)[:, top:bottom, left:right, ...]),
+            )
         return assemble_video(
-            disassemble_video(pixels)["images"],
+            cut_images,
             audio=components["audio"],
             fps=components["fps"],
             bit_depth=str(components["bit_depth"]),
             color_space="sRGB",
         )
-    parts = disassemble_video(coerce_video(value))
+    parts = disassemble_video(coerce_video(value), deferred=True)
     return assemble_video(
-        _cut(parts["images"], boxes),
+        _cut_windowed_video_images(parts["images"], boxes),
         audio=parts["audio"],
         fps=parts["fps"],
         bit_depth=str(parts["bit_depth"] or "auto"),
@@ -1040,51 +1144,33 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
             migration=ReplacementMigration(("video", "crop")),
         ),
         ReplacementRule(
-            from_type="ImageCropToMask",
-            cases=(
-                ReplacementCase.build(
-                    target,
-                    inputs={
-                        "input": MappingSource.copy("images"),
-                        "set_by.mask": MappingSource.copy("masks"),
-                        "set_by.grow": MappingSource.copy("pad_factor"),
-                        "set_by.ratio": MappingSource.constant("1:1"),
-                    },
-                    outputs={"result_kind.result": "IMAGE"},
-                    slot_variants={
-                        "input": "image",
-                        "set_by": "mask",
-                        "set_by.box": "steady",
-                        "set_by.if_sizes_differ": "stop",
-                        "result_kind": "batch",
-                    },
-                ),
-            ),
-            migration=ReplacementMigration(
-                ("images", "masks", "width", "height", "pad_factor", "grow_mask", "background")
-            ),
-        ),
-        ReplacementRule(
             from_type="ImageCropByMask",
             source_body=(Input("image", _IMAGE), Input("mask", _MASK), Output("image", _IMAGE)),
             migration=ReplacementMigration(("image", "mask")),
             cases=(
                 ReplacementCase.build(
                     target,
-                    nodes={"binary": ReplacementNode("dinkster.image.adjust_mask")},
+                    nodes={
+                        "binary": ReplacementNode("dinkster.image.adjust_mask"),
+                        "info": ReplacementNode("dinkster.image.mask_info"),
+                    },
                     inputs={
                         "input": MappingSource.copy("image"),
                         "binary:mask": MappingSource.copy("mask"),
                         "binary:threshold.level": MappingSource.constant(0.5),
                         "set_by.box.smoothing": MappingSource.constant(0.0),
                     },
-                    links=(ReplacementLink("binary:mask", "set_by.mask"),),
+                    links=(
+                        ReplacementLink("binary:mask", "info:mask"),
+                        ReplacementLink("info:region", "set_by.regions"),
+                    ),
                     outputs={"result_kind.result": "image"},
                     slot_variants={
                         "input": "image",
-                        "set_by": "mask",
+                        "set_by": "region",
+                        "set_by.areas": "around_all",
+                        "set_by.areas.size": "as_cropped",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
                         "result_kind": "batch",
                         "binary:threshold": "on",
                         "binary:snap": "off",
@@ -1163,6 +1249,9 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.mask": MappingSource.copy("masks"),
                         "set_by.grow": MappingSource.copy("crop_size_mult"),
                         "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
+                        "set_by.if_sizes_differ.method": MappingSource.constant("bilinear"),
+                        "set_by.if_sizes_differ.antialias": MappingSource.constant(False),
+                        "set_by.if_sizes_differ.fit": MappingSource.constant("stretch"),
                     },
                     links=(
                         ReplacementLink("original:image", "input"),
@@ -1179,7 +1268,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "input": "image",
                         "set_by": "mask",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
+                        "set_by.if_sizes_differ": "resize to the first",
                         "result_kind": "batch",
                     },
                     warning="With several frames, the crop box moves and sizes differently.",
@@ -1243,6 +1332,9 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "set_by.grow": MappingSource.copy("crop_size_mult"),
                         "set_by.box.smoothing": MappingSource.copy("bbox_smooth_alpha"),
                         "set_by.ratio": MappingSource.constant("1:1"),
+                        "set_by.if_sizes_differ.method": MappingSource.constant("bilinear"),
+                        "set_by.if_sizes_differ.antialias": MappingSource.constant(False),
+                        "set_by.if_sizes_differ.fit": MappingSource.constant("stretch"),
                     },
                     links=(
                         ReplacementLink("original:image", "input"),
@@ -1260,7 +1352,7 @@ def _with_comfy_rules(schema: NodeSchema) -> NodeSchema:
                         "input": "image",
                         "set_by": "mask",
                         "set_by.box": "follow",
-                        "set_by.if_sizes_differ": "stop",
+                        "set_by.if_sizes_differ": "resize to the first",
                         "result_kind": "batch",
                     },
                     warning="With several frames, the crop box moves and sizes differently. "

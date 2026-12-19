@@ -6,46 +6,22 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    CLIP_TYPE,
-    CLIP_VISION_TYPE,
-    GLIGEN_TYPE,
-    MODEL_TYPE,
-    VAE_TYPE,
     AssetRef,
-    AssetWidget,
-    Input,
     LocalAssetRef,
     Node,
     NodeSchema,
     Output,
-    TypeExpr,
     initialize_inference_process,
     mount_roots_for_kind,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import GLIGEN as _GLIGEN
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.model_file_loaders import asset_input as _asset
 from dinkster_pack_helpers.model_file_loaders import load_checkpoint_components
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-_GLIGEN = TypeExpr.concrete(GLIGEN_TYPE)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _asset(name: str, kind: str, *, doc: str = "") -> Input:
-    return Input(
-        name,
-        _ASSET,
-        tooltip=doc,
-        widget=AssetWidget(kind=kind, accept=("application/octet-stream",)),
-    )
 
 
 def _path(value: object, name: str) -> str:
@@ -66,7 +42,7 @@ class unCLIPCheckpointLoader(Node):
             display_name="Load unCLIP Checkpoint",
             category="model/loaders",
             body=(
-                _asset("ckpt_name", "model/checkpoint"),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Output("MODEL", _MODEL),
                 Output("CLIP", _CLIP),
                 Output("VAE", _VAE),
@@ -96,9 +72,10 @@ class GLIGENLoader(Node):
             display_name="Load GLIGEN Model",
             category="model/loaders",
             body=(
-                _asset("gligen_name", "model/gligen"),
+                _asset("gligen_name", "model/gligen", label="GLIGEN"),
                 Output("GLIGEN", _GLIGEN),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "GLIGENLoader")
 
@@ -115,14 +92,16 @@ class ImageOnlyCheckpointLoader(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.sd.image_only_checkpoint_loader",
-            display_name="Load Checkpoint Image Only (img2vid model)",
+            display_name="Load Checkpoint Image Only (Image to Video Model)",
             category="model/loaders",
             body=(
-                _asset("ckpt_name", "model/checkpoint"),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Output("MODEL", _MODEL),
                 Output("CLIP_VISION", _CLIP_VISION),
                 Output("VAE", _VAE),
             ),
+            occupies=("gpu",),
+            search_terms=("Load Checkpoint Image Only (img2vid model)",),
         )
         return with_identity_replacement(schema, "ImageOnlyCheckpointLoader")
 

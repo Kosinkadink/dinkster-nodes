@@ -7,13 +7,6 @@ from dataclasses import replace
 from typing import Any, Literal
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    MASK_TYPE,
-    POINTS_TYPE,
     BooleanWidget,
     ComboWidget,
     Input,
@@ -27,27 +20,20 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementRule,
     StringWidget,
-    TypeExpr,
     coerce_points,
     initialize_inference_process,
     materialize_image,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _CATEGORY = "model/conditioning/wan/move"
 
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_POINTS = TypeExpr.concrete(POINTS_TYPE)
 
 _INTERPOLATIONS = ("linear", "ease_in", "ease_out", "ease_in_out", "constant")
 
@@ -143,6 +129,7 @@ class WanMoveTracksFromCoords(Node):
                 Output("points", _POINTS, preview=True),
                 Output("track_length", _INT),
             ),
+            display_name="WanMove Tracks from Coordinates",
         )
         return _points_replacement(schema, "WanMoveTracksFromCoords")
 
@@ -385,6 +372,7 @@ class WanMoveConcatTrack(Node):
                 Input("tracks_2", _POINTS, required=False),
                 Output("points", _POINTS, preview=True),
             ),
+            display_name="WanMove Concatenate Track",
         )
         return _points_replacement(schema, "WanMoveConcatTrack")
 
