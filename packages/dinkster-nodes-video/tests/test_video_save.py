@@ -506,6 +506,52 @@ def test_imported_vhs_png_frames_preserve_whole_batch_repeats(
                 assert refused.nodes["save"].inputs == source.inputs | {"pingpong": True}
 
 
+def test_video_combine_caps_only_live_crf_at_runtime() -> None:
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_schema import build_schemas
+    from dinkster_utilities.math import ComfyMathExpression
+    from dinkster_utilities.primitive import PrimitiveInt
+
+    schemas = build_schemas((SaveVideo, PrimitiveInt, ComfyMathExpression))
+    for source, default, ceiling in (
+        ("h264-mp4", 19, 51),
+        ("h265-mp4", 22, 51),
+        ("av1-webm", 23, 63),
+        ("webm", 20, 63),
+        ("nvenc_h264-mp4", 18, 51),
+        ("nvenc_hevc-mp4", 18, 51),
+        ("nvenc_av1-mp4", 24, 63),
+    ):
+        inputs = {"format": f"video/{source}"}
+        for value in (None, 0, 19, ceiling, ceiling + 1, 100):
+            fields = inputs if value is None else {**inputs, "crf": value}
+            graph = Graph({"save": GraphNode("VHS_VideoCombine", fields)})
+            saved = migrate_node_replacements(graph, schemas)
+            assert set(saved.nodes) == {"save"}
+            save = saved.nodes["save"]
+            schema = elaborate(
+                schemas[save.node_type], save.inputs, slot_variants=save.slot_variants
+            )
+            crf = schema.input("format.crf")
+            assert crf is not None
+            assert save.inputs.get("format.crf", crf.default) == (
+                default if value is None else min(value, ceiling)
+            )
+
+        wire = Link("source", "INT")
+        graph = Graph(
+            {
+                "source": GraphNode("dinkster.utilities.primitive_int", {"value": 19}),
+                "save": GraphNode("VHS_VideoCombine", {**inputs, "crf": wire}),
+            }
+        )
+        saved = migrate_node_replacements(graph, schemas)
+        (cap,) = set(saved.nodes) - {"source", "save"}
+        assert saved.nodes[cap].inputs["values.a"] == wire
+        assert saved.nodes[cap].inputs["expression"] == f"min(a, {ceiling})"
+        assert saved.nodes["save"].inputs["format.crf"] == Link(cap, "FLOAT")
+
+
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
