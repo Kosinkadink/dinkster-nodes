@@ -15,7 +15,6 @@ from typing import cast
 import pytest
 from aiohttp import web
 from dinkster_api.v1 import (
-    SCHEMA_WIRE_VERSION,
     AssetError,
     AssetRef,
     AssetVault,
@@ -66,7 +65,7 @@ def remote_schema(node_type: str = "dinkster.remote.image", version: int = 1) ->
 def catalog_payload(
     *schemas: NodeSchema,
     epoch: int = 1,
-    schema_wire: int = SCHEMA_WIRE_VERSION,
+    schema_wire: int = 2,
 ) -> dict[str, object]:
     nodes: dict[str, object] = {}
     for schema in schemas:
@@ -204,7 +203,7 @@ class FakeGateway:
         self.catalog_headers.append(request.headers.get("If-None-Match"))
         authorization = request.headers.get("Authorization")
         self.catalog_authorizations.append(authorization)
-        assert request.query.get("wire") == str(SCHEMA_WIRE_VERSION)
+        assert request.query.get("wire") == "2"
         schemas = self.schemas
         if self.catalog_scopes is not None and authorization is not None:
             if authorization not in self.catalog_scopes:
@@ -395,16 +394,16 @@ def test_catalog_enforces_remote_schema_invariants_and_isolates_bad_entries(
     ):
         assert parse_catalog(catalog_payload(invalid)).schemas == ()
     snapshot = parse_catalog(catalog_payload(valid))
-    assert snapshot.schema_wire == SCHEMA_WIRE_VERSION
+    assert snapshot.schema_wire == 2
     wrong_entry_wire = catalog_payload(valid)
     wrong_nodes = cast("dict[str, object]", wrong_entry_wire["nodes"])
     wrong_entry = cast("dict[str, object]", wrong_nodes[valid.node_type])
     wrong_versions = cast("dict[str, object]", wrong_entry["schemaVersions"])
     wrong_version = cast("dict[str, object]", wrong_versions["1"])
-    wrong_version["schema"] = {**schema_to_wire(valid), "schemaVersion": SCHEMA_WIRE_VERSION + 1}
+    wrong_version["schema"] = {**schema_to_wire(valid), "schemaVersion": 3}
     assert parse_catalog(wrong_entry_wire).schemas == ()
     with pytest.raises(CatalogError, match="unsupported schema wire"):
-        parse_catalog({**catalog_payload(valid), "schemaWire": SCHEMA_WIRE_VERSION + 1})
+        parse_catalog({**catalog_payload(valid), "schemaWire": 3})
 
 
 @pytest.mark.parametrize("input_values", [False, True])
