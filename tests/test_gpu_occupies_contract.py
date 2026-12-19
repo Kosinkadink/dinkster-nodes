@@ -9,6 +9,8 @@ import tomllib
 from dinkster_api.v1 import schema_signature
 
 EXPECTED_GPU_NODE_TYPES = {
+    "dinkster.minimax.decode_h3_audio",
+    "dinkster.minimax.decode_h3_video",
     "dinkster.sampling.k_sampler",
     "dinkster.sampling.k_sampler_advanced",
     "dinkster.sampling.sampler_custom",
@@ -34,6 +36,7 @@ EXPECTED_GPU_NODE_TYPES = {
     "dinkster.vision.rtdetr.rtdetr_detect",
     "dinkster.vision.sam3.sam3_detect",
     "dinkster.vision.sam3.sam3_video_track",
+    "dinkster.llm.load_qwen3",
     "dinkster.llm.text_generate",
     "dinkster.llm.text_generate_v2",
 }
@@ -61,7 +64,10 @@ def _all_first_party_schemas() -> dict[str, object]:
             continue
         mod_name, attr = entry.split(":")
         mod = importlib.import_module(mod_name)
-        for cls in getattr(mod, attr):
+        standard = getattr(mod, attr)
+        native = getattr(mod, "NATIVE_ONLY", ())
+        assert set(standard).isdisjoint(native)
+        for cls in (*standard, *native):
             schema = cls.schema()
             schemas[schema.node_type] = schema
     return schemas

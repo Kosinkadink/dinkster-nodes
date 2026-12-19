@@ -1,0 +1,75 @@
+"""Check the installable worker artifacts rather than the development imports."""
+
+import subprocess
+import sys
+from email.parser import BytesParser
+from pathlib import Path
+from zipfile import ZipFile
+
+from packaging.requirements import Requirement
+
+from scripts.build_native_worker import build
+
+
+def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Path) -> None:
+    import dinkster_llm
+    import dinkster_minimax
+    from dinkster_llm.qwen3 import LoadQwen3
+
+    assert LoadQwen3 not in dinkster_llm.NODES
+    assert dinkster_minimax.LoadNativeMiniMaxH3 not in dinkster_minimax.NODES
+    standard = dinkster_minimax.MiniMaxH3ImageToVideo.schema()
+    assert [i.id for i in standard.inputs if i.id.endswith("vae") and i.required] == ["vae"]
+    assert not any(
+        i.id == "native_vae" for cls in dinkster_minimax.NODES for i in cls.schema().inputs
+    )
+    build(tmp_path)
+    installed = tmp_path / "installed"
+    dependencies = set()
+    for wheel in tmp_path.glob("*.whl"):
+        with ZipFile(wheel) as archive:
+            metadata = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+            headers = BytesParser().parsebytes(archive.read(metadata))
+            assert headers["Version"].endswith("+native")
+            dependencies.update(Requirement(r) for r in headers.get_all("Requires-Dist", []))
+            archive.extractall(installed)
+    assert not {r.name for r in dependencies} & {"torch", "dinkster-inference"}
+    assert any(r.name == "dinkster-runtime" and "text" in r.extras for r in dependencies)
+
+    # Import in a fresh process: pytest has already imported the full catalogs.
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import json
+import sys
+from pathlib import Path
+from importlib import import_module
+from dinkster_workers import load_manifest
+from dinkster_workers.doctor import prepare_catalog
+from dinkster_workers.pack_wheel import installed_pack_manifests
+
+sys.path.insert(0, sys.argv[1])
+nodes = set()
+for _, path in installed_pack_manifests(Path(sys.argv[1])):
+    report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
+    assert report.ok, report.to_json()
+    manifest = load_manifest(path)
+    module, attr = manifest.nodes_entry.split(':')
+    classes = getattr(import_module(module), attr)
+    english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
+    assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
+    nodes.update(cls.__name__ for cls in classes)
+assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
+assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
+assert 'MiniMaxMusic3TextEncode' not in nodes
+from dinkster_minimax import MiniMaxH3ImageToVideo
+native = MiniMaxH3ImageToVideo.schema()
+assert [i.id for i in native.inputs if i.id.endswith('vae') and i.required] == ['native_vae']
+""",
+            str(installed),
+        ],
+        check=True,
+    )
