@@ -23,15 +23,15 @@ from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.latent_description import LatentDescription
 
+from .vae import decode_stream
+
 
 def _decode_audio(
     vae: Any, samples: object, tile: int | None = None, overlap: int | None = None
 ) -> dict[str, object]:
     initialize_inference_process()
     samples = cast("Mapping[str, Any]", materialize_latent(samples))
-    latent = samples["samples"]
-    if latent.is_nested:
-        latent = latent.unbind()[-1]
+    latent = decode_stream(samples["samples"], "audio")
 
     if tile is None:
         audio = vae.decode(latent).movedim(-1, 1)
