@@ -6,6 +6,7 @@ import importlib
 import json
 from collections.abc import Mapping
 from dataclasses import replace
+from pathlib import PureWindowsPath
 from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
@@ -33,6 +34,7 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
+    default_pool,
     initialize_inference_process,
     obtain_resident,
     with_identity_replacement,
@@ -120,11 +122,13 @@ def _load_weights(lora_name: object, *, bypass: bool) -> Any:
         separators=(",", ":"),
     )
     utils = importlib.import_module("dinkster_inference.utils")
-    return obtain_resident(
+    weights = obtain_resident(
         key,
         lambda: utils.load_torch_file(path, safe_load=True, return_metadata=not bypass),
         ram_bytes=_ram_bytes,
     )
+    default_pool().label(weights, f"LoRA: {PureWindowsPath(lora_name.name).name}")
+    return weights
 
 
 def _apply_lora(
