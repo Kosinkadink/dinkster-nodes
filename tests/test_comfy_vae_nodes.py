@@ -8,7 +8,8 @@ import inspect
 from typing import Any, cast
 
 import pytest
-from dinkster_api.v1 import Node, inference_nodes, initialize_inference_process
+from dinkster_api.v1 import MultiStreamLatent, Node, inference_nodes, initialize_inference_process
+from dinkster_latent.audio_vae import VAEDecodeAudio, VAEDecodeAudioTiled
 from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.vae import VAEDecode, VAEEncode
 
@@ -71,6 +72,34 @@ def test_tiled_image_vae_runtime_decodes_on_cpu(tiny_vae: Any) -> None:
     assert not torch.is_inference_mode_enabled()
     expected = torch.tensor([0.0, 0.5, 1.0]).expand(3, 5, 7, 3)
     torch.testing.assert_close(result, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("tiles", [False, True])
+def test_joint_vae_decode_selects_named_streams(tiny_vae: Any, tiles: bool) -> None:
+    torch = pytest.importorskip("torch")
+    video = torch.zeros(1, 4, 3, 5, 7)
+    audio = torch.linspace(-0.1, 0.1, 12).reshape(1, 2, 6)
+    samples = {"samples": MultiStreamLatent.from_pairs((("audio", audio), ("video", video)))}
+
+    class AudioVAE:
+        def decode(self, latent: Any, **kwargs: Any) -> Any:
+            return latent.movedim(1, -1)
+
+        decode_tiled = decode
+
+    frames = VAEDecode.execute(vae=tiny_vae, samples=samples, tiles=tiles)["IMAGE"]
+    torch.testing.assert_close(frames, torch.tensor([0.0, 0.5, 1.0]).expand(3, 5, 7, 3))
+    decoder = VAEDecodeAudioTiled if tiles else VAEDecodeAudio
+    sound = cast(Any, decoder.execute(vae=AudioVAE(), samples=samples)["AUDIO"])
+    torch.testing.assert_close(sound["waveform"], audio)
+    with pytest.raises(ValueError, match="video"):
+        VAEDecode.execute(
+            vae=tiny_vae, samples={"samples": MultiStreamLatent.from_pairs((("audio", audio),))}
+        )
+    with pytest.raises(ValueError, match="audio"):
+        decoder.execute(
+            vae=AudioVAE(), samples={"samples": MultiStreamLatent.from_pairs((("video", video),))}
+        )
 
 
 @pytest.mark.parametrize("tiny_vae", [4], indirect=True)

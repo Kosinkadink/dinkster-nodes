@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-sd"
-version = "0.0.19"
+version = "0.0.20"
 description = "Dinkster sd nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -9,7 +9,7 @@ dependencies = [
     "torch",
     "dinkster-conditioning>=0.0.1,<1",
     "dinkster-sampling>=0.0.1,<1",
-    "dinkster-pack-helpers>=0.0.20,<1",
+    "dinkster-pack-helpers>=0.0.21,<1",
 ]
 
 [build-system]

@@ -29,6 +29,7 @@ from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
 
@@ -116,7 +117,7 @@ def _sample(
         last_step=last_step,
         force_full_denoise=force_full_denoise,
         noise_mask=to_runtime(source.get("noise_mask")),
-        callback=None,
+        callback=sampling_callback(),
         disable_pbar=True,
         seed=seed,
     )

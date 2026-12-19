@@ -93,7 +93,9 @@ def image_batch(
     return batch
 
 
-def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
+def load_image(
+    asset: object, *, include_mask: bool = True, keep_alpha: bool = False
+) -> tuple[Any, Any]:
     if not isinstance(asset, (AssetRef, LocalAssetRef)):
         batch = image_batch(asset)
         metadata = media_semantics(asset)
@@ -103,28 +105,19 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
             source_color = None
         color = cast(Mapping[str, object] | None, source_color)
         torch = importlib.import_module("torch")
+        has_alpha = batch.shape[-1] == 4
+        pixels = match_image_channels(
+            [batch], kind="preserve" if keep_alpha else "color", needs_color=True, node="Load Image"
+        )[0]
+        image = annotate_image(pixels, color=color, preserve_precision=preserve_precision)
         if not include_mask:
-            return annotate_image(
-                batch[..., :3].expand(-1, -1, -1, 3),
-                color=color,
-                preserve_precision=preserve_precision,
-            ), None
-        if batch.shape[-1] == 4:
-            return (
-                annotate_image(batch[..., :3], color=color, preserve_precision=preserve_precision),
-                annotate_mask(1.0 - batch[..., 3], preserve_precision=preserve_precision),
-            )
-        return (
-            annotate_image(
-                batch.expand(-1, -1, -1, 3),
-                color=color,
-                preserve_precision=preserve_precision,
-            ),
-            annotate_mask(
-                torch.zeros((batch.shape[0], 64, 64), dtype=batch.dtype, device=batch.device),
-                preserve_precision=preserve_precision,
-            ),
+            return image, None
+        mask = (
+            1.0 - batch[..., 3]
+            if has_alpha
+            else torch.zeros((batch.shape[0], 64, 64), dtype=batch.dtype, device=batch.device)
         )
+        return image, annotate_mask(mask, preserve_precision=preserve_precision)
     if asset.size > IMAGE_WORKING_SET_LIMIT_BYTES:
         raise ValueError("image asset exceeds the input byte limit")
     with asset.open() as handle:
@@ -141,7 +134,7 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
     # FFmpeg exposes animated WebP as a zero-dimension stream. Select the
     # fixed-source fallback before decoder admission, without catching refusals.
     if animated_webp:
-        return _load_webp(asset, include_mask=include_mask)
+        return _load_webp(asset, include_mask=include_mask, keep_alpha=keep_alpha)
     torch = importlib.import_module("torch")
     images: list[Any] = []
     masks: list[Any] = []
@@ -174,7 +167,10 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
             if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
                 raise ValueError("decoded image batch exceeds the image working-set limit")
             decoded_bytes += frame_bytes
-            images.append(torch.from_numpy(components.pixels))
+            pixels = torch.from_numpy(components.pixels)
+            if keep_alpha and components.alpha is not None:
+                pixels = torch.cat((pixels, torch.from_numpy(components.alpha)), dim=-1)
+            images.append(pixels)
             if include_mask:
                 masks.append(
                     1.0 - torch.from_numpy(components.alpha[..., 0])
@@ -189,7 +185,9 @@ def load_image(asset: object, *, include_mask: bool = True) -> tuple[Any, Any]:
     )
 
 
-def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) -> tuple[Any, Any]:
+def _load_webp(
+    asset: AssetRef | LocalAssetRef, *, include_mask: bool, keep_alpha: bool
+) -> tuple[Any, Any]:
     image_module = importlib.import_module("PIL.Image")
     image_ops = importlib.import_module("PIL.ImageOps")
     image_sequence = importlib.import_module("PIL.ImageSequence")
@@ -210,7 +208,10 @@ def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) ->
                 _check_dimensions(*frame.size)
                 has_alpha = "A" in frame.getbands()
                 frame_pixels = frame.width * frame.height
-                frame_bytes = frame_pixels * 12 + (frame_pixels if has_alpha else 64 * 64) * 4
+                channels = 4 if keep_alpha and has_alpha else 3
+                frame_bytes = (
+                    frame_pixels * channels + (frame_pixels if has_alpha else 64 * 64)
+                ) * 4
                 peak_bytes = 2 * (decoded_bytes + frame_bytes) + frame_pixels * 64
                 if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
                     raise ValueError("decoded image batch exceeds the image working-set limit")
@@ -220,8 +221,8 @@ def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) ->
                 if frame.size != (width, height):
                     continue
                 decoded_bytes += frame_bytes
-                rgb = frame.convert("RGB")
-                images.append(torch.from_numpy(numpy.asarray(rgb, dtype=numpy.float32) / 255.0))
+                pixels = frame.convert("RGBA" if channels == 4 else "RGB")
+                images.append(torch.from_numpy(numpy.asarray(pixels, dtype=numpy.float32) / 255.0))
                 if not include_mask:
                     continue
                 if has_alpha:
@@ -238,7 +239,7 @@ def _load_webp(asset: AssetRef | LocalAssetRef, *, include_mask: bool = True) ->
 
 
 def load_image_batch(
-    assets: Sequence[AssetRef | LocalAssetRef], *, include_masks: bool = False
+    assets: Sequence[AssetRef | LocalAssetRef], *, include_masks: bool, keep_alpha: bool
 ) -> tuple[Any, Any]:
     """Fill one batch in file/frame order, retaining only decoder scratch beside it."""
     if not assets:
@@ -275,18 +276,25 @@ def load_image_batch(
         if position and color != frame_color:
             raise ValueError("image frames have different color semantics")
         color = frame_color
-        if result is None:
-            height, width = image.shape[:2]
-            # Half stays available to the current frame's decoder and resize scratch.
-            if count * (height * width * 3 + (64 * 64 if include_masks else 0)) * 4 > (
-                IMAGE_WORKING_SET_LIMIT_BYTES // 2
-            ):
-                raise ValueError("decoded image batch exceeds the image working-set limit")
-            result = torch.empty((count, height, width, 3), dtype=torch.float32)
-            if include_masks:
-                masks = torch.zeros((count, 64, 64), dtype=torch.float32)
         if position >= count:
             raise ValueError("image frame count changed while loading")
+        if result is None or (alpha is not None and keep_alpha and result.shape[-1] == 3):
+            height, width = image.shape[:2] if result is None else result.shape[1:3]
+            channels = 4 if keep_alpha and alpha is not None else 3
+            # Leave half for decoder scratch, including while promoting an RGB prefix.
+            previous = 0 if result is None else result.numel()
+            mask_size = (height * width if alpha is not None else 64 * 64) if include_masks else 0
+            elements = count * (height * width * channels + mask_size) + previous
+            if elements * 4 > IMAGE_WORKING_SET_LIMIT_BYTES // 2:
+                raise ValueError("decoded image batch exceeds the image working-set limit")
+            output = torch.empty((count, height, width, channels), dtype=torch.float32)
+            if result is not None:
+                output[:position, ..., :3].copy_(result[:position])
+                output[:position, ..., 3].fill_(1)
+            result = output
+            if include_masks and masks is None:
+                size = (height, width) if alpha is not None else (64, 64)
+                masks = torch.zeros((count, *size), dtype=torch.float32)
         if image.shape[:2] != result.shape[1:3]:
             # Pillow's RGBA Lanczos filters premultiplied color before alpha is inverted.
             if alpha is not None:
@@ -296,10 +304,12 @@ def load_image_batch(
             )[0][0]
             if alpha is not None:
                 image, alpha = image[..., :3], image[..., 3]
-        result[position].copy_(image)
+        result[position, ..., :3].copy_(image)
+        if result.shape[-1] == 4:
+            result[position, ..., 3] = alpha if alpha is not None else 1.0
         if include_masks and alpha is not None:
             if masks.shape[1:] != result.shape[1:3]:
-                if count * result.shape[1] * result.shape[2] * 16 > (
+                if count * result.shape[1] * result.shape[2] * (result.shape[-1] + 1) * 4 > (
                     IMAGE_WORKING_SET_LIMIT_BYTES // 2
                 ):
                     raise ValueError("decoded image batch exceeds the image working-set limit")
@@ -331,7 +341,7 @@ def load_image_batch(
                 output_bytes = (
                     result.numel() * result.element_size()
                     if result is not None
-                    else count * source.width * source.height * 12
+                    else count * source.width * source.height * (16 if keep_alpha else 12)
                 )
                 encoded_tiff = None
                 if source.format == "TIFF":

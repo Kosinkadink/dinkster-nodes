@@ -46,6 +46,7 @@ from dinkster_api.v1 import (
     ReplacementLink,
     ReplacementMigration,
     ReplacementNode,
+    ReplacementNotice,
     ReplacementPredicate,
     ReplacementRule,
     Row,
@@ -384,6 +385,14 @@ def _hash_model(model: AssetRef) -> None:
             _log.debug("could not keep model hashes in %s: %s", path, error)
 
 
+_KEEP_ALPHA = "Keep source alpha"
+_RGB_ONLY = "RGB only"
+
+
+def _load_channels() -> Input:
+    return _combo("channels", (_KEEP_ALPHA, _RGB_ONLY))
+
+
 class LoadImage(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -400,6 +409,7 @@ class LoadImage(Node):
                     source_filename=SourceFilenameSpec("media/image", "input"),
                     file_reader=FileReader(target, "image", "images"),
                 ),
+                _load_channels(),
                 Section(
                     "mask",
                     label="Mask",
@@ -410,7 +420,13 @@ class LoadImage(Node):
                     "images",
                     _IMAGE,
                     preserve_precision=False,
-                    represents=OutputRepresents(input="image", rendition="decoded-image-rgb"),
+                    represents=OutputRepresents(
+                        input="image",
+                        rendition=Formula(
+                            f"'decoded-image' if channels == '{_KEEP_ALPHA}' "
+                            f"else 'decoded-image-rgb' if channels == '{_RGB_ONLY}' else ''"
+                        ),
+                    ),
                 ),
                 Output("mask", _MASK, preserve_precision=False),
             ),
@@ -431,7 +447,10 @@ class LoadImage(Node):
                     cases=(
                         ReplacementCase.build(
                             target,
-                            inputs={"image": MappingSource.copy("image")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
+                            },
                             outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
@@ -446,7 +465,10 @@ class LoadImage(Node):
                     cases=(
                         ReplacementCase.build(
                             target,
-                            inputs={"image": MappingSource.copy("image")},
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
+                            },
                             outputs={"images": "IMAGE", "mask": "MASK"},
                         ),
                     ),
@@ -530,6 +552,7 @@ class LoadImage(Node):
                             },
                             inputs={
                                 "image": MappingSource.copy("image"),
+                                "channels": MappingSource.constant(_RGB_ONLY),
                                 **(
                                     {
                                         "resize:to.width": MappingSource.copy("custom_width"),
@@ -582,14 +605,16 @@ class LoadImage(Node):
         )
 
     @classmethod
-    def execute(cls, *, image: object, mask_from: str = "alpha") -> Mapping[str, object]:
-        images, mask = load_image(image)
+    def execute(
+        cls, *, image: object, channels: str = _KEEP_ALPHA, mask_from: str = "alpha"
+    ) -> Mapping[str, object]:
+        images, mask = load_image(image, keep_alpha=channels == _KEEP_ALPHA)
         if mask_from != "alpha":
-            channels = {"red": 0, "green": 1, "blue": 2}
-            if mask_from not in channels:
+            indices = {"red": 0, "green": 1, "blue": 2}
+            if mask_from not in indices:
                 raise ValueError("mask from must be alpha, red, green or blue")
             mask = annotate_mask(
-                images[..., channels[mask_from]].clone(),
+                images[..., indices[mask_from]].clone(),
                 preserve_precision=media_semantics(images).get("preserve_precision") is not False,
             )
         return cls.outputs(images=images, mask=mask)
@@ -625,6 +650,7 @@ def _vhs_folder_rules() -> tuple[ReplacementRule, ...]:
                         "pick": "every-nth" if picked else "every-file",
                     },
                     inputs={
+                        "channels": MappingSource.constant(_RGB_ONLY),
                         "start": MappingSource.copy("skip_first_images"),
                         "limit": MappingSource.copy("image_load_cap"),
                         **(
@@ -685,6 +711,7 @@ class LoadImages(Node):
                     _STRING,
                     widget=AssetWidget(_IMAGE_TYPES, kind="media/image", place=True),
                 ),
+                _load_channels(),
                 Section(
                     "folder",
                     label="Folder",
@@ -773,6 +800,7 @@ class LoadImages(Node):
         cls,
         *,
         place: str,
+        channels: str = _KEEP_ALPHA,
         load_as: Record | None = None,
         sort: str = "name",
         start: int = 0,
@@ -795,14 +823,19 @@ class LoadImages(Node):
             raise ValueError("input 'place': No pictures in this folder.")
         needed = needed_outputs()
         want_masks = needed is None or "load_as.masks" in needed
+        keep_alpha = channels == _KEEP_ALPHA
         batch = load_as is not None and load_as.key == "batch"
         if not batch:
-            loaded = [load_image(ref, include_mask=want_masks) for _, ref in files]
+            loaded = [
+                load_image(ref, include_mask=want_masks, keep_alpha=keep_alpha) for _, ref in files
+            ]
             result = {"images": [image for image, _ in loaded]}
             if want_masks:
                 result["masks"] = [mask for _, mask in loaded]
             return cls.outputs(load_as=result, file_names=[name for name, _ in files])
-        images, masks = load_image_batch([ref for _, ref in files], include_masks=want_masks)
+        images, masks = load_image_batch(
+            [ref for _, ref in files], include_masks=want_masks, keep_alpha=keep_alpha
+        )
         result = {"images": images}
         if want_masks:
             result["masks"] = masks
@@ -822,6 +855,26 @@ def _save_frames(source: Any) -> Generator[tuple[Any, Iterator[Any]]]:
     else:
         batch = image_batch(source, allow_empty=True)
         yield batch.shape, iter(batch)
+
+
+def _avif_quality_cases() -> Iterator[tuple[ReplacementPredicate, MappingSource | None]]:
+    p = ReplacementPredicate
+    yield p.any_of(p.input_connected("quality"), p.input_controlled("quality")), None
+    # Group the exact integer conversion by offset from 5/8, the closest
+    # eighth to 63/100. Binary-exact scales keep the rule small without
+    # relying on floating-point rounding at import (notably quality 50).
+    offsets: dict[float, list[ReplacementPredicate]] = {}
+    for quality in range(1, 101):
+        converted = 100 - max(1, ((100 - quality) * 63 + 50) // 100)
+        offsets.setdefault(converted - quality * 5 / 8, []).append(
+            p.value_equals("quality", quality)
+        )
+    for offset, matches in offsets.items():
+        yield (
+            p.any_of(*matches),
+            MappingSource.from_value("quality", ValueTransform.scale(5 / 8, offset)),
+        )
+    yield p.always(), None
 
 
 class SaveImage(Node):
@@ -971,11 +1024,7 @@ class SaveImage(Node):
                                     if extension != "other"
                                     else ()
                                 ),
-                                *(
-                                    (ReplacementPredicate.output_connected("filename"),)
-                                    if filename_connected
-                                    else ()
-                                ),
+                                *((quality_guard,) if quality_guard is not None else ()),
                                 *(
                                     (
                                         ReplacementPredicate.any_of(
@@ -987,8 +1036,7 @@ class SaveImage(Node):
                                     else ()
                                 ),
                             )
-                            if (file_format, extension, filename_connected, caption_present)
-                            != ("png", "other", False, False)
+                            if (file_format, extension, caption_present) != ("png", "other", False)
                             else None,
                             slot_variants={
                                 "format": "jpeg"
@@ -1005,7 +1053,7 @@ class SaveImage(Node):
                                             "dinkster.utilities.math_expression"
                                         ),
                                     }
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else {}
                                 ),
                                 **(
@@ -1032,8 +1080,11 @@ class SaveImage(Node):
                                             "100 - max(1, ((100 - a) * 63 + 50) // 100)"
                                         ),
                                     }
-                                    if file_format == "avif"
-                                    else {"format.quality": MappingSource.copy("quality")}
+                                    if runtime_quality
+                                    else {
+                                        "format.quality": quality_mapping
+                                        or MappingSource.copy("quality")
+                                    }
                                     if file_format != "png"
                                     else {}
                                 ),
@@ -1045,7 +1096,7 @@ class SaveImage(Node):
                                             InputFamilyMember.build("a", inputs={})
                                         )
                                     }
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else {}
                                 ),
                                 **(
@@ -1067,7 +1118,7 @@ class SaveImage(Node):
                                         ReplacementLink("quality:INT", "math:values.a"),
                                         ReplacementLink("math:INT", "format.quality"),
                                     )
-                                    if file_format == "avif"
+                                    if runtime_quality
                                     else ()
                                 ),
                                 *(
@@ -1076,18 +1127,31 @@ class SaveImage(Node):
                                     else ()
                                 ),
                             ),
-                            warning="The output folder is not preserved."
-                            + (" The file name output is not kept." if filename_connected else "")
-                            + (
-                                " The caption file extension is not preserved;"
-                                " captions are saved as .txt."
-                                if caption_present and extension in ("wired", "other")
-                                else ""
+                            warning="The output folder is not preserved.",
+                            notices=(
+                                ReplacementNotice(
+                                    ReplacementPredicate.output_connected("filename"),
+                                    "The file name output is not kept.",
+                                ),
+                                *(
+                                    (
+                                        ReplacementNotice(
+                                            ReplacementPredicate.always(),
+                                            "The caption file extension is not preserved;"
+                                            " captions are saved as .txt.",
+                                        ),
+                                    )
+                                    if caption_present and extension in ("wired", "other")
+                                    else ()
+                                ),
                             ),
                         )
                         for file_format in ("avif", "jpeg (no metadata)", "webp", "png")
+                        for quality_guard, quality_mapping in (
+                            _avif_quality_cases() if file_format == "avif" else ((None, None),)
+                        )
+                        for runtime_quality in (file_format == "avif" and quality_mapping is None,)
                         for extension in ("wired", "caption", "txt", "other")
-                        for filename_connected in (True, False)
                         for caption_present in (True, False)
                     ),
                 ),

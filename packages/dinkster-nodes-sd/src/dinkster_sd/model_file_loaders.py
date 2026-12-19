@@ -7,8 +7,6 @@ from collections.abc import Mapping
 
 from dinkster_api.v1 import (
     AssetRef,
-    AssetWidget,
-    Input,
     LocalAssetRef,
     Node,
     NodeSchema,
@@ -17,22 +15,13 @@ from dinkster_api.v1 import (
     mount_roots_for_kind,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
 from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
 from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
 from dinkster_pack_helpers.declaration_types import GLIGEN as _GLIGEN
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.model_file_loaders import asset_input as _asset
 from dinkster_pack_helpers.model_file_loaders import load_checkpoint_components
-
-
-def _asset(name: str, kind: str, *, doc: str = "") -> Input:
-    return Input(
-        name,
-        _ASSET,
-        tooltip=doc,
-        widget=AssetWidget(kind=kind, accept=("application/octet-stream",)),
-    )
 
 
 def _path(value: object, name: str) -> str:
@@ -53,7 +42,7 @@ class unCLIPCheckpointLoader(Node):
             display_name="Load unCLIP Checkpoint",
             category="model/loaders",
             body=(
-                _asset("ckpt_name", "model/checkpoint"),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Output("MODEL", _MODEL),
                 Output("CLIP", _CLIP),
                 Output("VAE", _VAE),
@@ -83,7 +72,7 @@ class GLIGENLoader(Node):
             display_name="Load GLIGEN Model",
             category="model/loaders",
             body=(
-                _asset("gligen_name", "model/gligen"),
+                _asset("gligen_name", "model/gligen", label="GLIGEN"),
                 Output("GLIGEN", _GLIGEN),
             ),
             occupies=("gpu",),
@@ -106,7 +95,7 @@ class ImageOnlyCheckpointLoader(Node):
             display_name="Load Checkpoint Image Only (img2vid model)",
             category="model/loaders",
             body=(
-                _asset("ckpt_name", "model/checkpoint"),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Output("MODEL", _MODEL),
                 Output("CLIP_VISION", _CLIP_VISION),
                 Output("VAE", _VAE),

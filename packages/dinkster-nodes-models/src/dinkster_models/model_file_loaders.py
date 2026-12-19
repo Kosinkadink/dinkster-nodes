@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     ValueTransform,
     initialize_inference_process,
+    pack_logger,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
@@ -53,6 +54,8 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     load_checkpoint_components,
 )
+
+_log = pack_logger("dinkster-models")
 
 __all__ = [
     "CheckpointLoaderSimple",
@@ -232,6 +235,7 @@ class CheckpointLoaderSimple(Node):
                     _asset(
                         "ckpt_name",
                         "model/checkpoint",
+                        label="ckpt",
                         doc="The name of the checkpoint (model) to load.",
                     ),
                     Output("MODEL", _MODEL, tooltip="The model used for denoising latents."),
@@ -338,7 +342,7 @@ class ControlNetLoader(Node):
                 display_name="Load ControlNet Model",
                 category="model/loaders",
                 body=(
-                    _asset("control_net_name", "model/controlnet"),
+                    _asset("control_net_name", "model/controlnet", label="ControlNet"),
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
                 search_terms=(
@@ -375,7 +379,7 @@ class DiffControlNetLoader(Node):
                 category="model/loaders",
                 body=(
                     Input("model", _MODEL),
-                    _asset("control_net_name", "model/controlnet"),
+                    _asset("control_net_name", "model/controlnet", label="ControlNet"),
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
                 occupies=("gpu",),
@@ -402,7 +406,7 @@ class UNETLoader(Node):
                 display_name="Load Diffusion Model",
                 category="model/loaders",
                 body=(
-                    _asset("unet_name", "model/diffusion"),
+                    _asset("unet_name", "model/diffusion", label="model"),
                     Section(
                         "advanced",
                         label="Advanced",
@@ -623,6 +627,7 @@ class UNETLoader(Node):
         patch_on_device: bool = False,
     ) -> Mapping[str, object]:
         path = _path(unet_name, "unet_name")
+        _log.info("Loading diffusion model")
         initialize_inference_process()
         torch = importlib.import_module("torch")
         sd = importlib.import_module("dinkster_inference.sd")
@@ -643,7 +648,9 @@ class UNETLoader(Node):
             )
         if patch_on_device:
             options["gguf_patch_on_device"] = True
-        return cls.outputs(MODEL=sd.load_diffusion_model(path, model_options=options))
+        model = sd.load_diffusion_model(path, model_options=options)
+        _log.info("Loaded diffusion model")
+        return cls.outputs(MODEL=model)
 
 
 class CLIPLoader(Node):
@@ -656,7 +663,7 @@ class CLIPLoader(Node):
                 category="model/loaders",
                 description=_CLIP_DESCRIPTION,
                 body=(
-                    _asset("clip_name", "model/text-encoder"),
+                    _asset("clip_name", "model/text-encoder", label="CLIP"),
                     _combo("type", _CLIP_TYPES, "stable_diffusion"),
                     Section(
                         "advanced",
@@ -685,6 +692,7 @@ class CLIPLoader(Node):
         cls, *, clip_name: object, type: str, device: str = "default"
     ) -> Mapping[str, object]:
         path = _path(clip_name, "clip_name")
+        _log.info("Loading text encoder")
         initialize_inference_process()
         sd = importlib.import_module("dinkster_inference.sd")
         clip = sd.load_clip(
@@ -693,6 +701,7 @@ class CLIPLoader(Node):
             clip_type=_clip_type(type),
             model_options=_clip_options(device),
         )
+        _log.info("Loaded text encoder")
         return cls.outputs(CLIP=clip)
 
 
@@ -706,8 +715,8 @@ class DualCLIPLoader(Node):
                 category="model/loaders",
                 description=_DUAL_CLIP_DESCRIPTION,
                 body=(
-                    _asset("clip_name1", "model/text-encoder"),
-                    _asset("clip_name2", "model/text-encoder"),
+                    _asset("clip_name1", "model/text-encoder", label="CLIP 1"),
+                    _asset("clip_name2", "model/text-encoder", label="CLIP 2"),
                     _combo("type", _DUAL_CLIP_TYPES, "sdxl"),
                     Section(
                         "advanced",
@@ -738,6 +747,7 @@ class DualCLIPLoader(Node):
         cls, *, clip_name1: object, clip_name2: object, type: str, device: str = "default"
     ) -> Mapping[str, object]:
         paths = [_path(clip_name1, "clip_name1"), _path(clip_name2, "clip_name2")]
+        _log.info("Loading text encoders")
         initialize_inference_process()
         sd = importlib.import_module("dinkster_inference.sd")
         clip = sd.load_clip(
@@ -746,6 +756,7 @@ class DualCLIPLoader(Node):
             clip_type=_clip_type(type),
             model_options=_clip_options(device),
         )
+        _log.info("Loaded text encoders")
         return cls.outputs(CLIP=clip)
 
 
@@ -758,7 +769,7 @@ class CLIPVisionLoader(Node):
                 display_name="Load CLIP Vision",
                 category="model/loaders",
                 body=(
-                    _asset("clip_name", "model/clip-vision"),
+                    _asset("clip_name", "model/clip-vision", label="CLIP"),
                     Output("CLIP_VISION", _CLIP_VISION),
                 ),
                 occupies=("gpu",),
@@ -787,7 +798,7 @@ class StyleModelLoader(Node):
                 display_name="Load Style Model",
                 category="model/loaders",
                 body=(
-                    _asset("style_model_name", "model/style"),
+                    _asset("style_model_name", "model/style", label="style"),
                     Output("STYLE_MODEL", _STYLE_MODEL),
                 ),
                 occupies=("gpu",),

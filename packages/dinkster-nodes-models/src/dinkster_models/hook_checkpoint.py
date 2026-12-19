@@ -36,6 +36,7 @@ def _schema(node_type: str, *, model_only: bool) -> NodeSchema:
             Input(
                 "ckpt_name",
                 TypeExpr.concrete(ASSET_TYPE),
+                label="ckpt",
                 widget=AssetWidget(kind="model/checkpoint", accept=("application/octet-stream",)),
             ),
             *(

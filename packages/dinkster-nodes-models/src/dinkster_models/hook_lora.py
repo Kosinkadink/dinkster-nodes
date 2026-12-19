@@ -36,6 +36,7 @@ def _schema(node_type: str, *, model_only: bool) -> NodeSchema:
             Input(
                 "lora_name",
                 TypeExpr.concrete(ASSET_TYPE),
+                label="LoRA",
                 widget=AssetWidget(kind="model/lora", accept=("application/octet-stream",)),
             ),
             *(

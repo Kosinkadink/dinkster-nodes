@@ -37,6 +37,7 @@ class AudioEncoderLoader(Node):
                     Input(
                         "audio_encoder_name",
                         TypeExpr.concrete(ASSET_TYPE),
+                        label="encoder",
                         widget=AssetWidget(
                             accept=("application/octet-stream",), kind="model/audio-encoder"
                         ),

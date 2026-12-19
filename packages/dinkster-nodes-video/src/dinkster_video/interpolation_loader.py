@@ -33,6 +33,7 @@ class FrameInterpolationModelLoader(Node):
                 Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     tooltip=(
                         "Select a frame interpolation model to load. Models must be placed "
                         "in the 'frame_interpolation' folder."

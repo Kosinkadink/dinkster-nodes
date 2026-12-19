@@ -25,9 +25,12 @@ from dinkster_api.v1 import (
     ReplacementRule,
     TypeExpr,
     initialize_inference_process,
+    pack_logger,
     resolve_asset_selection,
     with_identity_replacement,
 )
+
+_log = pack_logger("dinkster-models")
 
 
 class VAELoader(Node):
@@ -42,6 +45,7 @@ class VAELoader(Node):
                     Input(
                         "vae_name",
                         TypeExpr.union(CORE_COMBO, ASSET_TYPE),
+                        label="VAE",
                         widget=AssetWidget(kind="model/vae", selection=True),
                     ),
                     Output("VAE", TypeExpr.concrete(VAE_TYPE)),
@@ -89,6 +93,7 @@ class VAELoader(Node):
     @classmethod
     def execute(cls, *, vae_name: str | AssetRef | LocalAssetRef) -> Mapping[str, object]:
         selected = resolve_asset_selection("model/vae", vae_name)
+        _log.info("Loading VAE")
         initialize_inference_process()
         utils = importlib.import_module("dinkster_inference.utils")
         sd = importlib.import_module("dinkster_inference.sd")
@@ -141,4 +146,5 @@ class VAELoader(Node):
         vae.throw_exception_if_invalid()
         if path is not None:
             vae.patcher.cached_patcher_init = (sd.load_vae_patcher, (path, metadata, None))
+        _log.info("Loaded VAE")
         return cls.outputs(VAE=vae)

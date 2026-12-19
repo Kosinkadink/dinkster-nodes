@@ -75,6 +75,7 @@ class LatentUpscaleModelLoader(Node):
                     Input(
                         "model_name",
                         _ASSET,
+                        label="model",
                         widget=AssetWidget(
                             accept=("application/octet-stream",), kind="model/latent-upscaler"
                         ),

@@ -722,6 +722,8 @@ class RepeatLatentBatch(Node):
                             schema.node_type,
                             when=ReplacementPredicate.input_connected("multiply_by")
                             if wired
+                            else ReplacementPredicate.input_controlled("multiply_by")
+                            if controlled
                             else (
                                 ReplacementPredicate.all_of(
                                     ReplacementPredicate.value_present("multiply_by"),
@@ -741,26 +743,36 @@ class RepeatLatentBatch(Node):
                             ),
                             inputs={
                                 "samples": MappingSource.copy("latents"),
-                                "amount:expression": MappingSource.constant("min(a, 64)"),
                                 **(
-                                    {}
-                                    if wired
-                                    else {"number:value": MappingSource.from_value("multiply_by")}
+                                    {"amount:expression": MappingSource.constant("min(a, 64)")}
+                                    if wired or controlled
+                                    else {
+                                        "amount": MappingSource.constant(64)
+                                        if capped
+                                        else MappingSource.from_value("multiply_by")
+                                    }
+                                ),
+                                **(
+                                    {"number:value": MappingSource.copy("multiply_by")}
+                                    if controlled
+                                    else {}
                                 ),
                             },
                             nodes={
-                                "amount": ReplacementNode.build(
-                                    "dinkster.utilities.math_expression"
+                                **(
+                                    {
+                                        "amount": ReplacementNode(
+                                            "dinkster.utilities.math_expression"
+                                        )
+                                    }
+                                    if wired or controlled
+                                    else {}
                                 ),
                                 "info": ReplacementNode.build("dinkster.latent.get_latent_size"),
                                 **(
-                                    {}
-                                    if wired
-                                    else {
-                                        "number": ReplacementNode.build(
-                                            "dinkster.utilities.primitive_int"
-                                        )
-                                    }
+                                    {"number": ReplacementNode("dinkster.utilities.primitive_int")}
+                                    if controlled
+                                    else {}
                                 ),
                             },
                             input_families={
@@ -772,20 +784,31 @@ class RepeatLatentBatch(Node):
                                         else {},
                                     ),
                                 ),
-                            },
+                            }
+                            if wired or controlled
+                            else {},
                             links=(
-                                ReplacementLink("amount:INT", "amount"),
+                                *(
+                                    (ReplacementLink("amount:INT", "amount"),)
+                                    if wired or controlled
+                                    else ()
+                                ),
                                 ReplacementLink("LATENT", "info:latent"),
                                 *(
-                                    ()
-                                    if wired
-                                    else (ReplacementLink("number:INT", "amount:values.a"),)
+                                    (ReplacementLink("number:INT", "amount:values.a"),)
+                                    if controlled
+                                    else ()
                                 ),
                             ),
                             outputs={"LATENT": "LATENT", "info:batch_size": "count"},
                             warning="Repeats above 64 were cut to 64." if capped else "",
                         )
-                        for wired, capped in ((True, False), (False, True), (False, False))
+                        for wired, controlled, capped in (
+                            (True, False, False),
+                            (False, True, False),
+                            (False, False, True),
+                            (False, False, False),
+                        )
                     ),
                     migration=ReplacementMigration(("latents", "multiply_by")),
                     source_body=(
