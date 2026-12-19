@@ -14,7 +14,6 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
-    AssetWidget,
     Input,
     MultiStreamLatent,
     Node,
@@ -29,12 +28,18 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.declaration_types import ASSET
 from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import tensor_record
 
-from .native import Asset, NativeClip, add_frame_guide, image_prompt
+from .native import (
+    NATIVE_WORKER,
+    Asset,
+    NativeClip,
+    add_frame_guide,
+    image_prompt,
+    native_vae_inputs,
+)
 
 
 def video_latent_frames(frames: int) -> int:
@@ -144,13 +149,10 @@ class MiniMaxH3ImageToVideo(Node):
             category="model/conditioning/minimax",
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
-                Input("vae", TypeExpr.concrete(VAE_TYPE), required=False),
-                Input(
-                    "native_vae",
-                    ASSET,
-                    required=False,
-                    widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
-                    tooltip="MiniMax video VAE checkpoint for the native MiniMax encoder.",
+                *(
+                    native_vae_inputs(required=True)
+                    if NATIVE_WORKER
+                    else (Input("vae", TypeExpr.concrete(VAE_TYPE)),)
                 ),
                 Input(
                     "prompt",
@@ -241,18 +243,13 @@ class MiniMaxH3AddGuide(Node):
                     tooltip="Audio VAE, needed when an audio is connected.",
                 ),
                 Input("latent", TypeExpr.concrete(LATENT_TYPE)),
-                Input(
-                    "native_vae",
-                    ASSET,
-                    required=False,
-                    widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
-                    tooltip="MiniMax video VAE checkpoint for a native single-image guide.",
-                ),
-                Input(
-                    "guide_latent",
-                    TypeExpr.concrete(LATENT_TYPE),
-                    required=False,
-                    tooltip="One encoded MiniMax H3 frame at the native sampler's resolution.",
+                *native_vae_inputs(
+                    Input(
+                        "guide_latent",
+                        TypeExpr.concrete(LATENT_TYPE),
+                        required=False,
+                        tooltip="One encoded MiniMax H3 frame at the native sampler's resolution.",
+                    )
                 ),
                 Input(
                     "image",

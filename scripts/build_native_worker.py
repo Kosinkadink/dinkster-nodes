@@ -77,6 +77,9 @@ def build(output: Path) -> None:
                 (stage / "locales").mkdir()
                 for path in (source / "locales").glob("*.json"):
                     locale = json.loads(path.read_bytes())
+                    native_names = source / f"native-{path.name}"
+                    if native_names.is_file():
+                        locale["nodes"].update(json.loads(native_names.read_bytes()))
                     for key in ("nodes", "searchTerms"):
                         if key in locale:
                             locale[key] = {k: v for k, v in locale[key].items() if k in node_ids}

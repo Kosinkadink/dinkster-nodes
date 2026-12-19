@@ -15,7 +15,6 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
-    AssetWidget,
     ComboWidget,
     Group,
     Input,
@@ -33,12 +32,11 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-from dinkster_pack_helpers.declaration_types import ASSET
 from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 from .minimax_h3_latent import empty_av_latent
-from .native import Asset, NativeClip, guide_pixels, reference_prompt
+from .native import Asset, NativeClip, guide_pixels, native_vae_inputs, reference_prompt
 
 
 def _image_size(w: int, h: int, width: int, height: int, mode: str) -> tuple[int, int]:
@@ -84,19 +82,14 @@ class MiniMaxH3ReferenceToVideo(Node):
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
                 Input("vae", TypeExpr.concrete(VAE_TYPE), required=False),
-                Input(
-                    "native_vae",
-                    ASSET,
-                    required=False,
-                    widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
-                    tooltip="MiniMax video VAE checkpoint for native image references.",
-                ),
                 Input("audio_vae", TypeExpr.concrete(VAE_TYPE), required=False),
-                Input(
-                    "audio_latent",
-                    TypeExpr.concrete(LATENT_TYPE),
-                    required=False,
-                    tooltip="Use audio from a previous native MiniMax H3 sample as <Audio 1>.",
+                *native_vae_inputs(
+                    Input(
+                        "audio_latent",
+                        TypeExpr.concrete(LATENT_TYPE),
+                        required=False,
+                        tooltip="Use audio from a previous native MiniMax H3 sample as <Audio 1>.",
+                    )
                 ),
                 Input(
                     "prompt",

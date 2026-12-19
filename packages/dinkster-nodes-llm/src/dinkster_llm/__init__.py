@@ -16,7 +16,8 @@ from .qwen3 import LoadQwen3
 from .text_generation import TextGenerate, TextGenerateV2
 from .wevisone import WeVisOneDetect
 
-NODES = (TextGenerate, TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState, LoadQwen3)
+NATIVE_ONLY = (LoadQwen3,)
+NODES = (TextGenerate, TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState)
 
 __all__ = ["NODES", "register_types"]
 
@@ -35,4 +36,4 @@ def register_types(registry: TypeRegistry) -> None:
         )
 
 
-inference_nodes(NODES)
+inference_nodes(NODES + NATIVE_ONLY)

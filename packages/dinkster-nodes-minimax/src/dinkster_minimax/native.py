@@ -8,6 +8,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -61,6 +62,25 @@ _REFERENCES = "dinkster-minimax/references"
 _AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
+
+# Only the isolated worker wheel includes this catalog. Installing the runtime
+# alongside the ordinary pack must not change existing workflow signatures.
+NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
+
+
+def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...]:
+    if not NATIVE_WORKER:
+        return ()
+    return (
+        Input(
+            "native_vae",
+            ASSET,
+            required=required,
+            widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
+            tooltip="MiniMax video VAE checkpoint for the native encoder.",
+        ),
+        *extra,
+    )
 
 
 def _key(purpose: str, asset: Asset, devices: int = 1, adapters: Adapters = ()) -> str:

@@ -12,6 +12,16 @@ from scripts.build_native_worker import build
 
 
 def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Path) -> None:
+    import dinkster_llm
+    import dinkster_minimax
+
+    assert dinkster_llm.LoadQwen3 not in dinkster_llm.NODES
+    assert dinkster_minimax.LoadNativeMiniMaxH3 not in dinkster_minimax.NODES
+    standard = dinkster_minimax.MiniMaxH3ImageToVideo.schema()
+    assert [i.id for i in standard.inputs if i.id.endswith("vae") and i.required] == ["vae"]
+    assert not any(
+        i.id == "native_vae" for cls in dinkster_minimax.NODES for i in cls.schema().inputs
+    )
     build(tmp_path)
     installed = tmp_path / "installed"
     dependencies = set()
@@ -54,6 +64,9 @@ for _, path in installed_pack_manifests(Path(sys.argv[1])):
 assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
 assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
 assert 'MiniMaxMusic3TextEncode' not in nodes
+from dinkster_minimax import MiniMaxH3ImageToVideo
+native = MiniMaxH3ImageToVideo.schema()
+assert [i.id for i in native.inputs if i.id.endswith('vae') and i.required] == ['native_vae']
 """,
             str(installed),
         ],

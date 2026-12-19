@@ -40,17 +40,21 @@ from .native import (
     LoadNativeMiniMaxH3,
 )
 
-NODES = (
+# The ordinary pack does not install the Rust runtime.
+NATIVE_ONLY = (
     ApplyMiniMaxH3ControlLatent,
     DecodeMiniMaxH3Audio,
     DecodeMiniMaxH3Video,
-    EmptyMiniMaxH3LatentAV,
-    EmptyMiniMaxMusic3LatentAudio,
     LoadNativeMiniMaxH3,
-    MiniMaxH3AddGuide,
-    MiniMaxH3ContextWindows,
     MiniMaxH3Continue,
     MiniMaxH3Join,
+)
+
+NODES = (
+    EmptyMiniMaxH3LatentAV,
+    EmptyMiniMaxMusic3LatentAudio,
+    MiniMaxH3AddGuide,
+    MiniMaxH3ContextWindows,
     MiniMaxH3FunControlNetApply,
     MiniMaxH3ImageConditioning,
     MiniMaxH3ImageToVideo,
@@ -85,4 +89,4 @@ def register_types(registry: TypeRegistry) -> None:
 
 __all__ = ["NODES", "register_types"]
 
-inference_nodes(NODES)
+inference_nodes(NODES + NATIVE_ONLY)

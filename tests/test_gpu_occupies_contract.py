@@ -64,7 +64,10 @@ def _all_first_party_schemas() -> dict[str, object]:
             continue
         mod_name, attr = entry.split(":")
         mod = importlib.import_module(mod_name)
-        for cls in getattr(mod, attr):
+        standard = getattr(mod, attr)
+        native = getattr(mod, "NATIVE_ONLY", ())
+        assert set(standard).isdisjoint(native)
+        for cls in (*standard, *native):
             schema = cls.schema()
             schemas[schema.node_type] = schema
     return schemas
