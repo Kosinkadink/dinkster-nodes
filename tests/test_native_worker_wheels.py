@@ -32,18 +32,25 @@ def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Pa
             "-I",
             "-c",
             """
+import json
 import sys
 from pathlib import Path
 from importlib import import_module
 from dinkster_workers import load_manifest
+from dinkster_workers.doctor import prepare_catalog
 from dinkster_workers.pack_wheel import installed_pack_manifests
 
 sys.path.insert(0, sys.argv[1])
 nodes = set()
 for _, path in installed_pack_manifests(Path(sys.argv[1])):
+    report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
+    assert report.ok, report.to_json()
     manifest = load_manifest(path)
     module, attr = manifest.nodes_entry.split(':')
-    nodes.update(cls.__name__ for cls in getattr(import_module(module), attr))
+    classes = getattr(import_module(module), attr)
+    english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
+    assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
+    nodes.update(cls.__name__ for cls in classes)
 assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
 assert 'MiniMaxMusic3TextEncode' not in nodes
 """,

@@ -59,9 +59,10 @@ resolution accepts both. The import check rejects the incompatible build
 before worker startup. Verify the hook in the first eligible release before
 using a published version in place of the lock.
 
-Run the four installed pack manifests in one isolated worker so resident
-model and encoder handles stay in the same process. Use the simple schedule
-and full denoise. This setup does not change the server's default pack list.
+Prepare the four installed pack catalogs and serve them in one isolated
+worker group with `require_catalog=True`. This keeps model and encoder handles
+in one process and lets the next job replace a crashed worker. Use the simple
+schedule and full denoise. This setup does not change the server's default pack list.
 
 ## Publication
 

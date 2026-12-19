@@ -5,6 +5,7 @@
 """Build local wheels for an isolated native worker, never the registry packs."""
 
 import argparse
+import json
 import shutil
 import subprocess
 import tempfile
@@ -15,19 +16,19 @@ import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 CATALOGS = {
-    "models": ("LoraLoaderModelOnly",),
-    "conditioning": ("CLIPTextEncode",),
-    "sampling": ("KSampler",),
-    "minimax": (
-        "LoadNativeMiniMaxH3",
-        "EmptyMiniMaxH3LatentAV",
-        "MiniMaxH3ContextWindows",
-        "MiniMaxH3Continue",
-        "MiniMaxH3Join",
-        "MiniMaxH3ImageToVideo",
-        "MiniMaxH3AddGuide",
-        "MiniMaxH3ReferenceToVideo",
-    ),
+    "models": {"LoraLoaderModelOnly": "lora_loader_model_only"},
+    "conditioning": {"CLIPTextEncode": "clip_text_encode"},
+    "sampling": {"KSampler": "k_sampler"},
+    "minimax": {
+        "LoadNativeMiniMaxH3": "load_native_h3",
+        "EmptyMiniMaxH3LatentAV": "empty_mini_max_h3_latent_av",
+        "MiniMaxH3ContextWindows": "mini_max_h3_context_windows",
+        "MiniMaxH3Continue": "continue_h3",
+        "MiniMaxH3Join": "join_h3",
+        "MiniMaxH3ImageToVideo": "mini_max_h3_image_to_video",
+        "MiniMaxH3AddGuide": "mini_max_h3_add_guide",
+        "MiniMaxH3ReferenceToVideo": "mini_max_h3_reference_to_video",
+    },
 }
 
 
@@ -69,7 +70,14 @@ def build(output: Path) -> None:
                     f"from . import {exports}\nNODES = ({exports},)\n"
                 )
                 (stage / "dinkster-pack.toml").write_text(tomli_w.dumps({"pack": manifest}))
-                shutil.copytree(source / "locales", stage / "locales")
+                node_ids = {f"dinkster.{name}.{suffix}" for suffix in CATALOGS[name].values()}
+                (stage / "locales").mkdir()
+                for path in (source / "locales").glob("*.json"):
+                    locale = json.loads(path.read_bytes())
+                    for key in ("nodes", "searchTerms"):
+                        if key in locale:
+                            locale[key] = {k: v for k, v in locale[key].items() if k in node_ids}
+                    (stage / "locales" / path.name).write_text(json.dumps(locale))
             else:
                 requirements.extend(
                     ["dinkster-runtime[text]==0.1.0", "numpy>=1.26", "pillow>=11.3"]
