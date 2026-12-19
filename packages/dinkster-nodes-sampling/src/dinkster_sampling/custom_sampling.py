@@ -30,19 +30,14 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .progress import sampling_callback
+
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
 
 
 def _runtime() -> Any:
     initialize_inference_process()
     return importlib.import_module("dinkster_inference.sample")
-
-
-def _capture_x0(output: dict[str, object]) -> Any:
-    def callback(_step: int, x0: object, _samples: object, _total_steps: int) -> None:
-        output["x0"] = x0
-
-    return callback
 
 
 def _prepare_latent(
@@ -167,7 +162,7 @@ class SamplerCustom(Node):
             else sample.prepare_empty_noise(samples)
         )
         x0_output: dict[str, object] = {}
-        callback = _capture_x0(x0_output)
+        callback = sampling_callback(x0_output)
         sampled = sample.sample_custom(
             model,
             noise,
@@ -211,7 +206,7 @@ class SamplerCustomAdvanced(Node):
             guider.model_patcher, latent_image
         )
         x0_output: dict[str, object] = {}
-        callback = _capture_x0(x0_output)
+        callback = sampling_callback(x0_output)
         sampled = guider.sample(
             to_runtime(noise.generate_noise(latent)),
             samples,
