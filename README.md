@@ -50,7 +50,14 @@ uv run --script scripts/build_native_worker.py /tmp/native-packs
 UV_PROJECT_ENVIRONMENT=.venv-native uv sync --locked --only-group native-worker --python 3.12
 uv pip install --python .venv-native/bin/python "$RUNTIME_WHEEL" /tmp/native-packs/*.whl
 uv pip check --python .venv-native/bin/python
+.venv-native/bin/python -I -c 'from dinkster_api.v1 import device_reclaimer; import dinkster_minimax, dinkster_runtime, tokenizers'
 ```
+
+Keep the engine and API at the locked revision. Two development builds report
+0.0.21, but only the paired build provides `device_reclaimer`. Dependency
+resolution accepts both. The import check rejects the incompatible build
+before worker startup. Verify the hook in the first eligible release before
+using a published version in place of the lock.
 
 Run the four installed pack manifests in one isolated worker so resident
 model and encoder handles stay in the same process. Use the simple schedule
