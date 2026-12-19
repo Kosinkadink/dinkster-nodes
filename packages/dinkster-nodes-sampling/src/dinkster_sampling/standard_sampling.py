@@ -37,9 +37,10 @@ from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
 
 _NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
-# Native UniPC uses a different corrector and keeps the penultimate sigma.
-_NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep")
+_UNIPC = ("uni_pc", "uni_pc_bh2")
+_NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", *_UNIPC)
 _NATIVE_MAX_STEPS = 1000
+_UNIPC_LIMIT = "UniPC needs an extra scheduler interval. Choose at most 999 steps."
 
 
 def _combo(name: str, options: tuple[str, ...]) -> Input:
@@ -73,6 +74,8 @@ def _sample(
             raise ValueError(f"Native sampling does not support sampler {sampler_name!r}")
         if not 1 <= steps <= _NATIVE_MAX_STEPS:
             raise ValueError(f"Native sampling requires 1 to {_NATIVE_MAX_STEPS} steps")
+        if sampler_name in _UNIPC and steps == _NATIVE_MAX_STEPS:
+            raise ValueError(_UNIPC_LIMIT)
         if (
             scheduler != "simple"
             or denoise != 1
@@ -197,6 +200,12 @@ class KSampler(Node):
                     Rule(
                         Formula(f"1 <= steps <= {_NATIVE_MAX_STEPS}"),
                         f"Native sampling requires 1 to {_NATIVE_MAX_STEPS} steps.",
+                    ),
+                    Rule(
+                        Formula(
+                            f"sampler_name not in {list(_UNIPC)!r} or steps < {_NATIVE_MAX_STEPS}"
+                        ),
+                        _UNIPC_LIMIT,
                     ),
                     Rule(
                         Formula("scheduler == 'simple' and denoise == 1"),

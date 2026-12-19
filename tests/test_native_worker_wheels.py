@@ -34,7 +34,7 @@ def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Pa
             dependencies.update(Requirement(r) for r in headers.get_all("Requires-Dist", []))
             archive.extractall(installed)
     assert not {r.name for r in dependencies} & {"torch", "dinkster-inference"}
-    assert any(r.name == "dinkster-runtime" and "text" in r.extras for r in dependencies)
+    assert Requirement("dinkster-runtime[text]==0.1.1") in dependencies
 
     # Import in a fresh process: pytest has already imported the full catalogs.
     subprocess.run(
@@ -69,15 +69,17 @@ from dinkster_sampling import KSampler
 widgets = {i.id: i.widget for i in KSampler.schema().inputs}
 assert [o.value for o in widgets['scheduler'].options] == ['simple']
 samplers = {o.value for o in widgets['sampler_name'].options}
-assert {'res_multistep', 'euler', 'heun', 'dpmpp_2m'} <= samplers
-assert not {'euler_ancestral', 'uni_pc', 'uni_pc_bh2', 'dpmpp_2m_sde'} & samplers
+assert samplers == {'res_multistep', 'euler', 'heun', 'dpmpp_2m', 'uni_pc', 'uni_pc_bh2'}
 assert widgets['steps'].max == 1000
 assert widgets['denoise'].min == widgets['denoise'].max == 1.0
 from dinkster_schema import failed_rules
 valid = dict(scheduler='simple', sampler_name='res_multistep', steps=1000, denoise=1.0)
 assert not failed_rules(KSampler.schema(), valid)
+for name in ('uni_pc', 'uni_pc_bh2'):
+    assert not failed_rules(KSampler.schema(), valid | dict(sampler_name=name, steps=999))
 for change in (
     dict(scheduler='normal'), dict(sampler_name='uni_pc'), dict(sampler_name='uni_pc_bh2'),
+    dict(sampler_name='euler_ancestral'),
     dict(steps=1001), dict(steps=0), dict(denoise=0.8),
 ):
     assert failed_rules(KSampler.schema(), valid | change), change

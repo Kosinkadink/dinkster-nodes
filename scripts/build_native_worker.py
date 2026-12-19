@@ -89,7 +89,7 @@ def build(output: Path) -> None:
                     (stage / "locales" / path.name).write_text(json.dumps(locale))
             else:
                 requirements.extend(
-                    ["dinkster-runtime[text]==0.1.0", "numpy>=1.26", "pillow>=11.3"]
+                    ["dinkster-runtime[text]==0.1.1", "numpy>=1.26", "pillow>=11.3"]
                 )
             project["dependencies"] = requirements
             config["tool"].pop("uv", None)
