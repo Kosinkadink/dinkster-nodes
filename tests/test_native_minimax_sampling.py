@@ -28,6 +28,7 @@ from dinkster_minimax import (
 )
 from dinkster_models.device_routing import MultiGPUWorkUnits
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
+from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_pack_helpers import native_memory
 from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
@@ -468,6 +469,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     sampled_images = []
     sampled_audio = []
     sampled_tags = []
+    policies = []
 
     class Sampler:
         @staticmethod
@@ -496,6 +498,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
+            policies.append(kw["attention"])
             assert kw["granted_devices"] == len(self.ordinals)
             assert self.ordinals == (
                 [0, 1] if (kw["windows"] and sequential < 2) or kw["cfg"] == 3 else [0]
@@ -614,8 +617,15 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     ):
         sample(windowed)
     assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
+    kitchen = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
+    assert sample(kitchen["MODEL"]) == latent
     assert sample(single["MODEL"]) == latent
+    with monkeypatch.context() as disabled:
+        disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
+        ignored = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
+        assert ignored["MODEL"] is base
     assert sample(base, cfg=1.0000005) == latent
+    assert policies[-3:] == ["ck_int8", "auto_exact", "auto_exact"]
     assert loads == [1]
     assert opened == [(0, 32), (1, 10)]
     assert calls[0]["temporal"]["context_length"] == 7

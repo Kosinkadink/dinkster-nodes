@@ -585,6 +585,12 @@ class _Model:
     adapters: Adapters = ()
     factor_bytes: int = 0
     controls: tuple[_Control, ...] = ()
+    attention: str = "auto_exact"
+
+    def with_native_attention(self, method: str | None) -> _Model:
+        # A Torch dense request means unquantized attention on a native model.
+        policy = "ck_int8" if method == "comfy_kitchen_int8" else "auto_exact"
+        return self if policy == self.attention else replace(self, attention=policy)
 
     def with_device_limit(self, max_gpus: int) -> _Model:
         # Resolve once so the reservation plan and sampler see the same ceiling.
@@ -708,13 +714,15 @@ class _Model:
             report_log(
                 "info",
                 f"Rust MiniMax H3: {sampler}, {active} of {self.devices} allowed GPUs, "
-                f"{'windowed' if self.windows else 'full clip'}, CFG {cfg:g}.",
-                data={"deviceOrdinals": list(range(active))},
+                f"{'windowed' if self.windows else 'full clip'}, CFG {cfg:g}, "
+                f"attention policy {self.attention}.",
+                data={"deviceOrdinals": list(range(active)), "attentionPolicy": self.attention},
             )
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
                 granted_devices=active,
+                attention=self.attention,
                 prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],

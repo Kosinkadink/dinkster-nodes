@@ -15,10 +15,11 @@ from pathlib import Path
 import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
-RUNTIME = "dinkster-runtime[text]==0.1.2"
+RUNTIME = "dinkster-runtime[text]==0.1.3"
 CATALOGS = {
     "models": {
         "LoraLoaderModelOnly": "lora_loader_model_only",
+        "ModelAttentionBackend": "model_attention_backend",
         "MultiGPUWorkUnits": "multi_gpu_work_units",
     },
     "conditioning": {"CLIPTextEncode": "clip_text_encode"},

@@ -28,6 +28,8 @@ from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
+from .device_routing import device_hints_enabled
+
 _MAX_RESOLUTION = 16384
 
 
@@ -667,10 +669,15 @@ class ModelAttentionBackend(Node):
 
     @classmethod
     def execute(cls, *, model: Any, attention: str) -> Mapping[str, object]:
+        if not device_hints_enabled():
+            return cls.outputs(MODEL=model)
         backends = {
             "pytorch attention": "pytorch",
             "comfy kitchen attention": "comfy_kitchen_int8",
         }
+        prefer = getattr(model, "with_native_attention", None)
+        if prefer is not None:
+            return cls.outputs(MODEL=prefer(backends.get(attention)))
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
         function = module.get_attention_function(backends.get(attention), None)
