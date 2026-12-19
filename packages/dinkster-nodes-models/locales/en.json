@@ -133,7 +133,7 @@
       "displayName": "ModelComputeDtype"
     },
     "dinkster.models.model_attention_backend": {
-      "displayName": "Model Attention Backend"
+      "displayName": "Model Attention Method"
     },
     "dinkster.models.hypernetwork_loader": {
       "displayName": "Load Hypernetwork"
