@@ -574,7 +574,7 @@ class BlockSparseAttention(Node):
                 category="model/patch",
                 description=(
                     "Applies block-sparse attention to eligible layers. "
-                    "The dense model attention backend is used outside the schedule, "
+                    "The dense model attention method is used outside the schedule, "
                     "for dense blocks, and below min_tokens."
                 ),
                 search_terms=("Block Sparse Attention", "sol-attn", "SLA", "FastVideo"),

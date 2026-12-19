@@ -67,6 +67,7 @@ class TorchCompileModel(Node):
                             Input(
                                 "backend",
                                 TypeExpr.concrete(CORE_COMBO),
+                                label="compilation method",
                                 widget=ComboWidget(("inductor", "cudagraphs")),
                             ),
                         ),

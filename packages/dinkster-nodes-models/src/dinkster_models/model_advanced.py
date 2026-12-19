@@ -630,12 +630,12 @@ class ModelAttentionBackend(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.model_attention_backend",
-                display_name="Model Attention Backend",
+                display_name="Model Attention Method",
                 category="model/patch",
                 description=(
                     "Selects the dense attention implementation for the model. "
                     "When used with Block "
-                    "Sparse Attention, this backend is used whenever sparse attention "
+                    "Sparse Attention, this method is used whenever sparse attention "
                     "is inactive or "
                     "unsupported."
                 ),
@@ -646,9 +646,9 @@ class ModelAttentionBackend(Node):
                         "attention",
                         _COMBO,
                         default="pytorch attention",
-                        label="backend",
+                        label="attention method",
                         tooltip=(
-                            "The dense attention backend. "
+                            "The dense attention method. "
                             "Comfy Kitchen attention uses quantized INT8 "
                             "attention and is available only on Nvidia and AMD GPUs."
                         ),
@@ -658,7 +658,7 @@ class ModelAttentionBackend(Node):
                         "MODEL",
                         _MODEL,
                         label="model",
-                        tooltip="The model with the selected attention backend.",
+                        tooltip="The model with the selected attention method.",
                     ),
                 ),
             ),
@@ -676,7 +676,7 @@ class ModelAttentionBackend(Node):
         function = module.get_attention_function(backends.get(attention), None)
         if function is None:
             logging.warning(
-                "Attention backend '%s' is unavailable; using PyTorch attention.", attention
+                "Attention method '%s' is unavailable; using PyTorch attention.", attention
             )
             function = module.get_attention_function("pytorch")
         result = model.clone()
