@@ -33,6 +33,7 @@ class UpscaleModelLoader(Node):
                 Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     widget=AssetWidget(accept=("application/octet-stream",), kind="model/upscaler"),
                 ),
                 Output("UPSCALE_MODEL", TypeExpr.concrete(UPSCALE_MODEL_TYPE)),

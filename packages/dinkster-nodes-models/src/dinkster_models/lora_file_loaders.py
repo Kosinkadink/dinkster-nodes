@@ -84,7 +84,9 @@ def _strength(name: str, *, doc: str = "") -> Input:
 
 
 def _asset_input(*, doc: str = _LORA_TOOLTIP) -> Input:
-    return Input("lora_name", _ASSET, widget=AssetWidget(kind="model/lora"), tooltip=doc)
+    return Input(
+        "lora_name", _ASSET, label="LoRA", widget=AssetWidget(kind="model/lora"), tooltip=doc
+    )
 
 
 def _ram_bytes(value: Any) -> int:
@@ -294,6 +296,7 @@ def _stack_family(doc: str) -> Group:
             Input(
                 "lora_name",
                 _ASSET,
+                label="LoRA",
                 widget=AssetWidget(kind="model/lora"),
                 tooltip="The name of the LoRA file to apply.",
             ),

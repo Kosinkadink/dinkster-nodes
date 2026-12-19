@@ -42,6 +42,7 @@ class VAELoader(Node):
                     Input(
                         "vae_name",
                         TypeExpr.union(CORE_COMBO, ASSET_TYPE),
+                        label="VAE",
                         widget=AssetWidget(kind="model/vae", selection=True),
                     ),
                     Output("VAE", TypeExpr.concrete(VAE_TYPE)),

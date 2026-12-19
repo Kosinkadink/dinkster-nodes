@@ -36,6 +36,7 @@ def _schema(node_type: str, display_name: str, recipe: str, count: int) -> NodeS
                 Input(
                     f"clip_name{index}",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label=f"CLIP {index}",
                     widget=AssetWidget(kind="model/text-encoder"),
                 )
                 for index in range(1, count + 1)
