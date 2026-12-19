@@ -20,6 +20,8 @@ CATALOGS = {
     "conditioning": {"CLIPTextEncode": "clip_text_encode"},
     "sampling": {"KSampler": "k_sampler"},
     "minimax": {
+        "DecodeMiniMaxH3Audio": "decode_h3_audio",
+        "DecodeMiniMaxH3Video": "decode_h3_video",
         "LoadNativeMiniMaxH3": "load_native_h3",
         "EmptyMiniMaxH3LatentAV": "empty_mini_max_h3_latent_av",
         "MiniMaxH3ContextWindows": "mini_max_h3_context_windows",

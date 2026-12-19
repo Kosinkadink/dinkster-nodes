@@ -1,5 +1,11 @@
 {
   "nodes": {
+    "dinkster.minimax.decode_h3_audio": {
+      "displayName": "Decode MiniMax H3 Audio"
+    },
+    "dinkster.minimax.decode_h3_video": {
+      "displayName": "Decode MiniMax H3 Video"
+    },
     "dinkster.minimax.continue_h3": {
       "displayName": "Continue MiniMax H3"
     },

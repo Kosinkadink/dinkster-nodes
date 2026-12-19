@@ -52,6 +52,7 @@ for _, path in installed_pack_manifests(Path(sys.argv[1])):
     assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
     nodes.update(cls.__name__ for cls in classes)
 assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
+assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
 assert 'MiniMaxMusic3TextEncode' not in nodes
 """,
             str(installed),

@@ -9,6 +9,8 @@ import tomllib
 from dinkster_api.v1 import schema_signature
 
 EXPECTED_GPU_NODE_TYPES = {
+    "dinkster.minimax.decode_h3_audio",
+    "dinkster.minimax.decode_h3_video",
     "dinkster.sampling.k_sampler",
     "dinkster.sampling.k_sampler_advanced",
     "dinkster.sampling.sampler_custom",

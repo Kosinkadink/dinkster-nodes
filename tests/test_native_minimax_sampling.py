@@ -33,6 +33,37 @@ from dinkster_values.latent_codec import decode_latent, encode_latent, latent_st
 from dinkster_workers.execution import ExecutionContext, use_execution_context
 
 
+def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
+    samples = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
+    assert isinstance(samples, dict)
+    asset = LocalAssetRef("vae", "model/vae", 1, "vae")
+    pixels = np.arange(5 * 32 * 64 * 3, dtype="f").reshape(1, 5, 32, 64, 3) / 40000
+    stereo = np.array([[[0.0, 1.0], [-1.0, 0.5], [0.25, -0.25]]], dtype="f")
+
+    def engine(item, role):
+        assert item is asset
+
+        def decode_buffer(view):
+            assert view.format == "f"
+            if role == "video":
+                assert view.shape == (1, 24, 2, 2, 4)
+                return memoryview(pixels)
+            assert role == "audio" and view.shape[:3] == (1, 32, 2)
+            return memoryview(stereo.copy())
+
+        return SimpleNamespace(decode_buffer=decode_buffer)
+
+    monkeypatch.setattr(native, "_engine", engine)
+    image = native.DecodeMiniMaxH3Video.execute(samples=samples, native_vae=asset)["IMAGE"]
+    audio = native.DecodeMiniMaxH3Audio.execute(samples=samples, native_vae=asset)["AUDIO"]
+    np.testing.assert_array_equal(image, pixels[0])
+    assert isinstance(audio, dict)
+    assert audio["sample_rate"] == 32000
+    np.testing.assert_allclose(
+        audio["waveform"], stereo.transpose(0, 2, 1) / (5 * stereo.std(ddof=1))
+    )
+
+
 def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
     def streams(v, a):
         return EncodedMultiStreamLatent(
