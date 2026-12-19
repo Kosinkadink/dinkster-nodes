@@ -47,7 +47,9 @@ classes = getattr(import_module(module), attr)
 english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
 assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
 from dinkster_minimax import NODES, LoadNativeMiniMaxH3, MiniMaxH3ImageToVideo
-assert set(NODES) < set(classes) and LoadNativeMiniMaxH3 in classes
+from dinkster_minimax import DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio
+assert set(NODES) < set(classes)
+assert set(classes).isdisjoint({LoadNativeMiniMaxH3, DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio})
 inputs = MiniMaxH3ImageToVideo.schema().inputs
 vaes = {i.id: i.required for i in inputs if i.id.endswith('vae')}
 assert vaes == {'vae': False, 'native_vae': False}

@@ -48,7 +48,11 @@ def managed_source(output: Path) -> None:
     shutil.copytree(source / "locales", output / "locales")
     english = output / "locales/en.json"
     locale = json.loads(english.read_bytes())
-    locale["nodes"].update(json.loads((source / "native-en.json").read_bytes()))
+    extras = json.loads((source / "native-en.json").read_bytes())
+    additional = ("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join")
+    for name in additional:
+        key = f"dinkster.minimax.{CATALOGS['minimax'][name]}"
+        locale["nodes"][key] = extras[key]
     english.write_text(json.dumps(locale))
     config = tomllib.loads((source / "pyproject.toml").read_text())
     config["project"]["dependencies"].append(RUNTIME)
@@ -60,7 +64,11 @@ def managed_source(output: Path) -> None:
     manifest["pack"]["entry"]["nodes"] = "dinkster_minimax.managed_catalog:NODES"
     (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
     (output / "src/dinkster_minimax/managed_catalog.py").write_text(
-        "from . import NATIVE_ONLY, NODES as STANDARD\nNODES = STANDARD + NATIVE_ONLY\n"
+        "from dinkster_models.model_selections import native_loaders\n"
+        f"from . import NODES as STANDARD, {', '.join(additional)}\n"
+        "from .native import load_h3\n"
+        "native_loaders.append(load_h3)\n"
+        f"NODES = STANDARD + ({', '.join(additional)},)\n"
     )
 
 

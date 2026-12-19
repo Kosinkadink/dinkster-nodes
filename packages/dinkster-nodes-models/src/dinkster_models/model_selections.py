@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -31,6 +31,19 @@ from dinkster_api.v1 import (
 )
 
 _log = pack_logger("dinkster-models")
+
+# Only opt-in catalogs install loaders in the shared inference worker.
+native_loaders: list[Callable[[str, AssetRef | LocalAssetRef], object | None]] = []
+
+
+def load_native(kind: str, asset: object) -> object | None:
+    if isinstance(asset, (AssetRef, LocalAssetRef)):
+        for loader in native_loaders:
+            result = loader(kind, asset)
+            if result is not None:
+                _log.info(f"Loaded native {kind}")
+                return result
+    return None
 
 
 class VAELoader(Node):
@@ -94,6 +107,9 @@ class VAELoader(Node):
     def execute(cls, *, vae_name: str | AssetRef | LocalAssetRef) -> Mapping[str, object]:
         selected = resolve_asset_selection("model/vae", vae_name)
         _log.info("Loading VAE")
+        native = load_native("vae", selected)
+        if native is not None:
+            return cls.outputs(VAE=native)
         initialize_inference_process()
         utils = importlib.import_module("dinkster_inference.utils")
         sd = importlib.import_module("dinkster_inference.sd")

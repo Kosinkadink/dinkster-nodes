@@ -55,6 +55,8 @@ from dinkster_pack_helpers.model_file_loaders import (
     load_checkpoint_components,
 )
 
+from .model_selections import load_native
+
 _log = pack_logger("dinkster-models")
 
 __all__ = [
@@ -628,6 +630,10 @@ class UNETLoader(Node):
     ) -> Mapping[str, object]:
         path = _path(unet_name, "unet_name")
         _log.info("Loading diffusion model")
+        if weight_dtype == "default":
+            native = load_native("diffusion", unet_name)
+            if native is not None:
+                return cls.outputs(MODEL=native)
         initialize_inference_process()
         torch = importlib.import_module("torch")
         sd = importlib.import_module("dinkster_inference.sd")
@@ -693,6 +699,10 @@ class CLIPLoader(Node):
     ) -> Mapping[str, object]:
         path = _path(clip_name, "clip_name")
         _log.info("Loading text encoder")
+        if device == "default":
+            native = load_native(f"text-encoder/{type}", clip_name)
+            if native is not None:
+                return cls.outputs(CLIP=native)
         initialize_inference_process()
         sd = importlib.import_module("dinkster_inference.sd")
         clip = sd.load_clip(

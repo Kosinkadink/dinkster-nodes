@@ -7,13 +7,15 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import InvocationView, Item, LocalAssetRef, Members
+from dinkster_api.v1 import InvocationView, Item, LocalAssetRef, Members, MultiStreamLatent
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
     ConditioningCarrier,
     decode_conditioning_carrier,
     encode_conditioning_carrier,
 )
+from dinkster_latent.audio_vae import VAEDecodeAudio
+from dinkster_latent.vae import VAEDecode
 from dinkster_memory import resident
 from dinkster_memory.reservations import plan_for_invocation
 from dinkster_minimax import (
@@ -59,8 +61,19 @@ def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
     monkeypatch.setattr(native, "_engine", engine)
     image = native.DecodeMiniMaxH3Video.execute(samples=samples, native_vae=asset)["IMAGE"]
     audio = native.DecodeMiniMaxH3Audio.execute(samples=samples, native_vae=asset)["AUDIO"]
+    vae = native.NativeVAE(asset)
+    np.testing.assert_array_equal(VAEDecode.execute(samples=samples, vae=vae)["IMAGE"], pixels[0])
+    # An in-process sampler can return a live, noncontiguous stream.
+    live = MultiStreamLatent.from_pairs(
+        (("audio", np.zeros((1, 32, 2, 16), dtype="f")[..., ::2]), ("video", object()))
+    )
+    standard = VAEDecodeAudio.execute(samples={"samples": live}, vae=vae)["AUDIO"]
+    assert isinstance(standard, dict) and standard["sample_rate"] == 32000
+    with pytest.raises(ValueError, match="tiles"):
+        VAEDecode.execute(samples=samples, vae=vae, tiles=True)
     np.testing.assert_array_equal(image, pixels[0])
     assert isinstance(audio, dict)
+    np.testing.assert_array_equal(standard["waveform"], audio["waveform"])
     assert audio["sample_rate"] == 32000
     np.testing.assert_allclose(
         audio["waveform"], stereo.transpose(0, 2, 1) / (5 * stereo.std(ddof=1))
