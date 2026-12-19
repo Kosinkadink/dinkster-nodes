@@ -23,9 +23,9 @@ from scripts.build_official_packs import build, library_metadata
 
 
 def prepare_inputs(root: Path, output: Path, packs: list[str]) -> list[dict[str, str]]:
-    """Bind engine selection to the existing development pin, never the pack Git head."""
+    """Publication must use the released engine, never the development checkout."""
     project = tomllib.loads((root / "pyproject.toml").read_text())
-    pin = unquote(project["tool"]["uv"]["sources"]["dinkster"]["url"])
+    pin = unquote(project["tool"]["dinkster"]["published"]["dinkster"]["url"])
     match = re.fullmatch(
         r"https://github.com/Kosinkadink/Dinkster/releases/download/([^/]+)/"
         r"dinkster-[^/]+-py3-none-any.whl",

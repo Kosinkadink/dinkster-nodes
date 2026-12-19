@@ -1,14 +1,16 @@
 [project]
 name = "dinkster-minimax"
-version = "0.0.15"
+version = "0.0.24"
 description = "Dinkster minimax model nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.21,<0.1",
     "torch",
     "dinkster-inference",
-    "dinkster-models>=0.0.1",
-    "dinkster-pack-helpers>=0.0.20,<1",
+    "dinkster-models>=0.0.25",
+    "dinkster-pack-helpers>=0.0.28,<1",
+    "numpy>=1.26",
+    "pillow>=11.3",
 ]
 
 [build-system]

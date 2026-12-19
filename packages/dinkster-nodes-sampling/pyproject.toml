@@ -1,15 +1,15 @@
 [project]
 name = "dinkster-sampling"
-version = "0.0.16"
+version = "0.0.20"
 description = "First-party Dinkster sampling nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.21,<0.1",
     "torch",
     "numpy",
     "tqdm",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.18,<1",
+    "dinkster-pack-helpers>=0.0.27,<1",
 ]
 
 [build-system]

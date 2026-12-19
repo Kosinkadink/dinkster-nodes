@@ -1,0 +1,102 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["tomli-w==1.2.0"]
+# ///
+"""Build local wheels for an isolated native worker, never the registry packs."""
+
+import argparse
+import json
+import shutil
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+
+import tomli_w
+
+PACKAGES = Path(__file__).resolve().parents[1] / "packages"
+CATALOGS = {
+    "models": {"LoraLoaderModelOnly": "lora_loader_model_only"},
+    "conditioning": {"CLIPTextEncode": "clip_text_encode"},
+    "sampling": {"KSampler": "k_sampler"},
+    "minimax": {
+        "ApplyMiniMaxH3ControlLatent": "apply_h3_control_latent",
+        "DecodeMiniMaxH3Audio": "decode_h3_audio",
+        "DecodeMiniMaxH3Video": "decode_h3_video",
+        "LoadNativeMiniMaxH3": "load_native_h3",
+        "EmptyMiniMaxH3LatentAV": "empty_mini_max_h3_latent_av",
+        "MiniMaxH3ContextWindows": "mini_max_h3_context_windows",
+        "MiniMaxH3Continue": "continue_h3",
+        "MiniMaxH3Join": "join_h3",
+        "MiniMaxH3ImageToVideo": "mini_max_h3_image_to_video",
+        "MiniMaxH3AddGuide": "mini_max_h3_add_guide",
+        "MiniMaxH3ReferenceToVideo": "mini_max_h3_reference_to_video",
+    },
+}
+
+
+def build(output: Path) -> None:
+    # Parts share one installed distribution. Use separate environments because
+    # the full catalogs also expose nodes that need Torch at execution time.
+    versions: dict[str, str] = {}
+    for name in ("pack-helpers", *CATALOGS):
+        source = PACKAGES / (
+            f"dinkster-nodes-{name}" if name in CATALOGS else "dinkster-pack-helpers"
+        )
+        config = tomllib.loads((source / "pyproject.toml").read_text())
+        project = config["project"]
+        module = project["name"].replace("-", "_")
+        project["version"] += "+native"
+        project["classifiers"] = ["Private :: Do Not Upload"]
+        versions[name] = f"{project['name']}=={project['version']}"
+        requirements = ["dinkster-api>=0.0.21,<0.1"]
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            package = stage / "src" / module
+            shutil.copytree(
+                source / "src" / module, package, ignore=shutil.ignore_patterns("__pycache__")
+            )
+            if name in CATALOGS:
+                manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())["pack"]
+                manifest["requires"] = [versions["pack-helpers"]]
+                requirements.extend(manifest["requires"])
+                if name == "minimax":
+                    requirements.append(versions["models"])
+                if name == "conditioning":
+                    # Only the Torch reference-conditioning nodes use the latent pack.
+                    del manifest["dependencies"]
+                if name == "models":
+                    del manifest["entry"]["choices"], manifest["entry"]["telemetry"]
+                manifest["entry"]["nodes"] = f"{module}.native_catalog:NODES"
+                exports = ", ".join(CATALOGS[name])
+                (package / "native_catalog.py").write_text(
+                    f"from . import {exports}\nNODES = ({exports},)\n"
+                )
+                (stage / "dinkster-pack.toml").write_text(tomli_w.dumps({"pack": manifest}))
+                node_ids = {f"dinkster.{name}.{suffix}" for suffix in CATALOGS[name].values()}
+                (stage / "locales").mkdir()
+                for path in (source / "locales").glob("*.json"):
+                    locale = json.loads(path.read_bytes())
+                    native_names = source / f"native-{path.name}"
+                    if native_names.is_file():
+                        locale["nodes"].update(json.loads(native_names.read_bytes()))
+                    for key in ("nodes", "searchTerms"):
+                        if key in locale:
+                            locale[key] = {k: v for k, v in locale[key].items() if k in node_ids}
+                    (stage / "locales" / path.name).write_text(json.dumps(locale))
+            else:
+                requirements.extend(
+                    ["dinkster-runtime[text]==0.1.0", "numpy>=1.26", "pillow>=11.3"]
+                )
+            project["dependencies"] = requirements
+            config["tool"].pop("uv", None)
+            (stage / "pyproject.toml").write_text(tomli_w.dumps(config))
+            subprocess.run(
+                ["uv", "build", "--wheel", "--out-dir", str(output), str(stage)], check=True
+            )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    build(parser.parse_args().output.resolve())

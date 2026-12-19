@@ -142,6 +142,13 @@ def _apply_lora(
 ) -> tuple[Any, Any]:
     if strength_model == 0 and strength_clip == 0:
         return model, clip
+    native = getattr(model, "with_native_lora", None)
+    if native is not None:
+        if bypass or strength_clip != 0:
+            raise ValueError("Native LoRAs require static model-only loading")
+        if not isinstance(lora_name, (AssetRef, LocalAssetRef)):
+            raise TypeError("lora_name must be an AssetRef or LocalAssetRef")
+        return native(lora_name, strength_model), clip
     loaded = _load_weights(lora_name, bypass=bypass)
     sd = importlib.import_module("dinkster_inference.sd")
     if bypass:
