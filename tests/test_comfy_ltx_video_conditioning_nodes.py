@@ -1,5 +1,7 @@
 """Torch-free schemas for native LTXV video conditioning nodes."""
 
+from typing import Any, cast
+
 from dinkster_api.v1 import (
     CONDITIONING_TYPE,
     CORE_BOOLEAN,
@@ -85,3 +87,110 @@ def test_ltx_video_conditioning_schemas() -> None:
         assert all(item.required for item in schema.inputs)
         assert schema_from_wire(schema_to_wire(schema)) == schema
         assert NODES.count(node) == 1
+
+
+def test_ltx_image_conditioning_keeps_frame_coverage_and_source_metadata() -> None:
+    import json
+
+    import torch
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_latent.image_dimensions import GetLatentSize
+
+    initialize_inference_process()
+    from dinkster_inference.ldm.lightricks.vae.causal_video_autoencoder import VideoVAE
+    from dinkster_inference.sd import VAE
+
+    config = {
+        "dims": 3,
+        "latent_channels": 128,
+        "patch_size": 4,
+        "encoder_base_channels": 8,
+        "decoder_base_channels": 8,
+        "norm_layer": "pixel_norm",
+        "latent_log_var": "uniform",
+        "encoder_blocks": [["compress_all", 1]] * 3,
+        "decoder_blocks": [["compress_all", 1]] * 3 + [["res_x", 1]],
+        "causal_decoder": False,
+    }
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(71)
+        codec = VideoVAE(config=config)
+        for parameter in codec.parameters():
+            torch.nn.init.uniform_(parameter, -0.02, 0.02)
+    codec.per_channel_statistics.get_buffer("std-of-means").fill_(1)
+    codec.per_channel_statistics.get_buffer("mean-of-means").zero_()
+    vae = VAE(
+        sd=codec.state_dict(),
+        metadata={"config": json.dumps({"vae": config})},
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    image = torch.linspace(0, 1, 64 * 96 * 3).reshape(1, 64, 96, 3)
+    replacement = image.flip(2)
+    encoded, replacement_encoded = vae.encode(image), vae.encode(replacement)
+    assert torch.isfinite(encoded).all() and torch.isfinite(replacement_encoded).all()
+    for requested, represented in ((9, 9), (10, 9), (17, 17), (18, 17)):
+        source = cast(
+            dict[str, Any],
+            LTXVImgToVideo.execute(
+                positive=[],
+                negative=[],
+                image=image,
+                vae=vae,
+                width=96,
+                height=64,
+                length=requested,
+                batch_size=2,
+                strength=0.75,
+            )["latent"],
+        )
+        source["extra"] = {"keep": 19}
+        before, mask_before = source["samples"].clone(), source["noise_mask"].clone()
+        assert torch.equal(before[:, :, :1], encoded.expand(2, -1, -1, -1, -1))
+        assert torch.count_nonzero(before[:, :, 1:]) == 0
+        assert torch.equal(mask_before[:, :, :1], torch.full((2, 1, 1, 1, 1), 0.25))
+        assert torch.all(mask_before[:, :, 1:] == 1)
+        assert source["description"]["kind"] == "video"
+        output = cast(
+            dict[str, Any],
+            LTXVImgToVideoInplace.execute(
+                vae=vae,
+                image=replacement,
+                latent=source,
+                strength=0.5,
+            )["latent"],
+        )
+        info = GetLatentSize.execute(latent=output)
+        assert info["picture_frames"] == represented
+        assert info["pixel_width"] == 96 and info["pixel_height"] == 64
+        assert output["description"] == source["description"]
+        assert output["extra"] == {"keep": 19}
+        assert torch.equal(
+            output["samples"][:, :, :1], replacement_encoded.expand(2, -1, -1, -1, -1)
+        )
+        assert torch.equal(output["samples"][:, :, 1:], before[:, :, 1:])
+        assert torch.all(output["noise_mask"][:, :, :1] == 0.5)
+        assert torch.equal(source["samples"], before)
+        assert torch.equal(source["noise_mask"], mask_before)
+        unknown = {"samples": before, "extra": {"keep": 23}}
+        unknown_output = cast(
+            dict[str, Any],
+            LTXVImgToVideoInplace.execute(
+                vae=vae,
+                image=image,
+                latent=unknown,
+                strength=0.25,
+            )["latent"],
+        )
+        assert "description" not in unknown_output
+        assert unknown_output["extra"] == {"keep": 23}
+        assert (
+            LTXVImgToVideoInplace.execute(
+                vae=None,
+                image=None,
+                latent=source,
+                strength=1,
+                bypass=True,
+            )["latent"]
+            is source
+        )

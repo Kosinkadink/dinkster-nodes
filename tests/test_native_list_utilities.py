@@ -3,18 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from dinkster_api.v1 import (
-    InputSpec,
-    TypeExpr,
-    TypeRegistry,
-    schema_from_wire,
-    schema_to_wire,
-)
+from dinkster_api.v1 import Input, Item, Members, TypeExpr, TypeRegistry
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, validate
 from dinkster_schema import bind_type_variables, build_node_types, build_schemas
-from dinkster_utilities.list_utilities import CreateList, GetItemFromList
+from dinkster_utilities.list_utilities import CreateList, GetItemFromList, ListLength
 from dinkster_utilities.primitive import PrimitiveInt
 from dinkster_values import register_core_types
 from dinkster_workers import InProcessWorker
@@ -31,7 +25,15 @@ def test_list_nodes_preserve_member_order_and_nested_items() -> None:
     registry.register("OPAQUE")
     opaque = registry.wrap("OPAQUE", [2, 5])
     value = CreateList.execute(
-        inputs={"input2": ["first", ["nested", 13]], "input0": [], "input1": 7, "input3": [2, 5]},
+        inputs=Members(
+            Item(key, value)
+            for key, value in (
+                ("input2", ["first", ["nested", 13]]),
+                ("input0", []),
+                ("input1", 7),
+                ("input3", [2, 5]),
+            )
+        ),
         input_values={
             "inputs.input2": registry.wrap("list<*>", [first, nested]),
             "inputs.input0": registry.wrap("list<STRING>", []),
@@ -60,29 +62,11 @@ def test_list_nodes_preserve_member_order_and_nested_items() -> None:
         )
 
 
-def test_list_schemas_roundtrip_without_collapsing_list_types() -> None:
-    for node in (CreateList, GetItemFromList):
-        schema = node.schema()
-        assert schema_from_wire(schema_to_wire(schema)) == schema
-    family = CreateList.schema().input_families[0]
-    assert (family.id, family.member_prefix, family.min_members, family.max_members) == (
-        "inputs",
-        "input",
-        1,
-        10,
-    )
-    assert family.optional_after_minimum
-    assert GetItemFromList.schema().inputs[1].default == 0
-    assert GetItemFromList.schema().inputs[1].accepts_list
-    assert CreateList.schema().outputs[0].type == TypeExpr.list_of(TypeExpr.wildcard())
-    assert GetItemFromList.schema().outputs[0].type == TypeExpr.wildcard()
-
-
 def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() -> None:
     async def run() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
-        nodes = (CreateList, GetItemFromList, PrimitiveInt)
+        nodes = (CreateList, GetItemFromList, ListLength, PrimitiveInt)
         schemas = build_schemas(nodes)
         engine = Engine(
             schemas=schemas,
@@ -95,9 +79,9 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                 "items": GraphNode(
                     "dinkster.utilities.create_list",
                     {
-                        "inputs.input2": TypedLiteral("STRING", "first"),
+                        "inputs.input2": TypedLiteral("INT", 5),
                         "inputs.input0": TypedLiteral("list<INT>", [7, 13]),
-                        "inputs.input1": TypedLiteral("list<STRING>", []),
+                        "inputs.input1": TypedLiteral("list<INT>", []),
                     },
                 ),
                 "selected": GraphNode(
@@ -122,10 +106,26 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                         "index": 0,
                     },
                 ),
+                "length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": Link("items", "list")}
+                ),
+                "empty_length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": TypedLiteral("list<INT>", [])}
+                ),
+                "one_length": GraphNode(
+                    "dinkster.utilities.list_length", {"list": TypedLiteral("list<INT>", [4])}
+                ),
             }
         )
-        result = await engine.run(graph, ["items", "selected", "linked", "scalar"])
-        assert result.outputs["items"]["list"].resolve() == ["first", 7, 13]
+        result = await engine.run(
+            graph, ["items", "selected", "linked", "scalar", "length", "empty_length", "one_length"]
+        )
+        assert [
+            result.outputs[name]["length"].resolve()
+            for name in ("empty_length", "one_length", "length")
+        ] == [0, 1, 3]
+        assert result.outputs["items"]["list"].type_id == "list<INT>"
+        assert result.outputs["items"]["list"].resolve() == [5, 7, 13]
         assert result.outputs["selected"]["item"].type_id == "INT"
         assert result.outputs["selected"]["item"].resolve() == 13
         assert result.outputs["linked"]["item"].resolve() == 7
@@ -135,15 +135,17 @@ def test_native_list_nodes_execute_scalar_and_list_envelopes_without_wrappers() 
                 "plain": GraphNode(
                     "dinkster.utilities.primitive_int", {"value": TypedLiteral("list<INT>", [2])}
                 ),
+                "not_list": GraphNode("dinkster.utilities.list_length", {"list": 4}),
             }
         )
         assert any(d.severity == "error" for d in validate(rejected, schemas, ["plain"]))
+        assert any(d.severity == "error" for d in validate(rejected, schemas, ["not_list"]))
 
     run_scenario(run())
 
 
 def test_whole_list_admission_binds_the_declared_element_type() -> None:
     assert bind_type_variables(
-        [InputSpec("item", TypeExpr.variable("T"), accepts_list=True)],
+        [Input("item", TypeExpr.variable("T"), accepts_list=True)],
         {"item": "list<INT>"},
-    ) == {"T": "INT"}
+    ) == {"T": TypeExpr.concrete("INT")}

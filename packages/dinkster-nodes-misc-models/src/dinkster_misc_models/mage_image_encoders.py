@@ -7,40 +7,29 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputFamilySpec,
-    InputSpec,
+    Group,
+    Input,
+    Item,
+    Members,
+    Named,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    StringWidget,
-    TypeExpr,
+    Output,
+    Section,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class TextEncodeMageFlowEdit(Node):
@@ -49,45 +38,36 @@ class TextEncodeMageFlowEdit(Node):
         schema = NodeSchema(
             node_type="dinkster.misc.models.text_encode_mage_flow_edit",
             category="model/conditioning/mage",
-            inputs=(
-                InputSpec("clip", _CLIP),
-                InputSpec(
-                    "prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)
-                ),
-                InputSpec(
-                    "negative_prompt",
-                    _STRING,
-                    advanced=True,
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
-                ),
-                InputSpec("vae", _VAE, required=False),
-                InputSpec("width", _INT, default=0, widget=NumberWidget(min=0, max=8192, step=16)),
-                InputSpec("height", _INT, default=0, widget=NumberWidget(min=0, max=8192, step=16)),
-                InputSpec("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
-            ),
-            input_families=(
-                InputFamilySpec(
+            body=(
+                Input("clip", _CLIP),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
+                Input("vae", _VAE, required=False),
+                Output("latent", _LATENT, own_row=True),
+                Group(
                     "images",
-                    (InputSpec("image", _IMAGE, required=False),),
+                    value=Input("image", _IMAGE, required=False),
                     min_members=0,
-                    member_names=tuple(f"image_{index}" for index in range(1, 17)),
+                    keys=Named(tuple(f"image_{index}" for index in range(1, 17))),
                 ),
+                Input("width", _INT, default=0, widget=NumberWidget(min=0, max=8192, step=16)),
+                Input("height", _INT, default=0, widget=NumberWidget(min=0, max=8192, step=16)),
+                Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "negative_prompt",
+                            _STRING,
+                            widget=EMBEDDING_PROMPT,
+                        ),
+                    ),
+                ),
+                Output("positive", _CONDITIONING),
+                Output("negative", _CONDITIONING),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING),
-                OutputSpec("negative", _CONDITIONING),
-                OutputSpec("latent", _LATENT),
-            ),
-            input_order=(
-                "clip",
-                "prompt",
-                "negative_prompt",
-                "vae",
-                "images",
-                "width",
-                "height",
-                "batch_size",
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeMageFlowEdit")
 
@@ -99,17 +79,13 @@ class TextEncodeMageFlowEdit(Node):
         prompt: str,
         negative_prompt: str = "",
         vae: Any = None,
-        images: Mapping[str, object] | None = None,
+        images: Members[Item] = Members[Item](),
         width: int = 0,
         height: int = 0,
         batch_size: int = 1,
     ) -> Mapping[str, object]:
         references = [
-            materialize_image(image)
-            for _, image in sorted(
-                (images or {}).items(), key=lambda item: int(item[0].rsplit("_", 1)[-1])
-            )
-            if image is not None
+            materialize_image(member.value) for member in images if member.value is not None
         ]
         if width == 0 or height == 0:
             source_height, source_width = references[0].shape[1:3] if references else (1024, 1024)

@@ -8,37 +8,21 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    MODEL_TYPE,
-    NOISE_TYPE,
-    SIGMAS_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import NOISE as _NOISE
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_NOISE = TypeExpr.concrete(NOISE_TYPE)
-
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
-
 
 _CATEGORY = "model/sampling/noise"
 
@@ -89,15 +73,17 @@ class RandomNoise(Node):
             NodeSchema(
                 node_type="dinkster.sampling.random_noise",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "noise_seed",
                         _INT,
                         default=0,
-                        widget=NumberWidget(min=0, max=_MAX_SEED, control_after_generate="fixed"),
+                        widget=NumberWidget(min=0, max=_MAX_SEED),
+                        after_run="fixed",
+                        seed=True,
                     ),
+                    Output("NOISE", _NOISE),
                 ),
-                outputs=(OutputSpec("NOISE", _NOISE),),
             ),
             "RandomNoise",
         )
@@ -115,8 +101,7 @@ class DisableNoise(Node):
                 node_type="dinkster.sampling.disable_noise",
                 search_terms=("zero noise",),
                 category=_CATEGORY,
-                inputs=(),
-                outputs=(OutputSpec("NOISE", _NOISE),),
+                body=(Output("NOISE", _NOISE),),
             ),
             "DisableNoise",
         )
@@ -133,13 +118,13 @@ class AddNoise(Node):
             NodeSchema(
                 node_type="dinkster.sampling.add_noise",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec("noise", _NOISE),
-                    InputSpec("sigmas", _SIGMAS),
-                    InputSpec("latent_image", _LATENT),
+                body=(
+                    Input("model", _MODEL),
+                    Input("noise", _NOISE),
+                    Input("sigmas", _SIGMAS),
+                    Input("latent_image", _LATENT),
+                    Output("LATENT", _LATENT),
                 ),
-                outputs=(OutputSpec("LATENT", _LATENT),),
             ),
             "AddNoise",
         )

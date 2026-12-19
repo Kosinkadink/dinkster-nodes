@@ -7,23 +7,25 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_STRING,
-    IMAGE_TYPE,
-    VAE_TYPE,
-    InputFamilySpec,
-    InputSpec,
+    Group,
+    Input,
+    Item,
+    Members,
     Node,
     NodeSchema,
-    OutputSpec,
-    StringWidget,
-    TypeExpr,
+    Numbered,
+    Output,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 BUCKETS_1024 = (
     (512, 1792),
@@ -77,16 +79,6 @@ BUCKETS_1024 = (
     (2048, 512),
 )
 
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
 
 def _bucket(height: int, width: int) -> tuple[int, int]:
     ratio = height / width
@@ -112,35 +104,31 @@ class TextEncodeJoyImageEdit(Node):
         schema = NodeSchema(
             node_type="dinkster.misc.models.text_encode_joy_image_edit",
             category="model/conditioning/joyimage",
-            inputs=(
-                InputSpec("clip", _CLIP),
-                InputSpec(
-                    "prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)
-                ),
-                InputSpec("vae", _VAE, required=False),
-            ),
-            input_families=(
-                InputFamilySpec(
+            body=(
+                Input("clip", _CLIP),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
+                Input("vae", _VAE, required=False),
+                Group(
                     "images",
-                    (InputSpec("image", _IMAGE, required=False),),
+                    value=Input("image", _IMAGE, required=False),
                     min_members=0,
                     max_members=6,
-                    required=False,
-                    member_prefix="image",
+                    keys=Numbered("image", start=0),
                 ),
+                Output("CONDITIONING", _CONDITIONING),
             ),
-            outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeJoyImageEdit")
 
     @classmethod
     def execute(
-        cls, *, clip: Any, prompt: str, vae: Any = None, images: Mapping[str, object] | None = None
+        cls, *, clip: Any, prompt: str, vae: Any = None, images: Members[Item] = Members[Item]()
     ) -> Mapping[str, object]:
         resized = [
-            _resize(materialize_image(image))
-            for image in (images or {}).values()
-            if image is not None
+            _resize(materialize_image(member.value))
+            for member in images
+            if member.value is not None
         ]
         conditioning: Any = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=resized))
         if vae is not None and resized:

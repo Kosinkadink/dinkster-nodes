@@ -13,16 +13,17 @@ from dinkster_api.v1 import (
     MODEL_TYPE,
     SAMPLER_TYPE,
     VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class SamplerARVideo(Node):
@@ -32,19 +33,19 @@ class SamplerARVideo(Node):
             node_type="dinkster.misc.models.sampler_ar_video",
             display_name="Sampler AR Video",
             category="model/sampling/samplers",
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "num_frame_per_block",
                     TypeExpr.concrete(CORE_INT),
                     default=1,
                     widget=NumberWidget(min=1, max=64),
-                    doc=(
+                    tooltip=(
                         "Frames per autoregressive block. 1 = framewise, "
                         "3 = chunkwise. Must match the checkpoint's training mode."
                     ),
                 ),
+                Output("SAMPLER", TypeExpr.concrete(SAMPLER_TYPE)),
             ),
-            outputs=(OutputSpec("SAMPLER", TypeExpr.concrete(SAMPLER_TYPE)),),
         )
         return with_identity_replacement(schema, "SamplerARVideo")
 
@@ -64,25 +65,22 @@ class ARVideoI2V(Node):
         schema = NodeSchema(
             node_type="dinkster.misc.models.ar_video_i2_v",
             category="model/conditioning/autoregressive",
-            inputs=(
-                InputSpec("model", TypeExpr.concrete(MODEL_TYPE)),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec("start_image", TypeExpr.concrete(IMAGE_TYPE)),
-                InputSpec(
+            body=(
+                Input("model", TypeExpr.concrete(MODEL_TYPE)),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input("start_image", TypeExpr.concrete(IMAGE_TYPE)),
+                Input(
                     "width", integer, default=832, widget=NumberWidget(min=16, max=8192, step=16)
                 ),
-                InputSpec(
+                Input(
                     "height", integer, default=480, widget=NumberWidget(min=16, max=8192, step=16)
                 ),
-                InputSpec(
-                    "length", integer, default=81, widget=NumberWidget(min=1, max=1024, step=4)
-                ),
-                InputSpec("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
+                Input("length", integer, default=81, widget=NumberWidget(min=1, max=1024, step=4)),
+                Input("batch_size", integer, default=1, widget=NumberWidget(min=1, max=64)),
+                Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
+                Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
-            outputs=(
-                OutputSpec("MODEL", TypeExpr.concrete(MODEL_TYPE)),
-                OutputSpec("LATENT", TypeExpr.concrete(LATENT_TYPE)),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "ARVideoI2V")
 
@@ -99,9 +97,7 @@ class ARVideoI2V(Node):
         batch_size: int,
     ) -> Mapping[str, object]:
         initialize_inference_process()
-        torch = importlib.import_module("torch")
         utils = importlib.import_module("dinkster_inference.utils")
-        management = importlib.import_module("dinkster_inference.model_management")
         image = utils.common_upscale(
             materialize_image(start_image)[:1].movedim(-1, 1),
             width,
@@ -113,8 +109,7 @@ class ARVideoI2V(Node):
         patched = model.clone()
         options = patched.model_options.setdefault("transformer_options", {})
         options.setdefault("ar_config", {})["initial_latent"] = initial_latent
-        samples = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
+        return cls.outputs(
+            MODEL=patched,
+            LATENT=empty_video_latent(batch_size, 16, length, 4, height, width, 8),
         )
-        return cls.outputs(MODEL=patched, LATENT={"samples": samples})

@@ -11,6 +11,12 @@
     },
     "dinkster.hidream.hi_dream_o1_reference_images": {
       "displayName": "HiDream-O1 Reference Images"
+    },
+    "dinkster.hidream.sense_nova_conditioning": {
+      "displayName": "SenseNova conditioning"
+    },
+    "dinkster.hidream.sense_nova_interleave_decode": {
+      "displayName": "SenseNova interleave decode"
     }
   },
   "searchTerms": {
@@ -26,6 +32,12 @@
     ],
     "dinkster.hidream.hi_dream_o1_reference_images": [
       "HiDreamO1ReferenceImages"
+    ],
+    "dinkster.hidream.sense_nova_conditioning": [
+      "SenseNovaConditioning"
+    ],
+    "dinkster.hidream.sense_nova_interleave_decode": [
+      "SenseNovaInterleaveDecode"
     ]
   }
 }

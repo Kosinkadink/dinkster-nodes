@@ -1,6 +1,8 @@
 """First-party sampling nodes."""
 
 from dinkster_api.v1 import inference_nodes
+from dinkster_pack_helpers.native_memory import consumers as consumers
+from dinkster_pack_helpers.native_memory import plan_reservations as plan_reservations
 
 from .advanced_samplers import (
     SamplerEulerCFGpp,
@@ -49,7 +51,6 @@ from .noise_guidance import (
     TemporalScoreRescaling,
 )
 from .perpneg import (
-    PerpNeg,
     PerpNegGuider,
 )
 from .sampler_factories import (
@@ -118,7 +119,6 @@ NODES = (
     Mahiro,
     NAGuidance,
     RenormCFG,
-    PerpNeg,
     PerpNegGuider,
     VideoLinearCFGGuidance,
     VideoTriangleCFGGuidance,

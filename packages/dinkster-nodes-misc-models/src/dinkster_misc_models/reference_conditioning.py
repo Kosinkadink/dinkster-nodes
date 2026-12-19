@@ -7,22 +7,18 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
     IMAGE_TYPE,
-    LATENT_TYPE,
     VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 class InstructPixToPixConditioning(Node):
@@ -31,17 +27,16 @@ class InstructPixToPixConditioning(Node):
         schema = NodeSchema(
             node_type="dinkster.misc.models.instruct_pix_to_pix_conditioning",
             category="model/conditioning/instructpix2pix",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec("pixels", TypeExpr.concrete(IMAGE_TYPE)),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input("pixels", TypeExpr.concrete(IMAGE_TYPE)),
+                Output("positive", _CONDITIONING),
+                Output("negative", _CONDITIONING),
+                Output("latent", _LATENT),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING),
-                OutputSpec("negative", _CONDITIONING),
-                OutputSpec("latent", _LATENT),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "InstructPixToPixConditioning")
 

@@ -7,31 +7,18 @@ import math
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    SIGMAS_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     with_identity_replacement,
 )
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 _CATEGORY = "model/sampling/schedulers"
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum),
-    )
 
 
 class Flux2Scheduler(Node):
@@ -40,16 +27,12 @@ class Flux2Scheduler(Node):
         schema = NodeSchema(
             node_type="dinkster.flux.flux2_scheduler",
             category=_CATEGORY,
-            inputs=(
+            body=(
                 _integer("steps", 20, 1, 4096),
-                InputSpec(
-                    "width", _INT, default=1024, widget=NumberWidget(min=16, max=16384, step=1)
-                ),
-                InputSpec(
-                    "height", _INT, default=1024, widget=NumberWidget(min=16, max=16384, step=1)
-                ),
+                Input("width", _INT, default=1024, widget=NumberWidget(min=16, max=16384, step=1)),
+                Input("height", _INT, default=1024, widget=NumberWidget(min=16, max=16384, step=1)),
+                Output("SIGMAS", _SIGMAS),
             ),
-            outputs=(OutputSpec("SIGMAS", _SIGMAS),),
         )
         return with_identity_replacement(schema, "Flux2Scheduler")
 

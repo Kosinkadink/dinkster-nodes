@@ -69,9 +69,6 @@
     "dinkster.sampling.renorm_cfg": {
       "displayName": "RenormCFG"
     },
-    "dinkster.sampling.perp_neg": {
-      "displayName": "Perp-Neg (DEPRECATED by Perp-Neg Guider)"
-    },
     "dinkster.sampling.perp_neg_guider": {
       "displayName": "Perp-Neg Guider"
     },
@@ -272,9 +269,6 @@
     ],
     "dinkster.sampling.renorm_cfg": [
       "RenormCFG"
-    ],
-    "dinkster.sampling.perp_neg": [
-      "PerpNeg"
     ],
     "dinkster.sampling.perp_neg_guider": [
       "PerpNegGuider"

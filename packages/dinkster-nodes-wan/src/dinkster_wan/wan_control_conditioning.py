@@ -2,56 +2,30 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    MASK_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_MASK = TypeExpr.concrete(MASK_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _integer(
-    name: str, default: int, minimum: int, maximum: int, step: int | None = None
-) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MASK as _MASK
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 def _common_upscale(image: Any, width: int, height: int) -> Any:
@@ -77,23 +51,22 @@ class WanFunControlToVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_fun_control_to_video",
             category="model/conditioning/wan/fun control",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
-                InputSpec("start_image", _IMAGE, required=False),
-                InputSpec("control_video", _IMAGE, required=False),
+                Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
+                Input("start_image", _IMAGE, required=False),
+                Input("control_video", _IMAGE, required=False),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output("latent", _LATENT, label="latent"),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanFunControlToVideo")
 
@@ -115,11 +88,8 @@ class WanFunControlToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        output = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, output["samples"])
         concat_latent = (
             latent_formats.Wan21().process_out(torch.zeros_like(latent)).repeat(1, 2, 1, 1, 1)
         )
@@ -138,7 +108,7 @@ class WanFunControlToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=output)
 
 
 class Wan22FunControlToVideo(Node):
@@ -147,22 +117,21 @@ class Wan22FunControlToVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan22_fun_control_to_video",
             category="model/conditioning/wan/fun control",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec("ref_image", _IMAGE, required=False),
-                InputSpec("control_video", _IMAGE, required=False),
+                Input("ref_image", _IMAGE, required=False),
+                Input("control_video", _IMAGE, required=False),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output("latent", _LATENT, label="latent"),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "Wan22FunControlToVideo")
 
@@ -184,18 +153,11 @@ class Wan22FunControlToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
         spatial_scale = vae.spacial_compression_encode()
-        latent = torch.zeros(
-            (
-                batch_size,
-                vae.latent_channels,
-                ((length - 1) // 4) + 1,
-                height // spatial_scale,
-                width // spatial_scale,
-            ),
-            device=management.intermediate_device(),
+        output = empty_video_latent(
+            batch_size, vae.latent_channels, length, 4, height, width, spatial_scale
         )
+        latent = cast(Any, output["samples"])
         latent_format = latent_formats.Wan22 if vae.latent_channels == 48 else latent_formats.Wan21
         concat_latent = latent_format().process_out(torch.zeros_like(latent)).repeat(1, 2, 1, 1, 1)
         mask = torch.ones((1, 1, latent.shape[2] * 4, latent.shape[-2], latent.shape[-1]))
@@ -228,7 +190,7 @@ class Wan22FunControlToVideo(Node):
         if reference is not None:
             positive = _append_values(positive, {"reference_latents": [reference]})
             negative = _append_values(negative, {"reference_latents": [reference]})
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=output)
 
 
 class WanVaceToVideo(Node):
@@ -238,30 +200,29 @@ class WanVaceToVideo(Node):
             node_type="dinkster.wan.wan_vace_to_video",
             search_terms=("video conditioning", "video control"),
             category="model/conditioning/wan/vace",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec(
+                Input(
                     "strength",
                     _FLOAT,
                     default=1.0,
                     widget=NumberWidget(min=0.0, max=1000.0, step=0.01),
                 ),
-                InputSpec("control_video", _IMAGE, required=False),
-                InputSpec("control_masks", _MASK, required=False),
-                InputSpec("reference_image", _IMAGE, required=False),
+                Input("control_video", _IMAGE, required=False),
+                Input("control_masks", _MASK, required=False),
+                Input("reference_image", _IMAGE, required=False),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output("latent", _LATENT, label="latent"),
+                Output("trim_latent", _INT),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-                OutputSpec("trim_latent", _INT, display_name="trim_latent"),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanVaceToVideo")
 
@@ -285,7 +246,6 @@ class WanVaceToVideo(Node):
         torch = importlib.import_module("torch")
         functional = importlib.import_module("torch.nn.functional")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
         latent_length = ((length - 1) // 4) + 1
         if control_video is not None:
             control = _common_upscale(materialize_image(control_video)[:length], width, height)
@@ -335,20 +295,18 @@ class WanVaceToVideo(Node):
         trim_latent = 0
         if reference is not None:
             mask = torch.cat((torch.zeros_like(mask[:, : reference.shape[2], :, :]), mask), dim=1)
-            latent_length += reference.shape[2]
             trim_latent = reference.shape[2]
         mask = mask.unsqueeze(0)
         values = {"vace_frames": [frames], "vace_mask": [mask], "vace_strength": [strength]}
         positive = _append_values(positive, values)
         negative = _append_values(negative, values)
-        latent = torch.zeros(
-            (batch_size, 16, latent_length, height // 8, width // 8),
-            device=management.intermediate_device(),
+        latent = empty_video_latent(
+            batch_size, 16, length, 4, height, width, 8, reference_cells=trim_latent
         )
         return cls.outputs(
             positive=positive,
             negative=negative,
-            latent={"samples": latent},
+            latent=latent,
             trim_latent=trim_latent,
         )
 
@@ -359,22 +317,21 @@ class WanPhantomSubjectToVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_phantom_subject_to_video",
             category="model/conditioning/wan/phantom subject",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec("images", _IMAGE, required=False),
+                Input("images", _IMAGE, required=False),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative_text", _CONDITIONING),
+                Output("negative_img_text", _CONDITIONING),
+                Output("latent", _LATENT, label="latent"),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative_text", _CONDITIONING, display_name="negative_text"),
-                OutputSpec("negative_img_text", _CONDITIONING, display_name="negative_img_text"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanPhantomSubjectToVideo")
 
@@ -394,11 +351,7 @@ class WanPhantomSubjectToVideo(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         negative_text = negative
         negative_img_text = negative
         if images is not None:
@@ -416,5 +369,5 @@ class WanPhantomSubjectToVideo(Node):
             positive=positive,
             negative_text=negative_text,
             negative_img_text=negative_img_text,
-            latent={"samples": latent},
+            latent=latent,
         )

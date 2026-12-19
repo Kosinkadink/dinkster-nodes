@@ -2,40 +2,24 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _integer(name: str, default: int, step: int) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=16 if name != "length" else 1, max=16384, step=step),
-    )
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 def vae_encode_with_padding(
@@ -74,16 +58,16 @@ class _CosmosImageToVideoLatent(Node):
         schema = NodeSchema(
             node_type=cls.node_type,
             category="model/conditioning/cosmos",
-            inputs=(
-                InputSpec("vae", _VAE),
-                _integer("width", cls.width_default, 16),
-                _integer("height", cls.height_default, 16),
-                _integer("length", cls.length_default, cls.length_step),
-                InputSpec("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
-                InputSpec("start_image", _IMAGE, required=False),
-                InputSpec("end_image", _IMAGE, required=False),
+            body=(
+                Input("vae", _VAE),
+                _integer("width", cls.width_default, 16, 16384, step=16),
+                _integer("height", cls.height_default, 16, 16384, step=16),
+                _integer("length", cls.length_default, 1, 16384, step=cls.length_step),
+                Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
+                Input("start_image", _IMAGE, required=False),
+                Input("end_image", _IMAGE, required=False),
+                Output("LATENT", _LATENT),
             ),
-            outputs=(OutputSpec("LATENT", _LATENT),),
         )
         return with_identity_replacement(schema, cls.source_type)
 
@@ -102,18 +86,10 @@ class _CosmosImageToVideoLatent(Node):
         initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            [
-                1,
-                16,
-                ((length - 1) // cls.temporal_ratio) + 1,
-                height // 8,
-                width // 8,
-            ],
-            device=management.intermediate_device(),
-        )
+        result = empty_video_latent(1, 16, length, cls.temporal_ratio, height, width, 8)
+        latent = cast(Any, result["samples"])
         if start_image is None and end_image is None:
-            return cls.outputs(LATENT={"samples": latent})
+            return cls.outputs(LATENT=result)
 
         mask = torch.ones(
             [latent.shape[0], 1, latent.shape[-3], latent.shape[-2], latent.shape[-1]],
@@ -132,6 +108,7 @@ class _CosmosImageToVideoLatent(Node):
         latent = cls._process_out(latent, mask)
         return cls.outputs(
             LATENT={
+                **result,
                 "samples": latent.repeat((batch_size,) + (1,) * (latent.ndim - 1)),
                 "noise_mask": mask.repeat((batch_size,) + (1,) * (mask.ndim - 1)),
             }

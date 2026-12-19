@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from dinkster_api.v1 import AbsentOutput
 
 torch = cast("Any", pytest.importorskip("torch"))
 
@@ -163,19 +164,32 @@ def test_native_vae_real_checkpoint(
 
 
 @pytest.mark.parametrize("vault_backed", [False, True], ids=["named-mount", "vault"])
-def test_native_combined_real_checkpoint(tmp_path: Path, vault_backed: bool) -> None:
+@pytest.mark.parametrize("with_vae", [True, False], ids=["with-vae", "without-vae"])
+def test_native_combined_real_checkpoint(
+    tmp_path: Path, vault_backed: bool, with_vae: bool, caplog: pytest.LogCaptureFixture
+) -> None:
     save_file = importlib.import_module("safetensors.torch").save_file
 
     path = tmp_path / "checkpoint.safetensors"
     state = {f"model.diffusion_model.{key}": value for key, value in _diffusion_state().items()}
-    state.update({f"vae.{key}": value for key, value in _vae_state().items()})
+    if with_vae:
+        state.update({f"vae.{key}": value for key, value in _vae_state().items()})
     save_file(state, path)
     assert path.stat().st_size < 12_000_000
     asset = _asset(path, "model/checkpoint", vault_backed)
     loaded = CheckpointLoaderSimple.execute(ckpt_name=asset)
     _check_diffusion(loaded["MODEL"])
-    _check_vae(loaded["VAE"])
-    assert loaded["CLIP"] is None
+    if with_vae:
+        _check_vae(loaded["VAE"])
+    else:
+        assert isinstance(loaded["VAE"], AbsentOutput)
+        assert loaded["VAE"].blocked
+        assert loaded["VAE"].reason == "This checkpoint has no VAE"
+    assert isinstance(loaded["CLIP"], AbsentOutput)
+    assert loaded["CLIP"].blocked
+    assert loaded["CLIP"].reason == "This checkpoint has no CLIP"
+    assert "No VAE weights detected" not in caplog.text
+    assert "no CLIP/text encoder weights" not in caplog.text
 
 
 @pytest.mark.parametrize("vault_backed", [False, True], ids=["named-mount", "vault"])

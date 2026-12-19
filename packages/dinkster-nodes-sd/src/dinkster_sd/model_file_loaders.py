@@ -6,45 +6,22 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    ASSET_TYPE,
-    CLIP_TYPE,
-    CLIP_VISION_TYPE,
-    GLIGEN_TYPE,
-    MODEL_TYPE,
-    VAE_TYPE,
     AssetRef,
-    AssetWidget,
-    InputSpec,
     LocalAssetRef,
     Node,
     NodeSchema,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     mount_roots_for_kind,
     with_identity_replacement,
 )
-
-_ASSET = TypeExpr.concrete(ASSET_TYPE)
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-_GLIGEN = TypeExpr.concrete(GLIGEN_TYPE)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _asset(name: str, kind: str, *, doc: str = "") -> InputSpec:
-    return InputSpec(
-        name,
-        _ASSET,
-        doc=doc,
-        widget=AssetWidget(kind=kind, accept=("application/octet-stream",)),
-    )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import GLIGEN as _GLIGEN
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.model_file_loaders import asset_input as _asset
+from dinkster_pack_helpers.model_file_loaders import load_checkpoint_components
 
 
 def _path(value: object, name: str) -> str:
@@ -64,12 +41,12 @@ class unCLIPCheckpointLoader(Node):
             node_type="dinkster.sd.un_clip_checkpoint_loader",
             display_name="Load unCLIP Checkpoint",
             category="model/loaders",
-            inputs=(_asset("ckpt_name", "model/checkpoint"),),
-            outputs=(
-                OutputSpec("MODEL", _MODEL),
-                OutputSpec("CLIP", _CLIP),
-                OutputSpec("VAE", _VAE),
-                OutputSpec("CLIP_VISION", _CLIP_VISION),
+            body=(
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
+                Output("MODEL", _MODEL),
+                Output("CLIP", _CLIP),
+                Output("VAE", _VAE),
+                Output("CLIP_VISION", _CLIP_VISION),
             ),
         )
         return with_identity_replacement(schema, "unCLIPCheckpointLoader")
@@ -78,10 +55,8 @@ class unCLIPCheckpointLoader(Node):
     def execute(cls, *, ckpt_name: object) -> Mapping[str, object]:
         path = _path(ckpt_name, "ckpt_name")
         initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, clip, vae, clip_vision = sd.load_checkpoint_guess_config(
+        model, clip, vae, clip_vision = load_checkpoint_components(
             path,
-            output_vae=True,
             output_clip=True,
             output_clipvision=True,
             embedding_directory=_embedding_roots(),
@@ -96,8 +71,11 @@ class GLIGENLoader(Node):
             node_type="dinkster.sd.gligen_loader",
             display_name="Load GLIGEN Model",
             category="model/loaders",
-            inputs=(_asset("gligen_name", "model/gligen"),),
-            outputs=(OutputSpec("GLIGEN", _GLIGEN),),
+            body=(
+                _asset("gligen_name", "model/gligen", label="GLIGEN"),
+                Output("GLIGEN", _GLIGEN),
+            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "GLIGENLoader")
 
@@ -116,12 +94,13 @@ class ImageOnlyCheckpointLoader(Node):
             node_type="dinkster.sd.image_only_checkpoint_loader",
             display_name="Load Checkpoint Image Only (img2vid model)",
             category="model/loaders",
-            inputs=(_asset("ckpt_name", "model/checkpoint"),),
-            outputs=(
-                OutputSpec("MODEL", _MODEL),
-                OutputSpec("CLIP_VISION", _CLIP_VISION),
-                OutputSpec("VAE", _VAE),
+            body=(
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
+                Output("MODEL", _MODEL),
+                Output("CLIP_VISION", _CLIP_VISION),
+                Output("VAE", _VAE),
             ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "ImageOnlyCheckpointLoader")
 
@@ -129,10 +108,8 @@ class ImageOnlyCheckpointLoader(Node):
     def execute(cls, *, ckpt_name: object) -> Mapping[str, object]:
         path = _path(ckpt_name, "ckpt_name")
         initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        model, _, vae, vision = sd.load_checkpoint_guess_config(
+        model, _, vae, vision = load_checkpoint_components(
             path,
-            output_vae=True,
             output_clip=False,
             output_clipvision=True,
             embedding_directory=_embedding_roots(),

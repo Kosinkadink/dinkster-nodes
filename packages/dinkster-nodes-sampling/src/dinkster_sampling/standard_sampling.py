@@ -7,65 +7,38 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    LATENT_TYPE,
-    MODEL_TYPE,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
+    Section,
     initialize_inference_process,
     materialize_latent,
     prepare_sampling_model,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
 
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-def _combo(name: str, options: tuple[str, ...]) -> InputSpec:
-    return InputSpec(
+def _combo(name: str, options: tuple[str, ...]) -> Input:
+    return Input(
         name,
         _COMBO,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
-    )
-
-
-def _integer(
-    name: str, default: int, minimum: int, maximum: int, *, advanced: bool = False
-) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        advanced=advanced,
-        widget=NumberWidget(min=minimum, max=maximum),
     )
 
 
@@ -86,6 +59,28 @@ def _sample(
     last_step: int | None,
     force_full_denoise: bool,
 ) -> Mapping[str, object]:
+    native = getattr(model, "sample_native", None)
+    if native is not None:
+        if (
+            scheduler != "simple"
+            or denoise != 1
+            or disable_noise
+            or start_step is not None
+            or last_step is not None
+            or force_full_denoise
+        ):
+            raise ValueError(
+                "Native sampling requires a simple schedule and full denoise from noise"
+            )
+        return native(
+            latent=latent_image,
+            positive=positive,
+            negative=negative,
+            seed=seed,
+            steps=steps,
+            cfg=cfg,
+            sampler=sampler_name,
+        )
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")
@@ -122,13 +117,12 @@ def _sample(
         last_step=last_step,
         force_full_denoise=force_full_denoise,
         noise_mask=to_runtime(source.get("noise_mask")),
-        callback=None,
+        callback=sampling_callback(),
         disable_pbar=True,
         seed=seed,
     )
     output = dict(source)
-    output.pop("downscale_ratio_spacial", None)
-    output.pop("downscale_ratio_temporal", None)
+    sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
     return output
 
@@ -153,38 +147,37 @@ class KSampler(Node):
                     "txt2img",
                     "img2img",
                 ),
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "seed",
                         _INT,
                         default=0,
-                        widget=NumberWidget(
-                            min=0,
-                            max=0xFFFFFFFFFFFFFFFF,
-                            control_after_generate="fixed",
-                        ),
+                        widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                        after_run="fixed",
+                        seed=True,
                     ),
                     _integer("steps", 20, 1, 10_000),
-                    InputSpec(
+                    Input(
                         "cfg",
                         _FLOAT,
                         default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
                     _combo("sampler_name", SAMPLER_NAMES),
                     _combo("scheduler", SCHEDULER_NAMES),
-                    InputSpec("positive", _CONDITIONING),
-                    InputSpec("negative", _CONDITIONING),
-                    InputSpec("latent_image", _LATENT),
-                    InputSpec(
+                    Input("positive", _CONDITIONING),
+                    Input("negative", _CONDITIONING),
+                    Input("latent_image", _LATENT),
+                    Input(
                         "denoise",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
+                    Output("LATENT", _LATENT, tooltip="The denoised latent."),
                 ),
-                outputs=(OutputSpec("LATENT", _LATENT, doc="The denoised latent."),),
+                occupies=("gpu",),
             ),
             "KSampler",
         )
@@ -232,46 +225,60 @@ class KSamplerAdvanced(Node):
                 node_type="dinkster.sampling.k_sampler_advanced",
                 display_name="KSampler (Advanced)",
                 category="model/sampling",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
-                        "add_noise",
-                        _COMBO,
-                        advanced=True,
-                        widget=ComboWidget((ComboOption("enable"), ComboOption("disable"))),
-                    ),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "noise_seed",
                         _INT,
                         default=0,
-                        widget=NumberWidget(
-                            min=0,
-                            max=0xFFFFFFFFFFFFFFFF,
-                            control_after_generate="fixed",
-                        ),
+                        widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                        after_run="fixed",
+                        seed=True,
                     ),
                     _integer("steps", 20, 1, 10_000),
-                    InputSpec(
+                    Input(
                         "cfg",
                         _FLOAT,
                         default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
                     ),
                     _combo("sampler_name", SAMPLER_NAMES),
                     _combo("scheduler", SCHEDULER_NAMES),
-                    InputSpec("positive", _CONDITIONING),
-                    InputSpec("negative", _CONDITIONING),
-                    InputSpec("latent_image", _LATENT),
-                    _integer("start_at_step", 0, 0, 10_000, advanced=True),
-                    _integer("end_at_step", 10_000, 0, 10_000, advanced=True),
-                    InputSpec(
-                        "return_with_leftover_noise",
-                        _COMBO,
-                        advanced=True,
-                        widget=ComboWidget((ComboOption("disable"), ComboOption("enable"))),
+                    Input("positive", _CONDITIONING),
+                    Input("negative", _CONDITIONING),
+                    Input("latent_image", _LATENT),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "add_noise",
+                                _COMBO,
+                                widget=ComboWidget((ComboOption("enable"), ComboOption("disable"))),
+                            ),
+                            _integer(
+                                "start_at_step",
+                                0,
+                                0,
+                                10_000,
+                            ),
+                            _integer(
+                                "end_at_step",
+                                10_000,
+                                0,
+                                10_000,
+                            ),
+                            Input(
+                                "return_with_leftover_noise",
+                                _COMBO,
+                                widget=ComboWidget((ComboOption("disable"), ComboOption("enable"))),
+                            ),
+                        ),
                     ),
+                    Output("LATENT", _LATENT),
                 ),
-                outputs=(OutputSpec("LATENT", _LATENT),),
+                occupies=("gpu",),
             ),
             "KSamplerAdvanced",
         )

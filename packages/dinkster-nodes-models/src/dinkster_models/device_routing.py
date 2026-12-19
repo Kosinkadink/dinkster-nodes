@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import importlib
 import logging
 import os
@@ -11,36 +10,21 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CORE_COMBO,
-    CORE_INT,
-    MODEL_TYPE,
-    VAE_TYPE,
-    ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
+    NamedList,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
 def _model_management() -> Any:
@@ -53,15 +37,9 @@ def _multigpu() -> Any:
     return importlib.import_module("dinkster_inference.multigpu")
 
 
-def _device_input(options: tuple[str, ...], choice_id: str) -> InputSpec:
-    return InputSpec(
-        "device",
-        _COMBO,
-        default="default",
-        widget=ComboWidget(
-            tuple(ComboOption(option) for option in options),
-            remote_route=f"/api/choices/{choice_id}",
-        ),
+def _device_input(choice_id: str) -> Input:
+    return Input(
+        "device", _COMBO, default="default", widget=ComboWidget(options=NamedList(choice_id))
     )
 
 
@@ -168,16 +146,16 @@ class MultiGPUWorkUnits(Node):
                 node_type="dinkster.models.multi_gpu_work_units",
                 display_name="MultiGPU CFG Split",
                 category="advanced/multigpu",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "max_gpus",
                         _INT,
                         default=2,
                         widget=NumberWidget(min=1, step=1),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
                 occupies=("gpu",),
             ),
             "MultiGPU_WorkUnits",
@@ -197,11 +175,11 @@ class SelectModelDevice(Node):
                 node_type="dinkster.models.select_model_device",
                 display_name="Select Model Device",
                 category="advanced/multigpu",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    _device_input(("default", "cpu"), "devices.gpu"),
+                body=(
+                    Input("model", _MODEL),
+                    _device_input("devices.gpu"),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
                 occupies=("gpu",),
             ),
             "SelectModelDevice",
@@ -239,11 +217,11 @@ class SelectCLIPDevice(Node):
                 node_type="dinkster.models.select_clip_device",
                 display_name="Select CLIP Device",
                 category="advanced/multigpu",
-                inputs=(
-                    InputSpec("clip", _CLIP),
-                    _device_input(("default", "cpu"), "devices.gpu"),
+                body=(
+                    Input("clip", _CLIP),
+                    _device_input("devices.gpu"),
+                    Output("CLIP", _CLIP),
                 ),
-                outputs=(OutputSpec("CLIP", _CLIP),),
                 occupies=("gpu",),
             ),
             "SelectCLIPDevice",
@@ -277,11 +255,11 @@ class SelectVAEDevice(Node):
                 node_type="dinkster.models.select_vae_device",
                 display_name="Select VAE Device",
                 category="advanced/multigpu",
-                inputs=(
-                    InputSpec("vae", _VAE),
-                    _device_input(("default",), "devices.vae"),
+                body=(
+                    Input("vae", _VAE),
+                    _device_input("devices.vae"),
+                    Output("VAE", _VAE),
                 ),
-                outputs=(OutputSpec("VAE", _VAE),),
                 occupies=("gpu",),
             ),
             "SelectVAEDevice",
@@ -289,8 +267,7 @@ class SelectVAEDevice(Node):
 
     @classmethod
     def execute(cls, *, vae: Any, device: str = "default") -> Mapping[str, object]:
-        routed = copy.copy(vae)
-        routed.patcher = routed.patcher.clone()
+        routed = vae.clone()
         management = _model_management()
         resolved = management.resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
@@ -305,8 +282,6 @@ class SelectVAEDevice(Node):
                 "Select VAE Device: CPU is not a supported choice, passing through unchanged."
             )
             return cls.outputs(VAE=routed)
-        if not hasattr(routed, "_select_base_device"):
-            routed._select_base_device = routed.device
         try:
             routed.patcher = _apply_patcher_device(
                 routed.patcher,
@@ -319,5 +294,5 @@ class SelectVAEDevice(Node):
             )
             return cls.outputs(VAE=routed)
         routed.first_stage_model = routed.patcher.model
-        routed.device = routed._select_base_device if resolved is None else resolved
+        routed.device = routed.patcher.load_device
         return cls.outputs(VAE=routed)

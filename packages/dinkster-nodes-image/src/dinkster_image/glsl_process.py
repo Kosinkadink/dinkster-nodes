@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, NoReturn, cast
 
 import numpy as np
+from dinkster_pack_helpers.batch_resize import match_image_channels
 
 EGL_PLATFORM_ANGLE_ANGLE = 0x3202
 EGL_PLATFORM_ANGLE_TYPE_ANGLE = 0x3203
@@ -382,13 +383,9 @@ class AngleRenderer:
             for batch in range(batch_size):
                 for index, (name, image) in enumerate(images):
                     unit = int(name.removeprefix("u_image"))
-                    rgba = np.ones((*image.shape[1:3], 4), dtype=np.float32)
-                    channels = int(image.shape[3])
-                    pixels = image[batch, ::-1]
-                    if channels == 1:
-                        rgba[:, :, :3] = pixels
-                    else:
-                        rgba[:, :, :channels] = pixels
+                    rgba = match_image_channels(
+                        [image[batch : batch + 1, ::-1]], kind="alpha", node="GLSL Shader"
+                    )[0][0]
                     gl.glActiveTexture(gl.GL_TEXTURE0 + unit)
                     gl.glBindTexture(gl.GL_TEXTURE_2D, input_textures[index])
                     gl.glTexImage2D(

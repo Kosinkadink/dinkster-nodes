@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from dinkster_api.v1 import Node, NodeSchema, InputSpec, OutputSpec, TypeExpr
+from dinkster_api.v1 import Input, Node, NodeSchema, Output, TypeExpr
 from dinkster_models import model_selections
 
 class VAE:
@@ -32,12 +32,6 @@ def load(path, *, safe_load, return_metadata=False):
     data = {'weight': Path(path).read_text()}
     return (data, {'format': 'test'}) if return_metadata else data
 
-def diffusers(path, *, output_vae, output_clip, embedding_directory):
-    assert output_vae and output_clip
-    vae = VAE(sd={'tree': (Path(path) / 'weights.bin').read_text()}, metadata=None)
-    vae.throw_exception_if_invalid()
-    return SimpleNamespace(), SimpleNamespace(), vae
-
 def register_types(registry):
     from dinkster_api.v1 import register_inference_types
     register_inference_types(registry)
@@ -45,14 +39,14 @@ def register_types(registry):
     sys.modules['torch'] = SimpleNamespace(tensor=lambda value: value)
     sys.modules['dinkster_inference.utils'] = SimpleNamespace(load_torch_file=load)
     sys.modules['dinkster_inference.sd'] = SimpleNamespace(VAE=VAE, load_vae_patcher=object())
-    sys.modules['dinkster_inference.diffusers_load'] = SimpleNamespace(load_diffusers=diffusers)
 
 class Inspect(Node):
     @classmethod
     def define_schema(cls):
-        return NodeSchema(node_type='selectionprobe.inspect', inputs=(
-            InputSpec('vae', TypeExpr.concrete('VAE')),
-        ), outputs=(OutputSpec('summary', TypeExpr.concrete('STRING')),))
+        return NodeSchema(node_type='selectionprobe.inspect', body=(
+            Input('vae', TypeExpr.concrete('VAE')),
+            Output('summary', TypeExpr.concrete('STRING')),
+        ))
     @classmethod
     def execute(cls, *, vae):
         assert vae.validated
@@ -63,11 +57,12 @@ class ReadEncoder(Node):
     @classmethod
     def define_schema(cls):
         from dinkster_api.v1 import AssetWidget
-        return NodeSchema(node_type='selectionprobe.encoder', inputs=(
-            InputSpec('file', TypeExpr.concrete('ASSET'),
+        return NodeSchema(node_type='selectionprobe.encoder', body=(
+            Input('file', TypeExpr.concrete('ASSET'),
                 widget=AssetWidget(kind='model/text-encoder')),
-            InputSpec('readonly', TypeExpr.concrete('BOOLEAN')),
-        ), outputs=(OutputSpec('text', TypeExpr.concrete('STRING')),), idempotent=False)
+            Input('readonly', TypeExpr.concrete('BOOLEAN')),
+            Output('text', TypeExpr.concrete('STRING')),
+        ), idempotent=False)
     @classmethod
     def execute(cls, *, file, readonly):
         path = file.local_path()
@@ -131,17 +126,13 @@ async def main():
         assert await run('VAELoader','vae_name','taesd') == {
             'sd':{'taesd_encoder.weight':'enc','taesd_decoder.weight':'dec',
                 'vae_scale':0.18215,'vae_shift':0.0},'metadata':None,'reload':False}
-        assert await run('DiffusersLoader','model_path','model') == {
-            'sd':{'tree':'tree'},'metadata':None,'reload':False}
         assert await run('VAELoader','vae_name',TypedLiteral('COMBO','pixel_space')) == {
             'sd':{'pixel_space_vae':1.0},'metadata':None,'reload':False}
         (root / 'model-vae-approx/taesd_encoder.safetensors').write_text('changed')
         changed = await run('VAELoader','vae_name','taesd')
         assert changed['sd']['taesd_encoder.weight'] == 'changed'
-        (root / 'model-diffusers/model/weights.bin').write_text('new tree')
-        assert (await run('DiffusersLoader','model_path','model'))['sd']['tree'] == 'new tree'
         print(json.dumps({'host':mode,'literal':True,'file':True,'pair':True,
-            'directory':True}))
+            }))
     finally:
         await composition.close()
 
@@ -173,7 +164,6 @@ def test_native_selection_loaders_in_public_hosts(tmp_path: Path, mode: str) -> 
             "model/vae-approx",
             {"taesd_encoder.safetensors": "enc", "taesd_decoder.safetensors": "dec"},
         ),
-        ("model/diffusers", {"model/model_index.json": "{}", "model/weights.bin": "tree"}),
         ("model/text-encoder", {"vendor/encoder.bin": "encoder bytes"}),
     ):
         path = tmp_path / kind.replace("/", "-")
@@ -202,4 +192,4 @@ def test_native_selection_loaders_in_public_hosts(tmp_path: Path, mode: str) -> 
         timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert '"directory": true' in result.stdout
+    assert '"pair": true' in result.stdout

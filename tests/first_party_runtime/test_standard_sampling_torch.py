@@ -10,6 +10,7 @@ from dinkster_api.v1 import MultiStreamLatent, initialize_inference_process
 from dinkster_sampling import custom_sampling
 from dinkster_sampling.noise import DisableNoise
 from dinkster_sampling.standard_sampling import KSampler, KSamplerAdvanced
+from dinkster_schema import use_reporter
 
 # Expected values below are hand-derived from the fixture model x -> x / 4,
 # Euler's one-step update, and the explicitly supplied noise and masks.
@@ -68,6 +69,9 @@ class _TinyModel(torch.nn.Module):
 
     def get_dtype(self) -> torch.dtype:
         return torch.float32
+
+    def get_writable_model(self, *_args: object) -> None:
+        return None
 
     def memory_required(self, *_args: object, **_kwargs: object) -> int:
         return 0
@@ -187,8 +191,8 @@ def test_advanced_partial_interval_distinguishes_leftover_from_full_denoise(
     torch.testing.assert_close(result["samples"], original * (1 - scale * source["noise_mask"]))
     assert torch.equal(source["samples"], original)
     assert result["preserved"] == "metadata"
-    assert "downscale_ratio_spacial" not in result
-    assert "downscale_ratio_temporal" not in result
+    assert result["downscale_ratio_spacial"] == 8
+    assert result["downscale_ratio_temporal"] == 1
 
 
 def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
@@ -246,13 +250,20 @@ def test_av_streams_execute_real_pinned_cpu_sampler_and_callback(advanced: bool)
                 assert latent["samples"].roles == ("video", "audio")
                 return DisableNoise.execute()["NOISE"].generate_noise(latent)
 
-        result = custom_sampling.SamplerCustomAdvanced.execute(
-            noise=NativeNoise(),
-            guider=guider,
-            sampler=samplers.ksampler("euler"),
-            sigmas=torch.tensor([1.0, 0.0]),
-            latent_image=source,
-        )
+        progress: list[tuple[object, object]] = []
+        with use_reporter(
+            lambda name, data, _: (
+                progress.append((data["step"], data["total"])) if name == "progress" else None
+            )
+        ):
+            result = custom_sampling.SamplerCustomAdvanced.execute(
+                noise=NativeNoise(),
+                guider=guider,
+                sampler=samplers.ksampler("euler"),
+                sigmas=torch.tensor([1.0, 0.0]),
+                latent_image=source,
+            )
+        assert progress == [(1, 1)]
         outputs = (result["output"], result["denoised_output"])
     else:
         outputs = (

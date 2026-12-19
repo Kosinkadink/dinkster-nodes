@@ -6,27 +6,19 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_STRING,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
-    StringWidget,
-    TypeExpr,
+    Output,
+    Section,
     with_identity_replacement,
 )
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncodeSD3(Node):
@@ -37,24 +29,30 @@ class CLIPTextEncodeSD3(Node):
             display_name="CLIP Text Encode (SD3)",
             category="model/conditioning/stable diffusion",
             search_terms=("sd3 prompt",),
-            inputs=(
-                InputSpec("clip", _CLIP),
+            body=(
+                Input("clip", _CLIP),
                 *(
-                    InputSpec(
+                    Input(
                         name,
                         _STRING,
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        widget=EMBEDDING_PROMPT,
                     )
                     for name in ("clip_l", "clip_g", "t5xxl")
                 ),
-                InputSpec(
-                    "empty_padding",
-                    _COMBO,
-                    widget=ComboWidget(("none", "empty_prompt")),
-                    advanced=True,
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "empty_padding",
+                            _COMBO,
+                            widget=ComboWidget(("none", "empty_prompt")),
+                        ),
+                    ),
                 ),
+                Output("CONDITIONING", _CONDITIONING),
             ),
-            outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
         )
         return with_identity_replacement(schema, "CLIPTextEncodeSD3")
 

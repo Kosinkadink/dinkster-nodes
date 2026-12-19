@@ -11,7 +11,7 @@ so switching between production and QA preserves each public catalog independent
 Authenticated catalogs are kept only in memory, never persisted,
 and discarded when the bearer changes. Startup continues with the matching public
 cache, or an empty remote pack, if discovery is unavailable. Each catalog request
-selects the client's supported schema wire and reads the current bearer file.
+selects gateway schema wire 2 independently of the editor and reads the current bearer file.
 Signed-in discovery uses the gateway's verified project context without decoding
 JWT authority in the client. Policy-filtered schema changes trigger an atomic
 worker reload even when the public catalog epoch is unchanged. Malformed entries

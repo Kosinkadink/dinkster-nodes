@@ -1,4 +1,4 @@
-"""CreateVideo and GetVideoComponents preserve public VIDEO components."""
+"""CreateVideo and concatenation preserve public VIDEO components."""
 
 from __future__ import annotations
 
@@ -14,27 +14,25 @@ import av
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
-    ABSENT,
     AUDIO_TYPE,
     CORE_COMBO,
     CORE_FLOAT,
     CORE_STRING,
     IMAGE_TYPE,
     VIDEO_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
+    SlotValue,
     TypeExpr,
-    audio_window,
     concatenate_video,
     disassemble_video,
-    effective_audio_facts,
     effective_video_facts,
     video_from_source,
 )
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_video.video_components import CreateVideo, GetVideoComponents
+from dinkster_video.video_components import CreateVideo, PreviewVideo
 from video_pack_fixtures import compose_video_packs
 
 from dinkster.compose import ServingComposer
@@ -111,7 +109,7 @@ def _assert_components(
         (10, "sRGB", 10),
     ),
 )
-def test_create_and_get_components_preserve_inputs_without_encoding(
+def test_create_preserves_inputs_without_encoding(
     bit_depth: str | int, color_space: str, expected_depth: int
 ) -> None:
     images = _images()
@@ -138,7 +136,7 @@ def test_create_and_get_components_preserve_inputs_without_encoding(
     np.testing.assert_array_equal(images, images_before)
     np.testing.assert_array_equal(audio["waveform"], audio_before)
 
-    result = GetVideoComponents.execute(video=video)
+    result = disassemble_video(video)
     _assert_components(
         result["images"],
         result["audio"],
@@ -152,43 +150,32 @@ def test_create_and_get_components_preserve_inputs_without_encoding(
     assert result["color_space"] == color_space
 
 
-def test_create_and_get_components_allow_no_audio_without_mutating_images() -> None:
+def test_create_allows_no_audio_without_mutating_images() -> None:
     images = _images()
     before = images.copy()
     video = CreateVideo.execute(images=images, fps=24.0)["video"]
-    result = GetVideoComponents.execute(video=video)
+    result = disassemble_video(video)
     np.testing.assert_array_equal(result["images"], images)
-    assert result["audio"] is ABSENT
+    assert result["audio"] is None
     assert result["fps"] == 24.0
     assert result["bit_depth"] == 8
     assert result["color_space"] == "sRGB"
     np.testing.assert_array_equal(images, before)
 
 
-def test_get_components_keeps_component_audio_longer_than_video() -> None:
-    images = np.array(
-        [
-            [[[0.125, 0.25, 0.375]]],
-            [[[0.625, 0.75, 0.875]]],
-        ],
-        dtype=np.float32,
-    )
-    waveform = np.array(
-        [[[0.125, -0.25, 0.375, -0.5, 0.625, -0.75, 0.875, -1.0]]], dtype=np.float32
-    )
-    video = CreateVideo.execute(
-        images=images,
-        fps=4.0,
-        audio={"waveform": waveform, "sample_rate": 8},
-    )["video"]
-    result = GetVideoComponents.execute(video=video)
-    audio = result["audio"]
-    assert audio is not None
-    facts = effective_audio_facts(audio)
-    assert facts["sample_rate"] == 8
-    assert facts["frames"] == 8
-    assert facts["duration"] == 1.0
-    np.testing.assert_array_equal(audio_window(audio, 0, 8)["waveform"], waveform)
+def test_preview_video_plays_images_at_the_chosen_rate_without_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DINKSTER_MOUNTS_SNAPSHOT", raising=False)
+    images = _images()
+    before = images.copy()
+    preview = PreviewVideo.execute(video=SlotValue("images", images, {"fps": 7.5}))["video"]
+    parts = disassemble_video(preview)
+    np.testing.assert_array_equal(parts["images"], before)
+    assert parts["fps"] == 7.5
+    assert effective_video_facts(preview)["duration"] == Fraction(4, 15)
+    assert PreviewVideo.execute(video=SlotValue("video", preview, {}))["video"] is preview
+    np.testing.assert_array_equal(images, before)
 
 
 def test_h264_create_encodes_then_extracts_real_components() -> None:
@@ -200,11 +187,11 @@ def test_h264_create_encodes_then_extracts_real_components() -> None:
     assert "components" not in video
     assert video["probe"]["container"] == "mkv"
     assert video["probe"]["video_codec"] == "h264"
-    result = GetVideoComponents.execute(video=video)
+    result = disassemble_video(video)
     decoded = result["images"]
     assert isinstance(decoded, np.ndarray)
     assert decoded.shape == (3, 16, 16, 3)
-    assert result["audio"] is ABSENT
+    assert result["audio"] is None
     assert result["fps"] == float(Fraction(2997, 100))
     assert result["bit_depth"] == 8
     assert result["color_space"] == "sRGB"
@@ -241,12 +228,12 @@ class ComponentSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="video-components-public.source",
-            outputs=(
-                OutputSpec("images", _IMAGE),
-                OutputSpec("audio", _AUDIO),
-                OutputSpec("fps", _FLOAT),
-                OutputSpec("bit_depth", _COMBO),
-                OutputSpec("color_space", _COMBO),
+            body=(
+                Output("images", _IMAGE),
+                Output("audio", _AUDIO),
+                Output("fps", _FLOAT),
+                Output("bit_depth", _COMBO),
+                Output("color_space", _COMBO),
             ),
         )
 
@@ -266,14 +253,14 @@ class ComponentConsumer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="video-components-public.consumer",
-            inputs=(
-                InputSpec("images", _IMAGE),
-                InputSpec("audio", _AUDIO),
-                InputSpec("fps", _FLOAT),
-                InputSpec("bit_depth", _COMBO),
-                InputSpec("color_space", _COMBO),
+            body=(
+                Input("images", _IMAGE),
+                Input("audio", _AUDIO),
+                Input("fps", _FLOAT),
+                Input("bit_depth", _COMBO),
+                Input("color_space", _COMBO),
+                Output("summary", _STRING),
             ),
-            outputs=(OutputSpec("summary", _STRING),),
         )
 
     @classmethod
@@ -302,12 +289,12 @@ class ConcatenateSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="video-components-public.concatenate-source",
-            outputs=(
-                OutputSpec("first", TypeExpr.list_of(_VIDEO)),
-                OutputSpec("second", TypeExpr.list_of(_VIDEO)),
-                OutputSpec("replacement", _AUDIO),
-                OutputSpec("expected_with_audio", _VIDEO),
-                OutputSpec("expected_without_audio", _VIDEO),
+            body=(
+                Output("first", TypeExpr.list_of(_VIDEO)),
+                Output("second", TypeExpr.list_of(_VIDEO)),
+                Output("replacement", _AUDIO),
+                Output("expected_with_audio", _VIDEO),
+                Output("expected_without_audio", _VIDEO),
             ),
         )
 
@@ -344,8 +331,11 @@ class ConcatenateConsumer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="video-components-public.concatenate-consumer",
-            inputs=(InputSpec("video", _VIDEO), InputSpec("expected", _VIDEO)),
-            outputs=(OutputSpec("summary", _STRING),),
+            body=(
+                Input("video", _VIDEO),
+                Input("expected", _VIDEO),
+                Output("summary", _STRING),
+            ),
         )
 
     @classmethod

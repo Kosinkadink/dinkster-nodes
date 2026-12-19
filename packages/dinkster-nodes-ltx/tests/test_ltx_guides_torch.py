@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_ltx.ltx_guides import LTXVAddLatentGuide
+from dinkster_ltx.ltx_video_conditioning import LTXVCropGuides
 
 
 @pytest.mark.parametrize(
@@ -15,7 +17,15 @@ def test_latent_guide_preserves_timeline_conditioning_and_sources(index, time_bo
     samples = torch.arange(128 * 5 * 2 * 3, dtype=torch.float64).reshape(1, 128, 5, 2, 3)
     guide = torch.arange(128 * 2 * 2 * 3, dtype=torch.float64).reshape(1, 128, 2, 2, 3)
     mask = torch.full((1, 1, 5, 1, 1), 0.3)
-    source = {"samples": samples, "noise_mask": mask, "extra": {"keep": 17}}
+    source = {
+        "samples": samples,
+        "noise_mask": mask,
+        "extra": {"keep": 17},
+        "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 8}},
+        "picture_frames": 33,
+        "frame_count_latent": 5,
+        "downscale_ratio_spacial": 32,
+    }
     before, guide_before, mask_before = samples.clone(), guide.clone(), mask.clone()
     old_positive = {"latent_shape": [1, 1, 1], "strength": 0.1}
     old_negative = {"latent_shape": [2, 1, 1], "strength": 0.9}
@@ -39,6 +49,16 @@ def test_latent_guide_preserves_timeline_conditioning_and_sources(index, time_bo
     assert torch.equal(latent["samples"][:, :, 5:], guide_before)
     assert torch.equal(latent["noise_mask"][:, :, :5], mask_before)
     assert torch.equal(latent["noise_mask"][:, :, 5:], torch.full((1, 1, 2, 1, 1), 0.75))
+    assert GetLatentSize.execute(latent=latent)["picture_frames"] == 33
+    assert latent["description"]["temporal"]["sizes"] == [1, 8, 8, 8, 8, 0, 0]
+    cropped = LTXVCropGuides.execute(
+        positive=output["positive"], negative=output["negative"], latent=latent
+    )["latent"]
+    assert GetLatentSize.execute(latent=cropped)["picture_frames"] == 33
+    assert torch.equal(cropped["samples"], before)
+    assert torch.equal(cropped["noise_mask"], mask_before)
+    assert cropped["extra"] == {"keep": 17}
+    assert source["description"]["temporal"] == {"axis": 2, "first": 1, "stride": 8}
     for name, old, label in (("positive", old_positive, "p"), ("negative", old_negative, "n")):
         metadata = output[name][0][1]
         assert metadata["keep"] == label
@@ -81,6 +101,7 @@ def test_sparse_latent_guide_keeps_grid_and_expands_only_spatial_end_coordinates
         strength=0.625,
     )
     samples, mask = output["latent"]["samples"], output["latent"]["noise_mask"]
+    assert "description" not in output["latent"]
     assert torch.equal(samples[:, :, -1:, ::2, ::2], guide)
     assert torch.count_nonzero(samples[:, :, -1:, 1::2]) == 0
     assert torch.count_nonzero(samples[:, :, -1:, :, 1::2]) == 0

@@ -1,9 +1,11 @@
 """Retained paired preview streams preserve independent batch sizes."""
 
+import pytest
 from dinkster_image import NODES as IMAGE_NODES
 
 
-def test_image_compare_passes_original_sides_and_previews_each_nonempty_side() -> None:
+@pytest.mark.parametrize("channels", (1, 2, 3, 4))
+def test_image_compare_passes_original_sides_and_previews_each_nonempty_side(channels: int) -> None:
     from collections.abc import Mapping
     from io import BytesIO
 
@@ -21,6 +23,10 @@ def test_image_compare_passes_original_sides_and_previews_each_nonempty_side() -
     a[1, ..., 1] = 0.61
     b = np.zeros((1, 3, 1, 3), dtype=np.float32)
     b[..., 2] = 0.91
+    if channels == 4:
+        a = np.concatenate((a, np.full((*a.shape[:-1], 1), 0.7, dtype=np.float32)), axis=-1)
+    else:
+        a = a[..., :channels]
     reports: list[tuple[Mapping[str, object], bytes | None]] = []
 
     def capture(name: str, data: Mapping[str, object], blob: bytes | None) -> None:
@@ -41,4 +47,7 @@ def test_image_compare_passes_original_sides_and_previews_each_nonempty_side() -
     for (_, blob), pixels in zip(reports, (a[0], a[1], b[0]), strict=True):
         assert blob is not None
         with Image.open(BytesIO(blob)) as decoded:
-            np.testing.assert_array_equal(np.array(decoded), (pixels * 255).astype(np.uint8))
+            expected = (pixels * 255).astype(np.uint8)
+            if expected.shape[-1] == 1:
+                expected = expected[..., 0]
+            np.testing.assert_array_equal(np.array(decoded), expected)

@@ -7,33 +7,25 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CONDITIONING_TYPE,
-    CORE_STRING,
-    IMAGE_TYPE,
-    VAE_TYPE,
-    InputFamilySpec,
-    InputSpec,
+    Group,
+    Input,
+    Item,
+    Members,
+    Named,
     Node,
     NodeSchema,
-    OutputSpec,
-    StringWidget,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class TextEncodeMingImageEdit(Node):
@@ -43,23 +35,19 @@ class TextEncodeMingImageEdit(Node):
             node_type="dinkster.misc.models.text_encode_ming_image_edit",
             display_name="Text Encode Ming Image Edit",
             category="model/conditioning/ming image",
-            inputs=(
-                InputSpec("clip", _CLIP),
-                InputSpec("vae", _VAE, required=False),
-                InputSpec(
-                    "prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)
-                ),
-            ),
-            input_families=(
-                InputFamilySpec(
+            body=(
+                Input("clip", _CLIP),
+                Input("vae", _VAE, required=False),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
+                Group(
                     "images",
-                    (InputSpec("image", _IMAGE, required=False),),
+                    value=Input("image", _IMAGE, required=False),
                     min_members=0,
-                    member_names=tuple(f"image_{index}" for index in range(1, 9)),
+                    keys=Named(tuple(f"image_{index}" for index in range(1, 9))),
                 ),
+                Output("CONDITIONING", _CONDITIONING),
             ),
-            outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
-            input_order=("clip", "vae", "prompt", "images"),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "TextEncodeMingImageEdit")
 
@@ -69,15 +57,11 @@ class TextEncodeMingImageEdit(Node):
         *,
         clip: Any,
         prompt: str,
-        images: Mapping[str, object] | None = None,
+        images: Members[Item] = Members[Item](),
         vae: Any = None,
     ) -> Mapping[str, object]:
         references = [
-            materialize_image(image)
-            for _, image in sorted(
-                (images or {}).items(), key=lambda item: int(item[0].rsplit("_", 1)[-1])
-            )
-            if image is not None
+            materialize_image(member.value) for member in images if member.value is not None
         ]
         conditioning: Any = clip.encode_from_tokens_scheduled(
             clip.tokenize(prompt, images=[image[..., :3] for image in references])

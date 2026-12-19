@@ -6,40 +6,28 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    TRACKS_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
-    materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import POINTS as _POINTS
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_TRACKS = TypeExpr.concrete(TRACKS_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from .wan_move_tracks import points_tensors
 
 
 def _positions(tracks: Any, visibility: Any, ratios: list[int], height: int, width: int) -> Any:
@@ -94,37 +82,30 @@ class WanMoveTrackToVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_move_track_to_video",
             category="model/conditioning/wan/move",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
-                InputSpec("tracks", _TRACKS, required=False),
-                InputSpec(
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
+                Input("tracks", _POINTS, required=False, label="points"),
+                Input(
                     "strength",
                     _FLOAT,
                     default=1.0,
                     widget=NumberWidget(min=0.0, max=100.0, step=0.01),
                 ),
-                InputSpec(
-                    "width", _INT, default=832, widget=NumberWidget(min=16, max=16384, step=16)
-                ),
-                InputSpec(
-                    "height", _INT, default=480, widget=NumberWidget(min=16, max=16384, step=16)
-                ),
-                InputSpec(
-                    "length", _INT, default=81, widget=NumberWidget(min=1, max=16384, step=4)
-                ),
-                InputSpec("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
-                InputSpec("start_image", _IMAGE),
-                InputSpec(
+                Input("width", _INT, default=832, widget=NumberWidget(min=16, max=16384, step=16)),
+                Input("height", _INT, default=480, widget=NumberWidget(min=16, max=16384, step=16)),
+                Input("length", _INT, default=81, widget=NumberWidget(min=1, max=16384, step=4)),
+                Input("batch_size", _INT, default=1, widget=NumberWidget(min=1, max=4096)),
+                Input("start_image", _IMAGE),
+                Input(
                     "clip_vision_output", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE), required=False
                 ),
+                Output("positive", _CONDITIONING),
+                Output("negative", _CONDITIONING),
+                Output("latent", _LATENT),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING),
-                OutputSpec("negative", _CONDITIONING),
-                OutputSpec("latent", _LATENT),
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "WanMoveTrackToVideo")
 
@@ -146,11 +127,7 @@ class WanMoveTrackToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         if start_image is not None:
             utils = importlib.import_module("dinkster_inference.utils")
             image = utils.common_upscale(
@@ -169,18 +146,15 @@ class WanMoveTrackToVideo(Node):
             full[: image.shape[0]] = image
             encoded = vae.encode(full[:, :, :, :3])
             mask = torch.ones(
-                (1, 1, latent.shape[2], encoded.shape[-2], encoded.shape[-1]),
+                (1, 1, latent["frame_count_latent"], encoded.shape[-2], encoded.shape[-1]),
                 device=image.device,
                 dtype=image.dtype,
             )
             mask[:, :, : ((image.shape[0] - 1) // 4) + 1] = 0.0
             positioned = encoded
             if tracks is not None and strength > 0.0:
-                track_values = materialize_latent(tracks)
-                path = track_values["track_path"][:length]
-                visible = track_values.get(
-                    "track_visibility",
-                    torch.ones((length, path.shape[-2]), dtype=torch.bool, device=latent.device),
+                path, visible = points_tensors(
+                    tracks, width=width, height=height, length=length, torch=torch
                 )
                 position = _positions(path, visible, [4, 8, 8], height, width).unsqueeze(0)
                 position = utils.resize_to_batch_size(position, batch_size)
@@ -197,4 +171,4 @@ class WanMoveTrackToVideo(Node):
                 conditioning_set_values(positive, values),
                 conditioning_set_values(negative, values),
             )
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=latent)

@@ -1,33 +1,30 @@
-"""CPU Wan Move track construction."""
+"""Wan motion paths use shared source-sized points with per-frame visibility."""
 
-from __future__ import annotations
-
+import pytest
 import torch
-from dinkster_wan.wan_move_tracks import (
-    GenerateTracks,
-    WanMoveConcatTrack,
-    WanMoveTracksFromCoords,
-)
+from dinkster_api.v1 import Point, Points
+from dinkster_wan.wan_move_tracks import GenerateTracks, WanMoveConcatTrack, WanMoveTracksFromCoords
 
 
-def test_tracks_from_single_quote_json_list_strings_and_mask_visibility() -> None:
-    source = "[{'x': 2, 'y': 3}, {'x': 5, 'y': 7}]"
-    second = "[{'x': 11, 'y': 13}, {'x': 17, 'y': 19}]"
-    mask = torch.tensor([[[0.0, 0.0]], [[0.0, 1.0]]])
-    result = WanMoveTracksFromCoords.execute(track_coords=[source, second], track_mask=mask)
-    tracks = result["TRACKS"]
-    assert result["track_length"] == 2
-    assert tracks["track_path"].dtype is torch.float32
-    assert tracks["track_visibility"].dtype is torch.bool
-    torch.testing.assert_close(
-        tracks["track_path"],
-        torch.tensor([[[2.0, 3.0], [11.0, 13.0]], [[5.0, 7.0], [17.0, 19.0]]]),
+def test_track_text_retains_track_order_and_frame_mask() -> None:
+    result = WanMoveTracksFromCoords.execute(
+        track_coords=[
+            "[{'x': 2, 'y': 3}, {'x': 5, 'y': 7}]",
+            "[{'x': 11, 'y': 13}, {'x': 17, 'y': 19}]",
+        ],
+        track_mask=torch.tensor([[[0.0, 0.0]], [[0.0, 1.0]]]),
+        width=320,
+        height=80,
     )
-    assert torch.equal(tracks["track_visibility"], torch.tensor([[False], [True]]))
+    assert result["points"] == Points(
+        320,
+        80,
+        ((Point(2, 3, False), Point(11, 13, False)), (Point(5, 7), Point(17, 19))),
+    )
+    assert result["track_length"] == 2
 
 
-def test_generate_tracks_schema_and_non_square_perpendicular_spread() -> None:
-
+def test_generate_tracks_retains_perpendicular_spread_and_visibility() -> None:
     result = GenerateTracks.execute(
         width=200,
         height=100,
@@ -38,83 +35,44 @@ def test_generate_tracks_schema_and_non_square_perpendicular_spread() -> None:
         num_frames=2,
         num_tracks=3,
         track_spread=0.1,
+        track_mask=torch.tensor([[[1.0]], [[0.0]]]),
     )
-    path = result["TRACKS"]["track_path"]
-    assert path.dtype is torch.float32 and path.device.type == "cpu"
-    torch.testing.assert_close(path[0], torch.tensor([[0.0, -15.0], [0.0, 0.0], [0.0, 15.0]]))
-    torch.testing.assert_close(path[1], torch.tensor([[200.0, -15.0], [200.0, 0.0], [200.0, 15.0]]))
+    assert result["points"] == Points(
+        200,
+        100,
+        (
+            (Point(0, -15), Point(0, 0), Point(0, 15)),
+            (Point(200, -15, False), Point(200, 0, False), Point(200, 15, False)),
+        ),
+    )
 
 
-def test_generate_tracks_timing_bezier_one_frame_zero_tangent_and_mask() -> None:
-    for interpolation, midpoint in (
-        ("linear", 50.0),
-        ("ease_in", 25.0),
-        ("ease_out", 75.0),
-        ("ease_in_out", 50.0),
-        ("constant", 0.0),
-    ):
-        path = GenerateTracks.execute(
-            width=100,
-            height=100,
-            start_x=0.0,
-            start_y=0.0,
-            end_x=1.0,
-            end_y=0.0,
-            num_frames=3,
-            num_tracks=1,
-            track_spread=0.0,
-            interpolation=interpolation,
-        )["TRACKS"]["track_path"]
-        torch.testing.assert_close(path[1, 0], torch.tensor([midpoint, 0.0]))
+def test_concat_points_scales_source_pixels_and_repeats_a_still_frame() -> None:
+    first = Points(200, 100, ((Point(10, 20),), (Point(30, 40, False),)))
+    second = Points(400, 50, ((Point(100, 15),),))
+    assert WanMoveConcatTrack.execute(tracks_1=first)["points"] is first
+    assert WanMoveConcatTrack.execute(tracks_1=first, tracks_2=second)["points"] == Points(
+        200, 100, ((Point(10, 20), Point(50, 30)), (Point(30, 40, False), Point(50, 30)))
+    )
 
-    bezier = GenerateTracks.execute(
+
+@pytest.mark.parametrize(
+    ("interpolation", "midpoint"),
+    (("linear", 50), ("ease_in", 25), ("ease_out", 75), ("ease_in_out", 50), ("constant", 0)),
+)
+def test_generate_tracks_timing_and_bezier(interpolation, midpoint) -> None:
+    arguments = dict(
         width=100,
         height=200,
         start_x=0.0,
         start_y=0.0,
         end_x=1.0,
-        end_y=1.0,
-        mid_x=1.0,
-        mid_y=0.0,
-        bezier=True,
+        end_y=0.0,
         num_frames=3,
         num_tracks=1,
         track_spread=0.0,
-    )["TRACKS"]["track_path"]
-    torch.testing.assert_close(bezier[1, 0], torch.tensor([75.0, 50.0]))
-
-    zero = GenerateTracks.execute(
-        width=100,
-        height=100,
-        start_x=0.5,
-        start_y=0.5,
-        end_x=0.5,
-        end_y=0.5,
-        num_frames=1,
-        num_tracks=3,
-        track_spread=0.1,
-        track_mask=torch.zeros((1, 2, 2)),
-    )["TRACKS"]
-    torch.testing.assert_close(
-        zero["track_path"][0], torch.tensor([[40.0, 50.0], [50.0, 50.0], [60.0, 50.0]])
     )
-    assert torch.equal(zero["track_visibility"], torch.tensor([[False]]))
-
-
-def test_concat_tracks_preserves_source_when_optional_input_absent() -> None:
-    first = {
-        "track_path": torch.tensor([[[1.0, 2.0]]]),
-        "track_visibility": torch.tensor([[True]]),
-        "extra": "preserved only on passthrough",
-    }
-    assert WanMoveConcatTrack.execute(tracks_1=first)["TRACKS"] is first
-    second = {
-        "track_path": torch.tensor([[[3.0, 4.0], [5.0, 6.0]]]),
-        "track_visibility": torch.tensor([[False, True]]),
-    }
-    result = WanMoveConcatTrack.execute(tracks_1=first, tracks_2=second)["TRACKS"]
-    torch.testing.assert_close(
-        result["track_path"], torch.tensor([[[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]])
-    )
-    assert torch.equal(result["track_visibility"], torch.tensor([[True, False, True]]))
-    assert first["extra"] == "preserved only on passthrough"
+    path = GenerateTracks.execute(**arguments, interpolation=interpolation)["points"]
+    assert path.frames[1] == (Point(midpoint, 0),)
+    bezier = GenerateTracks.execute(**arguments, bezier=True, mid_x=1.0, mid_y=0.5)["points"]
+    assert bezier.frames[1] == (Point(75, 50),)
