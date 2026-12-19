@@ -117,6 +117,15 @@ def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
     assert base._dinkster_reservation_plan[2] == 1
     assert split._dinkster_reservation_plan[0] == base._dinkster_reservation_plan[0]
     assert split._dinkster_reservation_plan[-1] == base._dinkster_reservation_plan[-1]
+    kitchen = ModelAttentionBackend.execute(model=split, attention="comfy kitchen attention")[
+        "MODEL"
+    ]
+    assert isinstance(kitchen, native._Model)
+    assert kitchen.devices == 2 and kitchen.attention == "ck_int8"
+    one = MultiGPUWorkUnits.execute(model=kitchen, max_gpus=1)["MODEL"]
+    assert isinstance(one, native._Model)
+    assert one.devices == 1 and one.attention == "ck_int8"
+    assert split.attention == base.attention == "auto_exact"
     assert MultiGPUWorkUnits.execute(model=split, max_gpus=1)["MODEL"] == base
     runtime.cuda_visible_device_count = lambda: 1
     assert MultiGPUWorkUnits.execute(model=base, max_gpus=2)["MODEL"] is base

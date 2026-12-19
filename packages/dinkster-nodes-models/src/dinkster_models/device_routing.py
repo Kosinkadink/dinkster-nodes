@@ -137,6 +137,35 @@ def _prune_multigpu_collision(model: Any, primary_device: object) -> None:
         model.match_multigpu_clones()
 
 
+def apply_model_preferences(
+    model: Any, *, max_gpus: int | None = None, attention: str | None = None
+) -> Any:
+    if not device_hints_enabled():
+        return model
+    prefer = getattr(model, "with_execution_preferences", None)
+    if prefer is not None:
+        return prefer(max_gpus=max_gpus, attention=attention)
+    if attention is not None:
+        initialize_inference_process()
+        module = importlib.import_module("dinkster_inference.ldm.modules.attention")
+        function = module.get_attention_function(attention, None)
+        if function is None:
+            logging.warning(
+                "Attention method '%s' is unavailable; using PyTorch attention.", attention
+            )
+            function = module.get_attention_function("pytorch")
+        model = model.clone()
+        model.set_model_optimized_attention(function)
+    if max_gpus is None:
+        return model
+    if not getattr(model, "cached_patcher_init", None):
+        logging.info("Ignoring GPU split: this loader cannot recreate model weights.")
+        return model
+    initialize_inference_process()
+    multigpu = importlib.import_module("dinkster_inference.multigpu")
+    return multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
+
+
 class MultiGPUWorkUnits(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -163,18 +192,7 @@ class MultiGPUWorkUnits(Node):
 
     @classmethod
     def execute(cls, *, model: object, max_gpus: int = 2) -> Mapping[str, object]:
-        if not device_hints_enabled():
-            return cls.outputs(MODEL=model)
-        prefer = getattr(model, "with_device_limit", None)
-        if prefer is not None:
-            return cls.outputs(MODEL=prefer(max_gpus))
-        if not getattr(model, "cached_patcher_init", None):
-            logging.info("Ignoring GPU split: this loader cannot recreate model weights.")
-            return cls.outputs(MODEL=model)
-        initialize_inference_process()
-        multigpu = importlib.import_module("dinkster_inference.multigpu")
-        routed = multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
-        return cls.outputs(MODEL=routed)
+        return cls.outputs(MODEL=apply_model_preferences(model, max_gpus=max_gpus))
 
 
 class SelectModelDevice(Node):

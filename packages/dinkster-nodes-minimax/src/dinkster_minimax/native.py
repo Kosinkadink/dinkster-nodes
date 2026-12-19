@@ -40,7 +40,7 @@ from dinkster_inference_wire.conditioning_wire import (
     PayloadBinding,
     make_conditioning_carrier,
 )
-from dinkster_models.device_routing import device_hints_enabled
+from dinkster_models.device_routing import apply_model_preferences
 from dinkster_pack_helpers.declaration_types import (
     ASSET,
     AUDIO,
@@ -587,22 +587,22 @@ class _Model:
     controls: tuple[_Control, ...] = ()
     attention: str = "auto_exact"
 
-    def with_native_attention(self, method: str | None) -> _Model:
-        # A Torch dense request means unquantized attention on a native model.
-        policy = "ck_int8" if method == "comfy_kitchen_int8" else "auto_exact"
-        return self if policy == self.attention else replace(self, attention=policy)
-
-    def with_device_limit(self, max_gpus: int) -> _Model:
+    def with_execution_preferences(self, *, max_gpus: int | None, attention: str | None) -> _Model:
+        policy = self.attention
+        if attention is not None:
+            policy = "ck_int8" if attention == "comfy_kitchen_int8" else "auto_exact"
         # Resolve once so the reservation plan and sampler see the same ceiling.
-        devices = 1
-        if max_gpus > 1 and device_hints_enabled():
+        devices = self.devices if max_gpus is None else 1
+        if max_gpus is not None and max_gpus > 1:
             if import_module("dinkster_runtime").cuda_visible_device_count() >= 2:
                 devices = 2
             else:
                 report_log(
                     "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
                 )
-        return self if devices == self.devices else replace(self, devices=devices)
+        if devices == self.devices and policy == self.attention:
+            return self
+        return replace(self, devices=devices, attention=policy)
 
     def with_native_lora(self, asset: Asset, strength: float) -> _Model:
         if not math.isfinite(strength):
@@ -943,6 +943,6 @@ class LoadNativeMiniMaxH3(Node):
         base = obtain_resident(_key("model_handle", model), load_model, ram_bytes=lambda _: 0)
         clip_key = json.dumps([_key("clip_handle", encoder), _key("tokenizer", tokenizer)])
         return cls.outputs(
-            MODEL=base.with_device_limit(devices),
+            MODEL=apply_model_preferences(base, max_gpus=devices),
             CLIP=obtain_resident(clip_key, load_clip, ram_bytes=lambda _: 0),
         )

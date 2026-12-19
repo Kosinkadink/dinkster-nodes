@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -19,7 +18,6 @@ from dinkster_api.v1 import (
     Output,
     Section,
     TypeExpr,
-    initialize_inference_process,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
@@ -28,7 +26,7 @@ from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
-from .device_routing import device_hints_enabled
+from .device_routing import apply_model_preferences
 
 _MAX_RESOLUTION = 16384
 
@@ -669,23 +667,5 @@ class ModelAttentionBackend(Node):
 
     @classmethod
     def execute(cls, *, model: Any, attention: str) -> Mapping[str, object]:
-        if not device_hints_enabled():
-            return cls.outputs(MODEL=model)
-        backends = {
-            "pytorch attention": "pytorch",
-            "comfy kitchen attention": "comfy_kitchen_int8",
-        }
-        prefer = getattr(model, "with_native_attention", None)
-        if prefer is not None:
-            return cls.outputs(MODEL=prefer(backends.get(attention)))
-        initialize_inference_process()
-        module = importlib.import_module("dinkster_inference.ldm.modules.attention")
-        function = module.get_attention_function(backends.get(attention), None)
-        if function is None:
-            logging.warning(
-                "Attention method '%s' is unavailable; using PyTorch attention.", attention
-            )
-            function = module.get_attention_function("pytorch")
-        result = model.clone()
-        result.set_model_optimized_attention(function)
-        return cls.outputs(MODEL=result)
+        method = "comfy_kitchen_int8" if attention == "comfy kitchen attention" else "pytorch"
+        return cls.outputs(MODEL=apply_model_preferences(model, attention=method))

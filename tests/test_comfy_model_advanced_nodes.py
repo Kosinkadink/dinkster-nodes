@@ -99,7 +99,7 @@ def test_disabled_device_hints_pass_through_without_loading_a_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
-    value = SimpleNamespace(clone=None, with_device_limit=None, cached_patcher_init=True)
+    value = SimpleNamespace(clone=None, cached_patcher_init=True)
     assert device_routing.MultiGPUWorkUnits.execute(model=value)["MODEL"] is value
     assert device_routing.SelectModelDevice.execute(model=value, device="gpu:1")["MODEL"] is value
     assert device_routing.SelectCLIPDevice.execute(clip=value, device="cpu")["CLIP"] is value
@@ -133,8 +133,8 @@ def test_attention_backend_resolves_pytorch_only_when_executing(
         assert state.initialized
         return runtime
 
-    monkeypatch.setattr(model_advanced, "importlib", SimpleNamespace(import_module=load))
-    monkeypatch.setattr(model_advanced, "initialize_inference_process", initialize)
+    monkeypatch.setattr(device_routing, "importlib", SimpleNamespace(import_module=load))
+    monkeypatch.setattr(device_routing, "initialize_inference_process", initialize)
     clone = SimpleNamespace(attention=None)
     clone.set_model_optimized_attention = lambda callback: setattr(clone, "attention", callback)
     original = SimpleNamespace(attention=None, clone=lambda: clone)
@@ -160,9 +160,9 @@ def test_portable_attention_uses_available_backend_or_pytorch_fallback(
     runtime = SimpleNamespace(
         get_attention_function=lambda name, default=None: functions.get(name, default)
     )
-    monkeypatch.setattr(model_advanced, "initialize_inference_process", lambda: None)
+    monkeypatch.setattr(device_routing, "initialize_inference_process", lambda: None)
     monkeypatch.setattr(
-        model_advanced, "importlib", SimpleNamespace(import_module=lambda name: runtime)
+        device_routing, "importlib", SimpleNamespace(import_module=lambda name: runtime)
     )
     clone = SimpleNamespace(attention=None)
     clone.set_model_optimized_attention = lambda callback: setattr(clone, "attention", callback)
