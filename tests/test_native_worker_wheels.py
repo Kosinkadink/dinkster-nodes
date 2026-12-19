@@ -14,8 +14,9 @@ from scripts.build_native_worker import build
 def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Path) -> None:
     import dinkster_llm
     import dinkster_minimax
+    from dinkster_llm.qwen3 import LoadQwen3
 
-    assert dinkster_llm.LoadQwen3 not in dinkster_llm.NODES
+    assert LoadQwen3 not in dinkster_llm.NODES
     assert dinkster_minimax.LoadNativeMiniMaxH3 not in dinkster_minimax.NODES
     standard = dinkster_minimax.MiniMaxH3ImageToVideo.schema()
     assert [i.id for i in standard.inputs if i.id.endswith("vae") and i.required] == ["vae"]
