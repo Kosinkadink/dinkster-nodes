@@ -15,7 +15,7 @@ from pathlib import Path
 import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
-RUNTIME = "dinkster-runtime[text]==0.1.3"
+RUNTIME = "dinkster-runtime[text]==0.1.4"
 CATALOGS = {
     "models": {
         "LoraLoaderModelOnly": "lora_loader_model_only",

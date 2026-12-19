@@ -138,13 +138,17 @@ def _prune_multigpu_collision(model: Any, primary_device: object) -> None:
 
 
 def apply_model_preferences(
-    model: Any, *, max_gpus: int | None = None, attention: str | None = None
+    model: Any,
+    *,
+    max_gpus: int | None = None,
+    attention: str | None = None,
+    strategy: str | None = None,
 ) -> Any:
     if not device_hints_enabled():
         return model
     prefer = getattr(model, "with_execution_preferences", None)
     if prefer is not None:
-        return prefer(max_gpus=max_gpus, attention=attention)
+        return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -156,7 +160,7 @@ def apply_model_preferences(
             function = module.get_attention_function("pytorch")
         model = model.clone()
         model.set_model_optimized_attention(function)
-    if max_gpus is None:
+    if max_gpus is None or strategy not in (None, "auto", "guidance"):
         return model
     if not getattr(model, "cached_patcher_init", None):
         logging.info("Ignoring GPU split: this loader cannot recreate model weights.")

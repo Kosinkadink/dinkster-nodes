@@ -586,8 +586,13 @@ class _Model:
     factor_bytes: int = 0
     controls: tuple[_Control, ...] = ()
     attention: str = "auto_exact"
+    strategy: str = "auto"
 
-    def with_execution_preferences(self, *, max_gpus: int | None, attention: str | None) -> _Model:
+    def with_execution_preferences(
+        self, *, max_gpus: int | None, attention: str | None, strategy: str | None
+    ) -> _Model:
+        if strategy is None:
+            strategy = self.strategy
         policy = self.attention
         if attention is not None:
             policy = "ck_int8" if attention == "comfy_kitchen_int8" else "auto_exact"
@@ -600,9 +605,9 @@ class _Model:
                 report_log(
                     "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
                 )
-        if devices == self.devices and policy == self.attention:
+        if devices == self.devices and policy == self.attention and strategy == self.strategy:
             return self
-        return replace(self, devices=devices, attention=policy)
+        return replace(self, devices=devices, attention=policy, strategy=strategy)
 
     def with_native_lora(self, asset: Asset, strength: float) -> _Model:
         if not math.isfinite(strength):
@@ -624,7 +629,7 @@ class _Model:
             self.host_bytes,
             self.devices,
             self.projection_bytes,
-            self.windows or {},
+            {"windows": self.windows, "strategy": self.strategy, "controlled": bool(self.controls)},
             self.largest_projection,
             self.blocks,
             self.scratch,
@@ -701,7 +706,14 @@ class _Model:
         active = planned_device_count()
         if active is None:
             active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
-                self.devices, steps, cfg, self.windows, video.shape, audio.shape
+                self.devices,
+                steps,
+                cfg,
+                self.windows,
+                video.shape,
+                audio.shape,
+                strategy=self.strategy,
+                controlled=bool(self.controls),
             )
         with native_pool.use_devices(active):
             engine = _engine(
@@ -715,14 +727,19 @@ class _Model:
                 "info",
                 f"Rust MiniMax H3: {sampler}, {active} of {self.devices} allowed GPUs, "
                 f"{'windowed' if self.windows else 'full clip'}, CFG {cfg:g}, "
-                f"attention policy {self.attention}.",
-                data={"deviceOrdinals": list(range(active)), "attentionPolicy": self.attention},
+                f"attention policy {self.attention}, preferred split {self.strategy}.",
+                data={
+                    "deviceOrdinals": list(range(active)),
+                    "attentionPolicy": self.attention,
+                    "preferredSplit": self.strategy,
+                },
             )
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
                 granted_devices=active,
                 attention=self.attention,
+                strategy=self.strategy,
                 prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],

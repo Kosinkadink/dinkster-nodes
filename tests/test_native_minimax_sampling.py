@@ -26,7 +26,7 @@ from dinkster_minimax import (
     MiniMaxH3ReferenceToVideo,
     native,
 )
-from dinkster_models.device_routing import MultiGPUWorkUnits
+from dinkster_models.device_routing import MultiGPUWorkUnits, apply_model_preferences
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_pack_helpers import native_memory
@@ -136,9 +136,7 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
     runtime = SimpleNamespace(
         DinksterDiffusionSampler=SimpleNamespace(
             lora_host_capacity=lambda path: {Path("first"): 12, Path("second"): 7}[path],
-            sampling_ranks=lambda devices, steps, cfg, windows, video, audio: (
-                1 if cfg == 1 else devices
-            ),
+            sampling_ranks=lambda devices, steps, cfg, **options: 1 if cfg == 1 else devices,
         ),
         cuda_device_capacity=lambda _: 8 << 30,
     )
@@ -482,8 +480,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
 
     class Sampler:
         @staticmethod
-        def sampling_ranks(devices, steps, cfg, windows, video, audio):
+        def sampling_ranks(devices, steps, cfg, windows, video, audio, strategy, controlled):
             assert (devices, steps) == (2, 2)
+            assert not controlled
+            if strategy == "sequence":
+                assert not windows and cfg == 1
+                return 2
             assert tuple(video) == (1, 24, 12, 8, 12) and tuple(audio) == (1, 32, 2, 65)
             if windows:
                 assert windows["temporal"]["context_length"] == 7
@@ -510,7 +512,11 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             policies.append(kw["attention"])
             assert kw["granted_devices"] == len(self.ordinals)
             assert self.ordinals == (
-                [0, 1] if (kw["windows"] and sequential < 2) or kw["cfg"] == 3 else [0]
+                [0, 1]
+                if (kw["windows"] and sequential < 2)
+                or kw["cfg"] == 3
+                or kw["strategy"] == "sequence"
+                else [0]
             )
             assert (kw["frames"], kw["height"], kw["width"], kw["audio_frames"]) == (12, 8, 12, 65)
             if kw["cancelled"] is not None and kw["cancelled"]():
@@ -598,7 +604,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
             assert ("vram:cuda:1" in {r.residency for r in requests}) == (
-                (model is windowed and sequential < 2) or cfg == 3
+                (model is windowed and sequential < 2) or cfg == 3 or model.strategy == "sequence"
             )
             expected = (0 if loads else 120) + (24 if cfg == 1 else 60)
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
@@ -626,6 +632,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     ):
         sample(windowed)
     assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
+    assert sample(apply_model_preferences(base, strategy="sequence")) == latent
     kitchen = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
     assert sample(kitchen["MODEL"]) == latent
     assert sample(single["MODEL"]) == latent

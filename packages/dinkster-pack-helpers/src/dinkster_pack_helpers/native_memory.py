@@ -457,8 +457,12 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             if not isinstance(shapes, Mapping) or not shapes:
                 raise ValueError("Missing native latent stream shapes")
             runtime = import_module("dinkster_runtime")
+            # Older model packs supply only the window specification.
+            options = cast(dict[str, object], detail)
+            if "windows" not in options:
+                options = {"windows": options}
             devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-                devices, steps, cfg, detail, **shapes
+                devices, steps, cfg, **options, **shapes
             )
         size += devices * (per_rank + control_bytes)
         if extra:
