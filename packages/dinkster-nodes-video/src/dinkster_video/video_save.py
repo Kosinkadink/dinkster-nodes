@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
 from fractions import Fraction
 from io import BytesIO
 from typing import Any, BinaryIO, cast
@@ -163,6 +164,64 @@ def _animated_import(
 
 def _switch(name: str, default: bool) -> Input:
     return Input(name, _BOOL, default=default, widget=BooleanWidget(label_on="on", label_off="off"))
+
+
+def _expression_input(source: MappingSource | None = None) -> InputFamilyMapping:
+    return InputFamilyMapping.from_members(
+        InputFamilyMember.build("a", inputs={"value": source} if source else {})
+    )
+
+
+def _crf_cases(case: ReplacementCase, default: int, ceiling: int) -> tuple[ReplacementCase, ...]:
+    assert case.when is not None
+    cap = ReplacementNode.build(
+        "dinkster.utilities.math_expression", values={"expression": f"min(a, {ceiling})"}
+    )
+    quality = ReplacementNode.build("dinkster.utilities.primitive_int", values={"value": default})
+    live = replace(
+        case,
+        nodes=(*(case.nodes or ()), ("cap", cap)),
+        links=(*case.links, ReplacementLink("cap:FLOAT", "format.crf")),
+    )
+    # Cases match in order. A live input takes precedence over its saved widget value.
+    return (
+        replace(
+            live,
+            when=ReplacementPredicate.all_of(
+                case.when, ReplacementPredicate.input_connected("crf")
+            ),
+            input_families=(("cap:values", _expression_input(MappingSource.link("crf"))),),
+        ),
+        replace(
+            live,
+            when=ReplacementPredicate.all_of(
+                case.when, ReplacementPredicate.input_controlled("crf")
+            ),
+            nodes=(*(live.nodes or ()), ("quality", quality)),
+            inputs=(*case.inputs, ("quality:value", MappingSource.copy("crf"))),
+            input_families=(("cap:values", _expression_input()),),
+            links=(*live.links, ReplacementLink("quality:INT", "cap:values.a")),
+        ),
+        replace(
+            case,
+            when=ReplacementPredicate.all_of(
+                case.when, ReplacementPredicate.not_(ReplacementPredicate.value_present("crf"))
+            ),
+            inputs=(*case.inputs, ("format.crf", MappingSource.constant(default))),
+        ),
+        # The rule language has equality but no numeric comparisons. VHS CRF is an integer 0..100.
+        replace(
+            case,
+            when=ReplacementPredicate.all_of(
+                case.when,
+                ReplacementPredicate.any_of(
+                    *(ReplacementPredicate.value_equals("crf", n) for n in range(ceiling + 1))
+                ),
+            ),
+            inputs=(*case.inputs, ("format.crf", MappingSource.from_value("crf"))),
+        ),
+        replace(case, inputs=(*case.inputs, ("format.crf", MappingSource.constant(ceiling)))),
+    )
 
 
 def _vhs_combine_rule() -> ReplacementRule:
@@ -525,30 +584,6 @@ def _vhs_combine_rule() -> ReplacementRule:
                                         "trim_to_audio": MappingSource.copy("trim_to_audio"),
                                     }
                                 )
-                            if codec in ("h264", "h265", "av1", "vp9"):
-                                ceiling = 51 if codec in ("h264", "h265") else 63
-                                nodes["quality"] = ReplacementNode.build(
-                                    "dinkster.utilities.primitive_int",
-                                    values={
-                                        "value": {
-                                            "video/h264-mp4": 19,
-                                            "video/h265-mp4": 22,
-                                            "video/av1-webm": 23,
-                                            "video/webm": 20,
-                                        }.get(source_format or "", 24 if codec == "av1" else 18)
-                                    },
-                                )
-                                nodes["cap"] = ReplacementNode.build(
-                                    "dinkster.utilities.math_expression",
-                                    values={"expression": f"min(a, {ceiling})"},
-                                )
-                                mapped["quality:value"] = MappingSource.copy("crf")
-                                links.extend(
-                                    (
-                                        ReplacementLink("quality:INT", "cap:values.a"),
-                                        ReplacementLink("cap:FLOAT", "format.crf"),
-                                    )
-                                )
                             if dither is not None:
                                 mapped["format.dither"] = MappingSource.constant(dither)
                             if codec == "webp":
@@ -596,26 +631,32 @@ def _vhs_combine_rule() -> ReplacementRule:
                                 inputs=("vae",),
                             )
                         )
-                    cases.append(
-                        ReplacementCase.build(
-                            target,
-                            when=ReplacementPredicate.all_of(*when) if when else None,
-                            nodes=nodes,
-                            links=tuple(links),
-                            input_families={
-                                f"{name}:values": InputFamilyMapping.from_members(
-                                    InputFamilyMember.build("a", inputs={})
-                                )
-                                for name in ("cap", "plays")
-                                if name in nodes
-                            },
-                            slot_variants=variants,
-                            inputs=mapped,
-                            warning=warning.strip(),
-                            discard_inputs=("vae",) if not decode else (),
-                            notices=tuple(notices),
-                        )
+                    case = ReplacementCase.build(
+                        target,
+                        when=ReplacementPredicate.all_of(*when) if when else None,
+                        nodes=nodes,
+                        links=tuple(links),
+                        input_families={"plays:values": _expression_input()}
+                        if "plays" in nodes
+                        else {},
+                        slot_variants=variants,
+                        inputs=mapped,
+                        warning=warning.strip(),
+                        discard_inputs=("vae",) if not decode else (),
+                        notices=tuple(notices),
                     )
+                    if codec in ("h264", "h265", "av1", "vp9"):
+                        default = {
+                            "video/h264-mp4": 19,
+                            "video/h265-mp4": 22,
+                            "video/av1-webm": 23,
+                            "video/webm": 20,
+                        }.get(source_format or "", 24 if codec == "av1" else 18)
+                        cases.extend(
+                            _crf_cases(case, default, 51 if codec in ("h264", "h265") else 63)
+                        )
+                    else:
+                        cases.append(case)
     return ReplacementRule(
         "VHS_VideoCombine",
         migration=ReplacementMigration(
