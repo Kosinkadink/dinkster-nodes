@@ -61,6 +61,7 @@ class ConditioningStableAudio(Node):
                 Output("positive", _CONDITIONING),
                 Output("negative", _CONDITIONING),
             ),
+            display_name="Conditioning Stable Audio",
         )
         return with_identity_replacement(schema, "ConditioningStableAudio")
 

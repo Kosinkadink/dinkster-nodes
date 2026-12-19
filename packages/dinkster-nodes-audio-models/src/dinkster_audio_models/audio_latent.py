@@ -45,7 +45,7 @@ class EmptyAceStepLatentAudio(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.audio.models.empty_ace_step_latent_audio",
-            display_name="Empty Ace Step 1.0 Latent Audio",
+            display_name="Empty ACE-Step 1.0 Latent Audio",
             category="model/latent/ace",
             body=(
                 *_duration_inputs(
@@ -53,6 +53,7 @@ class EmptyAceStepLatentAudio(Node):
                 ),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            search_terms=("Empty Ace Step 1.0 Latent Audio",),
         )
         return with_identity_replacement(schema, "EmptyAceStepLatentAudio")
 
@@ -85,7 +86,7 @@ class EmptyAceStep15LatentAudio(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.audio.models.empty_ace_step1_5_latent_audio",
-            display_name="Empty Ace Step 1.5 Latent Audio",
+            display_name="Empty ACE-Step 1.5 Latent Audio",
             category="model/latent/ace",
             body=(
                 *_duration_inputs(
@@ -93,6 +94,7 @@ class EmptyAceStep15LatentAudio(Node):
                 ),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            search_terms=("Empty Ace Step 1.5 Latent Audio",),
         )
         return with_identity_replacement(schema, "EmptyAceStep1.5LatentAudio")
 

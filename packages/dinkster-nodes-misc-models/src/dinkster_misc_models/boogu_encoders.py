@@ -62,6 +62,7 @@ class TextEncodeBooguEdit(Node):
                 Output("negative", _CONDITIONING),
             ),
             occupies=("gpu",),
+            display_name="Text Encode Boogu Edit",
         )
         return with_identity_replacement(schema, "TextEncodeBooguEdit")
 

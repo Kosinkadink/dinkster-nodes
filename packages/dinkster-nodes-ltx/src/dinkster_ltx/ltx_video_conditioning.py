@@ -94,6 +94,7 @@ class LTXVImgToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="LTXV Image to Video",
         )
         return with_identity_replacement(schema, "LTXVImgToVideo")
 
@@ -152,6 +153,7 @@ class LTXVImgToVideoInplace(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="LTXV Image to Video in Place",
         )
         return with_identity_replacement(schema, "LTXVImgToVideoInplace")
 
@@ -197,6 +199,7 @@ class LTXVConditioning(Node):
                 Output("positive", _CONDITIONING, label="positive"),
                 Output("negative", _CONDITIONING, label="negative"),
             ),
+            display_name="LTXV Conditioning",
         )
         return with_identity_replacement(schema, "LTXVConditioning")
 
@@ -228,6 +231,7 @@ class LTXVCropGuides(Node):
                 Output("negative", _CONDITIONING, label="negative"),
                 Output("latent", _LATENT, label="latent"),
             ),
+            display_name="LTXV Crop Guides",
         )
         return with_identity_replacement(schema, "LTXVCropGuides")
 

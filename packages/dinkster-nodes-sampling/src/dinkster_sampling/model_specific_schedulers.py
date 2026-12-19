@@ -92,6 +92,7 @@ class AlignYourStepsScheduler(Node):
                     ),
                     Output("SIGMAS", TypeExpr.concrete(SIGMAS_TYPE)),
                 ),
+                display_name="Align Your Steps Scheduler",
             ),
             "AlignYourStepsScheduler",
         )
@@ -3723,6 +3724,7 @@ class GITSScheduler(Node):
                     ),
                     Output("SIGMAS", TypeExpr.concrete(SIGMAS_TYPE)),
                 ),
+                display_name="GITS Scheduler",
             ),
             "GITSScheduler",
         )
@@ -3845,6 +3847,7 @@ class OptimalStepsScheduler(Node):
                     ),
                     Output("SIGMAS", TypeExpr.concrete(SIGMAS_TYPE)),
                 ),
+                display_name="Optimal Steps Scheduler",
             ),
             "OptimalStepsScheduler",
         )

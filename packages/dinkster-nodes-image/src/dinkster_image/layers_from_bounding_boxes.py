@@ -90,7 +90,7 @@ class LayersFromBoundingBoxes(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.image.layers_from_bounding_boxes",
-            display_name="Layers From Bounding Boxes",
+            display_name="Layers from Bounding Boxes",
             category="image",
             search_terms=(
                 "LayersFromBoundingBoxes",

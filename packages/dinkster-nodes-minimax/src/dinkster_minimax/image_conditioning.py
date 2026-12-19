@@ -91,7 +91,7 @@ class MiniMaxH3ImageConditioning(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.minimax.mini_max_h3_image_conditioning",
-                display_name="MiniMax H3 image conditioning",
+                display_name="MiniMax H3 Image Conditioning",
                 category="model/conditioning/minimax",
                 description=(
                     "Text-to-image, or with images an edit guided by them. "
@@ -191,7 +191,7 @@ class PH3ImageConditioning(Node):
             replace(
                 schema,
                 node_type="dinkster.minimax.ph3_image_conditioning",
-                display_name="PH3 image conditioning",
+                display_name="PH3 Image Conditioning",
                 body=body,
                 replacements=(),
                 description=(

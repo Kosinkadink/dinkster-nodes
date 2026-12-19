@@ -1,16 +1,16 @@
 {
   "nodes": {
     "dinkster.minimax.mini_max_h3_context_windows": {
-      "displayName": "MiniMax H3 context windows"
+      "displayName": "MiniMax H3 Context Windows"
     },
     "dinkster.minimax.mini_max_h3_image_conditioning": {
-      "displayName": "MiniMax H3 image conditioning"
+      "displayName": "MiniMax H3 Image Conditioning"
     },
     "dinkster.minimax.mini_max_h3_latent_upscale_with_model": {
-      "displayName": "MiniMax H3 latent upscale with model"
+      "displayName": "MiniMax H3 Latent Upscale with Model"
     },
     "dinkster.minimax.ph3_image_conditioning": {
-      "displayName": "PH3 image conditioning"
+      "displayName": "PH3 Image Conditioning"
     },
     "dinkster.minimax.empty_mini_max_h3_latent_av": {
       "displayName": "Empty MiniMax H3 AV Latent"
@@ -31,7 +31,7 @@
       "displayName": "MiniMax H3 Reference to Video"
     },
     "dinkster.minimax.mini_max_h3_sigma_shift": {
-      "displayName": "ModelSamplingMiniMaxH3"
+      "displayName": "Model Sampling MiniMax H3"
     },
     "dinkster.minimax.mini_max_music3_text_encode": {
       "displayName": "MiniMax Music3 Text Encode"

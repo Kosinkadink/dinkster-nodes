@@ -1,13 +1,13 @@
 {
   "nodes": {
     "dinkster.audio.models.conditioning_stable_audio": {
-      "displayName": "ConditioningStableAudio"
+      "displayName": "Conditioning Stable Audio"
     },
     "dinkster.audio.models.empty_ace_step1_5_latent_audio": {
-      "displayName": "Empty Ace Step 1.5 Latent Audio"
+      "displayName": "Empty ACE-Step 1.5 Latent Audio"
     },
     "dinkster.audio.models.empty_ace_step_latent_audio": {
-      "displayName": "Empty Ace Step 1.0 Latent Audio"
+      "displayName": "Empty ACE-Step 1.0 Latent Audio"
     },
     "dinkster.audio.models.empty_yu_e2_latent_audio": {
       "displayName": "Empty YuE2 Latent Audio"
@@ -16,10 +16,10 @@
       "displayName": "SheetSage2 Audio to ABC"
     },
     "dinkster.audio.models.text_encode_ace_step_audio": {
-      "displayName": "TextEncodeAceStepAudio"
+      "displayName": "Text Encode ACE-Step Audio"
     },
     "dinkster.audio.models.text_encode_ace_step_audio1_5": {
-      "displayName": "TextEncodeAceStepAudio1.5"
+      "displayName": "Text Encode ACE-Step Audio 1.5"
     },
     "dinkster.audio.models.yu_e2_generate_abc": {
       "displayName": "YuE2 Generate ABC"

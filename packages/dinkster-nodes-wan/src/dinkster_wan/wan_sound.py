@@ -183,6 +183,7 @@ class WanSoundImageToVideo(Node):
                 Input("ref_motion", _IMAGE, required=False),
                 *_OUTPUTS,
             ),
+            display_name="Wan Sound Image to Video",
         )
         return with_identity_replacement(schema, "WanSoundImageToVideo")
 
@@ -234,6 +235,7 @@ class WanSoundImageToVideoExtend(Node):
                 Input("control_video", _IMAGE, required=False),
                 *_OUTPUTS,
             ),
+            display_name="Wan Sound Image to Video Extend",
         )
         return with_identity_replacement(schema, "WanSoundImageToVideoExtend")
 
@@ -297,6 +299,7 @@ class WanHuMoImageToVideo(Node):
                 *_OUTPUTS,
             ),
             occupies=("gpu",),
+            display_name="Wan HuMo Image to Video",
         )
         return with_identity_replacement(schema, "WanHuMoImageToVideo")
 

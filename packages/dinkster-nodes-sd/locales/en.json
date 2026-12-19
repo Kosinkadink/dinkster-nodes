@@ -10,7 +10,7 @@
       "displayName": "CLIP Text Encode (SDXL Refiner)"
     },
     "dinkster.sd.empty_sd3_latent_image": {
-      "displayName": "EmptySD3LatentImage"
+      "displayName": "Empty SD3 Latent Image"
     },
     "dinkster.sd.gligen_loader": {
       "displayName": "Load GLIGEN Model"
@@ -19,10 +19,10 @@
       "displayName": "Apply GLIGEN Text Box"
     },
     "dinkster.sd.image_only_checkpoint_loader": {
-      "displayName": "Load Checkpoint Image Only (img2vid model)"
+      "displayName": "Load Checkpoint Image Only (Image to Video Model)"
     },
     "dinkster.sd.image_only_checkpoint_save": {
-      "displayName": "ImageOnlyCheckpointSave"
+      "displayName": "Image Only Checkpoint Save"
     },
     "dinkster.sd.photo_maker_encode": {
       "displayName": "PhotoMaker Encode"
@@ -31,40 +31,40 @@
       "displayName": "Load PhotoMaker Model"
     },
     "dinkster.sd.sd_4_x_upscale_conditioning": {
-      "displayName": "SD_4XUpscale_Conditioning"
+      "displayName": "SD 4X Upscale Conditioning"
     },
     "dinkster.sd.sv3_d_conditioning": {
-      "displayName": "SV3D_Conditioning"
+      "displayName": "SV3D Conditioning"
     },
     "dinkster.sd.svd_img2vid_conditioning": {
-      "displayName": "SVD_img2vid_Conditioning"
+      "displayName": "SVD Image to Video Conditioning"
     },
     "dinkster.sd.skip_layer_guidance_sd3": {
-      "displayName": "SkipLayerGuidanceSD3"
+      "displayName": "Skip Layer Guidance SD3"
     },
     "dinkster.sd.stable_cascade_empty_latent_image": {
       "displayName": "Empty Stable Cascade Latent Image"
     },
     "dinkster.sd.stable_cascade_stage_b_conditioning": {
-      "displayName": "StableCascade_StageB_Conditioning"
+      "displayName": "Stable Cascade Stage B Conditioning"
     },
     "dinkster.sd.stable_cascade_stage_c_vae_encode": {
       "displayName": "Stable Cascade Stage C VAE Encode"
     },
     "dinkster.sd.stable_cascade_super_resolution_controlnet": {
-      "displayName": "StableCascade_SuperResolutionControlnet"
+      "displayName": "Stable Cascade Super Resolution ControlNet"
     },
     "dinkster.sd.stable_zero123_conditioning": {
-      "displayName": "StableZero123_Conditioning"
+      "displayName": "Stable Zero123 Conditioning"
     },
     "dinkster.sd.stable_zero123_conditioning_batched": {
-      "displayName": "StableZero123_Conditioning_Batched"
+      "displayName": "Stable Zero123 Conditioning Batched"
     },
     "dinkster.sd.un_clip_checkpoint_loader": {
       "displayName": "Load unCLIP Checkpoint"
     },
     "dinkster.sd.un_clip_conditioning": {
-      "displayName": "unCLIPConditioning"
+      "displayName": "unCLIP Conditioning"
     }
   },
   "searchTerms": {

@@ -115,6 +115,7 @@ class WanDancerPadKeyframes(Node):
                 Output("keyframes_mask", _MASK, tooltip="Mask indicating valid frames"),
                 Output("audio_segment", _AUDIO, tooltip="Audio segment for this video segment"),
             ),
+            display_name="WanDancer Pad Keyframes",
         )
         return with_identity_replacement(schema, "WanDancerPadKeyframes")
 
@@ -168,6 +169,7 @@ class WanDancerPadKeyframesList(Node):
                     tooltip="Audio segment for each video segment",
                 ),
             ),
+            display_name="WanDancer Pad Keyframes List",
         )
         return with_identity_replacement(schema, "WanDancerPadKeyframesList")
 

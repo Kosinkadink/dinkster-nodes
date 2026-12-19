@@ -90,6 +90,7 @@ class WanDancerVideo(Node):
                 ),
             ),
             occupies=("gpu",),
+            display_name="WanDancer Video",
         )
         return with_identity_replacement(schema, "WanDancerVideo")
 

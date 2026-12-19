@@ -4,7 +4,7 @@
       "displayName": "Load Audio Encoder"
     },
     "dinkster.conditioning.audio_encoder_encode": {
-      "displayName": "AudioEncoderEncode"
+      "displayName": "Audio Encoder Encode"
     },
     "dinkster.conditioning.clip_text_encode": {
       "displayName": "CLIP Text Encode (Prompt)"
@@ -19,7 +19,7 @@
       "displayName": "Apply Style Model"
     },
     "dinkster.conditioning.clip_text_encode_controlnet": {
-      "displayName": "CLIP Text Encode (Controlnet)"
+      "displayName": "CLIP Text Encode (ControlNet)"
     },
     "dinkster.conditioning.t5_tokenizer_options": {
       "displayName": "T5 Tokenizer Options"
@@ -31,7 +31,7 @@
       "displayName": "Conditioning (Combine)"
     },
     "dinkster.conditioning.conditioning_concat": {
-      "displayName": "Conditioning (Concat)"
+      "displayName": "Conditioning (Concatenate)"
     },
     "dinkster.conditioning.conditioning_multiply": {
       "displayName": "Conditioning (Multiply)"
@@ -55,7 +55,7 @@
       "displayName": "Conditioning Zero Out"
     },
     "dinkster.conditioning.conditioning_set_timestep_range": {
-      "displayName": "ConditioningSetTimestepRange"
+      "displayName": "Conditioning Set Timestep Range"
     },
     "dinkster.conditioning.pi_d_conditioning": {
       "displayName": "PiD Conditioning"
@@ -67,7 +67,7 @@
       "displayName": "Set Reference Multi Latent"
     },
     "dinkster.conditioning.inpaint_model_conditioning": {
-      "displayName": "InpaintModelConditioning"
+      "displayName": "Inpaint Model Conditioning"
     },
     "dinkster.conditioning.control_net_apply_advanced": {
       "displayName": "Apply ControlNet"

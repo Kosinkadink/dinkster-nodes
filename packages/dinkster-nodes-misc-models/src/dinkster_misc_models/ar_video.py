@@ -81,6 +81,7 @@ class ARVideoI2V(Node):
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
             occupies=("gpu",),
+            display_name="AR Video I2V",
         )
         return with_identity_replacement(schema, "ARVideoI2V")
 

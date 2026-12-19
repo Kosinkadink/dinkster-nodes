@@ -86,12 +86,15 @@ def _outputs(
     return {"output": output, "denoised_output": denoised}
 
 
-def _schema(node_type: str, inputs: tuple[Input | Section, ...]) -> NodeSchema:
+def _schema(
+    node_type: str, inputs: tuple[Input | Section, ...], *, display_name: str = ""
+) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         category="model/sampling/custom",
         body=(*inputs, Output("output", _LATENT), Output("denoised_output", _LATENT)),
         occupies=("gpu",),
+        display_name=display_name,
     )
 
 
@@ -136,6 +139,7 @@ class SamplerCustom(Node):
                         ),
                     ),
                 ),
+                display_name="Sampler Custom",
             ),
             "SamplerCustom",
         )
@@ -193,6 +197,7 @@ class SamplerCustomAdvanced(Node):
                     Input("sigmas", _SIGMAS),
                     Input("latent_image", _LATENT),
                 ),
+                display_name="Sampler Custom Advanced",
             ),
             "SamplerCustomAdvanced",
         )

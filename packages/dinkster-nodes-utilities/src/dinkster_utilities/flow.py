@@ -59,7 +59,7 @@ class OrElse(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.utilities.or_else",
-            display_name="Or else",
+            display_name="Or Else",
             category="utilities/flow",
             description="Gives the first input, top to bottom, that has a value.",
             mirror_bindings={"held": MirrorBinding("values", shape="list", members=True)},
@@ -111,7 +111,7 @@ class HasValue(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.utilities.has_value",
-            display_name="Has value",
+            display_name="Has Value",
             category="utilities/flow",
             description="Yes when the input has a value, No when it is nothing.",
             mirror_bindings={

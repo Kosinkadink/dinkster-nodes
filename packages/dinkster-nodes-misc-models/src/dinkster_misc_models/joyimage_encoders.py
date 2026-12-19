@@ -118,6 +118,7 @@ class TextEncodeJoyImageEdit(Node):
                 Output("CONDITIONING", _CONDITIONING),
             ),
             occupies=("gpu",),
+            display_name="Text Encode JoyImage Edit",
         )
         return with_identity_replacement(schema, "TextEncodeJoyImageEdit")
 

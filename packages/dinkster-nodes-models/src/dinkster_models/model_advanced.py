@@ -71,6 +71,7 @@ def _sampling_schema(
     inputs: tuple[Input | Section, ...],
     *,
     search_terms: tuple[str, ...] = (),
+    display_name: str = "",
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
@@ -81,6 +82,7 @@ def _sampling_schema(
             *inputs,
             Output("MODEL", _MODEL),
         ),
+        display_name=display_name,
     )
 
 
@@ -121,6 +123,7 @@ class ModelSamplingDiscrete(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Discrete",
             ),
             "ModelSamplingDiscrete",
         )
@@ -220,6 +223,7 @@ class ModelSamplingContinuousEDM(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Continuous EDM",
             ),
             "ModelSamplingContinuousEDM",
         )
@@ -275,6 +279,7 @@ class ModelSamplingContinuousV(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Continuous V",
             ),
             "ModelSamplingContinuousV",
         )
@@ -300,6 +305,7 @@ class ModelSamplingStableCascade(Node):
                 "dinkster.models.model_sampling_stable_cascade",
                 "model/patch/stable cascade",
                 (_float("shift", 2.0),),
+                display_name="Model Sampling Stable Cascade",
             ),
             "ModelSamplingStableCascade",
         )
@@ -321,6 +327,7 @@ class ModelSamplingSD3(Node):
                 "dinkster.models.model_sampling_sd3",
                 "model/patch/stable diffusion",
                 (_float("shift", 3.0),),
+                display_name="Model Sampling SD3",
             ),
             "ModelSamplingSD3",
         )
@@ -378,6 +385,7 @@ class ModelSamplingAuraFlow(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling AuraFlow",
             ),
             "ModelSamplingAuraFlow",
         )
@@ -423,6 +431,7 @@ class ModelSamplingFlux(Node):
                         ),
                     ),
                 ),
+                display_name="Model Sampling Flux",
             ),
             "ModelSamplingFlux",
         )
@@ -460,6 +469,7 @@ class ModelNoiseScale(Node):
                         widget=NumberWidget(min=0.0, max=64.0, step=0.01),
                     ),
                 ),
+                display_name="Model Noise Scale",
             ),
             "ModelNoiseScale",
         )
@@ -490,6 +500,7 @@ class RescaleCFG(Node):
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
                 ),
+                display_name="Rescale CFG",
             ),
             "RescaleCFG",
         )
@@ -555,6 +566,7 @@ class ModelComputeDtype(Node):
                     ),
                 ),
                 search_terms=("model precision", "change dtype"),
+                display_name="Model Compute Data Type",
             ),
             "ModelComputeDtype",
         )
@@ -578,7 +590,7 @@ class VAEComputeDtype(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.vae_compute_dtype",
-                display_name="VAE calculation format",
+                display_name="VAE Calculation Format",
                 category="advanced/debug",
                 description=(
                     "Chooses the number format used to encode and decode images with this VAE. "

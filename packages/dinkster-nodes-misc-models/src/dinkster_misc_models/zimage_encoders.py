@@ -60,6 +60,7 @@ class TextEncodeZImageOmni(Node):
                 Output("CONDITIONING", _CONDITIONING),
             ),
             occupies=("gpu",),
+            display_name="Text Encode Z-Image Omni",
         )
         return with_identity_replacement(schema, "TextEncodeZImageOmni")
 

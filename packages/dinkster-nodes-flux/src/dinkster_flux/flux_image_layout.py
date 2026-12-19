@@ -55,6 +55,7 @@ class FluxKontextImageScale(Node):
                 Input("image", _IMAGE),
                 Output("IMAGE", _IMAGE),
             ),
+            display_name="Flux Kontext Image Scale",
         )
         return with_identity_replacement(schema, "FluxKontextImageScale")
 

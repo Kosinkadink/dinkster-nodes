@@ -36,7 +36,7 @@ class VideoDeflicker(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.video.deflicker",
-            display_name="Video deflicker",
+            display_name="Video Deflicker",
             category="video",
             search_terms=("temporal consistency", "flicker", "stabilize"),
             description=(

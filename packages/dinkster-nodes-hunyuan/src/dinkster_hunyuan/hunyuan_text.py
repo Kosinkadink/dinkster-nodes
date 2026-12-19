@@ -100,6 +100,7 @@ class TextEncodeHunyuanVideo_ImageToVideo(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Text Encode Hunyuan Video Image to Video",
         )
         return with_identity_replacement(schema, "TextEncodeHunyuanVideo_ImageToVideo")
 

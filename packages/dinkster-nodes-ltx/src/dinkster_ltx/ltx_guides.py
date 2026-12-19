@@ -335,6 +335,7 @@ class LTXVAddGuide(Node):
                 Output("negative", conditioning, label="negative"),
                 Output("latent", latent, label="latent"),
             ),
+            display_name="LTXV Add Guide",
         )
         return with_identity_replacement(schema, "LTXVAddGuide")
 

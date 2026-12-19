@@ -4,16 +4,16 @@
       "displayName": "Generate Text"
     },
     "dinkster.llm.text_generate_v2": {
-      "displayName": "Generate text with media"
+      "displayName": "Generate Text with Media"
     },
     "dinkster.llm.open_model_state": {
-      "displayName": "Load or create model state"
+      "displayName": "Load or Create Model State"
     },
     "dinkster.llm.save_model_state": {
-      "displayName": "Save model state"
+      "displayName": "Save Model State"
     },
     "dinkster.llm.wevisone_detect": {
-      "displayName": "WeVisOne-VL detect"
+      "displayName": "WeVisOne-VL Detect"
     }
   },
   "searchTerms": {

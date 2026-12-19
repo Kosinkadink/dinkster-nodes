@@ -80,6 +80,7 @@ class AudioEncoderEncode(Node):
                     Output("AUDIO_ENCODER_OUTPUT", TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)),
                 ),
                 occupies=("gpu",),
+                display_name="Audio Encoder Encode",
             ),
             "AudioEncoderEncode",
         )

@@ -54,6 +54,7 @@ class WanDancerEncodeAudio(Node):
                     "frames. Used in the prompt.",
                 ),
             ),
+            display_name="WanDancer Encode Audio",
         )
         return with_identity_replacement(schema, "WanDancerEncodeAudio")
 

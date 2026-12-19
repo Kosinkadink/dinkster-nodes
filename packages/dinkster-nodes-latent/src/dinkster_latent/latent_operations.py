@@ -58,6 +58,7 @@ class LatentApplyOperation(Node):
                     Input("operation", _OPERATION),
                     Output("LATENT", _LATENT),
                 ),
+                display_name="Latent Apply Operation",
             ),
             "LatentApplyOperation",
         )
@@ -84,6 +85,7 @@ class LatentApplyOperationCFG(Node):
                     _float("end_percent", 1.0, 0.0, 1.0, 0.001, optional=True),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Latent Apply Operation CFG",
             ),
             "LatentApplyOperationCFG",
         )
@@ -159,6 +161,7 @@ class LatentOperationTonemapReinhard(Node):
                     _float("multiplier", 1.0, 0.0, 100.0, 0.01),
                     Output("LATENT_OPERATION", _OPERATION),
                 ),
+                display_name="Latent Operation Tonemap Reinhard",
             ),
             "LatentOperationTonemapReinhard",
         )
@@ -218,6 +221,7 @@ class LatentOperationSharpen(Node):
                     ),
                     Output("LATENT_OPERATION", _OPERATION),
                 ),
+                display_name="Latent Operation Sharpen",
             ),
             "LatentOperationSharpen",
         )

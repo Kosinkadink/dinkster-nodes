@@ -188,7 +188,7 @@ class GetItemFromList(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.utilities.get_item_from_list",
-            display_name="Get Item From List",
+            display_name="Get Item from List",
             category="utilities",
             host_role=HostRoleSpec("get-item", {"list": "list", "item": "item", "index": "index"}),
             mirror_bindings={

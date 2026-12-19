@@ -52,6 +52,7 @@ class EmptyMochiLatentVideo(Node):
                 ),
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE)),
             ),
+            display_name="Empty Mochi Latent Video",
         )
         return with_identity_replacement(schema, "EmptyMochiLatentVideo")
 

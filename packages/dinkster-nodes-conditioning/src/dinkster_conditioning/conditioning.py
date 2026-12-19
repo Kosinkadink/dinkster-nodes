@@ -51,7 +51,13 @@ def _number(
     )
 
 
-def _schema(node_type: str, display_name: str, inputs: tuple[Input, ...]) -> NodeSchema:
+def _schema(
+    node_type: str,
+    display_name: str,
+    inputs: tuple[Input, ...],
+    *,
+    search_terms: tuple[str, ...] = (),
+) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         display_name=display_name,
@@ -60,6 +66,7 @@ def _schema(node_type: str, display_name: str, inputs: tuple[Input, ...]) -> Nod
             *inputs,
             Output("CONDITIONING", _CONDITIONING),
         ),
+        search_terms=search_terms,
     )
 
 
@@ -221,11 +228,12 @@ class ConditioningConcat(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.conditioning.conditioning_concat",
-                "Conditioning (Concat)",
+                "Conditioning (Concatenate)",
                 (
                     Input("conditioning_to", _CONDITIONING),
                     Input("conditioning_from", _CONDITIONING),
                 ),
+                search_terms=("Conditioning (Concat)",),
             ),
             "ConditioningConcat",
         )
@@ -498,7 +506,7 @@ class ConditioningSetTimestepRange(Node):
         return with_identity_replacement(
             _schema(
                 "dinkster.conditioning.conditioning_set_timestep_range",
-                "",
+                "Conditioning Set Timestep Range",
                 (
                     Input("conditioning", _CONDITIONING),
                     _number("start", _FLOAT, 0.0, 0.0, 1.0, 0.001),

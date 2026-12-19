@@ -167,7 +167,7 @@ class SenseNovaConditioning(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.hidream.sense_nova_conditioning",
-                display_name="SenseNova conditioning",
+                display_name="SenseNova Conditioning",
                 category="model/sampling/sensenova",
                 description=(
                     "Encode reference images, image thinking, interleaved text or self-correction. "
@@ -325,7 +325,7 @@ class SenseNovaInterleaveDecode(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.hidream.sense_nova_interleave_decode",
-                display_name="SenseNova interleave decode",
+                display_name="SenseNova Interleave Decode",
                 category="model/sampling/sensenova",
                 description=(
                     "Extract text, images and thinking from SenseNova interleave history. "

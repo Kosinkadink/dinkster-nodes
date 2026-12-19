@@ -38,7 +38,7 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.hunyuan.hunyuan_video15_latent_upscale_with_model",
-            display_name="Hunyuan Video 1.5 Latent Upscale With Model",
+            display_name="Hunyuan Video 1.5 Latent Upscale with Model",
             category="model/latent/hunyuan video",
             body=(
                 Input("model", _LATENT_UPSCALE_MODEL),

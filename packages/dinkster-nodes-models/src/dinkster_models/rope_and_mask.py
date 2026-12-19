@@ -67,6 +67,7 @@ class ScaleROPE(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Scale ROPE",
             ),
             "ScaleROPE",
         )

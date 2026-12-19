@@ -62,6 +62,7 @@ class SkipLayerGuidanceSD3(Node):
                 ),
                 Output("MODEL", _MODEL),
             ),
+            display_name="Skip Layer Guidance SD3",
         )
         return with_identity_replacement(schema, "SkipLayerGuidanceSD3")
 

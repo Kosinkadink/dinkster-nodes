@@ -102,6 +102,7 @@ class TextEncodeFibo2(Node):
                 Output("negative", _CONDITIONING),
             ),
             occupies=("gpu",),
+            display_name="Text Encode Fibo2",
         )
         return with_identity_replacement(schema, "TextEncodeFibo2")
 

@@ -234,6 +234,7 @@ class WanTrackToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="Wan Track to Video",
         )
         return with_identity_replacement(schema, "WanTrackToVideo")
 
