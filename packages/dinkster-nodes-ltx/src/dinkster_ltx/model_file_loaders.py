@@ -38,7 +38,12 @@ class LTXVAudioVAELoader(Node):
             display_name="Load LTXV Audio VAE",
             category="model/loaders",
             body=(
-                _asset("ckpt_name", "model/checkpoint", doc="Audio VAE checkpoint to load."),
+                _asset(
+                    "ckpt_name",
+                    "model/checkpoint",
+                    label="ckpt",
+                    doc="Audio VAE checkpoint to load.",
+                ),
                 Output("VAE", _VAE, label="audio vae"),
             ),
         )
@@ -69,7 +74,7 @@ class LTXAVTextEncoderLoader(Node):
             description="Recipes:\nltxav: gemma 3 12B or matching gemma 4 model",
             body=(
                 _asset("text_encoder", "model/text-encoder"),
-                _asset("ckpt_name", "model/checkpoint"),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
                 Section(
                     "advanced",
                     label="Advanced",

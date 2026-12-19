@@ -147,6 +147,7 @@ class PhotoMakerLoader(Node):
                 Input(
                     "photomaker_model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="PhotoMaker",
                     widget=AssetWidget(kind="model/photomaker"),
                 ),
                 Output("PHOTOMAKER", TypeExpr.concrete(PHOTOMAKER_TYPE)),

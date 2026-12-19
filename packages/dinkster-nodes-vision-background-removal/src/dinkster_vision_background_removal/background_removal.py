@@ -38,6 +38,7 @@ class LoadBackgroundRemovalModel(Node):
                 Input(
                     "bg_removal_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     widget=AssetWidget(kind="model/background-removal"),
                     tooltip="The model used to remove backgrounds from images",
                 ),

@@ -36,6 +36,7 @@ class LoadMoGeModel(Node):
                 Input(
                     "model_name",
                     TypeExpr.concrete(ASSET_TYPE),
+                    label="model",
                     widget=AssetWidget(
                         kind="model/geometry-estimation", accept=("application/octet-stream",)
                     ),

@@ -232,6 +232,7 @@ class CheckpointLoaderSimple(Node):
                     _asset(
                         "ckpt_name",
                         "model/checkpoint",
+                        label="ckpt",
                         doc="The name of the checkpoint (model) to load.",
                     ),
                     Output("MODEL", _MODEL, tooltip="The model used for denoising latents."),
@@ -338,7 +339,7 @@ class ControlNetLoader(Node):
                 display_name="Load ControlNet Model",
                 category="model/loaders",
                 body=(
-                    _asset("control_net_name", "model/controlnet"),
+                    _asset("control_net_name", "model/controlnet", label="ControlNet"),
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
                 search_terms=(
@@ -375,7 +376,7 @@ class DiffControlNetLoader(Node):
                 category="model/loaders",
                 body=(
                     Input("model", _MODEL),
-                    _asset("control_net_name", "model/controlnet"),
+                    _asset("control_net_name", "model/controlnet", label="ControlNet"),
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
                 occupies=("gpu",),
@@ -402,7 +403,7 @@ class UNETLoader(Node):
                 display_name="Load Diffusion Model",
                 category="model/loaders",
                 body=(
-                    _asset("unet_name", "model/diffusion"),
+                    _asset("unet_name", "model/diffusion", label="model"),
                     Section(
                         "advanced",
                         label="Advanced",
@@ -656,7 +657,7 @@ class CLIPLoader(Node):
                 category="model/loaders",
                 description=_CLIP_DESCRIPTION,
                 body=(
-                    _asset("clip_name", "model/text-encoder"),
+                    _asset("clip_name", "model/text-encoder", label="CLIP"),
                     _combo("type", _CLIP_TYPES, "stable_diffusion"),
                     Section(
                         "advanced",
@@ -706,8 +707,8 @@ class DualCLIPLoader(Node):
                 category="model/loaders",
                 description=_DUAL_CLIP_DESCRIPTION,
                 body=(
-                    _asset("clip_name1", "model/text-encoder"),
-                    _asset("clip_name2", "model/text-encoder"),
+                    _asset("clip_name1", "model/text-encoder", label="CLIP 1"),
+                    _asset("clip_name2", "model/text-encoder", label="CLIP 2"),
                     _combo("type", _DUAL_CLIP_TYPES, "sdxl"),
                     Section(
                         "advanced",
@@ -758,7 +759,7 @@ class CLIPVisionLoader(Node):
                 display_name="Load CLIP Vision",
                 category="model/loaders",
                 body=(
-                    _asset("clip_name", "model/clip-vision"),
+                    _asset("clip_name", "model/clip-vision", label="CLIP"),
                     Output("CLIP_VISION", _CLIP_VISION),
                 ),
                 occupies=("gpu",),
@@ -787,7 +788,7 @@ class StyleModelLoader(Node):
                 display_name="Load Style Model",
                 category="model/loaders",
                 body=(
-                    _asset("style_model_name", "model/style"),
+                    _asset("style_model_name", "model/style", label="style"),
                     Output("STYLE_MODEL", _STYLE_MODEL),
                 ),
                 occupies=("gpu",),

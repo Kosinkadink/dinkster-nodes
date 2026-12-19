@@ -49,6 +49,7 @@ class ConditioningLoader(Node):
                     Input(
                         "conditioning_name",
                         TypeExpr.concrete(ASSET_TYPE),
+                        label="conditioning",
                         widget=AssetWidget(
                             accept=("application/octet-stream",), kind="model/embedding"
                         ),
