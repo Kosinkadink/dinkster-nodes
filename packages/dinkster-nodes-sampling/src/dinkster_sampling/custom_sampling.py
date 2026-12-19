@@ -166,8 +166,7 @@ class SamplerCustom(Node):
             else sample.prepare_empty_noise(samples)
         )
         x0_output: dict[str, object] = {}
-        callback = sampling_callback(x0_output)
-        try:
+        with sampling_callback(x0_output) as callback:
             sampled = sample.sample_custom(
                 model,
                 noise,
@@ -182,10 +181,6 @@ class SamplerCustom(Node):
                 disable_pbar=True,
                 seed=noise_seed,
             )
-        except BaseException:
-            callback.stop()
-            raise
-        callback.complete()
         return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
 
 
@@ -216,8 +211,7 @@ class SamplerCustomAdvanced(Node):
             guider.model_patcher, latent_image
         )
         x0_output: dict[str, object] = {}
-        callback = sampling_callback(x0_output)
-        try:
+        with sampling_callback(x0_output) as callback:
             sampled = guider.sample(
                 to_runtime(noise.generate_noise(latent)),
                 samples,
@@ -228,10 +222,6 @@ class SamplerCustomAdvanced(Node):
                 disable_pbar=True,
                 seed=noise.seed,
             )
-        except BaseException:
-            callback.stop()
-            raise
-        callback.complete()
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())
         return cls.outputs(

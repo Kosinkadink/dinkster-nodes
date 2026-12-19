@@ -28,7 +28,7 @@ from dinkster_api.v1 import (
     resolve_asset_selection,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.operation_logs import OperationLog
+from dinkster_pack_helpers.operation_logs import loading
 
 
 class VAELoader(Node):
@@ -91,7 +91,7 @@ class VAELoader(Node):
     @classmethod
     def execute(cls, *, vae_name: str | AssetRef | LocalAssetRef) -> Mapping[str, object]:
         selected = resolve_asset_selection("model/vae", vae_name)
-        with OperationLog("loading", "Loading VAE", "Stopped loading VAE") as operation:
+        with loading("VAE"):
             initialize_inference_process()
             utils = importlib.import_module("dinkster_inference.utils")
             sd = importlib.import_module("dinkster_inference.sd")
@@ -148,5 +148,4 @@ class VAELoader(Node):
             vae.throw_exception_if_invalid()
             if path is not None:
                 vae.patcher.cached_patcher_init = (sd.load_vae_patcher, (path, metadata, None))
-            operation.complete("Loaded VAE")
         return cls.outputs(VAE=vae)

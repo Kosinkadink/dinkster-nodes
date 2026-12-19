@@ -101,8 +101,7 @@ def _sample(
         if disable_noise
         else sampling.prepare_noise(latent, seed, source.get("batch_index"))
     )
-    callback = sampling_callback()
-    try:
+    with sampling_callback() as callback:
         result = sampling.sample(
             model,
             noise,
@@ -123,10 +122,6 @@ def _sample(
             disable_pbar=True,
             seed=seed,
         )
-    except BaseException:
-        callback.stop()
-        raise
-    callback.complete()
     output = dict(source)
     sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)

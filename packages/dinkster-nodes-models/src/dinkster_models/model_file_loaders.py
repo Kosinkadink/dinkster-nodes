@@ -53,7 +53,7 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     load_checkpoint_components,
 )
-from dinkster_pack_helpers.operation_logs import OperationLog
+from dinkster_pack_helpers.operation_logs import loading
 
 __all__ = [
     "CheckpointLoaderSimple",
@@ -626,9 +626,7 @@ class UNETLoader(Node):
         patch_on_device: bool = False,
     ) -> Mapping[str, object]:
         path = _path(unet_name, "unet_name")
-        with OperationLog(
-            "loading", "Loading diffusion model", "Stopped loading diffusion model"
-        ) as operation:
+        with loading("diffusion model"):
             initialize_inference_process()
             torch = importlib.import_module("torch")
             sd = importlib.import_module("dinkster_inference.sd")
@@ -650,7 +648,6 @@ class UNETLoader(Node):
             if patch_on_device:
                 options["gguf_patch_on_device"] = True
             model = sd.load_diffusion_model(path, model_options=options)
-            operation.complete("Loaded diffusion model")
         return cls.outputs(MODEL=model)
 
 
@@ -693,9 +690,7 @@ class CLIPLoader(Node):
         cls, *, clip_name: object, type: str, device: str = "default"
     ) -> Mapping[str, object]:
         path = _path(clip_name, "clip_name")
-        with OperationLog(
-            "loading", "Loading text encoder", "Stopped loading text encoder"
-        ) as operation:
+        with loading("text encoder"):
             initialize_inference_process()
             sd = importlib.import_module("dinkster_inference.sd")
             clip = sd.load_clip(
@@ -704,7 +699,6 @@ class CLIPLoader(Node):
                 clip_type=_clip_type(type),
                 model_options=_clip_options(device),
             )
-            operation.complete("Loaded text encoder")
         return cls.outputs(CLIP=clip)
 
 
@@ -750,9 +744,7 @@ class DualCLIPLoader(Node):
         cls, *, clip_name1: object, clip_name2: object, type: str, device: str = "default"
     ) -> Mapping[str, object]:
         paths = [_path(clip_name1, "clip_name1"), _path(clip_name2, "clip_name2")]
-        with OperationLog(
-            "loading", "Loading text encoders", "Stopped loading text encoders"
-        ) as operation:
+        with loading("text encoders"):
             initialize_inference_process()
             sd = importlib.import_module("dinkster_inference.sd")
             clip = sd.load_clip(
@@ -761,7 +753,6 @@ class DualCLIPLoader(Node):
                 clip_type=_clip_type(type),
                 model_options=_clip_options(device),
             )
-            operation.complete("Loaded text encoders")
         return cls.outputs(CLIP=clip)
 
 

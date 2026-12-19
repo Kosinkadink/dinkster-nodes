@@ -1,78 +1,32 @@
-"""One updating execution-log row for a long-running pack operation."""
+"""Keep each operation's start and result on one execution log line."""
 
-from __future__ import annotations
-
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from time import monotonic
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from typing import Literal
 from uuid import uuid4
 
 from dinkster_api.v1 import report_log
 
-OperationKind = Literal["loading", "sampling"]
-OperationState = Literal["running", "completed", "stopped"]
-OperationMessage = str | Callable[[float], str]
+
+@contextmanager
+def operation_log(
+    kind: Literal["loading", "sampling"], start: str, result: Callable[[bool], str]
+) -> Generator[None, None, None]:
+    identity = {"operationId": uuid4().hex, "operationKind": kind}
+    report_log("info", start, data={**identity, "operationState": "running"})
+    completed = False
+    try:
+        yield
+        completed = True
+    finally:
+        state = "completed" if completed else "stopped"
+        report_log("info", result(completed), data={**identity, "operationState": state})
 
 
-@dataclass
-class OperationLog:
-    """Reports an operation start and its one terminal update."""
+@contextmanager
+def loading(name: str) -> Generator[None, None, None]:
+    def result(completed: bool) -> str:
+        return f"Loaded {name}" if completed else f"Stopped loading {name}"
 
-    kind: OperationKind
-    message: str
-    stopped_message: str | None = None
-    operation_id: str = field(default_factory=lambda: uuid4().hex)
-    _started_at: float = field(init=False)
-    _finished: bool = field(default=False, init=False)
-
-    def __post_init__(self) -> None:
-        self._started_at = monotonic()
-        self._report("running", self.message)
-
-    def __enter__(self) -> OperationLog:
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> bool:
-        if exc_type is None:
-            self.complete()
-        else:
-            self.stop(self.stopped_message)
-        return False
-
-    def complete(
-        self, message: OperationMessage | None = None, *, data: dict[str, object] | None = None
-    ) -> None:
-        self._finish("completed", message or self.message, data)
-
-    def stop(
-        self, message: OperationMessage | None = None, *, data: dict[str, object] | None = None
-    ) -> None:
-        self._finish("stopped", message or self.message, data)
-
-    def _finish(
-        self, state: OperationState, message: OperationMessage, data: dict[str, object] | None
-    ) -> None:
-        if self._finished:
-            return
-        self._finished = True
-        elapsed_seconds = monotonic() - self._started_at
-        self._report(
-            state,
-            message(elapsed_seconds) if callable(message) else message,
-            {"elapsedSeconds": elapsed_seconds, **(data or {})},
-        )
-
-    def _report(
-        self, state: OperationState, message: str, data: dict[str, object] | None = None
-    ) -> None:
-        report_log(
-            "info",
-            message,
-            data={
-                "operationId": self.operation_id,
-                "operationKind": self.kind,
-                "operationState": state,
-                **(data or {}),
-            },
-        )
+    with operation_log("loading", f"Loading {name}", result):
+        yield
