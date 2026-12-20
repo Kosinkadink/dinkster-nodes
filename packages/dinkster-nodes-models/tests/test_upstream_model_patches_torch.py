@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import pytest
 import torch
-from dinkster_api.v1 import Item, Members, initialize_inference_process
-from dinkster_graph import Graph, GraphNode, migrate_node_replacements
+from dinkster_api.v1 import Item, Members, Record, initialize_inference_process
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_models.model_advanced import VAEComputeDtype
-from dinkster_models.model_merging_specific import ModelMergeMiniMaxH3, ModelMergeMOSSImage
+from dinkster_models.model_merging import ModelMergeBlocksV2
+from dinkster_models.model_merging_specific import MERGE_LAYOUTS
 
 initialize_inference_process()
 
@@ -15,20 +16,15 @@ from dinkster_inference.model_patcher import ModelPatcher  # noqa: E402
 from dinkster_inference.sd import VAE  # noqa: E402
 
 
-@pytest.mark.parametrize(
-    ("node", "first", "last", "group", "count"),
-    (
-        (ModelMergeMOSSImage, "video_embedder", "video_head_modulation", "layers", 42),
-        (ModelMergeMiniMaxH3, "video_patch_proj", "final_layer.audio_out", "blocks", 50),
-    ),
-)
-def test_component_merges_apply_imported_ratios_to_real_weights(
-    node, first: str, last: str, group: str, count: int
-) -> None:
+@pytest.mark.parametrize("node", MERGE_LAYOUTS)
+def test_component_merge_presets_preserve_native_and_imported_ratios_on_real_weights(node) -> None:
+    paths = tuple(name.removesuffix(".") for name in node.BLOCKS)
+    ratios = {name: ((index * 7 + 3) % 17) / 16 for index, name in enumerate(node.BLOCKS)}
+
     def model(value: float) -> ModelPatcher:
         root = torch.nn.Module()
         root.diffusion_model = torch.nn.Module()
-        for path in (first, f"{group}.0", f"{group}.{count - 1}", last, "unmatched"):
+        for path in (*paths, "unmatched"):
             parent = root.diffusion_model
             parts = path.split(".")
             for part in parts[:-1]:
@@ -42,39 +38,82 @@ def test_component_merges_apply_imported_ratios_to_real_weights(
 
     original = model(2.0)
     other = model(10.0)
-    schema = node.schema()
-    graph = Graph(
-        {
-            "merge": GraphNode(
-                node.SOURCE,
-                {
-                    first + ".": 0.25,
-                    f"{group}.0.": 1.0,
-                    f"{group}.{count - 1}.": 0.75,
-                    last + ".": 0.0,
-                },
-            )
-        }
-    )
-    imported = migrate_node_replacements(graph, {schema.node_type: schema}).nodes["merge"]
-    assert isinstance(imported, GraphNode)
-    assert imported.node_type == schema.node_type
-    result = node.execute(
+    legacy = node.execute(
         model1=original,
         model2=other,
         ratios=Members(
-            Item(key.removeprefix("ratios."), value) for key, value in imported.inputs.items()
+            Item(path.replace(".", "_"), ratios[name])
+            for path, name in zip(paths, node.BLOCKS, strict=True)
         ),
     )["MODEL"]
     try:
-        result.patch_model()
-        weights = result.model.state_dict()
-        expected = {first: 8.0, f"{group}.0": 2.0, f"{group}.{count - 1}": 4.0, last: 10.0}
-        expected["unmatched"] = 8.0
-        for path, value in expected.items():
-            assert weights[f"diffusion_model.{path}.weight"].item() == pytest.approx(value)
+        legacy.patch_model()
+        legacy_weights = {key: value.clone() for key, value in legacy.model.state_dict().items()}
     finally:
-        result.unpatch_model()
+        legacy.unpatch_model()
+    schema = ModelMergeBlocksV2.schema()
+    for native in (False, True):
+        source_inputs = {
+            ("ratios." + path.replace(".", "_") if native else name): ratio
+            for path, (name, ratio) in zip(paths, ratios.items(), strict=True)
+        }
+        linked = next(iter(source_inputs))
+        graph = Graph(
+            {
+                "merge": GraphNode(
+                    node.NODE_TYPE if native else node.SOURCE,
+                    {
+                        **source_inputs,
+                        linked: Link("ratio", "value"),
+                        "model1": Link("first", "MODEL"),
+                        "model2": Link("second", "MODEL"),
+                    },
+                ),
+                "consumer": GraphNode("consumer", {"model": Link("merge", "MODEL")}),
+            }
+        )
+        migrated = migrate_node_replacements(graph, {schema.node_type: schema})
+        imported = migrated.nodes["merge"]
+        assert isinstance(imported, GraphNode)
+        assert imported.node_type == schema.node_type
+        assert imported.inputs[f"layout.{node.SOURCE}_{paths[0].replace('.', '_')}"] == Link(
+            "ratio", "value"
+        )
+        assert imported.inputs["model1"] == Link("first", "MODEL")
+        assert imported.inputs["model2"] == Link("second", "MODEL")
+        assert migrated.nodes["consumer"].inputs["model"] == Link("merge", "MODEL")
+        values = {
+            key.removeprefix("layout."): ratios[node.BLOCKS[0]]
+            if isinstance(value, Link)
+            else value
+            for key, value in imported.inputs.items()
+            if key.startswith("layout.")
+        }
+        result = ModelMergeBlocksV2.execute(
+            model1=original,
+            model2=other,
+            layout=Record(node.SOURCE, values),
+        )["MODEL"]
+        assert result.patches.keys() == legacy.patches.keys()
+        for key, patches in result.patches.items():
+            assert len(patches) == len(legacy.patches[key]) == 1
+            patch, old = patches[0], legacy.patches[key][0]
+            assert (patch[0], *patch[2:]) == (old[0], *old[2:])
+            torch.testing.assert_close(patch[1][0][0], old[1][0][0])
+        try:
+            result.patch_model()
+            weights = result.model.state_dict()
+            for key, value in weights.items():
+                torch.testing.assert_close(value, legacy_weights[key])
+            expected = {
+                path: 2.0 * ratios[name] + 10.0 * (1.0 - ratios[name])
+                for path, name in zip(paths, node.BLOCKS, strict=True)
+            }
+            expected["unmatched"] = 8.5
+            for path, value in expected.items():
+                assert weights[f"diffusion_model.{path}.weight"].item() == pytest.approx(value)
+        finally:
+            result.unpatch_model()
     assert all(weight.item() == 2.0 for weight in original.model.state_dict().values())
     assert all(weight.item() == 10.0 for weight in other.model.state_dict().values())
 
