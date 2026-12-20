@@ -97,6 +97,12 @@ def build(output: Path) -> None:
             if name in CATALOGS:
                 manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())["pack"]
                 manifest["requires"] = [versions["pack-helpers"]]
+                if name == "sampling":
+                    # The restricted native interface exposes only KSampler.
+                    del manifest["blueprints"]
+                    del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][
+                        "blueprints"
+                    ]
                 requirements.extend(manifest["requires"])
                 if name == "minimax":
                     requirements.append(versions["models"])

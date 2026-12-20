@@ -26,3 +26,6 @@ def test_random_noise_uses_seeded_batch_indices_and_disable_noise_preserves_layo
     assert disabled.dtype == latent["samples"].dtype
     assert disabled.device == latent["samples"].device
     assert torch.equal(disabled, torch.zeros_like(latent["samples"]))
+    seeded = RandomNoise.execute(noise_seed=739, add_noise=False)["NOISE"]
+    assert seeded.seed == 739
+    assert torch.equal(seeded.generate_noise(latent), disabled)
