@@ -182,6 +182,8 @@ jobs:
           path: .admission-inputs
       - uses: astral-sh/setup-uv@v5
         with:
+          # Match the scanner installer; uv 0.14 rejects ROCm's amdclang++ entry point.
+          version: "0.12.8"
           python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: uv.lock
