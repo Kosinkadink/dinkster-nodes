@@ -365,36 +365,71 @@ def draft_proposal(number: int, head: str) -> dict:
     return detail
 
 
+def append_report(previous: str, generated: str, upstream: str) -> str:
+    """Retain reports and human edits verbatim, including legacy unbounded bodies."""
+    marker = "\n<!-- intake-report-end -->"
+    point = f"https://github.com/Comfy-Org/ComfyUI/commit/{upstream}"
+    if point in previous:
+        body = previous
+    elif marker in previous:
+        reports, notes = previous.split(marker, 1)
+        body = reports + "\n\n" + generated + marker + notes
+    else:
+        body = previous + "\n\n" + generated + marker
+    if len(body.encode("utf-8")) > 60_000:
+        raise ValueError("accumulated proposal report needs review before it grows")
+    return body
+
+
 def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
     branch = f"upstream-nodes-{pack}-{result['upstream'][:12]}"
     commit_message = (
         f"Propose upstream node changes for {pack}\n\nUpstream-node-intake: {result['upstream']}\n"
     )
     existing = ""
-    pulls = gh(
-        "pr",
-        "list",
-        "--repo",
-        REPOSITORY,
-        "--state",
-        "all",
-        "--head",
-        branch,
-        "--json",
-        "number,url,headRefOid,body,state",
+    pages = gh(
+        "api",
+        "--paginate",
+        "--slurp",
+        f"repos/{REPOSITORY}/pulls?state=all&per_page=100",
     )
+    # Match the complete pack name, including legacy upstream-specific heads.
+    pattern = re.compile(r"upstream-nodes-" + re.escape(pack) + r"(?:-[0-9a-f]{12})?")
+    inventory = [
+        {
+            "number": item["number"],
+            "url": item["html_url"],
+            "headRefOid": item["head"]["sha"],
+            "headRefName": item["head"]["ref"],
+            "body": item["body"] or "",
+            "state": "MERGED" if item["merged_at"] else item["state"].upper(),
+        }
+        for page in pages
+        for item in page
+        if pattern.fullmatch(item["head"]["ref"])
+        and item["head"]["repo"] is not None
+        and item["head"]["repo"]["full_name"].lower() == REPOSITORY.lower()
+        and item["base"]["ref"] == "main"
+    ]
+    point = f"https://github.com/Comfy-Org/ComfyUI/commit/{result['upstream']}"
+    decided = [item for item in inventory if item["headRefName"] == branch or point in item["body"]]
+    for item in decided:
+        if "<!-- upstream-node-intake -->" not in item["body"]:
+            raise ValueError(f"{pack}: branch is not an intake-owned proposal")
+        if item["state"] == "MERGED":
+            return item["url"]
+        if item["state"] != "OPEN":
+            raise ValueError(f"{pack}: proposal was closed; preserve the review decision")
+    pulls = [item for item in inventory if item["state"] == "OPEN"]
     if pulls:
         # The workflow owns only its marked draft PRs, never an accepted head.
         if len(pulls) != 1:
-            raise ValueError(f"{pack}: multiple proposals for the same upstream point need review")
+            raise ValueError(f"{pack}: multiple open proposals need consolidation before intake")
         pull = pulls[0]
+        branch = pull["headRefName"]
         if "<!-- upstream-node-intake -->" not in pull["body"]:
             raise ValueError(f"{pack}: branch is not an intake-owned proposal")
-        if pull["state"] == "MERGED":
-            return pull["url"]
-        if pull["state"] != "OPEN":
-            raise ValueError(f"{pack}: proposal was closed; preserve the review decision")
-        draft_proposal(pull["number"], pull["headRefOid"])
+        current = draft_proposal(pull["number"], pull["headRefOid"])
         subprocess.run(["git", "-C", str(root), "fetch", "--no-tags", "origin", branch], check=True)
         parent = pull["headRefOid"]
     else:
@@ -409,8 +444,11 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
         else:
             parent = git(root, "rev-parse", "origin/main").strip()
     changes = changed_files(root, parent, rows, result["upstream"], result["prerequisites"])
+    generated = report({**result, "nodes": rows, "removed": []})
     body = "Refs Kosinkadink/comfy-vibe-station#903\n<!-- upstream-node-intake -->\n\n"
-    body += report({**result, "nodes": rows, "removed": []})
+    body += generated
+    if pulls:
+        append_report(current["body"], generated, result["upstream"])
     base_tree = git(root, "rev-parse", parent + "^{tree}").strip()
     tree = api(
         "git/trees",
@@ -444,19 +482,17 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
         else:
             api("git/refs", {"ref": f"refs/heads/{branch}", "sha": commit["sha"]})
     if pulls:
-        # Preserve any human notes outside the generated intake report.
+        # Keep earlier node reports and human edits, including edits inside reports.
         current = draft_proposal(
             pull["number"], commit["sha"] if tree["sha"] != base_tree else parent
         )
-        previous = current["body"]
-        marker = "\n<!-- intake-report-end -->"
-        notes = previous.split(marker, 1)[1] if marker in previous else ""
+        body = append_report(current["body"], generated, result["upstream"])
         gh(
             "api",
             "--method",
             "PATCH",
             f"repos/{REPOSITORY}/pulls/{pull['number']}",
-            data={"body": body + marker + notes},
+            data={"body": body},
         )
         number, url = pull["number"], pull["url"]
     else:
