@@ -129,7 +129,7 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
     from blake3 import blake3
     from dinkster_registry import artifact_digest
 
-    from dinkster.registries import RegistryPublishError
+    from dinkster.registries import NamedRegistry, RegistryPublishError
     from scripts.check_publication_controls import prepare_fixture
     from scripts.publish_official_packs import publish_official_packs
     from tests.registry_fixtures import _serve_artifacts
@@ -175,7 +175,8 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
             "installLocks": locks,
         }
         files[path] = lambda path=path: json.dumps(records[path]).encode()
-    server = _serve_artifacts(files, [])
+    requests = []
+    server = _serve_artifacts(files, requests)
     endpoint = f"http://127.0.0.1:{server.server_port}"
 
     def preflight(name: str, principal: str) -> None:
@@ -186,6 +187,12 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
     try:
         preflight("owner", "u_01a192bb-a823-7cc0-9a96-4d49ecfd7d5a")
         preflight("operator", "dinkster")
+        replay = publish_official_packs(
+            *inputs, tmp_path / "replayed", registry=NamedRegistry("test", endpoint)
+        )
+        assert len(replay) == len(records)
+        assert all(row["state"] == "published" and "candidateId" not in row for row in replay)
+        assert not any(path.startswith("/v1/publish/") for path, _ in requests)
         with pytest.raises(RegistryPublishError, match="published by 'u_other', not by publisher"):
             preflight("other", "u_other")
         next(iter(records.values()))["artifact"]["digest"] = "blake3:" + "0" * 64
