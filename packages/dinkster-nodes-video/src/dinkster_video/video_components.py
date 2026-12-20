@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import io
 from collections.abc import Mapping
+from dataclasses import replace
 from fractions import Fraction
 from typing import Any, cast
 
@@ -15,14 +16,20 @@ from dinkster_api.v1 import (
     Group,
     Input,
     Item,
+    MappingSource,
     Members,
     Node,
     NodeSchema,
     Numbered,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementMigration,
+    ReplacementNode,
+    ReplacementPredicate,
+    ReplacementRule,
     Section,
-    SlotValue,
     TypeChoice,
     TypeExpr,
     Variant,
@@ -31,7 +38,6 @@ from dinkster_api.v1 import (
     concatenate_video,
     copy_media_semantics,
     is_edited_media,
-    materialize_image,
     resolver_from_env,
     save_video_stream,
     video_from_source,
@@ -65,7 +71,7 @@ class CreateVideo(Node):
                     "fps",
                     _FLOAT,
                     default=30.0,
-                    widget=NumberWidget(min=1.0, max=120.0, step=1.0),
+                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
                 ),
                 Input("audio", _AUDIO, required=False, tooltip="The audio to add to the video."),
                 Input(
@@ -133,7 +139,8 @@ class CreateVideo(Node):
                 ),
             ),
         )
-        return with_identity_replacement(schema, "CreateVideo")
+        schema = with_identity_replacement(schema, "CreateVideo")
+        return replace(schema, replacements=(*schema.replacements, _preview_video_replacement()))
 
     @classmethod
     def execute(
@@ -180,53 +187,66 @@ class CreateVideo(Node):
         return cls.outputs(video=video)
 
 
-class PreviewVideo(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="dinkster.video.preview_video",
-            display_name="Preview Video",
-            category="video",
-            search_terms=("preview animation", "pictures as video"),
-            body=(
-                TypeChoice(
-                    "video",
-                    variants=(
-                        Variant("video", _VIDEO),
-                        Variant(
-                            "images",
-                            _IMAGE,
-                            accepts_edits=True,
-                            rows=(
-                                Input(
-                                    "fps",
-                                    _FLOAT,
-                                    default=24.0,
-                                    widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
-                                ),
+def _preview_video_replacement() -> ReplacementRule:
+    preview = "dinkster.utilities.preview"
+    return ReplacementRule(
+        "dinkster.video.preview_video",
+        migration=ReplacementMigration(("video", "video.fps")),
+        source_body=(
+            TypeChoice(
+                "video",
+                variants=(
+                    Variant("video", _VIDEO),
+                    Variant(
+                        "images",
+                        _IMAGE,
+                        accepts_edits=True,
+                        rows=(
+                            Input(
+                                "fps",
+                                _FLOAT,
+                                default=24.0,
+                                widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
                             ),
                         ),
                     ),
-                    default="video",
                 ),
-                Output("video", _VIDEO, preview=True),
+                default="video",
             ),
-            output_node=True,
-        )
-
-    @classmethod
-    def execute(cls, *, video: SlotValue) -> Mapping[str, object]:
-        value = (
-            CreateVideo.execute(
-                images=video.value
-                if is_edited_media(video.value)
-                else materialize_image(video.value),
-                fps=float(cast(float, video.options.get("fps", 24.0))),
-            )["video"]
-            if video.variant == "images"
-            else video.value
-        )
-        return cls.outputs(video=value)
+            Output("video", _VIDEO, preview=True),
+        ),
+        cases=(
+            *(
+                ReplacementCase.build(
+                    "dinkster.video.create_video",
+                    when=ReplacementPredicate.all_of(
+                        ReplacementPredicate.value_equals("video", "images"),
+                        *predicates,
+                    ),
+                    nodes={"preview": ReplacementNode(preview)},
+                    inputs={"images": MappingSource.copy("video"), "fps": fps},
+                    links=(ReplacementLink("video", "preview:input"),),
+                    outputs={"video": "video"},
+                )
+                for predicates, fps in (
+                    (
+                        (ReplacementPredicate.input_connected("video.fps"),),
+                        MappingSource.copy("video.fps"),
+                    ),
+                    (
+                        (ReplacementPredicate.value_present("video.fps"),),
+                        MappingSource.copy("video.fps"),
+                    ),
+                    ((), MappingSource.constant(24.0)),
+                )
+            ),
+            ReplacementCase.build(
+                preview,
+                inputs={"input": MappingSource.copy("video")},
+                outputs={"output": "video"},
+            ),
+        ),
+    )
 
 
 class ConcatenateVideo(Node):

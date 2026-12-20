@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 from collections.abc import Mapping
 from fractions import Fraction
@@ -20,20 +21,27 @@ from dinkster_api.v1 import (
     CORE_STRING,
     IMAGE_TYPE,
     VIDEO_TYPE,
+    EditedImage,
     Input,
     Node,
     NodeSchema,
     Output,
-    SlotValue,
     TypeExpr,
     concatenate_video,
     disassemble_video,
+    edited_image_from_array,
     effective_video_facts,
     video_from_source,
 )
-from dinkster_graph import Graph, GraphNode, Link
-from dinkster_video.video_components import CreateVideo, PreviewVideo
-from video_pack_fixtures import compose_video_packs
+from dinkster_caches import MemoryLRUCache
+from dinkster_engine import Engine
+from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
+from dinkster_schema import build_node_types, build_schemas
+from dinkster_utilities.preview import Preview
+from dinkster_values import TypeRegistry, register_core_types
+from dinkster_video.video_components import CreateVideo
+from dinkster_workers import InProcessWorker
+from video_pack_fixtures import compose_video_packs, register_video_types
 
 from dinkster.compose import ServingComposer
 
@@ -163,19 +171,79 @@ def test_create_allows_no_audio_without_mutating_images() -> None:
     np.testing.assert_array_equal(images, before)
 
 
-def test_preview_video_plays_images_at_the_chosen_rate_without_storage(
+@pytest.mark.parametrize("fps", (None, 0.125, 240.0, Link("source", "fps")))
+@pytest.mark.parametrize("images", ("linked", "literal", "edited"))
+def test_retired_preview_video_preserves_linked_rate_and_video_consumers(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    fps: float | Link | None,
+    images: str,
 ) -> None:
-    monkeypatch.delenv("DINKSTER_MOUNTS_SNAPSHOT", raising=False)
-    images = _images()
-    before = images.copy()
-    preview = PreviewVideo.execute(video=SlotValue("images", images, {"fps": 7.5}))["video"]
-    parts = disassemble_video(preview)
-    np.testing.assert_array_equal(parts["images"], before)
-    assert parts["fps"] == 7.5
-    assert effective_video_facts(preview)["duration"] == Fraction(4, 15)
-    assert PreviewVideo.execute(video=SlotValue("video", preview, {}))["video"] is preview
-    np.testing.assert_array_equal(images, before)
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "outputMount": "renders",
+                "mounts": [{"id": "renders", "root": str(output), "mode": "readwrite"}],
+            }
+        )
+    )
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+
+    async def scenario() -> None:
+        classes = (ComponentSource, CreateVideo, Preview)
+        schemas = build_schemas(classes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_video_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(classes), registry),
+            cache=MemoryLRUCache(),
+        )
+        source = Graph(
+            {
+                "source": GraphNode("video-components-public.source"),
+                "images": GraphNode(
+                    "dinkster.video.preview_video",
+                    {
+                        "video": TypedLiteral(IMAGE_TYPE, _images().tolist())
+                        if images == "literal"
+                        else Link("source", "edited_images" if images == "edited" else "images"),
+                        **({} if fps is None else {"video.fps": fps}),
+                    },
+                    slot_variants={"video": "images"},
+                ),
+                "video": GraphNode(
+                    "dinkster.video.preview_video", {"video": Link("images", "video")}
+                ),
+                "consumer": GraphNode(
+                    "dinkster.utilities.preview", {"input": Link("video", "video")}
+                ),
+            }
+        )
+        migrated = migrate_node_replacements(source, schemas)
+        assert migrated.nodes["images"].inputs["fps"] == (24.0 if fps is None else fps)
+        result = await engine.run(migrated, ["images", "consumer"])
+        passed = result.outputs["consumer"]["output"]
+        assert passed.type_id == VIDEO_TYPE
+        assert passed.fingerprint == result.outputs["images"]["video"].fingerprint
+        parts = disassemble_video(passed.resolve())
+        expected_fps = float(Fraction(30_000, 1_001)) if isinstance(fps, Link) else fps or 24.0
+        assert parts["fps"] == expected_fps
+        expected_images = _images()[:, :, 1:2, :] if images == "edited" else _images()
+        np.testing.assert_array_equal(parts["images"], expected_images.astype(np.float32))
+        if images == "edited":
+            assert isinstance(passed.resolve()["components"]["images"], EditedImage)
+        assert effective_video_facts(passed.resolve())["duration"] == Fraction(2) / Fraction(
+            expected_fps
+        )
+        assert list(output.iterdir()) == []
+
+    asyncio.run(scenario())
 
 
 def test_h264_create_encodes_then_extracts_real_components() -> None:
@@ -230,6 +298,7 @@ class ComponentSource(Node):
             node_type="video-components-public.source",
             body=(
                 Output("images", _IMAGE),
+                Output("edited_images", _IMAGE),
                 Output("audio", _AUDIO),
                 Output("fps", _FLOAT),
                 Output("bit_depth", _COMBO),
@@ -241,6 +310,9 @@ class ComponentSource(Node):
     def execute(cls) -> dict[str, object]:
         return cls.outputs(
             images=_images(),
+            edited_images=edited_image_from_array(_images().astype(np.float32)).with_edit(
+                {"op": "crop", "x": 1, "y": 0, "width": 1, "height": 2}
+            ),
             audio=_audio(),
             fps=float(Fraction(30_000, 1_001)),
             bit_depth="auto",

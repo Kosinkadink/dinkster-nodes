@@ -222,6 +222,8 @@ class Preview(Node):
                 "preview mask",
                 "preview audio",
                 "preview video",
+                "preview animation",
+                "pictures as video",
                 "preview as text",
                 "preview any",
                 "show",

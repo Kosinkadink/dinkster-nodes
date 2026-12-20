@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-video"
-version = "0.0.22"
+version = "0.0.23"
 description = "Dinkster video input, editing, interpolation and output nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
     "torchvision",
     "dinkster-inference",
     "dinkster-image>=0.0.1,<1",
+    "dinkster-utilities>=0.0.27,<1",
 ]
 
 [build-system]
@@ -28,4 +29,5 @@ packages = ["src/dinkster_video"]
 
 [tool.uv.sources]
 dinkster-image = { workspace = true }
+dinkster-utilities = { workspace = true }
 dinkster-pack-helpers = { workspace = true }
