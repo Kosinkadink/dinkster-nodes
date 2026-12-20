@@ -27,7 +27,7 @@ class CLIPTextEncodeControlnet(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.conditioning.clip_text_encode_controlnet",
-                display_name="CLIP Text Encode (Controlnet)",
+                display_name="CLIP Text Encode (ControlNet)",
                 category="model/conditioning",
                 body=(
                     Input("clip", TypeExpr.concrete(CLIP_TYPE)),

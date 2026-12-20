@@ -92,7 +92,7 @@ class ImageOnlyCheckpointLoader(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.sd.image_only_checkpoint_loader",
-            display_name="Load Checkpoint Image Only (img2vid model)",
+            display_name="Load Checkpoint Image Only (Image to Video Model)",
             category="model/loaders",
             body=(
                 _asset("ckpt_name", "model/checkpoint", label="ckpt"),
@@ -101,6 +101,7 @@ class ImageOnlyCheckpointLoader(Node):
                 Output("VAE", _VAE),
             ),
             occupies=("gpu",),
+            search_terms=("Load Checkpoint Image Only (img2vid model)",),
         )
         return with_identity_replacement(schema, "ImageOnlyCheckpointLoader")
 

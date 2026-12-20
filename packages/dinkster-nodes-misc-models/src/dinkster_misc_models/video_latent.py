@@ -49,7 +49,7 @@ class EmptyARVideoLatent(Node):
     def define_schema(cls) -> NodeSchema:
         schema = _schema(
             "dinkster.misc.models.empty_ar_video_latent",
-            "",
+            "Empty AR Video Latent",
             "model/latent/autoregressive",
             width=832,
             height=480,

@@ -26,7 +26,6 @@ from dinkster_api.v1 import (
     TypeExpr,
     ValueTransform,
     initialize_inference_process,
-    pack_logger,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
@@ -54,10 +53,9 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     load_checkpoint_components,
 )
+from dinkster_pack_helpers.operation_logs import loading
 
 from .model_selections import load_native
-
-_log = pack_logger("dinkster-models")
 
 __all__ = [
     "CheckpointLoaderSimple",
@@ -377,7 +375,7 @@ class DiffControlNetLoader(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.diff_control_net_loader",
-                display_name="Load ControlNet Model (diff)",
+                display_name="Load ControlNet Model (Difference)",
                 category="model/loaders",
                 body=(
                     Input("model", _MODEL),
@@ -385,6 +383,7 @@ class DiffControlNetLoader(Node):
                     Output("CONTROL_NET", _CONTROL_NET),
                 ),
                 occupies=("gpu",),
+                search_terms=("Load ControlNet Model (diff)",),
             ),
             "DiffControlNetLoader",
         )
@@ -629,33 +628,32 @@ class UNETLoader(Node):
         patch_on_device: bool = False,
     ) -> Mapping[str, object]:
         path = _path(unet_name, "unet_name")
-        _log.info("Loading diffusion model")
-        if weight_dtype == "default":
-            native = load_native("diffusion", unet_name)
-            if native is not None:
-                return cls.outputs(MODEL=native)
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        sd = importlib.import_module("dinkster_inference.sd")
-        options: dict[str, object] = {}
-        if weight_dtype == "fp8_e4m3fn":
-            options["dtype"] = torch.float8_e4m3fn
-        elif weight_dtype == "fp8_e4m3fn_fast":
-            options.update(dtype=torch.float8_e4m3fn, fp8_optimizations=True)
-        elif weight_dtype == "fp8_e5m2":
-            options["dtype"] = torch.float8_e5m2
-        for name, value in (("dequant_dtype", dequant_dtype), ("patch_dtype", patch_dtype)):
-            if value == "automatic":
-                continue
-            if value not in ("default", "target", "float32", "float16", "bfloat16"):
-                raise ValueError(f"Unknown GGUF {name}: {value}")
-            options[f"gguf_{name}"] = (
-                value if value in ("default", "target") else getattr(torch, value)
-            )
-        if patch_on_device:
-            options["gguf_patch_on_device"] = True
-        model = sd.load_diffusion_model(path, model_options=options)
-        _log.info("Loaded diffusion model")
+        with loading("diffusion model"):
+            if weight_dtype == "default":
+                native = load_native("diffusion", unet_name)
+                if native is not None:
+                    return cls.outputs(MODEL=native)
+            initialize_inference_process()
+            torch = importlib.import_module("torch")
+            sd = importlib.import_module("dinkster_inference.sd")
+            options: dict[str, object] = {}
+            if weight_dtype == "fp8_e4m3fn":
+                options["dtype"] = torch.float8_e4m3fn
+            elif weight_dtype == "fp8_e4m3fn_fast":
+                options.update(dtype=torch.float8_e4m3fn, fp8_optimizations=True)
+            elif weight_dtype == "fp8_e5m2":
+                options["dtype"] = torch.float8_e5m2
+            for name, value in (("dequant_dtype", dequant_dtype), ("patch_dtype", patch_dtype)):
+                if value == "automatic":
+                    continue
+                if value not in ("default", "target", "float32", "float16", "bfloat16"):
+                    raise ValueError(f"Unknown GGUF {name}: {value}")
+                options[f"gguf_{name}"] = (
+                    value if value in ("default", "target") else getattr(torch, value)
+                )
+            if patch_on_device:
+                options["gguf_patch_on_device"] = True
+            model = sd.load_diffusion_model(path, model_options=options)
         return cls.outputs(MODEL=model)
 
 
@@ -698,20 +696,19 @@ class CLIPLoader(Node):
         cls, *, clip_name: object, type: str, device: str = "default"
     ) -> Mapping[str, object]:
         path = _path(clip_name, "clip_name")
-        _log.info("Loading text encoder")
-        if device == "default":
-            native = load_native(f"text-encoder/{type}", clip_name)
-            if native is not None:
-                return cls.outputs(CLIP=native)
-        initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        clip = sd.load_clip(
-            ckpt_paths=[path],
-            embedding_directory=_embedding_roots(),
-            clip_type=_clip_type(type),
-            model_options=_clip_options(device),
-        )
-        _log.info("Loaded text encoder")
+        with loading("text encoder"):
+            if device == "default":
+                native = load_native(f"text-encoder/{type}", clip_name)
+                if native is not None:
+                    return cls.outputs(CLIP=native)
+            initialize_inference_process()
+            sd = importlib.import_module("dinkster_inference.sd")
+            clip = sd.load_clip(
+                ckpt_paths=[path],
+                embedding_directory=_embedding_roots(),
+                clip_type=_clip_type(type),
+                model_options=_clip_options(device),
+            )
         return cls.outputs(CLIP=clip)
 
 
@@ -757,16 +754,15 @@ class DualCLIPLoader(Node):
         cls, *, clip_name1: object, clip_name2: object, type: str, device: str = "default"
     ) -> Mapping[str, object]:
         paths = [_path(clip_name1, "clip_name1"), _path(clip_name2, "clip_name2")]
-        _log.info("Loading text encoders")
-        initialize_inference_process()
-        sd = importlib.import_module("dinkster_inference.sd")
-        clip = sd.load_clip(
-            ckpt_paths=paths,
-            embedding_directory=_embedding_roots(),
-            clip_type=_clip_type(type),
-            model_options=_clip_options(device),
-        )
-        _log.info("Loaded text encoders")
+        with loading("text encoders"):
+            initialize_inference_process()
+            sd = importlib.import_module("dinkster_inference.sd")
+            clip = sd.load_clip(
+                ckpt_paths=paths,
+                embedding_directory=_embedding_roots(),
+                clip_type=_clip_type(type),
+                model_options=_clip_options(device),
+            )
         return cls.outputs(CLIP=clip)
 
 

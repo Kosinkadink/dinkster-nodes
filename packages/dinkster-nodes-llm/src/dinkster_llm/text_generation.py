@@ -341,7 +341,7 @@ class TextGenerateV2(Node):
             replace(
                 parent,
                 node_type="dinkster.llm.text_generate_v2",
-                display_name="Generate text with media",
+                display_name="Generate Text with Media",
                 body=body,
                 replacements=(),
             ),

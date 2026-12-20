@@ -84,6 +84,7 @@ class RandomNoise(Node):
                     ),
                     Output("NOISE", _NOISE),
                 ),
+                display_name="Random Noise",
             ),
             "RandomNoise",
         )
@@ -102,6 +103,7 @@ class DisableNoise(Node):
                 search_terms=("zero noise",),
                 category=_CATEGORY,
                 body=(Output("NOISE", _NOISE),),
+                display_name="Disable Noise",
             ),
             "DisableNoise",
         )
@@ -125,6 +127,7 @@ class AddNoise(Node):
                     Input("latent_image", _LATENT),
                     Output("LATENT", _LATENT),
                 ),
+                display_name="Add Noise",
             ),
             "AddNoise",
         )

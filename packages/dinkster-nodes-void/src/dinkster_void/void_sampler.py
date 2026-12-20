@@ -23,6 +23,7 @@ class VOIDSampler(Node):
             category="model/sampling/samplers",
             body=(Output("SAMPLER", TypeExpr.concrete(SAMPLER_TYPE)),),
             occupies=("gpu",),
+            display_name="VOID Sampler",
         )
         return with_identity_replacement(schema, "VOIDSampler")
 

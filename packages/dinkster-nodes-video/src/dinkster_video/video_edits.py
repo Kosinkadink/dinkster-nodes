@@ -373,7 +373,7 @@ class SelectVideoFrames(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.select_video_frames",
-            display_name="Select video frames",
+            display_name="Select Video Frames",
             category="video",
             description="Keep a half-open frame range. Invalid bounds or steps stop the run.",
             search_terms=("every nth", "video range", "skip frames"),
@@ -445,7 +445,7 @@ class ReverseVideo(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.reverse_video",
-            display_name="Reverse video",
+            display_name="Reverse Video",
             category="video",
             description=(
                 "Reverse frame intervals and optionally audio. "
@@ -469,7 +469,7 @@ class RepeatVideo(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.repeat_video",
-            display_name="Repeat video",
+            display_name="Repeat Video",
             category="video",
             description="Repeat the clip or each frame without duplicating source pixels.",
             search_terms=("loop video", "repeat frames"),
@@ -521,7 +521,7 @@ class ChangeVideoRate(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="dinkster.video.change_video_rate",
-            display_name="Change video rate",
+            display_name="Change Video Rate",
             category="video",
             description="Set an exact rational rate by resampling or changing playback speed.",
             search_terms=("video fps", "frame rate", "resample video", "reinterpret fps"),

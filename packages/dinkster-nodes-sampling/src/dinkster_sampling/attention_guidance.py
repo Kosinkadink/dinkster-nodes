@@ -207,6 +207,7 @@ class PerturbedAttentionGuidance(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Perturbed Attention Guidance",
             ),
             "PerturbedAttentionGuidance",
         )
@@ -293,6 +294,7 @@ class SkipLayerGuidanceDiT(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Skip Layer Guidance DiT",
             ),
             "SkipLayerGuidanceDiT",
         )
@@ -392,6 +394,7 @@ class SkipLayerGuidanceDiTSimple(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Skip Layer Guidance DiT Simple",
             ),
             "SkipLayerGuidanceDiTSimple",
         )

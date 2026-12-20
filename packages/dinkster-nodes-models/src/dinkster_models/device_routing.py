@@ -295,7 +295,7 @@ class MultiGPUWorkUnits(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.multi_gpu_work_units",
-                display_name="MultiGPU CFG Split",
+                display_name="Multi-GPU CFG Split",
                 description="Prefer up to this many GPUs when the worker can split the work.",
                 category="advanced/multigpu",
                 body=(
@@ -309,6 +309,7 @@ class MultiGPUWorkUnits(Node):
                     Output("MODEL", _MODEL),
                 ),
                 occupies=("gpu",),
+                search_terms=("MultiGPU CFG Split",),
             ),
             "MultiGPU_WorkUnits",
         )

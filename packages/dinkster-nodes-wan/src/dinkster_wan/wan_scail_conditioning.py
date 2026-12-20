@@ -274,6 +274,7 @@ class WanSCAILToVideo(Node):
                 ),
             ),
             occupies=("gpu",),
+            display_name="Wan SCAIL to Video",
         )
         return with_identity_replacement(schema, "WanSCAILToVideo")
 

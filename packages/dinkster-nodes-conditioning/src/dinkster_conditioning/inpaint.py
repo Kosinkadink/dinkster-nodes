@@ -30,7 +30,7 @@ class InpaintModelConditioning(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.conditioning.inpaint_model_conditioning",
-                display_name="InpaintModelConditioning",
+                display_name="Inpaint Model Conditioning",
                 category="model/conditioning",
                 body=(
                     Input("positive", _CONDITIONING),

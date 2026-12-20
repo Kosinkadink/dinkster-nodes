@@ -67,6 +67,7 @@ class WanFunControlToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="Wan Fun Control to Video",
         )
         return with_identity_replacement(schema, "WanFunControlToVideo")
 
@@ -132,6 +133,7 @@ class Wan22FunControlToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="Wan 2.2 Fun Control to Video",
         )
         return with_identity_replacement(schema, "Wan22FunControlToVideo")
 
@@ -223,6 +225,7 @@ class WanVaceToVideo(Node):
                 Output("trim_latent", _INT),
             ),
             occupies=("gpu",),
+            display_name="Wan VACE to Video",
         )
         return with_identity_replacement(schema, "WanVaceToVideo")
 
@@ -332,6 +335,7 @@ class WanPhantomSubjectToVideo(Node):
                 Output("latent", _LATENT, label="latent"),
             ),
             occupies=("gpu",),
+            display_name="Wan Phantom Subject to Video",
         )
         return with_identity_replacement(schema, "WanPhantomSubjectToVideo")
 

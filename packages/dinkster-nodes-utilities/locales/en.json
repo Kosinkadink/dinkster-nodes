@@ -16,13 +16,13 @@
       "displayName": "Curve Editor"
     },
     "dinkster.utilities.sample_curve": {
-      "displayName": "Sample curve"
+      "displayName": "Sample Curve"
     },
     "dinkster.utilities.create_list": {
       "displayName": "Create List"
     },
     "dinkster.utilities.get_item_from_list": {
-      "displayName": "Get Item From List"
+      "displayName": "Get Item from List"
     },
     "dinkster.utilities.list_length": {
       "displayName": "List Length"
@@ -73,10 +73,10 @@
       "displayName": "Preview"
     },
     "dinkster.utilities.or_else": {
-      "displayName": "Or else"
+      "displayName": "Or Else"
     },
     "dinkster.utilities.has_value": {
-      "displayName": "Has value"
+      "displayName": "Has Value"
     },
     "dinkster.utilities.only_if": {
       "displayName": "Only if"

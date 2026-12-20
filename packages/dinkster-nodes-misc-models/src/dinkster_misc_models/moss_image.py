@@ -124,7 +124,7 @@ class MOSSImageControl(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.misc.models.moss_image_control",
-            display_name="MOSS-Image Color/Depth Control",
+            display_name="MOSS-Image Color or Depth Control",
             category="model/conditioning/moss_image",
             description=(
                 "Adds the color region and depth maps for a MOSS-Image color/depth control "
@@ -180,6 +180,7 @@ class MOSSImageControl(Node):
                 Output("negative", _CONDITIONING, label="negative"),
             ),
             occupies=("gpu",),
+            search_terms=("MOSS-Image Color/Depth Control",),
         )
         return with_identity_replacement(schema, "MOSSImageControl")
 

@@ -68,6 +68,7 @@ class TextEncodeMageFlowEdit(Node):
                 Output("negative", _CONDITIONING),
             ),
             occupies=("gpu",),
+            display_name="Text Encode MageFlow Edit",
         )
         return with_identity_replacement(schema, "TextEncodeMageFlowEdit")
 

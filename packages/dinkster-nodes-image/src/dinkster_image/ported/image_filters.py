@@ -99,7 +99,7 @@ class ImageBlur(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.image.image_blur",
-                display_name="Blur image or mask",
+                display_name="Blur Image or Mask",
                 category="image/filters",
                 search_terms=("blur mask",),
                 body=(

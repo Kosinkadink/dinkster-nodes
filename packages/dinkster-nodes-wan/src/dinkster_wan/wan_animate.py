@@ -97,6 +97,7 @@ class WanAnimateToVideo(Node):
                 Output("video_frame_offset", _INT),
             ),
             occupies=("gpu",),
+            display_name="WanAnimate to Video",
         )
         return with_identity_replacement(schema, "WanAnimateToVideo")
 
@@ -394,6 +395,7 @@ class WanAnimate2ToVideo(Node):
                 ),
             ),
             occupies=("gpu",),
+            display_name="WanAnimate 2 to Video",
         )
         return with_identity_replacement(schema, "WanAnimate2ToVideo")
 
@@ -584,6 +586,7 @@ class WanAnimate2Cache(Node):
                 Output("MODEL", _MODEL),
             ),
             occupies=("gpu",),
+            display_name="WanAnimate 2 Cache",
         )
         return with_identity_replacement(schema, "WanAnimate2Cache")
 

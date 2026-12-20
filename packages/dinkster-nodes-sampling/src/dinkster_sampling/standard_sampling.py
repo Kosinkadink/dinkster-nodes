@@ -87,15 +87,19 @@ def _sample(
             raise ValueError(
                 "Native sampling requires a simple schedule and full denoise from noise"
             )
-        return native(
-            latent=latent_image,
-            positive=positive,
-            negative=negative,
-            seed=seed,
-            steps=steps,
-            cfg=cfg,
-            sampler=sampler_name,
-        )
+        with sampling_callback() as callback:
+            result = native(
+                latent=latent_image,
+                positive=positive,
+                negative=negative,
+                seed=seed,
+                steps=steps,
+                cfg=cfg,
+                sampler=sampler_name,
+            )
+            # The native call exposes final buffers, not per-step progress.
+            callback(steps - 1, None, None, steps)
+            return result
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")
@@ -116,26 +120,27 @@ def _sample(
         if disable_noise
         else sampling.prepare_noise(latent, seed, source.get("batch_index"))
     )
-    result = sampling.sample(
-        model,
-        noise,
-        steps,
-        cfg,
-        sampler_name,
-        scheduler,
-        positive,
-        negative,
-        latent,
-        denoise=denoise,
-        disable_noise=disable_noise,
-        start_step=start_step,
-        last_step=last_step,
-        force_full_denoise=force_full_denoise,
-        noise_mask=to_runtime(source.get("noise_mask")),
-        callback=sampling_callback(),
-        disable_pbar=True,
-        seed=seed,
-    )
+    with sampling_callback() as callback:
+        result = sampling.sample(
+            model,
+            noise,
+            steps,
+            cfg,
+            sampler_name,
+            scheduler,
+            positive,
+            negative,
+            latent,
+            denoise=denoise,
+            disable_noise=disable_noise,
+            start_step=start_step,
+            last_step=last_step,
+            force_full_denoise=force_full_denoise,
+            noise_mask=to_runtime(source.get("noise_mask")),
+            callback=callback,
+            disable_pbar=True,
+            seed=seed,
+        )
     output = dict(source)
     sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
@@ -215,6 +220,7 @@ class KSampler(Node):
                 if _NATIVE_WORKER
                 else (),
                 occupies=("gpu",),
+                display_name="K Sampler",
             ),
             "KSampler",
         )
@@ -260,7 +266,7 @@ class KSamplerAdvanced(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.k_sampler_advanced",
-                display_name="KSampler (Advanced)",
+                display_name="K Sampler (Advanced)",
                 category="model/sampling",
                 body=(
                     Input("model", _MODEL),
@@ -316,6 +322,7 @@ class KSamplerAdvanced(Node):
                     Output("LATENT", _LATENT),
                 ),
                 occupies=("gpu",),
+                search_terms=("KSampler (Advanced)",),
             ),
             "KSamplerAdvanced",
         )

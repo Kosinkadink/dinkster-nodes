@@ -38,7 +38,7 @@ class LTXVConcatAVLatent(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.ltx.ltxv_concat_av_latent",
-            display_name="Concat AV Latent",
+            display_name="Concatenate AV Latent",
             description=(
                 "Merge a video latent and an audio latent into a joint AV latent "
                 "(any AV model, e.g. LTXV or MiniMax H3)."
@@ -49,6 +49,7 @@ class LTXVConcatAVLatent(Node):
                 Input("audio_latent", _LATENT),
                 Output("LATENT", _LATENT, label="latent"),
             ),
+            search_terms=("Concat AV Latent",),
         )
         return with_identity_replacement(schema, "LTXVConcatAVLatent")
 

@@ -74,6 +74,7 @@ class TorchCompileModel(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Torch Compile Model",
             ),
             "TorchCompileModel",
         )

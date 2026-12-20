@@ -21,6 +21,7 @@ class EmptyChromaRadianceLatentImage(Node):
             "dinkster.misc.models.empty_chroma_radiance_latent_image",
             "model/latent/chroma radiance",
             _image_inputs(),
+            display="Empty Chroma Radiance Latent Image",
         )
         return with_identity_replacement(schema, "EmptyChromaRadianceLatentImage")
 

@@ -163,7 +163,7 @@ class LoraSave(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.lora_save",
-                display_name="Extract and Save Lora",
+                display_name="Extract and Save LoRA",
                 category="experimental",
                 search_terms=("export lora",),
                 body=(

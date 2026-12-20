@@ -67,6 +67,7 @@ class VOIDWarpedNoise(Node):
                 Output("LATENT", TypeExpr.concrete(LATENT_TYPE), label="warped noise"),
             ),
             occupies=("gpu",),
+            display_name="VOID Warped Noise",
         )
         return with_identity_replacement(schema, "VOIDWarpedNoise")
 

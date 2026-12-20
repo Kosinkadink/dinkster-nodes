@@ -43,6 +43,7 @@ def vae_encode_with_padding(
 class _CosmosImageToVideoLatent(Node):
     node_type: str
     source_type: str
+    display_name: str
     width_default = 1280
     height_default = 704
     length_default = 121
@@ -57,6 +58,7 @@ class _CosmosImageToVideoLatent(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type=cls.node_type,
+            display_name=cls.display_name,
             category="model/conditioning/cosmos",
             body=(
                 Input("vae", _VAE),
@@ -118,12 +120,14 @@ class _CosmosImageToVideoLatent(Node):
 class CosmosImageToVideoLatent(_CosmosImageToVideoLatent):
     node_type = "dinkster.cosmos.cosmos_image_to_video_latent"
     source_type = "CosmosImageToVideoLatent"
+    display_name = "Cosmos Image to Video Latent"
     pass
 
 
 class CosmosPredict2ImageToVideoLatent(_CosmosImageToVideoLatent):
     node_type = "dinkster.cosmos.cosmos_predict2_image_to_video_latent"
     source_type = "CosmosPredict2ImageToVideoLatent"
+    display_name = "Cosmos Predict2 Image to Video Latent"
     width_default = 848
     height_default = 480
     length_default = 93

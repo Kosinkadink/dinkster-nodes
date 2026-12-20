@@ -56,7 +56,7 @@ class NormalizeVideoLatentStart(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.latent.normalize_video_latent_start",
-                display_name="NormalizeVideoLatentStart",
+                display_name="Normalize Video Latent Start",
                 category="model/conditioning",
                 body=(
                     Input("latent", _LATENT),

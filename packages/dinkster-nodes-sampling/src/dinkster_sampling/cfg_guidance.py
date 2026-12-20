@@ -49,6 +49,7 @@ class CFGZeroStar(Node):
                     Input("model", _MODEL),
                     Output("MODEL", _MODEL, label="patched model"),
                 ),
+                display_name="CFG Zero Star",
             ),
             "CFGZeroStar",
         )
@@ -143,6 +144,7 @@ class CFGNorm(Node):
                     ),
                     Output("MODEL", _MODEL, label="patched model"),
                 ),
+                display_name="CFG Norm",
             ),
             "CFGNorm",
         )
@@ -477,6 +479,7 @@ class RenormCFG(Node):
                     ),
                     Output("MODEL", _MODEL),
                 ),
+                display_name="Renorm CFG",
             ),
             "RenormCFG",
         )

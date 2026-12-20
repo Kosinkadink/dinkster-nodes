@@ -52,6 +52,7 @@ class CLIPTextEncodeFlux(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="CLIP Text Encode Flux",
         )
         return with_identity_replacement(schema, "CLIPTextEncodeFlux")
 
@@ -82,6 +83,7 @@ class FluxGuidance(Node):
                 ),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Flux Guidance",
         )
         return with_identity_replacement(schema, "FluxGuidance")
 
@@ -105,6 +107,7 @@ class FluxDisableGuidance(Node):
                 Input("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),
                 Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
+            display_name="Flux Disable Guidance",
         )
         return with_identity_replacement(schema, "FluxDisableGuidance")
 

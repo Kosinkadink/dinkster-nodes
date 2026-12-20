@@ -25,6 +25,7 @@ class LotusConditioning(Node):
             category="model/conditioning/lotus",
             body=(Output("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),),
             occupies=("gpu",),
+            display_name="Lotus Conditioning",
         )
         return with_identity_replacement(schema, "LotusConditioning")
 

@@ -32,6 +32,7 @@ class LTXVLatentUpsampler(Node):
                 Output("LATENT", _LATENT),
             ),
             occupies=("gpu",),
+            display_name="LTXV Latent Upsampler",
         )
         return with_identity_replacement(schema, "LTXVLatentUpsampler")
 

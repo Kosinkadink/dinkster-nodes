@@ -40,7 +40,9 @@ def _coefficient(name: str, *, subtract: bool = False) -> Input:
     )
 
 
-def _merge_schema(node_type: str, *, clip: bool = False, coefficient: str = "") -> NodeSchema:
+def _merge_schema(
+    node_type: str, *, clip: bool = False, coefficient: str = "", display_name: str = ""
+) -> NodeSchema:
     type_id = CLIP_TYPE if clip else MODEL_TYPE
     prefix = "clip" if clip else "model"
     inputs = (
@@ -56,6 +58,7 @@ def _merge_schema(node_type: str, *, clip: bool = False, coefficient: str = "") 
             *inputs,
             Output("CLIP" if clip else "MODEL", TypeExpr.concrete(type_id)),
         ),
+        display_name=display_name,
     )
 
 
@@ -75,7 +78,11 @@ class ModelMergeSimple(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _merge_schema("dinkster.models.model_merge_simple", coefficient="ratio"),
+            _merge_schema(
+                "dinkster.models.model_merge_simple",
+                coefficient="ratio",
+                display_name="Model Merge Simple",
+            ),
             "ModelMergeSimple",
         )
 
@@ -88,7 +95,11 @@ class ModelMergeSubtract(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _merge_schema("dinkster.models.model_merge_subtract", coefficient="multiplier"),
+            _merge_schema(
+                "dinkster.models.model_merge_subtract",
+                coefficient="multiplier",
+                display_name="Model Merge Subtract",
+            ),
             "ModelMergeSubtract",
         )
 
@@ -101,7 +112,8 @@ class ModelMergeAdd(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _merge_schema("dinkster.models.model_merge_add"), "ModelMergeAdd"
+            _merge_schema("dinkster.models.model_merge_add", display_name="Model Merge Add"),
+            "ModelMergeAdd",
         )
 
     @classmethod
@@ -113,7 +125,12 @@ class CLIPMergeSimple(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _merge_schema("dinkster.models.clip_merge_simple", clip=True, coefficient="ratio"),
+            _merge_schema(
+                "dinkster.models.clip_merge_simple",
+                clip=True,
+                coefficient="ratio",
+                display_name="CLIP Merge Simple",
+            ),
             "CLIPMergeSimple",
         )
 
@@ -127,7 +144,10 @@ class CLIPMergeSubtract(Node):
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
             _merge_schema(
-                "dinkster.models.clip_merge_subtract", clip=True, coefficient="multiplier"
+                "dinkster.models.clip_merge_subtract",
+                clip=True,
+                coefficient="multiplier",
+                display_name="CLIP Merge Subtract",
             ),
             "CLIPMergeSubtract",
         )
@@ -141,7 +161,10 @@ class CLIPMergeAdd(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
-            _merge_schema("dinkster.models.clip_merge_add", clip=True), "CLIPMergeAdd"
+            _merge_schema(
+                "dinkster.models.clip_merge_add", clip=True, display_name="CLIP Merge Add"
+            ),
+            "CLIPMergeAdd",
         )
 
     @classmethod
@@ -163,7 +186,7 @@ class ModelMergeBlocks(Node):
 
     NODE_TYPE: ClassVar[str] = "dinkster.models.model_merge_blocks"
     SOURCE: ClassVar[str] = "ModelMergeBlocks"
-    DISPLAY_NAME: ClassVar[str] = ""
+    DISPLAY_NAME: ClassVar[str] = "Model Merge Blocks"
     CATEGORY: ClassVar[str] = "model/merging"
     DESCRIPTION: ClassVar[str] = ""
     BLOCKS: ClassVar[tuple[str, ...]] = ("input", "middle", "out")

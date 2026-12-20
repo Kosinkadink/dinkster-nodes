@@ -124,31 +124,31 @@ def test_advanced_latent_schemas_have_exact_core_interfaces() -> None:
     expected = (
         (
             "dinkster.latent.latent_multiply",
-            "LatentMultiply",
+            "Latent Multiply",
             "model/latent/advanced",
             ("samples", "multiplier"),
         ),
         (
             "dinkster.latent.latent_concat",
-            "LatentConcat",
+            "Latent Concatenate",
             "model/latent/advanced",
             ("samples1", "samples2", "dim"),
         ),
         (
             "dinkster.latent.latent_cut",
-            "LatentCut",
+            "Latent Cut",
             "model/latent/advanced",
             ("samples", "dim", "index", "amount"),
         ),
         (
             "dinkster.latent.latent_cut_to_batch",
-            "LatentCutToBatch",
+            "Latent Cut to Batch",
             "model/latent/advanced",
             ("samples", "dim", "slice_size"),
         ),
         (
             "dinkster.latent.latent_batch_seed_behavior",
-            "LatentBatchSeedBehavior",
+            "Latent Batch Seed Behavior",
             "model/latent/advanced",
             ("samples", "seed_behavior"),
         ),

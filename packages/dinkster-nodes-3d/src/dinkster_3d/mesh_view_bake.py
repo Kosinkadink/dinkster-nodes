@@ -43,7 +43,7 @@ class BakeTextureFromViews(Node):
         schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.3d.bake_texture_from_views",
-                display_name="Bake texture from views",
+                display_name="Bake Texture from Views",
                 category="3d/texturing",
                 search_terms=("project texture", "reproject views", "multiview bake"),
                 description=(

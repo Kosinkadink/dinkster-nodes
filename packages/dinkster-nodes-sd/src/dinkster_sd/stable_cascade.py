@@ -131,6 +131,7 @@ class StableCascade_StageB_Conditioning(Node):
                 Input("stage_c", _LATENT),
                 Output("CONDITIONING", _CONDITIONING),
             ),
+            display_name="Stable Cascade Stage B Conditioning",
         )
         return with_identity_replacement(schema, "StableCascade_StageB_Conditioning")
 
@@ -161,6 +162,7 @@ class StableCascade_SuperResolutionControlnet(Node):
                 *_STAGES,
             ),
             occupies=("gpu",),
+            display_name="Stable Cascade Super Resolution ControlNet",
         )
         return with_identity_replacement(schema, "StableCascade_SuperResolutionControlnet")
 

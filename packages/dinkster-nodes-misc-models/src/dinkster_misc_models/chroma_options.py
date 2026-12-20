@@ -89,6 +89,7 @@ class ChromaRadianceOptions(Node):
                 ),
                 Output("MODEL", _MODEL),
             ),
+            display_name="Chroma Radiance Options",
         )
         return with_identity_replacement(schema, "ChromaRadianceOptions")
 

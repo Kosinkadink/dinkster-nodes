@@ -164,7 +164,7 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
         return NodeSchema(
             node_type=node_type,
             display_name=(
-                "Load LoRA (Bypass, Model Only) (for debugging)" if bypass else "Load LoRA"
+                "Load LoRA (Bypass, Model Only) (for Debugging)" if bypass else "Load LoRA"
             ),
             category="model/loaders",
             description=(
@@ -189,7 +189,7 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
         )
     return NodeSchema(
         node_type=node_type,
-        display_name="Load LoRA (Bypass) (For debugging)"
+        display_name="Load LoRA (Bypass) (for Debugging)"
         if bypass
         else "Load LoRA (Model and CLIP)",
         category="model/loaders",

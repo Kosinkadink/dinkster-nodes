@@ -1,29 +1,34 @@
 """Report sampler callbacks without copying or inspecting the sampled tensors."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from time import monotonic
 
-from dinkster_api.v1 import pack_logger, report_progress
+from dinkster_api.v1 import report_progress
+from dinkster_pack_helpers.operation_logs import operation_log
 
-_log = pack_logger("dinkster-sampling")
 
-
+@contextmanager
 def sampling_callback(
     output: dict[str, object] | None = None,
-) -> Callable[[int, object, object, int], None]:
-    _log.info("Starting sampling")
-    last_quarter = -1
+) -> Generator[Callable[[int, object, object, int], None], None, None]:
+    started = monotonic()
+    done = 0
 
     def callback(step: int, x0: object, _samples: object, total: int) -> None:
-        nonlocal last_quarter
+        nonlocal done
         if output is not None:
             output["x0"] = x0
-        if not 0 <= step < total:
-            return
-        done = step + 1
-        report_progress(done, total, text="Sampling")
-        quarter = 4 * done // total
-        if quarter > last_quarter:
-            _log.info("Sampling step %d/%d", done, total)
-            last_quarter = quarter
+        if 0 <= step < total:
+            done = step + 1
+            report_progress(done, total, text="Sampling")
 
-    return callback
+    def result(completed: bool) -> str:
+        if not completed and not done:
+            return f"Stopped sampling after {monotonic() - started:.1f}s"
+        action = "Sampled" if completed else "Stopped sampling after"
+        unit = "step" if done == 1 else "steps"
+        return f"{action} {done} {unit} in {monotonic() - started:.1f}s"
+
+    with operation_log("sampling", "Starting sampling", result):
+        yield callback

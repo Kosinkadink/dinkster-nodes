@@ -294,7 +294,7 @@ class SplitImageChannels(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.image.split_image_channels",
-                display_name="Split image channels",
+                display_name="Split Image Channels",
                 category="image/compositing",
                 description="Splits an image into red, green, and blue images and an alpha mask.",
                 search_terms=("grayscale", "extract channels", "RGB channels"),

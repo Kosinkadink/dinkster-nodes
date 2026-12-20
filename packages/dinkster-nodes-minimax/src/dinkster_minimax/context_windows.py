@@ -34,7 +34,7 @@ class MiniMaxH3ContextWindows(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.minimax.mini_max_h3_context_windows",
-                display_name="MiniMax H3 context windows",
+                display_name="MiniMax H3 Context Windows",
                 category="model/patch/minimax",
                 description=(
                     "Windows start on the model's 17-frame chunks to keep video and audio in sync."
