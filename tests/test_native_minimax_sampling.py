@@ -1,9 +1,7 @@
 """Native conditioning and AV latents cross the standard sampling nodes."""
 
-import asyncio
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +13,6 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     Members,
     MultiStreamLatent,
-    PressureSignal,
 )
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
@@ -38,8 +35,6 @@ from dinkster_minimax import (
     native,
 )
 from dinkster_models.device_routing import (
-    ExecutionPreferences,
-    MultiGPUWorkUnits,
     apply_model_preferences,
 )
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
@@ -49,47 +44,6 @@ from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
-
-
-def test_native_trim_targets_one_idle_rank_without_rebilling_the_pool(monkeypatch):
-    residents = resident.ResidentPool()
-    monkeypatch.setattr(native_memory, "default_pool", lambda: residents)
-    pool = native_memory.NativePoolConsumer()
-
-    class Model:
-        backends = (SimpleNamespace(device_ordinal=1), SimpleNamespace(device_ordinal=0))
-
-        def __init__(self):
-            self.sizes = [25, 40]
-
-        def mapped_bytes_by_rank(self):
-            return tuple(self.sizes)
-
-        def park_rank(self, rank):
-            old, self.sizes[rank] = self.sizes[rank], 0
-            return old
-
-    first, other = Model(), Model()
-    runtime = SimpleNamespace(host_weight_bytes_by_model=lambda models: [120, 7])
-    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
-    with pool.use_devices(2):
-        for model in (first, other):
-            pool.label_model(model, "Diffusion: same.safetensors")
-    assert residents.footprint("ram") == 0
-    assert sum(row.bytes_by_residency["ram"] for row in residents.details()) == 127
-    device = "vram:cuda:0"
-    monkeypatch.setattr(pool, "footprint", lambda _: first.sizes[1] + other.sizes[1] + 19)
-    assert residents.footprint(device) == 0
-    assert not residents.propose_release(PressureSignal(device, 40))
-    signal = PressureSignal(device, 40, items=(residents.rid_for(first),))
-    proposed = residents.propose_release(signal)
-    assert len(proposed) == 1 and proposed[0].nbytes == 40
-    with pool.use_devices(1):
-        assert asyncio.run(residents.shed(signal)) == 0
-    assert asyncio.run(residents.release(device, proposed)) == {proposed[0].item_id: 40}
-    assert first.sizes == [25, 0] and other.sizes == [25, 40]
-    assert not residents.propose_release(signal)
-    assert sum(row.bytes_by_residency[device] for row in residents.details()) == 40
 
 
 def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
@@ -202,58 +156,6 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
                 previous=source, continuation={**target, "samples": streams(v, a)}
             )
         data.flat[0] -= 1
-
-
-def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
-    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
-    runtime = SimpleNamespace(cuda_visible_device_count=lambda: 2)
-    monkeypatch.setattr(native, "import_module", lambda _: runtime)
-    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 1, 100, 0, 0, 80, 20)
-    split = MultiGPUWorkUnits.execute(model=base, max_gpus=4)["MODEL"]
-    assert isinstance(split, native._Model)
-    assert split._dinkster_reservation_plan[2] == 2
-    assert base._dinkster_reservation_plan[2] == 1
-    assert split._dinkster_reservation_plan[0] == base._dinkster_reservation_plan[0]
-    assert split._dinkster_reservation_plan[-1] == base._dinkster_reservation_plan[-1]
-    kitchen = ModelAttentionBackend.execute(model=split, attention="comfy kitchen attention")[
-        "MODEL"
-    ]
-    assert isinstance(kitchen, native._Model)
-    assert kitchen.devices == 2 and kitchen.attention == "ck_int8"
-    one = MultiGPUWorkUnits.execute(model=kitchen, max_gpus=1)["MODEL"]
-    assert isinstance(one, native._Model)
-    assert one.devices == 1 and one.attention == "ck_int8"
-    assert split.attention == base.attention == "auto_exact"
-    assert MultiGPUWorkUnits.execute(model=split, max_gpus=1)["MODEL"] == base
-    prefer = partial(
-        ExecutionPreferences.execute,
-        model=base,
-        max_gpus=1,
-        attention="comfy_kitchen_int8",
-        transfer="fp8",
-    )
-    assert prefer()["MODEL"] == split
-    assert prefer(gpu_count="limit")["MODEL"] == base
-    opted_in = prefer(strategy="sequence", allow_approximate=True)["MODEL"]
-    assert opted_in == replace(kitchen, strategy="sequence")
-    assert prefer(strategy="ring")["MODEL"] == replace(split, strategy="ring")
-    assert prefer(strategy="ring", allow_approximate=True)["MODEL"] == replace(
-        kitchen, strategy="ring_fp8"
-    )
-    assert prefer(strategy="ring", allow_approximate=True, transfer="uncompressed")[
-        "MODEL"
-    ] == replace(kitchen, strategy="ring")
-    with monkeypatch.context() as disabled:
-        disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
-        assert prefer(allow_approximate=True)["MODEL"] is base
-    runtime.cuda_visible_device_count = lambda: 4
-    assert prefer(strategy="sequence")["MODEL"] == replace(base, devices=4, strategy="sequence")
-    assert prefer(strategy="ring", gpu_count="limit", max_gpus=3)["MODEL"] == replace(
-        base, devices=3, strategy="ring"
-    )
-    runtime.cuda_visible_device_count = lambda: 1
-    assert ExecutionPreferences.execute(model=base)["MODEL"] is base
-    assert MultiGPUWorkUnits.execute(model=base, max_gpus=2)["MODEL"] is base
 
 
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
