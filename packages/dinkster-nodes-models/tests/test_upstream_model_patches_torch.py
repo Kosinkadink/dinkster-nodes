@@ -7,7 +7,7 @@ import torch
 from dinkster_api.v1 import Item, Members, Record, initialize_inference_process
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_models.model_advanced import VAEComputeDtype
-from dinkster_models.model_merging import ModelMergeBlocksV2
+from dinkster_models.model_merging import ModelMergeBlocks, ModelMergeBlocksV2
 from dinkster_models.model_merging_specific import MERGE_LAYOUTS
 
 initialize_inference_process()
@@ -16,7 +16,7 @@ from dinkster_inference.model_patcher import ModelPatcher  # noqa: E402
 from dinkster_inference.sd import VAE  # noqa: E402
 
 
-@pytest.mark.parametrize("node", MERGE_LAYOUTS)
+@pytest.mark.parametrize("node", (ModelMergeBlocks, *MERGE_LAYOUTS))
 def test_component_merge_presets_preserve_native_and_imported_ratios_on_real_weights(node) -> None:
     paths = tuple(name.removesuffix(".") for name in node.BLOCKS)
     ratios = {name: ((index * 7 + 3) % 17) / 16 for index, name in enumerate(node.BLOCKS)}
