@@ -49,6 +49,16 @@ def test_video_worst_time_and_rate() -> None:
         MeasureVideo.execute(a=left, b=assemble_video(b, fps=5))
 
 
+def test_video_offsets_are_checked_before_timestamps_rebase() -> None:
+    video = assemble_video(np.zeros((4, 2, 2, 3), dtype=np.float32), fps=4)
+    a, b = [
+        {**video, "edits": [{"frames": {"start_frame": start, "frame_count": 2}}]}
+        for start in (0, 1)
+    ]
+    with pytest.raises(ValueError, match="offsets"):
+        MeasureVideo.execute(a=a, b=b)
+
+
 def test_audio_residual_is_signed_and_unclipped() -> None:
     a = {"waveform": np.array([[[-1, 0.5]]], dtype=np.float32), "sample_rate": 48000}
     b = {**a, "waveform": np.array([[[1, 0]]], dtype=np.float32)}

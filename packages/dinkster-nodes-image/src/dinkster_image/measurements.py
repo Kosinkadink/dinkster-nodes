@@ -158,13 +158,15 @@ def _match_offsets(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
             for operation, key in (
                 ("trim", "start_sample"),
                 ("trim", "start_time"),
+                ("frames", "start_frame"),
                 ("select_range", "start"),
             )
             if (start := edit.get(operation, {}).get(key))
         ]
 
-    if offsets(a) != offsets(b):
-        raise ValueError(f"Different source offsets: {offsets(a)} and {offsets(b)}.")
+    left, right = offsets(a), offsets(b)
+    if left != right:
+        raise ValueError(f"Different source offsets: {left} and {right}.")
 
 
 class MeasureVideo(Node):
