@@ -158,6 +158,7 @@ def test_vae_reuse_rechecks_grants_and_releases_the_key(granted_loaders):
     assert isinstance(asset, LocalAssetRef)
     first = loaders.VAELoader.execute(vae_name=asset)["VAE"]
     assert loaders.VAELoader.execute(vae_name=asset)["VAE"] is first
+    assert loaders.VAELoader.execute(vae_name=path.name)["VAE"] is first
     assert loads == [path]
     assert default_pool().release_resident(first)
     second = loaders.VAELoader.execute(vae_name=asset)["VAE"]

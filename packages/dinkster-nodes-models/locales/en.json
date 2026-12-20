@@ -142,7 +142,7 @@
       "displayName": "Load Model Patch"
     },
     "dinkster.models.execution_preferences": {
-      "displayName": "Execution preferences"
+      "displayName": "Execution Preferences"
     },
     "dinkster.models.multi_gpu_work_units": {
       "displayName": "Multi-GPU CFG Split"

@@ -1,5 +1,6 @@
 """Native conditioning and AV latents cross the standard sampling nodes."""
 
+import asyncio
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
@@ -8,7 +9,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import InvocationView, Item, LocalAssetRef, Members, MultiStreamLatent
+from dinkster_api.v1 import (
+    InvocationView,
+    Item,
+    LocalAssetRef,
+    Members,
+    MultiStreamLatent,
+    PressureSignal,
+)
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
     ConditioningCarrier,
@@ -41,6 +49,47 @@ from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
+
+
+def test_native_trim_targets_one_idle_rank_without_rebilling_the_pool(monkeypatch):
+    residents = resident.ResidentPool()
+    monkeypatch.setattr(native_memory, "default_pool", lambda: residents)
+    pool = native_memory.NativePoolConsumer()
+
+    class Model:
+        backends = (SimpleNamespace(device_ordinal=1), SimpleNamespace(device_ordinal=0))
+
+        def __init__(self):
+            self.sizes = [25, 40]
+
+        def mapped_bytes_by_rank(self):
+            return tuple(self.sizes)
+
+        def park_rank(self, rank):
+            old, self.sizes[rank] = self.sizes[rank], 0
+            return old
+
+    first, other = Model(), Model()
+    runtime = SimpleNamespace(host_weight_bytes_by_model=lambda models: [120, 7])
+    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
+    with pool.use_devices(2):
+        for model in (first, other):
+            pool.label_model(model, "Diffusion: same.safetensors")
+    assert residents.footprint("ram") == 0
+    assert sum(row.bytes_by_residency["ram"] for row in residents.details()) == 127
+    device = "vram:cuda:0"
+    monkeypatch.setattr(pool, "footprint", lambda _: first.sizes[1] + other.sizes[1] + 19)
+    assert residents.footprint(device) == 0
+    assert not residents.propose_release(PressureSignal(device, 40))
+    signal = PressureSignal(device, 40, items=(residents.rid_for(first),))
+    proposed = residents.propose_release(signal)
+    assert len(proposed) == 1 and proposed[0].nbytes == 40
+    with pool.use_devices(1):
+        assert asyncio.run(residents.shed(signal)) == 0
+    assert asyncio.run(residents.release(device, proposed)) == {proposed[0].item_id: 40}
+    assert first.sizes == [25, 0] and other.sizes == [25, 40]
+    assert not residents.propose_release(signal)
+    assert sum(row.bytes_by_residency[device] for row in residents.details()) == 40
 
 
 def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
@@ -156,6 +205,7 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
 
 
 def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     runtime = SimpleNamespace(cuda_visible_device_count=lambda: 2)
     monkeypatch.setattr(native, "import_module", lambda _: runtime)
     base = native._Model(LocalAssetRef("base", "base", 100, "base"), 1, 100, 0, 0, 80, 20)
@@ -186,16 +236,28 @@ def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
     assert prefer(gpu_count="limit")["MODEL"] == base
     opted_in = prefer(strategy="sequence", allow_approximate=True)["MODEL"]
     assert opted_in == replace(kitchen, strategy="sequence")
+    assert prefer(strategy="ring")["MODEL"] == replace(split, strategy="ring")
+    assert prefer(strategy="ring", allow_approximate=True)["MODEL"] == replace(
+        kitchen, strategy="ring_fp8"
+    )
+    assert prefer(strategy="ring", allow_approximate=True, transfer="uncompressed")[
+        "MODEL"
+    ] == replace(kitchen, strategy="ring")
     with monkeypatch.context() as disabled:
         disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
         assert prefer(allow_approximate=True)["MODEL"] is base
+    runtime.cuda_visible_device_count = lambda: 4
+    assert prefer(strategy="sequence")["MODEL"] == replace(base, devices=4, strategy="sequence")
+    assert prefer(strategy="ring", gpu_count="limit", max_gpus=3)["MODEL"] == replace(
+        base, devices=3, strategy="ring"
+    )
     runtime.cuda_visible_device_count = lambda: 1
     assert ExecutionPreferences.execute(model=base)["MODEL"] is base
     assert MultiGPUWorkUnits.execute(model=base, max_gpus=2)["MODEL"] is base
 
 
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
-    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     runtime = SimpleNamespace(
         DinksterDiffusionSampler=SimpleNamespace(
             lora_host_capacity=lambda path: {Path("first"): 12, Path("second"): 7}[path],
@@ -274,7 +336,7 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
 
 
 def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches(monkeypatch):
-    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     sampler = SimpleNamespace(control_host_layout=lambda _: (90, 70, 30, 42))
     monkeypatch.setattr(
         native, "import_module", lambda _: SimpleNamespace(DinksterDiffusionSampler=sampler)
@@ -497,12 +559,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     revoked = set()
     calls = []
 
-    def local_path(asset):
+    def local_revision(asset):
         if asset.binding in revoked:
             raise ValueError("revoked")
-        return Path(asset.name)
+        return Path(asset.name), (2 if asset.binding == "replacement" else 1,)
 
-    monkeypatch.setattr(LocalAssetRef, "local_path", local_path)
+    monkeypatch.setattr(LocalAssetRef, "local_revision", local_revision)
     monkeypatch.setattr(LocalAssetRef, "read_bytes", lambda _: b"{}")
 
     opened = []
@@ -518,6 +580,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     audio_label = []
 
     class Encoder:
+        mapped_vmm_bytes = 13
+
         def __init__(self, backend, path):
             self.backend = backend
 
@@ -571,6 +635,10 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
 
         def ensure_backends(self, backends):
             self.ordinals = [b.device_ordinal for b in backends]
+            self.backends = backends
+
+        def mapped_bytes_by_rank(self):
+            return [45, 32][: len(self.backends)]
 
         def sample_av(self, pos, neg, **kw):
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
@@ -611,6 +679,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             DinksterDiffusionSampler=Sampler,
             DinksterQwen3VlEncoder=Encoder,
             hold_host_weights=lambda models: nullcontext(120),
+            host_weight_bytes_by_model=lambda models: [
+                90 if isinstance(model, Encoder) else 120 for model in models
+            ],
         ),
     }
     monkeypatch.setattr(native, "import_module", modules.__getitem__)
@@ -700,6 +771,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         sample(windowed)
     assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
     assert sample(apply_model_preferences(base, strategy="sequence")) == latent
+    rows = {
+        item.display_name: item.bytes_by_residency for item in resident.default_pool().details()
+    }
+    assert rows["Diffusion: model"] == {"ram": 120, "vram:cuda:0": 45, "vram:cuda:1": 32}
+    assert rows["Text encoder: encoder"] == {"ram": 90, "vram:cuda:0": 13}
+    assert resident.default_pool().footprint("vram:cuda:0") == 0
     kitchen = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
     assert sample(kitchen["MODEL"]) == latent
     assert sample(single["MODEL"]) == latent
@@ -723,8 +800,11 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     )
 
     class FrameEncoder:
+        mapped_vmm_bytes = 17
+
         def __init__(self, backend, path):
             assert path == Path("video_vae") and backend.device_ordinal == 0
+            self.backend = backend
 
         def encode_buffer(self, pixels):
             if pixels.shape == (3, 192, 128):
@@ -824,6 +904,16 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     revoked.add("model")
     with pytest.raises(ValueError, match="revoked"):
         sample(base)
+    renewed = native.LoadNativeMiniMaxH3.execute(
+        model=replace(assets["model"], binding="renewed"),
+        encoder=assets["encoder"],
+        tokenizer=assets["tokenizer"],
+    )["MODEL"]
+    assert isinstance(renewed, native._Model)
+    assert sample(renewed) == latent
+    assert loads == [1]
+    replaced = replace(renewed, weights=replace(assets["model"], binding="replacement"))
+    assert replaced._dinkster_reservation_plan[0] != renewed._dinkster_reservation_plan[0]
     for name in ("encoder", "tokenizer"):
         revoked.clear()
         revoked.add(name)

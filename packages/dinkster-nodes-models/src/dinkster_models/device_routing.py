@@ -180,7 +180,7 @@ class ExecutionPreferences(Node):
         approximate = Formula("allow_approximate")
         return NodeSchema(
             node_type="dinkster.models.execution_preferences",
-            display_name="Execution preferences",
+            display_name="Execution Preferences",
             category="model",
             description="Suggest how to run this branch. The runner may ignore preferences.",
             search_terms=("multigpu", "attention", "backend"),
@@ -189,7 +189,7 @@ class ExecutionPreferences(Node):
                 Input(
                     "backend",
                     _COMBO,
-                    label="Backend",
+                    label="backend",
                     default="auto",
                     widget=ComboWidget(
                         (automatic, ComboOption("rust", "Rust"), ComboOption("python", "Python"))
@@ -206,7 +206,7 @@ class ExecutionPreferences(Node):
                 Input(
                     "max_gpus",
                     _INT,
-                    label="Up to",
+                    label="up to",
                     default=2,
                     widget=NumberWidget(min=1, step=1),
                     visible=Formula("gpu_count == 'limit'"),
@@ -215,24 +215,31 @@ class ExecutionPreferences(Node):
                 Input(
                     "strategy",
                     _COMBO,
-                    label="Split work",
+                    label="multi-GPU mode",
                     default="auto",
                     widget=ComboWidget(
                         (
                             automatic,
-                            ComboOption("guidance", "Guidance"),
-                            ComboOption("window", "Windows"),
-                            ComboOption("sequence", "Sequence"),
+                            ComboOption("guidance", "Split CFG"),
+                            ComboOption("window", "Context windows"),
+                            ComboOption("sequence", "Ulysses"),
+                            ComboOption("ring", "Ring attention"),
                         )
+                    ),
+                    tooltip=(
+                        "Automatic uses active windows first, then splits positive and negative "
+                        "predictions when CFG needs both. Ulysses splits attention heads. "
+                        "Ring attention passes keys and values between GPUs. Both require a full "
+                        "clip without controls on the Rust MiniMax backend."
                     ),
                 ),
                 Input(
-                    "allow_approximate", _BOOLEAN, label="Allow approximate methods", default=False
+                    "allow_approximate", _BOOLEAN, label="allow approximate methods", default=False
                 ),
                 Input(
                     "attention",
                     _COMBO,
-                    label="Attention",
+                    label="attention",
                     default="default",
                     visible=approximate,
                     widget=ComboWidget(
@@ -245,12 +252,13 @@ class ExecutionPreferences(Node):
                 Input(
                     "transfer",
                     _COMBO,
-                    label="Transfer",
+                    label="ring transfer",
                     default="uncompressed",
-                    visible=approximate,
+                    visible=Formula("allow_approximate and strategy == 'ring'"),
                     widget=ComboWidget(
-                        (ComboOption("uncompressed", "Uncompressed"), ComboOption("fp8", "FP8"))
+                        (ComboOption("uncompressed", "BF16"), ComboOption("fp8", "FP8"))
                     ),
+                    tooltip="FP8 compresses data sent between GPUs and can change the result.",
                 ),
                 Output("MODEL", _MODEL),
             ),
@@ -276,10 +284,8 @@ class ExecutionPreferences(Node):
         loaded = "rust" if native else "python"
         if backend not in ("auto", loaded):
             logging.info("Keeping the loaded %s model; this runner cannot switch backends.", loaded)
-        if allow_approximate and transfer == "fp8":
-            logging.info(
-                "FP8 transfer is unavailable on this runner; keeping uncompressed transfers."
-            )
+        if strategy == "ring" and allow_approximate and transfer == "fp8":
+            strategy = "ring_fp8"
         limit = max_gpus if gpu_count == "limit" else None
         method = attention if allow_approximate and attention == "comfy_kitchen_int8" else None
         return cls.outputs(

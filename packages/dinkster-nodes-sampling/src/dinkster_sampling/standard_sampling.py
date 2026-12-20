@@ -88,7 +88,11 @@ def _sample(
                 "Native sampling requires a simple schedule and full denoise from noise"
             )
         with sampling_callback() as callback:
-            result = native(
+
+            def progress(step: int, total: int) -> None:
+                callback(step, None, None, total)
+
+            return native(
                 latent=latent_image,
                 positive=positive,
                 negative=negative,
@@ -96,10 +100,8 @@ def _sample(
                 steps=steps,
                 cfg=cfg,
                 sampler=sampler_name,
+                progress=progress,
             )
-            # The native call exposes final buffers, not per-step progress.
-            callback(steps - 1, None, None, steps)
-            return result
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")

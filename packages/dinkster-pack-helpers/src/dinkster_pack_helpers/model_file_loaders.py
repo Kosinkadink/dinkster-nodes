@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import json
 import logging
 import threading
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -37,6 +40,18 @@ def asset_path(value: object, name: str) -> str:
     if not isinstance(value, (AssetRef, LocalAssetRef)):
         raise TypeError(f"{name} must be an AssetRef or LocalAssetRef")
     return str(value.local_path())
+
+
+def local_model_revision(asset: LocalAssetRef) -> tuple[Path, str]:
+    """Recheck access before sharing weights across grants for one file revision."""
+    resolve = getattr(asset, "local_revision", None)
+    if resolve is None:
+        # Older hosts only guarantee reuse within the same grant.
+        return asset.local_path(), asset.binding
+    path, revision = resolve()
+    # Reservation metadata leaves the worker. Keep local paths private.
+    metadata = json.dumps([str(path), revision]).encode()
+    return path, hashlib.sha256(metadata).hexdigest()
 
 
 def embedding_roots() -> list[str]:

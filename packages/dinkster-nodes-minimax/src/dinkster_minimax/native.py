@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
 from importlib.util import find_spec
@@ -55,7 +55,8 @@ from dinkster_pack_helpers.declaration_types import (
     MODEL,
 )
 from dinkster_pack_helpers.declarations import integer_input
-from dinkster_pack_helpers.native_memory import native_pool, planned_device_count, staging_budget
+from dinkster_pack_helpers.model_file_loaders import local_model_revision
+from dinkster_pack_helpers.native_memory import native_pool, planned_device_count
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
@@ -88,17 +89,23 @@ def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...
     )
 
 
+def _grant(asset: Asset) -> tuple[str, str]:
+    # Graph handles retain their resolver. Only physical weights can cross grants.
+    return ("verified", asset.digest) if isinstance(asset, AssetRef) else ("local", asset.binding)
+
+
 def _key(purpose: str, asset: Asset, adapters: Adapters = ()) -> str:
     def identity(item: Asset) -> tuple[str, str]:
-        return ("verified", item.digest) if isinstance(item, AssetRef) else ("local", item.binding)
+        if isinstance(item, AssetRef):
+            return _grant(item)
+        return "local", local_model_revision(item)[1]
 
     stack = [(identity(item), strength) for item, strength in adapters]
     return json.dumps(["minimax_h3", purpose, identity(asset), os.getenv("DK_BACKEND"), stack])
 
 
 def _checkpoint(asset: Asset) -> str | None:
-    # A local binding identifies a file revision. A digest can resolve to another
-    # path, which does not share the runtime's path-keyed packed allocation.
+    # A digest can resolve to another path, which does not share packed weights.
     return _key("diffusion", asset) if isinstance(asset, LocalAssetRef) else None
 
 
@@ -109,53 +116,25 @@ def _engine(
     active: int = 1,
     adapters: Adapters = (),
 ) -> Any:
-    asset.local_path()
+    path = asset.local_path()
     files = tuple((item.local_path(), strength) for item, strength in adapters)
     key = _key(purpose, asset, adapters)
     runtime = import_module("dinkster_runtime")
-    staging, cache = staging_budget()
-
-    def backend_for(ordinal: int) -> Any:
-        limit = native_pool.device_budget(ordinal)
-
-        def create() -> Any:
-            backend = runtime.DinksterBackend(
-                budget_gib=(runtime.cuda_device_capacity(ordinal) if limit is None else limit)
-                / (1 << 30),
-                device_ordinal=ordinal,
-            )
-            backend.set_host_reclaimer(native_pool.peer_reclaimer(ordinal))
-            return backend
-
-        backend = obtain_resident(
-            json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
-            create,
-            ram_bytes=lambda _: 0,
-        )
-        if limit is not None:
-            backend.resize_budget(limit)
-            # Replicas share checkpoint storage. Only the primary may populate
-            # a partial cache; every active rank has its own staging space.
-            backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
-        native_pool.track(backend, shared=True)
-        return backend
-
-    # A cached engine still has to obey the current invocation's grant.
-    backends = tuple(backend_for(i) for i in range(active))
+    backends, partial_cache = native_pool.backends(active)
 
     def load() -> Any:
         if purpose == "video":
-            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], asset.local_path())
+            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], path)
         if purpose == "audio":
-            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], asset.local_path())
+            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path)
         if purpose == "frame":
-            return runtime.DinksterMiniMaxFrameEncoder(backends[0], asset.local_path())
+            return runtime.DinksterMiniMaxFrameEncoder(backends[0], path)
         if purpose == "encoder":
-            return runtime.DinksterQwen3VlEncoder(backends[0], asset.local_path())
+            return runtime.DinksterQwen3VlEncoder(backends[0], path)
         # With a partial grant the primary must pack first. Otherwise a replica
         # can win the cold load and leave the shared cache empty for every rank.
         return runtime.DinksterDiffusionSampler(
-            asset.local_path(), backends=backends if cache is None else backends[:1], adapters=files
+            path, backends=backends[:1] if partial_cache else backends, adapters=files
         )
 
     # The physical pools charge weights. The resident owns only their lifetime.
@@ -165,6 +144,14 @@ def _engine(
     )
     if purpose == "diffusion":
         engine.ensure_backends(backends)
+    role = {
+        "diffusion": "Diffusion",
+        "encoder": "Text encoder",
+        "frame": "Frame encoder",
+        "video": "Video VAE",
+        "audio": "Audio VAE",
+    }[purpose]
+    native_pool.label_model(engine, f"{role}: {asset.name}")
     return engine
 
 
@@ -650,8 +637,9 @@ class _Model:
         # Resolve once so the reservation plan and sampler see the same ceiling.
         devices = self.devices if max_gpus is None and not automatic_count else 1
         if automatic_count or (max_gpus is not None and max_gpus > 1):
-            if import_module("dinkster_runtime").cuda_visible_device_count() >= 2:
-                devices = 2
+            visible = import_module("dinkster_runtime").cuda_visible_device_count()
+            if visible >= 2:
+                devices = visible if max_gpus is None else min(visible, max_gpus)
             elif not automatic_count:
                 report_log(
                     "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
@@ -714,6 +702,7 @@ class _Model:
         steps: int,
         cfg: float,
         sampler: str,
+        progress: Callable[[int, int], None] | None = None,
     ) -> Mapping[str, object]:
         from .continuation import av_streams, prefix_lengths
 
@@ -776,17 +765,31 @@ class _Model:
                 adapters=self.adapters,
             )
             context = current_execution_context()
-            report_log(
-                "info",
-                f"Rust MiniMax H3: {sampler}, {active} of {self.devices} allowed GPUs, "
-                f"{'windowed' if self.windows else 'full clip'}, CFG {cfg:g}, "
-                f"attention policy {self.attention}, preferred split {self.strategy}.",
-                data={
-                    "deviceOrdinals": list(range(active)),
-                    "attentionPolicy": self.attention,
-                    "preferredSplit": self.strategy,
-                },
-            )
+
+            def dispatched(count: int, split: str) -> None:
+                label = {
+                    "single": "single GPU",
+                    "window": "context windows",
+                    "guidance": "split CFG",
+                    "sequence": "Ulysses",
+                    "ring": "Ring attention (BF16 transfer)",
+                    "ring_fp8": "Ring attention (FP8 transfer)",
+                }[split]
+                preference = (
+                    "" if self.strategy in ("auto", split) else f" (requested {self.strategy})"
+                )
+                report_log(
+                    "info",
+                    f"Rust MiniMax H3: {sampler}, {count} of {self.devices} allowed GPUs, "
+                    f"{label}{preference}, CFG {cfg:g}, attention policy {self.attention}.",
+                    data={
+                        "deviceOrdinals": list(range(count)),
+                        "attentionPolicy": self.attention,
+                        "preferredSplit": self.strategy,
+                        "actualSplit": split,
+                    },
+                )
+
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
@@ -811,6 +814,8 @@ class _Model:
                 negative_images=neg_images if cfg != 1 else (),
                 positive_audio=pos_audio,
                 negative_audio=neg_audio if cfg != 1 else (),
+                progress=progress,
+                dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,
             )
         streams = tuple(
@@ -1005,7 +1010,8 @@ def _load_model(model: Asset) -> _Model:
         sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
         return _Model(model, 1, *sampler.host_capacities(path, encoder=False))
 
-    return obtain_resident(_key("model_handle", model), load, ram_bytes=lambda _: 0)
+    key = json.dumps(["minimax_h3", "model_handle", _grant(model)])
+    return obtain_resident(key, load, ram_bytes=lambda _: 0)
 
 
 def _load_clip(encoder: Asset, tokenizer: Asset | None) -> NativeClip:
@@ -1019,7 +1025,7 @@ def _load_clip(encoder: Asset, tokenizer: Asset | None) -> NativeClip:
         return NativeClip(encoder, tokenizer, text, blocks, scratch)
 
     key = json.dumps(
-        [_key("clip_handle", encoder), _key("tokenizer", tokenizer) if tokenizer else None]
+        ["minimax_h3", "clip_handle", _grant(encoder), _grant(tokenizer) if tokenizer else None]
     )
     return obtain_resident(key, load, ram_bytes=lambda _: 0)
 

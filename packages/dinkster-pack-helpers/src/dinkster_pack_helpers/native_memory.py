@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
 import threading
 import weakref
 from collections import Counter
@@ -11,7 +14,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
     InvocationView,
@@ -22,6 +25,7 @@ from dinkster_api.v1 import (
     device_reclaimer,
     granted_bytes,
     hold_for_invocation,
+    obtain_resident,
 )
 
 from .conditioning import single_text_conditioning
@@ -113,6 +117,7 @@ class NativePoolConsumer:
         self._lock = threading.Lock()
         self._reclaim_lock = threading.Lock()
         self._active: Counter[str] = Counter()
+        self._mapped: weakref.WeakKeyDictionary[Any, dict[str, int]] = weakref.WeakKeyDictionary()
         self._peers: dict[str, Callable[[str, int], int]] = {}
 
     def peer_reclaimer(self, ordinal: int) -> Callable[[int], int]:
@@ -144,10 +149,63 @@ class NativePoolConsumer:
         try:
             yield
         finally:
-            with self._reclaim_lock, self._lock:
-                for device in devices:
-                    self._peers.pop(device, None)
-                self._active.subtract(devices)
+            with self._reclaim_lock:
+                with self._lock:
+                    for device in devices:
+                        self._peers.pop(device, None)
+                    self._active.subtract(devices)
+                self._refresh_mappings()
+
+    def _refresh_mappings(self) -> None:
+        # Rust lends mutable ranks to the sampler. Read mappings only between
+        # invocations; the panel can read the last snapshot while ranks are busy.
+        if any(self._active.values()) or not self._mapped:
+            return
+        models = list(self._mapped)
+        host = import_module("dinkster_runtime").host_weight_bytes_by_model(models)
+        for model, ram in zip(models, host, strict=True):
+            sizes = self._mapped[model]
+            sizes["ram"] = ram
+            try:
+                if hasattr(model, "mapped_bytes_by_rank"):
+                    values = zip(model.backends, model.mapped_bytes_by_rank(), strict=True)
+                else:
+                    values = [(model.backend, model.mapped_vmm_bytes)]
+                sizes.update({f"vram:cuda:{be.device_ordinal}": size for be, size in values})
+            except RuntimeError:
+                # A failed counter read must not replace a sampling error or
+                # leave a stale manual unload target in Model Control.
+                sizes.clear()
+                logging.getLogger(__name__).warning(
+                    "Cannot read native model mappings", exc_info=True
+                )
+
+    def label_model(self, model: Any, name: str) -> None:
+        with self._reclaim_lock:
+            sizes = self._mapped.setdefault(model, {})
+
+        def park(device: str) -> int:
+            if not self._reclaim_lock.acquire(blocking=False):
+                return 0
+            try:
+                if any(self._active.values()) or not sizes.get(device):
+                    return 0
+                before = self.footprint(device)
+                if hasattr(model, "park_rank"):
+                    rank = next(
+                        i
+                        for i, be in enumerate(model.backends)
+                        if device == f"vram:cuda:{be.device_ordinal}"
+                    )
+                    reported = model.park_rank(rank)
+                else:
+                    reported = model.park_to_host()
+                self._refresh_mappings()
+                return min(reported, max(0, before - self.footprint(device)))
+            finally:
+                self._reclaim_lock.release()
+
+        default_pool().label(model, name, pooled=sizes, park=park)
 
     def track(self, backend: NativeBackend, *, shared: bool = False) -> None:
         with self._lock:
@@ -221,6 +279,36 @@ class NativePoolConsumer:
         if not limit:
             raise MemoryError(f"No native memory available on {device}")
         return limit
+
+    def backends(self, count: int) -> tuple[tuple[Any, ...], bool]:
+        """Apply this invocation's grants even when the model is already resident."""
+        runtime = import_module("dinkster_runtime")
+        staging, cache = staging_budget()
+
+        def acquire(ordinal: int) -> Any:
+            limit = self.device_budget(ordinal)
+
+            def create() -> Any:
+                budget = runtime.cuda_device_capacity(ordinal) if limit is None else limit
+                backend = runtime.DinksterBackend(
+                    budget_gib=budget / (1 << 30), device_ordinal=ordinal
+                )
+                backend.set_host_reclaimer(self.peer_reclaimer(ordinal))
+                return backend
+
+            backend = obtain_resident(
+                json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
+                create,
+                ram_bytes=lambda _: 0,
+            )
+            if limit is not None:
+                backend.resize_budget(limit)
+                # Every rank stages blocks, but only the primary fills a partial cache.
+                backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
+            self.track(backend, shared=True)
+            return backend
+
+        return tuple(acquire(i) for i in range(count)), cache is not None
 
     def requests(
         self,
@@ -394,6 +482,7 @@ class NativePoolConsumer:
                 credited += min(max(0, reported), max(0, before - after))
                 if credited >= pressure.bytes_needed:
                     break
+            self._refresh_mappings()
             return min(credited, max(0, initial - self.footprint(pressure.device)))
 
 
@@ -428,7 +517,8 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         or type(size) is not int
         or size <= 0
         or type(devices) is not int
-        or devices not in (1, 2)
+        or devices < 1
+        or (name == "clip" and devices != 1)
         or type(extra) is not int
         or extra < 0
         or type(largest) is not int

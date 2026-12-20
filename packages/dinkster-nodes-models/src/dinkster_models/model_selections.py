@@ -31,6 +31,7 @@ from dinkster_api.v1 import (
     resolve_asset_selection,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.operation_logs import loading
 
 # Only opt-in catalogs install loaders in the shared inference worker.
@@ -114,13 +115,13 @@ class VAELoader(Node):
             utils = importlib.import_module("dinkster_inference.utils")
             sd = importlib.import_module("dinkster_inference.sd")
             if isinstance(selected, (AssetRef, LocalAssetRef)):
-                # Check the grant on every run. The reload factory also binds the path.
-                path = selected.local_path()
-                identity = (
-                    ("verified", selected.digest)
-                    if isinstance(selected, AssetRef)
-                    else ("local", selected.binding)
-                )
+                # Separate grants can refer to the same unchanged file.
+                if isinstance(selected, AssetRef):
+                    path = selected.local_path()
+                    identity = ("verified", selected.digest)
+                else:
+                    path, revision = local_model_revision(selected)
+                    identity = ("local", revision)
 
                 def load() -> Any:
                     weights, info = utils.load_torch_file(
