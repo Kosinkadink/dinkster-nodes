@@ -1,0 +1,262 @@
+{
+  "format": "dinkster-workflow",
+  "formatVersion": 1,
+  "lineage": "dinkster.sampling.k_sampler_advanced",
+  "root": "g0",
+  "graphs": {
+    "g0": {
+      "id": "g0",
+      "name": "KSampler Advanced",
+      "nextOrdinal": 8,
+      "nodes": {
+        "n1": {
+          "id": "n1",
+          "type": "dinkster.sampling.prepare_sampling",
+          "values": {
+            "noise_seed": 0,
+            "steps": 20,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "denoise": 1,
+            "add_noise": "enable",
+            "start_at_step": 0,
+            "end_at_step": 10000,
+            "return_with_leftover_noise": "disable"
+          }
+        },
+        "n2": {
+          "id": "n2",
+          "type": "dinkster.sampling.cfg_guider",
+          "values": {
+            "cfg": 8
+          }
+        },
+        "n3": {
+          "id": "n3",
+          "type": "dinkster.sampling.sampler_custom_advanced",
+          "values": {}
+        }
+      },
+      "links": {
+        "l4": {
+          "id": "l4",
+          "from": {
+            "node": "n1",
+            "port": "noise"
+          },
+          "to": {
+            "node": "n3",
+            "port": "noise"
+          }
+        },
+        "l5": {
+          "id": "l5",
+          "from": {
+            "node": "n2",
+            "port": "GUIDER"
+          },
+          "to": {
+            "node": "n3",
+            "port": "guider"
+          }
+        },
+        "l6": {
+          "id": "l6",
+          "from": {
+            "node": "n1",
+            "port": "sampler"
+          },
+          "to": {
+            "node": "n3",
+            "port": "sampler"
+          }
+        },
+        "l7": {
+          "id": "l7",
+          "from": {
+            "node": "n1",
+            "port": "sigmas"
+          },
+          "to": {
+            "node": "n3",
+            "port": "sigmas"
+          }
+        }
+      },
+      "nets": {},
+      "reroutes": {},
+      "boundary": {
+        "body": [
+          {
+            "kind": "input",
+            "id": "model",
+            "binds": {
+              "kind": "port",
+              "node": "n2",
+              "port": "model"
+            },
+            "alsoBinds": [
+              {
+                "kind": "port",
+                "node": "n1",
+                "port": "model"
+              }
+            ]
+          },
+          {
+            "kind": "input",
+            "id": "noise_seed",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "noise_seed"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "steps",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "steps"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "cfg",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n2",
+              "port": "cfg"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "sampler_name",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "sampler_name"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "scheduler",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "scheduler"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "positive",
+            "binds": {
+              "kind": "port",
+              "node": "n2",
+              "port": "positive"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "negative",
+            "binds": {
+              "kind": "port",
+              "node": "n2",
+              "port": "negative"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "latent_image",
+            "binds": {
+              "kind": "port",
+              "node": "n3",
+              "port": "latent_image"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "add_noise",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "add_noise"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "start_at_step",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "start_at_step"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "end_at_step",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "end_at_step"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "return_with_leftover_noise",
+            "promoted": true,
+            "binds": {
+              "kind": "port",
+              "node": "n1",
+              "port": "return_with_leftover_noise"
+            }
+          },
+          {
+            "kind": "output",
+            "id": "LATENT",
+            "binds": {
+              "kind": "port",
+              "node": "n3",
+              "port": "output"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "view": {
+    "graphs": {
+      "g0": {
+        "nodes": {
+          "n1": {
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          },
+          "n2": {
+            "position": {
+              "x": 0,
+              "y": 620
+            }
+          },
+          "n3": {
+            "position": {
+              "x": 460,
+              "y": 80
+            }
+          }
+        }
+      }
+    }
+  }
+}

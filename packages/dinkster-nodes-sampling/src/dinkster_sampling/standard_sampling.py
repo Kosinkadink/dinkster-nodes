@@ -29,9 +29,13 @@ from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import NOISE as _NOISE
+from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .noise import seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -49,6 +53,80 @@ def _combo(name: str, options: tuple[str, ...]) -> Input:
         _COMBO,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
     )
+
+
+class PrepareSampling(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.sampling.prepare_sampling",
+            display_name="Prepare Sampling",
+            category="model/sampling/custom",
+            body=(
+                Input("model", _MODEL),
+                Input(
+                    "noise_seed",
+                    _INT,
+                    default=0,
+                    widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                    after_run="fixed",
+                    seed=True,
+                ),
+                _integer("steps", 20, 1, 10_000),
+                _combo("sampler_name", SAMPLER_NAMES),
+                _combo("scheduler", SCHEDULER_NAMES),
+                Input(
+                    "denoise", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0, step=0.01)
+                ),
+                _combo("add_noise", ("enable", "disable")),
+                _integer("start_at_step", 0, 0, 10_000),
+                _integer("end_at_step", 10_000, 0, 10_000),
+                _combo("return_with_leftover_noise", ("disable", "enable")),
+                Output("noise", _NOISE),
+                Output("sampler", _SAMPLER),
+                Output("sigmas", _SIGMAS),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        model: Any,
+        noise_seed: int,
+        steps: int,
+        sampler_name: str,
+        scheduler: str,
+        denoise: float,
+        add_noise: str,
+        start_at_step: int,
+        end_at_step: int,
+        return_with_leftover_noise: str,
+    ) -> Mapping[str, object]:
+        initialize_inference_process()
+        samplers = importlib.import_module("dinkster_inference.samplers")
+        model = prepare_sampling_model(model)
+        schedule = samplers.KSampler(
+            model,
+            steps=steps,
+            device=model.load_device,
+            sampler=sampler_name,
+            scheduler=scheduler,
+            denoise=denoise,
+            model_options=model.model_options,
+        )
+        sigmas = schedule.sigmas
+        if end_at_step < len(sigmas) - 1:
+            sigmas = sigmas[: end_at_step + 1]
+            if return_with_leftover_noise == "disable":
+                sigmas[-1] = 0
+        # A singleton is not a step. CFGGuider skips sampling for an empty schedule.
+        sigmas = sigmas[start_at_step:] if start_at_step < len(sigmas) - 1 else sigmas[:0]
+        return cls.outputs(
+            noise=seeded_noise(noise_seed, add_noise != "disable"),
+            sampler=samplers.sampler_object(sampler_name),
+            sigmas=sigmas,
+        )
 
 
 def _sample(

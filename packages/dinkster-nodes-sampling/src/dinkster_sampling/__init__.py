@@ -89,6 +89,7 @@ from .sigma_schedulers import (
 from .standard_sampling import (
     KSampler,
     KSamplerAdvanced,
+    PrepareSampling,
 )
 from .video_guidance import (
     VideoLinearCFGGuidance,
@@ -102,6 +103,7 @@ NODES = (
     SkipLayerGuidanceDiTSimple,
     KSampler,
     KSamplerAdvanced,
+    PrepareSampling,
     SamplerCustom,
     SamplerCustomAdvanced,
     AlignYourStepsScheduler,
