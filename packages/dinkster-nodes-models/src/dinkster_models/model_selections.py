@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
@@ -24,7 +25,9 @@ from dinkster_api.v1 import (
     ReplacementMigration,
     ReplacementRule,
     TypeExpr,
+    default_pool,
     initialize_inference_process,
+    obtain_resident,
     resolve_asset_selection,
     with_identity_replacement,
 )
@@ -110,8 +113,35 @@ class VAELoader(Node):
             initialize_inference_process()
             utils = importlib.import_module("dinkster_inference.utils")
             sd = importlib.import_module("dinkster_inference.sd")
+            if isinstance(selected, (AssetRef, LocalAssetRef)):
+                # Check the grant on every run. The reload factory also binds the path.
+                path = selected.local_path()
+                identity = (
+                    ("verified", selected.digest)
+                    if isinstance(selected, AssetRef)
+                    else ("local", selected.binding)
+                )
+
+                def load() -> Any:
+                    weights, info = utils.load_torch_file(
+                        str(path), safe_load=True, return_metadata=True
+                    )
+                    model = sd.VAE(sd=weights, metadata=info)
+                    model.throw_exception_if_invalid()
+                    model.patcher.cached_patcher_init = (
+                        sd.load_vae_patcher,
+                        (str(path), info, None),
+                    )
+                    return model
+
+                vae = obtain_resident(
+                    json.dumps(["vae", identity, str(path)]),
+                    load,
+                    ram_bytes=lambda v: v.model_size(),
+                )
+                default_pool().label(vae, f"VAE: {path.name} (estimated weights)")
+                return cls.outputs(VAE=vae)
             metadata = None
-            path = None
             state_dict: dict[str, Any]
             if selected is None:
                 torch = importlib.import_module("torch")
@@ -150,17 +180,10 @@ class VAELoader(Node):
                     state_dict["vae_shift"] = latent_format.latents_mean[0]
                 elif vae_name == "taef2":
                     metadata = {"tae_latent_channels": 128}
-            elif isinstance(selected, (AssetRef, LocalAssetRef)):
-                path = str(selected.local_path())
-                state_dict, metadata = utils.load_torch_file(
-                    path, safe_load=True, return_metadata=True
-                )
             else:
                 raise TypeError(
                     "VAE selection requires a file, encoder/decoder pair or pixel_space"
                 )
             vae = sd.VAE(sd=state_dict, metadata=metadata)
             vae.throw_exception_if_invalid()
-            if path is not None:
-                vae.patcher.cached_patcher_init = (sd.load_vae_patcher, (path, metadata, None))
         return cls.outputs(VAE=vae)

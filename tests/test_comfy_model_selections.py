@@ -12,11 +12,12 @@ from dinkster_api.v1 import (
     AssetRef,
     AssetWidget,
     LocalAssetRef,
+    default_pool,
     resolve_asset_selection,
     schema_from_wire,
     schema_to_wire,
 )
-from dinkster_assets import digest_bytes
+from dinkster_assets import AssetError, digest_bytes
 from dinkster_graph import Graph, GraphNode, TypedLiteral
 from dinkster_models import NODES
 from dinkster_models import model_selections as loaders
@@ -25,10 +26,14 @@ from dinkster_workers import load_manifest
 
 
 class LoadedVAE:
-    def __init__(self, **kwargs: object) -> None:
-        self.arguments = kwargs
+    def __init__(self, *, sd: dict[str, bytes], metadata: object) -> None:
+        self.arguments = {"sd": sd, "metadata": metadata}
+        self.weights = sd
         self.patcher = SimpleNamespace()
         self.validated = False
+
+    def model_size(self) -> int:
+        return len(self.weights["weight"])
 
     def throw_exception_if_invalid(self) -> None:
         self.validated = True
@@ -143,6 +148,27 @@ def test_single_file_vae_retains_metadata_validation_and_reload_factory(granted_
     assert vae.validated
     assert vae.patcher.cached_patcher_init == (factory, (str(path), metadata, None))
     assert loads == [path]
+
+
+def test_vae_reuse_rechecks_grants_and_releases_the_key(granted_loaders):
+    roots, _, loads, _ = granted_loaders
+    path = roots["model/vae"] / "real.safetensors"
+    path.write_bytes(b"first")
+    asset = resolve_asset_selection("model/vae", path.name)
+    assert isinstance(asset, LocalAssetRef)
+    first = loaders.VAELoader.execute(vae_name=asset)["VAE"]
+    assert loaders.VAELoader.execute(vae_name=asset)["VAE"] is first
+    assert loads == [path]
+    assert default_pool().release_resident(first)
+    second = loaders.VAELoader.execute(vae_name=asset)["VAE"]
+    assert second is not first
+    path.write_bytes(b"replacement")
+    with pytest.raises(AssetError):
+        loaders.VAELoader.execute(vae_name=asset)
+    replacement = loaders.VAELoader.execute(vae_name=path.name)["VAE"]
+    assert isinstance(replacement, LoadedVAE)
+    assert replacement.weights["weight"] == b"replacement"
+    assert loads == [path, path, path]
 
 
 @pytest.mark.parametrize(
