@@ -1115,7 +1115,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-image"
-version = "0.0.39"
+version = "0.0.40"
 source = { editable = "packages/dinkster-nodes-image" }
 dependencies = [
     { name = "av" },
