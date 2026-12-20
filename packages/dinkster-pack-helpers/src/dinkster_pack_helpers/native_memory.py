@@ -24,6 +24,8 @@ from dinkster_api.v1 import (
     hold_for_invocation,
 )
 
+from .conditioning import single_text_conditioning
+
 
 @dataclass(frozen=True)
 class _NativePlan:
@@ -472,7 +474,13 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             schedule = (steps, sampler)
         # The native sampler copies each active text stream into the host pool.
         for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
-            nbytes = invocation.inputs[stream].meta.get("storage_bytes")
+            source = invocation.inputs[stream]
+            nbytes = source.meta.get("storage_bytes")
+            if nbytes is None:
+                # Resident Torch conditioning has no serialized size. The sampler
+                # imports its text as float32 regardless of the encoder dtype.
+                text, _ = single_text_conditioning(source.resolve())
+                nbytes = text.numel() * 4
             if type(nbytes) is not int or nbytes <= 0:
                 raise ValueError("Missing native conditioning size")
             size += nbytes

@@ -43,6 +43,7 @@ from dinkster_inference_wire.conditioning_wire import (
     make_conditioning_carrier,
 )
 from dinkster_models.device_routing import apply_model_preferences
+from dinkster_pack_helpers.conditioning import single_text_conditioning
 from dinkster_pack_helpers.declaration_types import (
     ASSET,
     AUDIO,
@@ -172,6 +173,24 @@ def _text_record(binding: PayloadBinding) -> ConditioningSet:
         PayloadReference(binding.reference_id), binding.shape, "F32", _SPACE
     )
     return ConditioningSet((ConditioningRecord(((ConditioningChannel.TEXT, descriptor),)),))
+
+
+def _native_text(value: object) -> ConditioningCarrier:
+    if isinstance(value, ConditioningCarrier):
+        return value
+    text, metadata = single_text_conditioning(value)
+    if metadata.keys() - {"pooled_output", "minimax_token_tags"}:
+        raise ValueError(
+            "Native sampling requires plain MiniMax H3 text without masks or schedules"
+        )
+    if text.ndim != 3 or text.shape[0] != 1 or text.shape[2] != 5120:
+        raise ValueError("Expected MiniMax H3 Qwen3-VL text embeddings")
+    tags = metadata.get("minimax_token_tags")
+    if tags is not None and (tuple(tags.shape) != (text.shape[1],) or not (tags == 1).all()):
+        raise ValueError("Expected text-only MiniMax H3 token tags")
+    data = text.detach().cpu().float().numpy().tobytes()
+    binding = PayloadBinding("text", tuple(text.shape), "F32", _SPACE, data)
+    return make_conditioning_carrier(_text_record(binding), (binding,))
 
 
 def _tags(rows: int, spans: tuple[Any, ...]) -> bytes:
@@ -379,7 +398,8 @@ def add_frame_guide(
     native_vae: Asset | None = None,
     image: object = None,
 ) -> ConditioningCarrier:
-    if not isinstance(positive, ConditioningCarrier) or len(positive.conditioning.records) != 1:
+    positive = _native_text(positive)
+    if len(positive.conditioning.records) != 1:
         raise ValueError("Encoded guides require one native MiniMax H3 conditioning record")
     if not isinstance(samples, EncodedMultiStreamLatent) or samples.roles != ("video", "audio"):
         raise ValueError("Expected a MiniMax H3 AV target")
@@ -468,9 +488,14 @@ class NativeClip:
         )
         return tokenizer.encode(prompt, add_special_tokens=False).ids or [151643]
 
-    def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier:
+    def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier | list[Any]:
         with native_pool.use_devices(1):
             encoded = _engine(self.weights, "encoder").encode_buffer(tokens)
+        if MIXED_WORKER:
+            # Ordinary conditioning nodes and Python samplers consume tensor pairs.
+            torch = import_module("torch")
+            text = torch.frombuffer(bytearray(encoded), dtype=torch.float32)
+            return [[text.view(1, *encoded.shape), {"pooled_output": None}]]
         binding = PayloadBinding("text", (1, *encoded.shape), "F32", _SPACE, encoded.tobytes())
         return make_conditioning_carrier(_text_record(binding), (binding,))
 
@@ -569,7 +594,7 @@ def _encode_pictures(
     if prompt or not tokens:
         tokens.extend(clip.tokenize(prompt))
     if not frames:
-        return clip.encode_from_tokens_scheduled(tokens), []
+        return _native_text(clip.encode_from_tokens_scheduled(tokens)), []
     assert vae is not None
     with native_pool.use_devices(1):
         encoded = _engine(clip.weights, "encoder").encode_images_buffer(
@@ -682,8 +707,8 @@ class _Model:
         self,
         *,
         latent: Mapping[str, Any],
-        positive: ConditioningCarrier,
-        negative: ConditioningCarrier,
+        positive: object,
+        negative: object,
         seed: int,
         steps: int,
         cfg: float,
@@ -707,6 +732,8 @@ class _Model:
             prefix = (memoryview(v[:, :, :nv].copy()), memoryview(a[..., :na].copy()))
         elif any(x.data.count(0) != len(x.data) for x in (video, audio)):
             raise ValueError("Native MiniMax H3 sampling requires empty latents or a masked prefix")
+        positive = _native_text(positive)
+        negative = _native_text(negative)
         pos, guides, pos_tags, pos_images, pos_audio = _conditioning(
             positive, video.shape, self.controls
         )
@@ -844,7 +871,7 @@ class ApplyMiniMaxH3ControlLatent(Node):
     ) -> Mapping[str, object]:
         from .continuation import av_streams
 
-        if not isinstance(model, _Model) or not isinstance(positive, ConditioningCarrier):
+        if not isinstance(model, _Model):
             raise ValueError("Expected a native MiniMax H3 model and conditioning")
         if not (0 <= strength <= 10 and 0 <= start_percent <= end_percent <= 1):
             raise ValueError("Invalid MiniMax control strength or interval")
@@ -853,6 +880,7 @@ class ApplyMiniMaxH3ControlLatent(Node):
         if model.projection_bytes:
             raise ValueError("MiniMax Fun control requires a curve-pruned base with adaln_t_table")
         video, _ = av_streams(hint["samples"])
+        positive = _native_text(positive)
         _conditioning(positive, video.shape, model.controls)
         sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
         size, blocks, scratch, modulation = sampler.control_host_layout(patch.local_path())

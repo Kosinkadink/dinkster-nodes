@@ -38,6 +38,36 @@ from dinkster_values.latent_codec import decode_latent, encode_latent, latent_st
 from dinkster_workers.execution import ExecutionContext, use_execution_context
 
 
+def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
+    import torch
+
+    rows = np.arange(2 * 5120, dtype="f").reshape(2, 5120)
+    encoder = SimpleNamespace(encode_buffer=lambda ids: memoryview(rows))
+    monkeypatch.setattr(native, "MIXED_WORKER", True)
+    monkeypatch.setattr(native, "_engine", lambda *_: encoder)
+    monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
+    clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None, 1, 1, 1)
+    managed = clip.encode_from_tokens_scheduled([7, 11])
+    assert isinstance(managed, list)
+    assert torch.equal(managed[0][0], torch.from_numpy(rows)[None])
+    latent = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
+
+    def guide(positive):
+        return MiniMaxH3AddGuide.execute(
+            positive=positive,
+            latent=latent,
+            frame_idx=0,
+            guide_latent={"samples": torch.zeros(1, 24, 1, 2, 4)},
+        )["positive"]
+
+    tags = torch.ones(2, dtype=torch.long)
+    python = [[torch.from_numpy(rows)[None], {"minimax_token_tags": tags}]]
+    assert guide(python) == guide(managed)
+    tags[1] = 0
+    with pytest.raises(ValueError, match="text-only"):
+        guide(python)
+
+
 def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
     samples = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
     assert isinstance(samples, dict)
@@ -408,6 +438,8 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
 def test_projection_grant_excludes_persistent_and_cached_rows(
     monkeypatch, temporary, required, grant, staging
 ):
+    import torch
+
     sampler = SimpleNamespace(
         hold_schedule=lambda *args: nullcontext((120 + temporary, temporary, 0))
     )
@@ -421,7 +453,9 @@ def test_projection_grant_excludes_persistent_and_cached_rows(
                 meta={"reservationPlan": ["model", 100, 1, 80, {}, 30, 80, 20]}
             ),
             "cfg": SimpleNamespace(resolve=lambda: 1.0),
-            "positive": SimpleNamespace(meta={"storage_bytes": 20}),
+            "positive": SimpleNamespace(
+                meta={}, resolve=lambda: [[torch.zeros(1, 1, 5, dtype=torch.float16), {}]]
+            ),
             "steps": SimpleNamespace(resolve=lambda: 4),
             "sampler_name": SimpleNamespace(resolve=lambda: "res_multistep"),
         },
