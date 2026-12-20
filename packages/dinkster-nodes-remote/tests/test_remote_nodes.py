@@ -1098,6 +1098,7 @@ class ProjectRunContext(ExecutionContext):
         ("recover", None),
         ("partial", None),
         ("disconnect", None),
+        ("output-reserved", None),
         ("job", "job_identity_mismatch"),
         ("project", "job_identity_mismatch"),
         ("state", "job_identity_mismatch"),
@@ -1105,6 +1106,10 @@ class ProjectRunContext(ExecutionContext):
         ("digest", "output_identity_mismatch"),
         ("size", "output_identity_mismatch"),
         ("scalar", "output_identity_mismatch"),
+        ("boolean-number", "output_identity_mismatch"),
+        ("integer-float", "output_identity_mismatch"),
+        ("output-expiresAt", "output_identity_mismatch"),
+        ("output-downloadUrl", "output_identity_mismatch"),
         ("initial-unavailable", "result_unavailable"),
         ("unavailable", "result_unavailable"),
         ("forbidden", "policy_denied"),
@@ -1139,6 +1144,20 @@ def test_expired_results_recover_only_original_job_and_outputs(
                     "group.with.dot": [[first], {"clip": second}],
                     "text": "original inline value",
                 }
+                if mode == "boolean-number":
+                    outputs["flag"] = {"enabled": 1 if refreshed else True}
+                if mode == "integer-float":
+                    outputs["count"] = [1.0 if refreshed else 1]
+                if mode.startswith("output-"):
+                    outputs.update(
+                        digest=digest_bytes(b"inline digest output"),
+                        size=17,
+                        mediaType="application/octet-stream",
+                        expiresAt="inline expiry output",
+                        downloadUrl="inline URL output",
+                    )
+                    if refreshed and mode != "output-reserved":
+                        outputs[mode.removeprefix("output-")] = "changed inline output"
                 job: dict[str, object] = {
                     "jobId": "original",
                     "projectId": "film",
@@ -1221,6 +1240,10 @@ def test_expired_results_recover_only_original_job_and_outputs(
                 with second.open() as handle:
                     assert handle.read() == second_bytes
                 assert result["text"] == "original inline value"
+                if mode == "output-reserved":
+                    assert result["expiresAt"] == "inline expiry output"
+                    assert result["downloadUrl"] == "inline URL output"
+                    assert result["digest"] == digest_bytes(b"inline digest output")
                 assert reads == (2 if mode == "disconnect" else 1)
                 assert downloads[-2:] == ["/download/first?link=new", "/download/second?link=new"]
             elif expected_error == "asset":

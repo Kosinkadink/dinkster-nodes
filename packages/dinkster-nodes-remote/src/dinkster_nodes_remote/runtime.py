@@ -396,17 +396,25 @@ def _asset_target_atoms(expression: TypeExpr, *, inside_asset: bool = False) -> 
         yield from _asset_target_atoms(expression.element, inside_asset=inside_asset)
 
 
-def _output_identity(value: object) -> object:
+def _output_identity(value: object, *, output_map: bool = False) -> object:
     """Only signed links and their expiry may change when recovering outputs."""
     if _is_string_mapping(value):
+        asset = (
+            not output_map
+            and isinstance(value.get("digest"), str)
+            and type(value.get("size")) is int
+            and cast("int", value["size"]) >= 0
+            and isinstance(value.get("downloadUrl"), str)
+            and isinstance(value.get("mediaType", "application/octet-stream"), str)
+        )
         return {
             key: _output_identity(child)
             for key, child in value.items()
-            if not ("digest" in value and key in ("downloadUrl", "expiresAt"))
+            if not (asset and key in ("downloadUrl", "expiresAt"))
         }
     if isinstance(value, list):
         return [_output_identity(child) for child in cast("list[object]", value)]
-    return value
+    return type(value), value
 
 
 class RemoteRuntime:
@@ -878,7 +886,9 @@ class RemoteRuntime:
                     False,
                     "Succeeded remote job returned no output mapping.",
                 )
-            if _output_identity(outputs) != _output_identity(original.get("outputs")):
+            if _output_identity(outputs, output_map=True) != _output_identity(
+                original.get("outputs"), output_map=True
+            ):
                 raise GatewayError(
                     "output_identity_mismatch",
                     "gateway",
