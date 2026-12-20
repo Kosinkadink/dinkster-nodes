@@ -72,6 +72,7 @@ class CreateVideo(Node):
                     _FLOAT,
                     default=30.0,
                     widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
+                    after_run="fixed",
                 ),
                 Input("audio", _AUDIO, required=False, tooltip="The audio to add to the video."),
                 Input(
