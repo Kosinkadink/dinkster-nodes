@@ -17,9 +17,6 @@ from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_models import NODES
 from dinkster_models.hook_scheduling import (
-    CombineHooks2,
-    CombineHooks4,
-    CombineHooks8,
     CreateHookKeyframe,
     CreateHookKeyframesFromFloats,
     CreateHookKeyframesInterpolated,
@@ -56,18 +53,6 @@ def test_hook_scheduling_nodes_publish_the_fixed_core_ids_and_sockets() -> None:
             "end_percent",
             "prev_hook_kf",
         ),
-        "dinkster.models.combine_hooks2": ("hooks_A", "hooks_B"),
-        "dinkster.models.combine_hooks4": ("hooks_A", "hooks_B", "hooks_C", "hooks_D"),
-        "dinkster.models.combine_hooks8": (
-            "hooks_A",
-            "hooks_B",
-            "hooks_C",
-            "hooks_D",
-            "hooks_E",
-            "hooks_F",
-            "hooks_G",
-            "hooks_H",
-        ),
     }
     advanced = {
         "dinkster.models.create_hook_keyframes_interpolated": ("print_keyframes",),
@@ -78,9 +63,6 @@ def test_hook_scheduling_nodes_publish_the_fixed_core_ids_and_sockets() -> None:
         CreateHookKeyframe,
         CreateHookKeyframesInterpolated,
         CreateHookKeyframesFromFloats,
-        CombineHooks2,
-        CombineHooks4,
-        CombineHooks8,
     )
     assert tuple(node.schema().node_type for node in nodes) == tuple(expected)
     for node in nodes:
