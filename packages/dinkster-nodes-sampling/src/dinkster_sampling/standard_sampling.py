@@ -82,6 +82,7 @@ class PrepareSampling(Node):
                 _integer("start_at_step", 0, 0, 10_000),
                 _integer("end_at_step", 10_000, 0, 10_000),
                 _combo("return_with_leftover_noise", ("disable", "enable")),
+                Output("prepared_model", _MODEL),
                 Output("noise", _NOISE),
                 Output("sampler", _SAMPLER),
                 Output("sigmas", _SIGMAS),
@@ -123,6 +124,7 @@ class PrepareSampling(Node):
         # A singleton is not a step. CFGGuider skips sampling for an empty schedule.
         sigmas = sigmas[start_at_step:] if start_at_step < len(sigmas) - 1 else sigmas[:0]
         return cls.outputs(
+            prepared_model=model,
             noise=seeded_noise(noise_seed, add_noise != "disable"),
             sampler=samplers.sampler_object(sampler_name),
             sigmas=sigmas,

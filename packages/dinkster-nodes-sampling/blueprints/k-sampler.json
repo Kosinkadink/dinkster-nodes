@@ -7,7 +7,7 @@
     "g0": {
       "id": "g0",
       "name": "KSampler",
-      "nextOrdinal": 8,
+      "nextOrdinal": 9,
       "nodes": {
         "n1": {
           "id": "n1",
@@ -60,6 +60,17 @@
             "port": "guider"
           }
         },
+        "l8": {
+          "id": "l8",
+          "from": {
+            "node": "n1",
+            "port": "prepared_model"
+          },
+          "to": {
+            "node": "n2",
+            "port": "model"
+          }
+        },
         "l6": {
           "id": "l6",
           "from": {
@@ -92,16 +103,9 @@
             "id": "model",
             "binds": {
               "kind": "port",
-              "node": "n2",
+              "node": "n1",
               "port": "model"
-            },
-            "alsoBinds": [
-              {
-                "kind": "port",
-                "node": "n1",
-                "port": "model"
-              }
-            ]
+            }
           },
           {
             "kind": "input",
