@@ -73,8 +73,8 @@ MIXED_WORKER = find_spec(f"{__package__}.managed_catalog") is not None
 
 
 def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...]:
-    if not (NATIVE_WORKER or MIXED_WORKER):
-        return ()
+    if not NATIVE_WORKER:
+        return extra if MIXED_WORKER else ()
     return (
         Input(
             "native_vae",
@@ -266,6 +266,12 @@ def _conditioning(
     )
 
 
+def video_asset(vae: object, native_vae: Asset | None) -> Asset | None:
+    if native_vae is not None and vae is not None:
+        raise ValueError("Choose one MiniMax video VAE")
+    return vae.asset if isinstance(vae, NativeVAE) else native_vae
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     if invocation.node_type in (_VIDEO_DECODE, _AUDIO_DECODE):
         asset = invocation.inputs["native_vae"].resolve()
@@ -279,9 +285,14 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     )
     if not image_prompt and invocation.node_type != "dinkster.minimax.mini_max_h3_add_guide":
         return ()
-    if "native_vae" not in invocation.inputs and not (
-        reference and "audio_latent" in invocation.inputs
-    ):
+    vae = invocation.inputs["vae"].resolve() if "vae" in invocation.inputs else None
+    direct = (
+        invocation.inputs["native_vae"].resolve() if "native_vae" in invocation.inputs else None
+    )
+    if direct is not None and not isinstance(direct, (AssetRef, LocalAssetRef)):
+        raise ValueError("Expected a MiniMax video VAE asset")
+    asset = video_asset(vae, direct)
+    if asset is None and not (reference and "audio_latent" in invocation.inputs):
         return ()
     runtime = import_module("dinkster_runtime")
     frame_plan = None
@@ -289,11 +300,8 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         name.startswith("ref_images.") if reference else name in ("first_frame", "last_frame")
         for name in invocation.inputs
     ):
-        if "native_vae" not in invocation.inputs:
-            raise ValueError("MiniMax image references require native_vae")
-        asset = invocation.inputs["native_vae"].resolve()
-        if not isinstance(asset, (AssetRef, LocalAssetRef)):
-            raise ValueError("Expected a native MiniMax video VAE asset")
+        if asset is None:
+            raise ValueError("MiniMax image references require a video VAE")
         size, block = runtime.DinksterMiniMaxFrameEncoder.host_capacities(asset.local_path())
         key = _key("frame", asset)
         if not image_prompt:
@@ -544,7 +552,7 @@ def _encode_pictures(
     clip: NativeClip, vae: Asset | None, prompt: str, frames: list[Any], has_audio: bool = False
 ) -> tuple[ConditioningCarrier, list[EncodedLatentTensor]]:
     if frames and vae is None:
-        raise ValueError("MiniMax image references require native_vae")
+        raise ValueError("MiniMax image references require a video VAE")
     tokens: list[int] = []
     images: list[tuple[int, int, int, memoryview[float]]] = []
     spans: list[tuple[int, int]] = []

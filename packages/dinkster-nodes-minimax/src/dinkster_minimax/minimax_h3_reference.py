@@ -36,7 +36,14 @@ from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 from .minimax_h3_latent import empty_av_latent
-from .native import Asset, NativeClip, guide_pixels, native_vae_inputs, reference_prompt
+from .native import (
+    Asset,
+    NativeClip,
+    guide_pixels,
+    native_vae_inputs,
+    reference_prompt,
+    video_asset,
+)
 
 
 def _image_size(w: int, h: int, width: int, height: int, mode: str) -> tuple[int, int]:
@@ -162,14 +169,15 @@ class MiniMaxH3ReferenceToVideo(Node):
         ref_audios: Members[Item],
     ) -> Mapping[str, object]:
         latent, frame_count = empty_av_latent(width, height, length)
+        native_vae = video_asset(vae, native_vae)
         if native_vae is not None or audio_latent is not None or isinstance(clip, NativeClip):
             if (
                 not isinstance(clip, NativeClip)
                 or (native_vae is None and audio_latent is None)
-                or vae is not None
+                or (vae is not None and native_vae is None)
                 or audio_vae is not None
             ):
-                raise ValueError("Use the native MiniMax encoder with native_vae or audio_latent")
+                raise ValueError("Use the native MiniMax encoder with a video VAE or audio latent")
             if any(
                 m.value is not None
                 for group in (ref_videos, ref_video_audios, ref_audios)

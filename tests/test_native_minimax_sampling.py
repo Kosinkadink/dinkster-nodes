@@ -687,6 +687,13 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     anchored = MiniMaxH3AddGuide.execute(
         positive=text, latent=latent, frame_idx=-1, image=image, native_vae=weights
     )["positive"]
+    vae = native.NativeVAE(weights)
+    assert (
+        MiniMaxH3AddGuide.execute(positive=text, latent=latent, frame_idx=-1, image=image, vae=vae)[
+            "positive"
+        ]
+        == anchored
+    )
 
     def add(value, index):
         guided = MiniMaxH3AddGuide.execute(
@@ -698,7 +705,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert anchored == add(text, 38)
     vision = MiniMaxH3ImageToVideo.execute(
         clip=clip,
-        native_vae=weights,
+        vae=vae,
         prompt="clouds",
         width=192,
         height=128,
@@ -714,7 +721,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     def reference(videos=(), audio=None):
         value = MiniMaxH3ReferenceToVideo.execute(
             clip=clip,
-            native_vae=weights,
+            vae=vae,
             audio_latent=audio,
             prompt="clouds",
             width=192,

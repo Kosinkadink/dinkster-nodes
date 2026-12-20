@@ -11,7 +11,7 @@ from packaging.requirements import Requirement
 from scripts.build_native_worker import build, managed_source
 
 
-def test_managed_pack_keeps_torch_nodes_and_accepts_both_vae_sources(tmp_path: Path) -> None:
+def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path: Path) -> None:
     from dinkster_workers import load_manifest
     from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
 
@@ -52,7 +52,8 @@ assert set(NODES) < set(classes)
 assert set(classes).isdisjoint({LoadNativeMiniMaxH3, DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio})
 inputs = MiniMaxH3ImageToVideo.schema().inputs
 vaes = {i.id: i.required for i in inputs if i.id.endswith('vae')}
-assert vaes == {'vae': False, 'native_vae': False}
+assert vaes == {'vae': True}
+assert not any(i.id == 'native_vae' for cls in classes for i in cls.schema().inputs)
 """,
             str(installed),
         ],
