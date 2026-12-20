@@ -2,7 +2,7 @@
 requires = ["dinkster-pack-helpers>=0.0.18,<1"]
 name = "dinkster-text"
 version = "0.0.8"
-engine = ">=0.0.20,<0.1"
+engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.text"]
 
