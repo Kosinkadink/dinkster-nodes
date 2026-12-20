@@ -39,6 +39,9 @@
     "dinkster.sampling.cfg_guider": {
       "displayName": "CFG Guider"
     },
+    "dinkster.sampling.optional_cfg_guider": {
+      "displayName": "Optional CFG Guider"
+    },
     "dinkster.sampling.basic_guider": {
       "displayName": "Basic Guider"
     },

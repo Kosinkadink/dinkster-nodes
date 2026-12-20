@@ -4,7 +4,7 @@ version = "0.0.25"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.sampling"]
-requires = ["torch", "numpy", "tqdm", "dinkster-inference", "dinkster-pack-helpers>=0.0.32,<1"]
+requires = ["torch", "numpy", "tqdm", "dinkster-inference", "dinkster-pack-helpers>=0.0.34,<1"]
 
 [pack.sandbox]
 gpu = true

@@ -30,6 +30,7 @@ from .cfg_guiders import (
     CFGOverride,
     DualCFGGuider,
     DualModelGuider,
+    OptionalCFGGuider,
 )
 from .custom_sampling import (
     SamplerCustom,
@@ -111,6 +112,7 @@ NODES = (
     OptimalStepsScheduler,
     CFGGuider,
     BasicGuider,
+    OptionalCFGGuider,
     DualCFGGuider,
     DualModelGuider,
     CFGOverride,

@@ -237,8 +237,8 @@ class KSampler(Node):
                 node_type="dinkster.sampling.k_sampler",
                 category="model/sampling",
                 description=(
-                    "Uses the provided model, positive and negative conditioning "
-                    "to denoise the latent image."
+                    "Denoises the latent with positive conditioning. Connect negative "
+                    "conditioning to use CFG."
                 ),
                 search_terms=(
                     "sampler",
@@ -269,7 +269,12 @@ class KSampler(Node):
                     _combo("sampler_name", _NATIVE_SAMPLERS if _NATIVE_WORKER else SAMPLER_NAMES),
                     _combo("scheduler", ("simple",) if _NATIVE_WORKER else SCHEDULER_NAMES),
                     Input("positive", _CONDITIONING),
-                    Input("negative", _CONDITIONING),
+                    Input(
+                        "negative",
+                        _CONDITIONING,
+                        required=False,
+                        tooltip="Leave empty to sample with positive only and ignore CFG.",
+                    ),
                     Input("latent_image", _LATENT),
                     Input(
                         "denoise",
@@ -318,16 +323,43 @@ class KSampler(Node):
         sampler_name: str,
         scheduler: str,
         positive: Any,
-        negative: Any,
+        negative: Any = None,
         latent_image: object,
         denoise: float,
     ) -> Mapping[str, object]:
+        if negative is None and not hasattr(model, "sample_native"):
+            from .cfg_guiders import OptionalCFGGuider
+            from .custom_sampling import SamplerCustomAdvanced
+
+            prepared = PrepareSampling.execute(
+                model=model,
+                noise_seed=seed,
+                steps=steps,
+                sampler_name=sampler_name,
+                scheduler=scheduler,
+                denoise=denoise,
+                add_noise="enable",
+                start_at_step=0,
+                end_at_step=steps,
+                return_with_leftover_noise="disable",
+            )
+            guider = OptionalCFGGuider.execute(
+                model=prepared["prepared_model"], positive=positive, cfg=cfg
+            )
+            sampled = SamplerCustomAdvanced.execute(
+                noise=prepared["noise"],
+                guider=guider["GUIDER"],
+                sampler=prepared["sampler"],
+                sigmas=prepared["sigmas"],
+                latent_image=latent_image,
+            )
+            return cls.outputs(LATENT=sampled["output"])
         return cls.outputs(
             LATENT=_sample(
                 model,
                 seed,
                 steps,
-                cfg,
+                cfg if negative is not None else 1.0,
                 sampler_name,
                 scheduler,
                 positive,

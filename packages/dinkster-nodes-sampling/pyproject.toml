@@ -9,7 +9,7 @@ dependencies = [
     "numpy",
     "tqdm",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.32,<1",
+    "dinkster-pack-helpers>=0.0.34,<1",
 ]
 
 [build-system]
