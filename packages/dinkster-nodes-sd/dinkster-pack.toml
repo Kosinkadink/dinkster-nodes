@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-sd"
-version = "0.0.21"
+version = "0.0.22"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.sd"]
@@ -17,7 +17,7 @@ api = "dinkster-api/v1"
 
 [pack.dependencies]
 dinkster-conditioning = ">=0.0.1,<1"
-dinkster-sampling = ">=0.0.1,<1"
+dinkster-sampling = ">=0.0.26,<1"
 
 [pack.entry]
 nodes = "dinkster_sd:NODES"
