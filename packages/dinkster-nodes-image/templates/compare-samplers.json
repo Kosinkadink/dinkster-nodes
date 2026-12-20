@@ -1,0 +1,414 @@
+{
+  "format": "dinkster-workflow",
+  "formatVersion": 1,
+  "lineage": "compare-samplers",
+  "root": "g0",
+  "graphs": {
+    "g0": {
+      "id": "g0",
+      "name": "Compare sampler results",
+      "nodes": {
+        "checkpoint": {
+          "id": "checkpoint",
+          "type": "dinkster.models.checkpoint_loader_simple",
+          "values": {
+            "ckpt_name": {
+              "digest": "blake3:4c50ebc6e2a5cb19e8d19626d5ede1fb64755562085ce7383d86c72d1d03eb7e",
+              "name": "v1-5-pruned-emaonly-fp16.safetensors",
+              "size": 2132696762,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            }
+          }
+        },
+        "positive": {
+          "id": "positive",
+          "type": "dinkster.conditioning.clip_text_encode",
+          "values": {
+            "text": "a cinematic landscape, detailed lighting"
+          }
+        },
+        "negative": {
+          "id": "negative",
+          "type": "dinkster.conditioning.clip_text_encode",
+          "values": {
+            "text": "blurry, low quality"
+          }
+        },
+        "latent": {
+          "id": "latent",
+          "type": "dinkster.latent.empty_latent_image",
+          "values": {
+            "width": 512,
+            "height": 512,
+            "batch_size": 1
+          }
+        },
+        "sampler": {
+          "id": "sampler",
+          "type": "dinkster.sampling.k_sampler",
+          "values": {
+            "seed": 91,
+            "steps": 20,
+            "cfg": 8.0,
+            "sampler_name": "euler",
+            "scheduler": "simple",
+            "denoise": 1.0
+          }
+        },
+        "decode": {
+          "id": "decode",
+          "type": "dinkster.latent.vae_decode",
+          "values": {}
+        },
+        "heun": {
+          "id": "heun",
+          "type": "dinkster.sampling.k_sampler",
+          "values": {
+            "seed": 91,
+            "steps": 20,
+            "cfg": 8.0,
+            "sampler_name": "heun",
+            "scheduler": "simple",
+            "denoise": 1.0
+          }
+        },
+        "decodeB": {
+          "id": "decodeB",
+          "type": "dinkster.latent.vae_decode",
+          "values": {}
+        },
+        "compare": {
+          "id": "compare",
+          "type": "dinkster.image.image_compare",
+          "values": {}
+        },
+        "measure": {
+          "id": "measure",
+          "type": "dinkster.image.measure_latents",
+          "values": {
+            "tolerance": 0.000001
+          }
+        },
+        "maximum": {
+          "id": "maximum",
+          "type": "dinkster.utilities.preview",
+          "values": {}
+        },
+        "passed": {
+          "id": "passed",
+          "type": "dinkster.utilities.preview",
+          "values": {}
+        }
+      },
+      "links": {
+        "l1": {
+          "id": "l1",
+          "from": {
+            "node": "checkpoint",
+            "port": "CLIP"
+          },
+          "to": {
+            "node": "positive",
+            "port": "clip"
+          }
+        },
+        "l2": {
+          "id": "l2",
+          "from": {
+            "node": "checkpoint",
+            "port": "CLIP"
+          },
+          "to": {
+            "node": "negative",
+            "port": "clip"
+          }
+        },
+        "l3": {
+          "id": "l3",
+          "from": {
+            "node": "checkpoint",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "model"
+          }
+        },
+        "l4": {
+          "id": "l4",
+          "from": {
+            "node": "positive",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "positive"
+          }
+        },
+        "l5": {
+          "id": "l5",
+          "from": {
+            "node": "negative",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "negative"
+          }
+        },
+        "l6": {
+          "id": "l6",
+          "from": {
+            "node": "latent",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "latent_image"
+          }
+        },
+        "l7": {
+          "id": "l7",
+          "from": {
+            "node": "sampler",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "decode",
+            "port": "samples"
+          }
+        },
+        "l8": {
+          "id": "l8",
+          "from": {
+            "node": "checkpoint",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "decode",
+            "port": "vae"
+          }
+        },
+        "l3b": {
+          "id": "l3b",
+          "from": {
+            "node": "checkpoint",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "heun",
+            "port": "model"
+          }
+        },
+        "l4b": {
+          "id": "l4b",
+          "from": {
+            "node": "positive",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "heun",
+            "port": "positive"
+          }
+        },
+        "l5b": {
+          "id": "l5b",
+          "from": {
+            "node": "negative",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "heun",
+            "port": "negative"
+          }
+        },
+        "l6b": {
+          "id": "l6b",
+          "from": {
+            "node": "latent",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "heun",
+            "port": "latent_image"
+          }
+        },
+        "l7b": {
+          "id": "l7b",
+          "from": {
+            "node": "heun",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "decodeB",
+            "port": "samples"
+          }
+        },
+        "l8b": {
+          "id": "l8b",
+          "from": {
+            "node": "checkpoint",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "decodeB",
+            "port": "vae"
+          }
+        },
+        "l10": {
+          "id": "l10",
+          "from": {
+            "node": "sampler",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "measure",
+            "port": "a"
+          }
+        },
+        "l11": {
+          "id": "l11",
+          "from": {
+            "node": "heun",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "measure",
+            "port": "b"
+          }
+        },
+        "l12": {
+          "id": "l12",
+          "from": {
+            "node": "decode",
+            "port": "IMAGE"
+          },
+          "to": {
+            "node": "compare",
+            "port": "image_a"
+          }
+        },
+        "l13": {
+          "id": "l13",
+          "from": {
+            "node": "decodeB",
+            "port": "IMAGE"
+          },
+          "to": {
+            "node": "compare",
+            "port": "image_b"
+          }
+        },
+        "l14": {
+          "id": "l14",
+          "from": {
+            "node": "measure",
+            "port": "max_error"
+          },
+          "to": {
+            "node": "maximum",
+            "port": "input"
+          }
+        },
+        "l15": {
+          "id": "l15",
+          "from": {
+            "node": "measure",
+            "port": "passed"
+          },
+          "to": {
+            "node": "passed",
+            "port": "input"
+          }
+        }
+      },
+      "nets": {},
+      "reroutes": {},
+      "nextOrdinal": 40
+    }
+  },
+  "view": {
+    "graphs": {
+      "g0": {
+        "nodes": {
+          "checkpoint": {
+            "position": {
+              "x": 40,
+              "y": 380
+            }
+          },
+          "positive": {
+            "position": {
+              "x": 380,
+              "y": 80
+            }
+          },
+          "negative": {
+            "position": {
+              "x": 380,
+              "y": 380
+            }
+          },
+          "latent": {
+            "position": {
+              "x": 380,
+              "y": 680
+            }
+          },
+          "sampler": {
+            "position": {
+              "x": 760,
+              "y": 80
+            }
+          },
+          "decode": {
+            "position": {
+              "x": 1160,
+              "y": 80
+            }
+          },
+          "heun": {
+            "position": {
+              "x": 760,
+              "y": 650
+            }
+          },
+          "decodeB": {
+            "position": {
+              "x": 1160,
+              "y": 320
+            }
+          },
+          "measure": {
+            "position": {
+              "x": 1160,
+              "y": 650
+            }
+          },
+          "compare": {
+            "position": {
+              "x": 1540,
+              "y": 80
+            }
+          },
+          "maximum": {
+            "position": {
+              "x": 1540,
+              "y": 650
+            }
+          },
+          "passed": {
+            "position": {
+              "x": 1540,
+              "y": 960
+            }
+          }
+        }
+      }
+    }
+  },
+  "meta": {
+    "title": "Compare sampler results"
+  }
+}

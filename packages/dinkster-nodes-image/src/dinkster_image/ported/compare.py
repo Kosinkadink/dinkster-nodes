@@ -1,14 +1,14 @@
-"""Paired image previews with independent optional sides."""
+"""Paired media previews with independent typed pass-throughs."""
 
 from collections.abc import Mapping
 from dataclasses import replace
 from io import BytesIO
 from itertools import product
-from typing import Any, cast
 
 import numpy as np
 from dinkster_api.v1 import (
     ABSENT,
+    AUDIO_TYPE,
     CORE_FLOAT,
     IMAGE_TYPE,
     MASK_TYPE,
@@ -27,29 +27,14 @@ from dinkster_api.v1 import (
     ReplacementPredicate,
     ReplacementRule,
     TypeExpr,
-    copy_media_semantics,
+    Value,
+    materialize_image,
     report_preview,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
 from PIL import Image
 
-from .native_support import image_array
-
-
-def _compare_images(*, image_a: object = None, image_b: object = None) -> Mapping[str, object]:
-    previews: dict[str, object] = {}
-    for name, value in (("image_a", image_a), ("image_b", image_b)):
-        array = cast("np.ndarray[Any, Any]", value) if isinstance(value, np.ndarray) else None
-        empty = array is not None and array.ndim == 4 and array.shape[0] == 0
-        previews[name] = (
-            ABSENT
-            if value is None or empty
-            else copy_media_semantics(
-                cast("object", value), image_array(cast("object", value), subject=name)
-            )
-        )
-    return previews
+_MEDIA = (IMAGE_TYPE, MASK_TYPE, VIDEO_TYPE, AUDIO_TYPE)
 
 
 class NativeImageCompare(Node):
@@ -57,7 +42,8 @@ class NativeImageCompare(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.image.image_compare",
-            display_name="Compare Images",
+            display_name="Compare",
+            search_terms=("Compare Images", "compare masks", "compare audio", "compare video"),
             category="image",
             replacements=(
                 ReplacementRule(
@@ -129,10 +115,10 @@ class NativeImageCompare(Node):
                 ),
             ),
             body=(
-                Input("image_a", IMAGE, required=False, default=None),
-                Output("image_a", IMAGE, optional=True),
-                Input("image_b", IMAGE, required=False, default=None),
-                Output("image_b", IMAGE, optional=True),
+                Input("image_a", TypeExpr.variable("a", _MEDIA), required=False),
+                Output("image_a", TypeExpr.variable("a", _MEDIA), optional=True),
+                Input("image_b", TypeExpr.variable("b", _MEDIA), required=False),
+                Output("image_b", TypeExpr.variable("b", _MEDIA), optional=True),
                 Editor(
                     "comparison",
                     CustomWidgetDescriptor(
@@ -143,6 +129,7 @@ class NativeImageCompare(Node):
                 ),
             ),
             output_node=True,
+            input_values=True,
             emits_previews=True,
             idempotent=False,
         )
@@ -150,12 +137,13 @@ class NativeImageCompare(Node):
         return replace(identity, replacements=(*schema.replacements, *identity.replacements))
 
     @classmethod
-    def execute(cls, *, image_a: object = None, image_b: object = None) -> Mapping[str, object]:
-        images = _compare_images(image_a=image_a, image_b=image_b)
-        for name, value in images.items():
-            if value is ABSENT:
+    def execute(cls, *, input_values: Mapping[str, Value]) -> Mapping[str, object]:
+        for name, value in input_values.items():
+            if value.type_id not in (IMAGE_TYPE, MASK_TYPE):
                 continue
-            batch = image_array(value, subject=name)
+            batch = materialize_image(value.resolve()).detach().cpu().float().numpy()
+            if value.type_id == MASK_TYPE:
+                batch = batch[..., None]
             for index in range(batch.shape[0]):
                 raster = np.clip(batch[index] * 255.0, 0, 255).astype(np.uint8)
                 if raster.shape[-1] == 1:
@@ -167,13 +155,13 @@ class NativeImageCompare(Node):
                     mime="image/png",
                     width=int(batch.shape[2]),
                     height=int(batch.shape[1]),
-                    stream=name,
+                    stream=name.replace("image_", "mask_") if value.type_id == MASK_TYPE else name,
                     frame_index=index,
                     frame_count=int(batch.shape[0]),
                 )
         return cls.outputs(
-            image_a=image_a if image_a is not None else ABSENT,
-            image_b=image_b if image_b is not None else ABSENT,
+            image_a=input_values.get("image_a", ABSENT),
+            image_b=input_values.get("image_b", ABSENT),
         )
 
 

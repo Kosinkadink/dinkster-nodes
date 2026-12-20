@@ -4,6 +4,7 @@ from functools import partial
 
 from dinkster_api.v1 import (
     ASSET_TYPE,
+    AUDIO_TYPE,
     COLOR_TYPE,
     LAYERS_TYPE,
     MOUNT_TYPE,
@@ -14,6 +15,7 @@ from dinkster_api.v1 import (
     inference_nodes,
     latent_fingerprint,
     register_asset_type,
+    register_audio_value_type,
     register_box_types,
     register_compositor_type,
     register_media_types,
@@ -33,6 +35,7 @@ from .image_compositor import ImageCompositor
 from .image_files import LoadImage, LoadImages, SaveImage
 from .layers_from_bounding_boxes import LayersFromBoundingBoxes
 from .mask_tools import NODES as MASK_NODES
+from .measurements import NODES as MEASUREMENT_NODES
 from .media_batch import Batch, EditBatch, PickFromBatch, SplitBatch
 from .media_lists import BatchToList, ListToBatch
 from .paste import CompositeImages, PasteBack
@@ -45,6 +48,7 @@ from .webcam import WebcamCapture
 
 NODES = (
     *PORTED_NODES,
+    *MEASUREMENT_NODES,
     LoadImage,
     LoadImages,
     SaveImage,
@@ -80,6 +84,8 @@ def register_types(registry: TypeRegistry) -> None:
         register_asset_type(registry, resolver_from_env())
     if VIDEO_TYPE not in registry:
         register_video_value_type(registry, VIDEO_TYPE, resolver_from_env())
+    if AUDIO_TYPE not in registry:
+        register_audio_value_type(registry, AUDIO_TYPE, resolver_from_env())
     register_media_types(registry)
     register_box_types(registry)
     register_region_type(registry)

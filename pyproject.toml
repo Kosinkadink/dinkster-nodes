@@ -23,8 +23,8 @@ dinkster-engine = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "
 dinkster-supervisor = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "befaa7317833032752826e46ba722d02317adc0f", subdirectory = "packages/dinkster-supervisor" }
 
 [tool.dinkster.published]
-dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-20-0.0.23.dev1821-c3ffc5a0/dinkster-0.0.23.dev1821-py3-none-any.whl" }
-dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-20-0.0.23.dev1821-c3ffc5a0/dinkster_api-0.0.23.dev1821-py3-none-any.whl" }
+dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-20-0.0.23.dev1827-a20aad17/dinkster-0.0.23.dev1827-py3-none-any.whl" }
+dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-20-0.0.23.dev1827-a20aad17/dinkster_api-0.0.23.dev1827-py3-none-any.whl" }
 
 [tool.uv.workspace]
 members = ["packages/*"]

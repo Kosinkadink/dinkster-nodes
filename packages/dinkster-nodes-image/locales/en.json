@@ -4,7 +4,28 @@
       "displayName": "Split Image Channels"
     },
     "dinkster.image.image_compare": {
-      "displayName": "Compare Images"
+      "displayName": "Compare"
+    },
+    "dinkster.image.difference": {
+      "displayName": "Difference"
+    },
+    "dinkster.image.measure_images": {
+      "displayName": "Measure Images"
+    },
+    "dinkster.image.measure_masks": {
+      "displayName": "Measure Masks"
+    },
+    "dinkster.image.measure_video": {
+      "displayName": "Measure Video"
+    },
+    "dinkster.image.measure_audio": {
+      "displayName": "Measure Audio"
+    },
+    "dinkster.image.measure_latents": {
+      "displayName": "Measure Latents"
+    },
+    "dinkster.image.measure_numbers": {
+      "displayName": "Measure Numbers"
     },
     "dinkster.image.glsl_shader": {
       "displayName": "GLSL Shader"
