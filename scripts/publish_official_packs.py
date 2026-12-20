@@ -474,33 +474,26 @@ def publish_official_packs(
                 ) from exc
             row.update(state=verdict.state, candidateId=verdict.candidate_id)
             candidates[pack.pack] = verdict.candidate_id
-        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    if registry is not None:
-        deadline = time.monotonic() + activation_timeout
-        failures = []
-        for row in result:
-            pack = selected[str(row["pack"])]
-            if pack.pack not in candidates:
-                continue
+            (output / "result.json").write_text(
+                json.dumps(result, indent=2) + "\n", encoding="utf-8"
+            )
             try:
                 _wait_active(
                     registry,
                     PackDependency(pack.pack, "==" + pack.version),
                     pack.version,
-                    candidates[pack.pack],
-                    deadline,
+                    verdict.candidate_id,
+                    time.monotonic() + activation_timeout,
                     pack.artifact_digest,
                 )
             except RegistryPublishError as exc:
                 row["reason"] = str(exc)
-                failures.append(str(exc))
-            else:
-                row["state"] = "published"
-            (output / "result.json").write_text(
-                json.dumps(result, indent=2) + "\n", encoding="utf-8"
-            )
-        if failures:
-            raise RegistryPublishError("Publication incomplete:\n" + "\n".join(failures))
+                (output / "result.json").write_text(
+                    json.dumps(result, indent=2) + "\n", encoding="utf-8"
+                )
+                raise
+            row["state"] = "published"
+        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 
 
