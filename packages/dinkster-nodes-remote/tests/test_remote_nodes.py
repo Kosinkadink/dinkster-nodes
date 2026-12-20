@@ -1092,6 +1092,169 @@ class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected_error"),
+    [
+        ("recover", None),
+        ("partial", None),
+        ("disconnect", None),
+        ("job", "job_identity_mismatch"),
+        ("project", "job_identity_mismatch"),
+        ("state", "job_identity_mismatch"),
+        ("output", "output_identity_mismatch"),
+        ("digest", "output_identity_mismatch"),
+        ("size", "output_identity_mismatch"),
+        ("scalar", "output_identity_mismatch"),
+        ("initial-unavailable", "result_unavailable"),
+        ("unavailable", "result_unavailable"),
+        ("forbidden", "policy_denied"),
+        ("repeat", "download_url_invalid"),
+        ("disabled", "download_url_invalid"),
+        ("corrupt", "asset"),
+    ],
+)
+def test_expired_results_recover_only_original_job_and_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected_error: str | None
+) -> None:
+    async def scenario() -> None:
+        token_file = tmp_path / "session"
+        token_file.write_text("session-token", encoding="utf-8")
+        posts = 0
+        reads = 0
+        downloads: list[str] = []
+        first_bytes, second_bytes = b"first result", b"second result"
+
+        class RecoveryGateway(FakeGateway):
+            def job(self, *, refreshed: bool) -> dict[str, object]:
+                first = self._descriptor("first", first_bytes)
+                second = self._descriptor("second", second_bytes)
+                for descriptor in (first, second):
+                    descriptor["downloadUrl"] = (
+                        f"{descriptor['downloadUrl']}?link={'new' if refreshed else 'old'}"
+                    )
+                    descriptor["expiresAt"] = (
+                        "2099-01-01T00:00:00Z" if refreshed else "2000-01-01T00:00:00Z"
+                    )
+                outputs: dict[str, object] = {
+                    "group.with.dot": [[first], {"clip": second}],
+                    "text": "original inline value",
+                }
+                job: dict[str, object] = {
+                    "jobId": "original",
+                    "projectId": "film",
+                    "state": "succeeded",
+                    "outputs": outputs,
+                }
+                if mode == "initial-unavailable" or refreshed and mode == "unavailable":
+                    job["outputs"] = None
+                if refreshed:
+                    if mode == "job":
+                        job["jobId"] = "different"
+                    if mode == "project":
+                        job["projectId"] = "different"
+                    if mode == "state":
+                        job["state"] = "running"
+                        job["continuationRequired"] = True
+                    if mode == "output":
+                        outputs["different"] = outputs.pop("group.with.dot")
+                    if mode == "digest":
+                        second["digest"] = digest_bytes(b"replacement")
+                    if mode == "size":
+                        second["size"] = 100
+                    if mode == "scalar":
+                        outputs["text"] = "changed inline value"
+                return job
+
+            async def _submit(self, request: web.Request) -> web.Response:
+                nonlocal posts
+                assert self._authorized(request) is None
+                posts += 1
+                return web.json_response({"job": self.job(refreshed=False)}, status=202)
+
+            async def _poll(self, request: web.Request) -> web.Response:
+                nonlocal reads
+                reads += 1
+                assert request.path == "/v1/jobs/original"
+                assert request.headers["Authorization"] == "Bearer rotated-token"
+                assert "X-Dinkster-Partner-Mode" not in request.headers
+                if mode == "forbidden":
+                    return web.json_response(
+                        {"error": {"code": "policy_denied", "retryable": False}}, status=403
+                    )
+                if mode == "disconnect" and reads == 1:
+                    assert request.transport is not None
+                    request.transport.close()
+                    return web.Response()
+                return web.json_response(self.job(refreshed=True))
+
+            async def _download(self, request: web.Request) -> web.Response:
+                assert "Authorization" not in request.headers
+                downloads.append(request.path_qs)
+                kind = request.match_info["kind"]
+                if mode == "repeat" or (
+                    request.query["link"] == "old" and not (mode == "partial" and kind == "first")
+                ):
+                    token_file.write_text("rotated-token", encoding="utf-8")
+                    return web.json_response(
+                        {"error": {"code": "download_url_invalid"}}, status=403
+                    )
+                data = first_bytes if kind == "first" else second_bytes
+                if mode == "corrupt" and kind == "second":
+                    data = b"wrong content"
+                return web.Response(body=data)
+
+        async with RecoveryGateway() as gateway:
+            selected = replace(
+                config(gateway.base_url, tmp_path / "catalog"),
+                token_file=token_file,
+                max_retries=0 if mode == "disabled" else 2,
+            )
+            runtime = await asyncio.to_thread(RemoteRuntime, selected)
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            if expected_error is None:
+                result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "once"})
+                nested = cast("list[object]", result["group.with.dot"])
+                first = cast(AssetRef, cast("list[object]", nested[0])[0])
+                second = cast(AssetRef, cast("dict[str, object]", nested[1])["clip"])
+                with first.open() as handle:
+                    assert handle.read() == first_bytes
+                with second.open() as handle:
+                    assert handle.read() == second_bytes
+                assert result["text"] == "original inline value"
+                assert reads == (2 if mode == "disconnect" else 1)
+                assert downloads[-2:] == ["/download/first?link=new", "/download/second?link=new"]
+            elif expected_error == "asset":
+                with pytest.raises(AssetError):
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "once"})
+                assert reads == 1
+                assert not AssetVault(tmp_path / "vault").has(digest_bytes(second_bytes))
+            else:
+                with pytest.raises(GatewayError) as error:
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "once"})
+                assert error.value.code == expected_error
+                assert error.value.job_id == "original"
+                assert not error.value.retryable
+                assert reads == (
+                    0
+                    if mode in ("initial-unavailable", "disabled")
+                    else selected.max_retries
+                    if mode == "repeat"
+                    else 1
+                )
+                assert len(downloads) == (
+                    0
+                    if mode == "initial-unavailable"
+                    else selected.max_retries + 1
+                    if mode == "repeat"
+                    else 1
+                )
+            assert posts == 1
+            assert gateway.uploads == []
+            assert not gateway.cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("seed", [0, 37])
 @pytest.mark.parametrize("mode", ["initial", "poll", "lost", "refresh"])
 def test_same_invocation_continuation_preserves_submission_and_refreshes_credentials(
