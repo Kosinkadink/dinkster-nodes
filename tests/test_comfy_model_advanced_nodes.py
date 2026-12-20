@@ -79,7 +79,6 @@ def test_advanced_model_patch_interfaces() -> None:
 
 
 def test_device_routing_required_inputs_and_cold_discovery() -> None:
-    # Named device-routing classes below, F bc5f880d, define_schema() without inputs.
     expected = {
         "dinkster.models.multi_gpu_work_units": ("model", "max_gpus"),
         "dinkster.models.select_model_device": ("model", "device"),
@@ -94,6 +93,17 @@ def test_device_routing_required_inputs_and_cold_discovery() -> None:
         assert all(item.required for item in schema.inputs)
         assert len(schema.outputs) == 1
         assert schema.inputs[0].type == schema.outputs[0].type
+
+
+def test_disabled_device_hints_pass_through_without_loading_a_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    value = SimpleNamespace(clone=None, cached_patcher_init=True)
+    assert device_routing.MultiGPUWorkUnits.execute(model=value)["MODEL"] is value
+    assert device_routing.SelectModelDevice.execute(model=value, device="gpu:1")["MODEL"] is value
+    assert device_routing.SelectCLIPDevice.execute(clip=value, device="cpu")["CLIP"] is value
+    assert device_routing.SelectVAEDevice.execute(vae=value, device="gpu:1")["VAE"] is value
 
 
 def test_attention_schema_discovery_never_requests_torch_or_inference() -> None:
@@ -123,8 +133,8 @@ def test_attention_backend_resolves_pytorch_only_when_executing(
         assert state.initialized
         return runtime
 
-    monkeypatch.setattr(model_advanced, "importlib", SimpleNamespace(import_module=load))
-    monkeypatch.setattr(model_advanced, "initialize_inference_process", initialize)
+    monkeypatch.setattr(device_routing, "importlib", SimpleNamespace(import_module=load))
+    monkeypatch.setattr(device_routing, "initialize_inference_process", initialize)
     clone = SimpleNamespace(attention=None)
     clone.set_model_optimized_attention = lambda callback: setattr(clone, "attention", callback)
     original = SimpleNamespace(attention=None, clone=lambda: clone)
@@ -150,9 +160,9 @@ def test_portable_attention_uses_available_backend_or_pytorch_fallback(
     runtime = SimpleNamespace(
         get_attention_function=lambda name, default=None: functions.get(name, default)
     )
-    monkeypatch.setattr(model_advanced, "initialize_inference_process", lambda: None)
+    monkeypatch.setattr(device_routing, "initialize_inference_process", lambda: None)
     monkeypatch.setattr(
-        model_advanced, "importlib", SimpleNamespace(import_module=lambda name: runtime)
+        device_routing, "importlib", SimpleNamespace(import_module=lambda name: runtime)
     )
     clone = SimpleNamespace(attention=None)
     clone.set_model_optimized_attention = lambda callback: setattr(clone, "attention", callback)

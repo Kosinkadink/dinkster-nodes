@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-latent"
-version = "0.0.27"
+version = "0.0.28"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.latent"]
@@ -16,3 +16,4 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_latent:NODES"
 types = "dinkster_latent.types:register_types"
+reservations = "dinkster_latent.vae:plan_reservations"

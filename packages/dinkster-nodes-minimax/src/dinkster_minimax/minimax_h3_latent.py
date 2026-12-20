@@ -39,6 +39,7 @@ from .native import (
     add_frame_guide,
     image_prompt,
     native_vae_inputs,
+    video_asset,
 )
 
 
@@ -149,11 +150,8 @@ class MiniMaxH3ImageToVideo(Node):
             category="model/conditioning/minimax",
             body=(
                 Input("clip", TypeExpr.concrete(CLIP_TYPE)),
-                *(
-                    native_vae_inputs(required=True)
-                    if NATIVE_WORKER
-                    else (Input("vae", TypeExpr.concrete(VAE_TYPE)),)
-                ),
+                *(() if NATIVE_WORKER else (Input("vae", TypeExpr.concrete(VAE_TYPE)),)),
+                *native_vae_inputs(required=NATIVE_WORKER),
                 Input(
                     "prompt",
                     TypeExpr.concrete(CORE_STRING),
@@ -184,9 +182,10 @@ class MiniMaxH3ImageToVideo(Node):
         last_frame: object = None,
     ) -> Mapping[str, object]:
         latent, frame_count = empty_av_latent(width, height, length)
+        native_vae = video_asset(vae, native_vae)
         if native_vae is not None or isinstance(clip, NativeClip):
-            if not isinstance(clip, NativeClip) or vae is not None or native_vae is None:
-                raise ValueError("Use the native MiniMax encoder with native_vae only")
+            if not isinstance(clip, NativeClip) or native_vae is None:
+                raise ValueError("Use a MiniMax H3 text encoder and video VAE on the same backend")
             positive = image_prompt(
                 clip, native_vae, prompt, latent["samples"], width, height, first_frame, last_frame
             )
@@ -300,6 +299,7 @@ class MiniMaxH3AddGuide(Node):
         guide_latent: Mapping[str, Any] | None = None,
         native_vae: Asset | None = None,
     ) -> Mapping[str, object]:
+        native_vae = video_asset(vae, native_vae)
         if native_vae is not None or guide_latent is not None:
             if not isinstance(latent, Mapping):
                 raise ValueError("Expected a MiniMax H3 AV target")
@@ -309,8 +309,8 @@ class MiniMaxH3AddGuide(Node):
                 if image is not None or audio is not None or native_vae is not None:
                     raise ValueError("Use an encoded guide or image/audio inputs, not both")
                 guide = tensor_record(guide_latent["samples"])
-            elif image is None or vae is not None or audio is not None:
-                raise ValueError("Use native_vae with an image only, without another VAE or guide")
+            elif image is None or audio is not None:
+                raise ValueError("Native MiniMax guides support one image or an encoded frame")
             return cls.outputs(
                 positive=add_frame_guide(
                     positive, target, guide, frame_idx, native_vae=native_vae, image=image

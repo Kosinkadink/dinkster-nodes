@@ -7,13 +7,21 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import InvocationView, Item, LocalAssetRef, Members
+from dinkster_api.v1 import (
+    InvocationView,
+    Item,
+    LocalAssetRef,
+    Members,
+    MultiStreamLatent,
+)
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
     ConditioningCarrier,
     decode_conditioning_carrier,
     encode_conditioning_carrier,
 )
+from dinkster_latent.audio_vae import VAEDecodeAudio
+from dinkster_latent.vae import VAEDecode
 from dinkster_memory import resident
 from dinkster_memory.reservations import plan_for_invocation
 from dinkster_minimax import (
@@ -26,12 +34,46 @@ from dinkster_minimax import (
     MiniMaxH3ReferenceToVideo,
     native,
 )
+from dinkster_models.device_routing import (
+    apply_model_preferences,
+)
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
+from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_pack_helpers import native_memory
 from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
+
+
+def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
+    import torch
+
+    rows = np.arange(2 * 5120, dtype="f").reshape(2, 5120)
+    encoder = SimpleNamespace(encode_buffer=lambda ids: memoryview(rows))
+    monkeypatch.setattr(native, "MIXED_WORKER", True)
+    monkeypatch.setattr(native, "_engine", lambda *_: encoder)
+    monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
+    clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None, 1, 1, 1)
+    managed = clip.encode_from_tokens_scheduled([7, 11])
+    assert isinstance(managed, list)
+    assert torch.equal(managed[0][0], torch.from_numpy(rows)[None])
+    latent = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
+
+    def guide(positive):
+        return MiniMaxH3AddGuide.execute(
+            positive=positive,
+            latent=latent,
+            frame_idx=0,
+            guide_latent={"samples": torch.zeros(1, 24, 1, 2, 4)},
+        )["positive"]
+
+    tags = torch.ones(2, dtype=torch.long)
+    python = [[torch.from_numpy(rows)[None], {"minimax_token_tags": tags}]]
+    assert guide(python) == guide(managed)
+    tags[1] = 0
+    with pytest.raises(ValueError, match="text-only"):
+        guide(python)
 
 
 def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
@@ -57,8 +99,19 @@ def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
     monkeypatch.setattr(native, "_engine", engine)
     image = native.DecodeMiniMaxH3Video.execute(samples=samples, native_vae=asset)["IMAGE"]
     audio = native.DecodeMiniMaxH3Audio.execute(samples=samples, native_vae=asset)["AUDIO"]
+    vae = native.NativeVAE(asset)
+    np.testing.assert_array_equal(VAEDecode.execute(samples=samples, vae=vae)["IMAGE"], pixels[0])
+    # An in-process sampler can return a live, noncontiguous stream.
+    live = MultiStreamLatent.from_pairs(
+        (("audio", np.zeros((1, 32, 2, 16), dtype="f")[..., ::2]), ("video", object()))
+    )
+    standard = VAEDecodeAudio.execute(samples={"samples": live}, vae=vae)["AUDIO"]
+    assert isinstance(standard, dict) and standard["sample_rate"] == 32000
+    with pytest.raises(ValueError, match="tiles"):
+        VAEDecode.execute(samples=samples, vae=vae, tiles=True)
     np.testing.assert_array_equal(image, pixels[0])
     assert isinstance(audio, dict)
+    np.testing.assert_array_equal(standard["waveform"], audio["waveform"])
     assert audio["sample_rate"] == 32000
     np.testing.assert_allclose(
         audio["waveform"], stereo.transpose(0, 2, 1) / (5 * stereo.std(ddof=1))
@@ -106,13 +159,11 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
 
 
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
-    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     runtime = SimpleNamespace(
         DinksterDiffusionSampler=SimpleNamespace(
             lora_host_capacity=lambda path: {Path("first"): 12, Path("second"): 7}[path],
-            sampling_ranks=lambda devices, steps, cfg, windows, video, audio: (
-                1 if cfg == 1 else devices
-            ),
+            sampling_ranks=lambda devices, steps, cfg, **options: 1 if cfg == 1 else devices,
         ),
         cuda_device_capacity=lambda _: 8 << 30,
     )
@@ -187,7 +238,7 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
 
 
 def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches(monkeypatch):
-    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     sampler = SimpleNamespace(control_host_layout=lambda _: (90, 70, 30, 42))
     monkeypatch.setattr(
         native, "import_module", lambda _: SimpleNamespace(DinksterDiffusionSampler=sampler)
@@ -337,6 +388,8 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         assert pool.device_budget(0) == grant + 400
         backend.allocated_vmm_bytes = 540
         assert pool.device_budget(0) == grant + 400
+        with pytest.raises(MemoryError, match="outside the native allocation plan"):
+            pool.device_budget(1)
     assert pool.device_budget(0) == 8 << 30
     assert pool.device_budget(1) == grant
     grant = budget
@@ -369,6 +422,8 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
 def test_projection_grant_excludes_persistent_and_cached_rows(
     monkeypatch, temporary, required, grant, staging
 ):
+    import torch
+
     sampler = SimpleNamespace(
         hold_schedule=lambda *args: nullcontext((120 + temporary, temporary, 0))
     )
@@ -382,7 +437,9 @@ def test_projection_grant_excludes_persistent_and_cached_rows(
                 meta={"reservationPlan": ["model", 100, 1, 80, {}, 30, 80, 20]}
             ),
             "cfg": SimpleNamespace(resolve=lambda: 1.0),
-            "positive": SimpleNamespace(meta={"storage_bytes": 20}),
+            "positive": SimpleNamespace(
+                meta={}, resolve=lambda: [[torch.zeros(1, 1, 5, dtype=torch.float16), {}]]
+            ),
             "steps": SimpleNamespace(resolve=lambda: 4),
             "sampler_name": SimpleNamespace(resolve=lambda: "res_multistep"),
         },
@@ -404,12 +461,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     revoked = set()
     calls = []
 
-    def local_path(asset):
+    def local_revision(asset):
         if asset.binding in revoked:
             raise ValueError("revoked")
-        return Path(asset.name)
+        return Path(asset.name), (2 if asset.binding == "replacement" else 1,)
 
-    monkeypatch.setattr(LocalAssetRef, "local_path", local_path)
+    monkeypatch.setattr(LocalAssetRef, "local_revision", local_revision)
     monkeypatch.setattr(LocalAssetRef, "read_bytes", lambda _: b"{}")
 
     opened = []
@@ -425,6 +482,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     audio_label = []
 
     class Encoder:
+        mapped_vmm_bytes = 13
+
         def __init__(self, backend, path):
             self.backend = backend
 
@@ -450,11 +509,16 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     sampled_images = []
     sampled_audio = []
     sampled_tags = []
+    policies = []
 
     class Sampler:
         @staticmethod
-        def sampling_ranks(devices, steps, cfg, windows, video, audio):
+        def sampling_ranks(devices, steps, cfg, windows, video, audio, strategy, controlled):
             assert (devices, steps) == (2, 2)
+            assert not controlled
+            if strategy == "sequence":
+                assert not windows and cfg == 1
+                return 2
             assert tuple(video) == (1, 24, 12, 8, 12) and tuple(audio) == (1, 32, 2, 65)
             if windows:
                 assert windows["temporal"]["context_length"] == 7
@@ -473,13 +537,23 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
 
         def ensure_backends(self, backends):
             self.ordinals = [b.device_ordinal for b in backends]
+            self.backends = backends
+
+        def mapped_bytes_by_rank(self):
+            return [45, 32][: len(self.backends)]
 
         def sample_av(self, pos, neg, **kw):
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
+            policies.append(kw["attention"])
+            assert kw["granted_devices"] == len(self.ordinals)
             assert self.ordinals == (
-                [0, 1] if (kw["windows"] and sequential < 2) or kw["cfg"] == 3 else [0]
+                [0, 1]
+                if (kw["windows"] and sequential < 2)
+                or kw["cfg"] == 3
+                or kw["strategy"] == "sequence"
+                else [0]
             )
             assert (kw["frames"], kw["height"], kw["width"], kw["audio_frames"]) == (12, 8, 12, 65)
             if kw["cancelled"] is not None and kw["cancelled"]():
@@ -501,11 +575,15 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             Tokenizer=SimpleNamespace(from_buffer=lambda data: tokenizer)
         ),
         "dinkster_runtime": SimpleNamespace(
+            cuda_visible_device_count=lambda: 2,
             cuda_device_capacity=lambda ordinal: (32, 10)[ordinal] << 30,
             DinksterBackend=Backend,
             DinksterDiffusionSampler=Sampler,
             DinksterQwen3VlEncoder=Encoder,
             hold_host_weights=lambda models: nullcontext(120),
+            host_weight_bytes_by_model=lambda models: [
+                90 if isinstance(model, Encoder) else 120 for model in models
+            ],
         ),
     }
     monkeypatch.setattr(native, "import_module", modules.__getitem__)
@@ -516,6 +594,18 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert isinstance(base, native._Model)
     clip = loaded["CLIP"]
     assert isinstance(clip, native.NativeClip)
+    with monkeypatch.context() as disabled:
+        disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
+        single = native.LoadNativeMiniMaxH3.execute(**assets, devices=1)
+        ignored = native.LoadNativeMiniMaxH3.execute(**assets, devices=2)
+        assert ignored["MODEL"] is single["MODEL"] and single["MODEL"] is not base
+        assert ignored["CLIP"] is single["CLIP"] is clip
+        other = native.LoadNativeMiniMaxH3.execute(
+            model=assets["model"],
+            encoder=assets["encoder"],
+            tokenizer=LocalAssetRef("other", "tokenizer", 2, "tokenizer"),
+        )
+        assert other["CLIP"] is not clip and other["MODEL"] is single["MODEL"]
     assert base._dinkster_reservation_plan[1:4] == (120, 2, 0)
     assert clip._dinkster_reservation_plan[1:4] == (90, 1, 2)
     windowed = MiniMaxH3ContextWindows.execute(
@@ -554,22 +644,24 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
             assert ("vram:cuda:1" in {r.residency for r in requests}) == (
-                (model is windowed and sequential < 2) or cfg == 3
+                (model is windowed and sequential < 2) or cfg == 3 or model.strategy == "sequence"
             )
             expected = (0 if loads else 120) + (24 if cfg == 1 else 60)
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
-        return KSampler.execute(
-            model=model,
-            seed=42,
-            steps=2,
-            cfg=cfg,
-            sampler_name="res_multistep",
-            scheduler="simple",
-            positive=positive,
-            negative=text,
-            latent_image=decode_latent(encode_latent(latent)),
-            denoise=1.0,
-        )["LATENT"]
+            with monkeypatch.context() as admitted:
+                admitted.setattr(Sampler, "sampling_ranks", lambda *args: pytest.fail("replanned"))
+                return KSampler.execute(
+                    model=model,
+                    seed=42,
+                    steps=2,
+                    cfg=cfg,
+                    sampler_name="res_multistep",
+                    scheduler="simple",
+                    positive=positive,
+                    negative=text,
+                    latent_image=decode_latent(encode_latent(latent)),
+                    denoise=1.0,
+                )["LATENT"]
 
     assert sample(base) == latent
     assert opened == [(0, 32)]
@@ -580,7 +672,22 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     ):
         sample(windowed)
     assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
+    assert sample(apply_model_preferences(base, strategy="sequence")) == latent
+    rows = {
+        item.display_name: item.bytes_by_residency for item in resident.default_pool().details()
+    }
+    assert rows["Diffusion: model"] == {"ram": 120, "vram:cuda:0": 45, "vram:cuda:1": 32}
+    assert rows["Text encoder: encoder"] == {"ram": 90, "vram:cuda:0": 13}
+    assert resident.default_pool().footprint("vram:cuda:0") == 0
+    kitchen = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
+    assert sample(kitchen["MODEL"]) == latent
+    assert sample(single["MODEL"]) == latent
+    with monkeypatch.context() as disabled:
+        disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
+        ignored = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
+        assert ignored["MODEL"] is base
     assert sample(base, cfg=1.0000005) == latent
+    assert policies[-3:] == ["ck_int8", "auto_exact", "auto_exact"]
     assert loads == [1]
     assert opened == [(0, 32), (1, 10)]
     assert calls[0]["temporal"]["context_length"] == 7
@@ -595,8 +702,11 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     )
 
     class FrameEncoder:
+        mapped_vmm_bytes = 17
+
         def __init__(self, backend, path):
             assert path == Path("video_vae") and backend.device_ordinal == 0
+            self.backend = backend
 
         def encode_buffer(self, pixels):
             if pixels.shape == (3, 192, 128):
@@ -613,6 +723,13 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     anchored = MiniMaxH3AddGuide.execute(
         positive=text, latent=latent, frame_idx=-1, image=image, native_vae=weights
     )["positive"]
+    vae = native.NativeVAE(weights)
+    assert (
+        MiniMaxH3AddGuide.execute(positive=text, latent=latent, frame_idx=-1, image=image, vae=vae)[
+            "positive"
+        ]
+        == anchored
+    )
 
     def add(value, index):
         guided = MiniMaxH3AddGuide.execute(
@@ -624,7 +741,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert anchored == add(text, 38)
     vision = MiniMaxH3ImageToVideo.execute(
         clip=clip,
-        native_vae=weights,
+        vae=vae,
         prompt="clouds",
         width=192,
         height=128,
@@ -640,7 +757,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     def reference(videos=(), audio=None):
         value = MiniMaxH3ReferenceToVideo.execute(
             clip=clip,
-            native_vae=weights,
+            vae=vae,
             audio_latent=audio,
             prompt="clouds",
             width=192,
@@ -689,6 +806,16 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     revoked.add("model")
     with pytest.raises(ValueError, match="revoked"):
         sample(base)
+    renewed = native.LoadNativeMiniMaxH3.execute(
+        model=replace(assets["model"], binding="renewed"),
+        encoder=assets["encoder"],
+        tokenizer=assets["tokenizer"],
+    )["MODEL"]
+    assert isinstance(renewed, native._Model)
+    assert sample(renewed) == latent
+    assert loads == [1]
+    replaced = replace(renewed, weights=replace(assets["model"], binding="replacement"))
+    assert replaced._dinkster_reservation_plan[0] != renewed._dinkster_reservation_plan[0]
     for name in ("encoder", "tokenizer"):
         revoked.clear()
         revoked.add(name)

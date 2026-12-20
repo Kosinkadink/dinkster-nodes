@@ -31,7 +31,7 @@ software renderer.
 ## Native MiniMax worker
 
 Use a separate environment for native H3. The local `+native` wheels expose
-the existing H3, model-only LoRA, CLIP Text Encode and KSampler nodes. They
+H3, model-only LoRA, MultiGPU CFG Split, CLIP Text Encode and KSampler. They
 share package names with the full Torch wheels, so never mix the two sets or
 publish local builds. The engine reads the pack version from the manifest and
 records the local wheel version separately as its source.
@@ -57,6 +57,13 @@ Prepare the four installed pack catalogs and serve them in one isolated
 worker group with `require_catalog=True`. This keeps model and encoder handles
 in one process and lets the next job replace a crashed worker. Use the simple
 schedule and full denoise. This setup does not change the server's default pack list.
+
+The native loader defaults to one GPU. Set `devices` to two, or connect
+MultiGPU CFG Split on one model branch, to let the sampler use up to two
+visible GPUs for guidance or independent windows. With one visible GPU it
+keeps that work on one card. Set `DINKSTER_DEVICE_HINTS=off` in the worker
+environment before startup to ignore both requests and the Python model,
+CLIP and VAE selectors. This does not change which GPUs the worker can see.
 
 ## Publication
 

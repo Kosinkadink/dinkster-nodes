@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
 from importlib.util import find_spec
@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     Input,
     InvocationView,
     LocalAssetRef,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -25,7 +26,9 @@ from dinkster_api.v1 import (
     ReservationRequest,
     current_execution_context,
     default_pool,
+    initialize_inference_process,
     obtain_resident,
+    report_log,
 )
 from dinkster_inference_wire.conditioning import (
     ConditioningChannel,
@@ -39,6 +42,8 @@ from dinkster_inference_wire.conditioning_wire import (
     PayloadBinding,
     make_conditioning_carrier,
 )
+from dinkster_models.device_routing import apply_model_preferences
+from dinkster_pack_helpers.conditioning import single_text_conditioning
 from dinkster_pack_helpers.declaration_types import (
     ASSET,
     AUDIO,
@@ -50,7 +55,8 @@ from dinkster_pack_helpers.declaration_types import (
     MODEL,
 )
 from dinkster_pack_helpers.declarations import integer_input
-from dinkster_pack_helpers.native_memory import native_pool, staging_budget
+from dinkster_pack_helpers.model_file_loaders import local_model_revision
+from dinkster_pack_helpers.native_memory import native_pool, planned_device_count
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
@@ -63,14 +69,14 @@ _AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
 
-# Only the isolated worker wheel includes this catalog. Installing the runtime
-# alongside the ordinary pack must not change existing workflow signatures.
+# The installed catalog, not the presence of a library, owns workflow signatures.
 NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
+MIXED_WORKER = find_spec(f"{__package__}.managed_catalog") is not None
 
 
 def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...]:
     if not NATIVE_WORKER:
-        return ()
+        return extra if MIXED_WORKER else ()
     return (
         Input(
             "native_vae",
@@ -83,86 +89,69 @@ def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...
     )
 
 
-def _key(purpose: str, asset: Asset, devices: int = 1, adapters: Adapters = ()) -> str:
+def _grant(asset: Asset) -> tuple[str, str]:
+    # Graph handles retain their resolver. Only physical weights can cross grants.
+    return ("verified", asset.digest) if isinstance(asset, AssetRef) else ("local", asset.binding)
+
+
+def _key(purpose: str, asset: Asset, adapters: Adapters = ()) -> str:
     def identity(item: Asset) -> tuple[str, str]:
-        return ("verified", item.digest) if isinstance(item, AssetRef) else ("local", item.binding)
+        if isinstance(item, AssetRef):
+            return _grant(item)
+        return "local", local_model_revision(item)[1]
 
     stack = [(identity(item), strength) for item, strength in adapters]
-    return json.dumps(
-        ["minimax_h3", purpose, identity(asset), os.getenv("DK_BACKEND"), devices, stack]
-    )
+    return json.dumps(["minimax_h3", purpose, identity(asset), os.getenv("DK_BACKEND"), stack])
 
 
-def _checkpoint(asset: Asset, devices: int) -> str | None:
-    # A local binding identifies a file revision. A digest can resolve to another
-    # path, which does not share the runtime's path-keyed packed allocation.
-    return _key("diffusion", asset, devices) if isinstance(asset, LocalAssetRef) else None
+def _checkpoint(asset: Asset) -> str | None:
+    # A digest can resolve to another path, which does not share packed weights.
+    return _key("diffusion", asset) if isinstance(asset, LocalAssetRef) else None
 
 
 def _engine(
     asset: Asset,
     purpose: Literal["encoder", "diffusion", "frame", "video", "audio"],
     *,
-    devices: int = 1,
     active: int = 1,
     adapters: Adapters = (),
 ) -> Any:
-    asset.local_path()
+    path = asset.local_path()
     files = tuple((item.local_path(), strength) for item, strength in adapters)
-    key = _key(purpose, asset, devices, adapters)
+    key = _key(purpose, asset, adapters)
     runtime = import_module("dinkster_runtime")
-    staging, cache = staging_budget()
-
-    def backend_for(ordinal: int) -> Any:
-        limit = native_pool.device_budget(ordinal)
-
-        def create() -> Any:
-            backend = runtime.DinksterBackend(
-                budget_gib=(runtime.cuda_device_capacity(ordinal) if limit is None else limit)
-                / (1 << 30),
-                device_ordinal=ordinal,
-            )
-            backend.set_host_reclaimer(native_pool.peer_reclaimer(ordinal))
-            return backend
-
-        backend = obtain_resident(
-            json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
-            create,
-            ram_bytes=lambda _: 0,
-        )
-        if limit is not None:
-            backend.resize_budget(limit)
-            # Replicas share checkpoint storage. Only the primary may populate
-            # a partial cache; every active rank has its own staging space.
-            backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
-        native_pool.track(backend, shared=True)
-        return backend
-
-    # A cached engine still has to obey the current invocation's grant.
-    backends = tuple(backend_for(i) for i in range(active))
+    backends, partial_cache = native_pool.backends(active)
 
     def load() -> Any:
         if purpose == "video":
-            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], asset.local_path())
+            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], path)
         if purpose == "audio":
-            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], asset.local_path())
+            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path)
         if purpose == "frame":
-            return runtime.DinksterMiniMaxFrameEncoder(backends[0], asset.local_path())
+            return runtime.DinksterMiniMaxFrameEncoder(backends[0], path)
         if purpose == "encoder":
-            return runtime.DinksterQwen3VlEncoder(backends[0], asset.local_path())
+            return runtime.DinksterQwen3VlEncoder(backends[0], path)
         # With a partial grant the primary must pack first. Otherwise a replica
         # can win the cold load and leave the shared cache empty for every rank.
         return runtime.DinksterDiffusionSampler(
-            asset.local_path(), backends=backends if cache is None else backends[:1], adapters=files
+            path, backends=backends[:1] if partial_cache else backends, adapters=files
         )
 
     # The physical pools charge weights. The resident owns only their lifetime.
     engine = obtain_resident(key, load, ram_bytes=lambda _: 0)
     native_pool.track_model(
-        key, engine, checkpoint=_checkpoint(asset, devices) if purpose == "diffusion" else None
+        key, engine, checkpoint=_checkpoint(asset) if purpose == "diffusion" else None
     )
     if purpose == "diffusion":
         engine.ensure_backends(backends)
+    role = {
+        "diffusion": "Diffusion",
+        "encoder": "Text encoder",
+        "frame": "Frame encoder",
+        "video": "Video VAE",
+        "audio": "Audio VAE",
+    }[purpose]
+    native_pool.label_model(engine, f"{role}: {asset.name}")
     return engine
 
 
@@ -171,6 +160,24 @@ def _text_record(binding: PayloadBinding) -> ConditioningSet:
         PayloadReference(binding.reference_id), binding.shape, "F32", _SPACE
     )
     return ConditioningSet((ConditioningRecord(((ConditioningChannel.TEXT, descriptor),)),))
+
+
+def _native_text(value: object) -> ConditioningCarrier:
+    if isinstance(value, ConditioningCarrier):
+        return value
+    text, metadata = single_text_conditioning(value)
+    if metadata.keys() - {"pooled_output", "minimax_token_tags"}:
+        raise ValueError(
+            "Native sampling requires plain MiniMax H3 text without masks or schedules"
+        )
+    if text.ndim != 3 or text.shape[0] != 1 or text.shape[2] != 5120:
+        raise ValueError("Expected MiniMax H3 Qwen3-VL text embeddings")
+    tags = metadata.get("minimax_token_tags")
+    if tags is not None and (tuple(tags.shape) != (text.shape[1],) or not (tags == 1).all()):
+        raise ValueError("Expected text-only MiniMax H3 token tags")
+    data = text.detach().cpu().float().numpy().tobytes()
+    binding = PayloadBinding("text", tuple(text.shape), "F32", _SPACE, data)
+    return make_conditioning_carrier(_text_record(binding), (binding,))
 
 
 def _tags(rows: int, spans: tuple[Any, ...]) -> bytes:
@@ -265,33 +272,33 @@ def _conditioning(
     )
 
 
+def video_asset(vae: object, native_vae: Asset | None) -> Asset | None:
+    if native_vae is not None and vae is not None:
+        raise ValueError("Choose one MiniMax video VAE")
+    return vae.asset if isinstance(vae, NativeVAE) else native_vae
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     if invocation.node_type in (_VIDEO_DECODE, _AUDIO_DECODE):
-        video = invocation.node_type == _VIDEO_DECODE
-        role = "video" if video else "audio"
-        shapes = invocation.inputs["samples"].meta.get("stream_shapes")
-        if not isinstance(shapes, Mapping) or role not in shapes:
-            raise ValueError("Expected MiniMax H3 latent stream shapes")
-        shape = cast("Mapping[str, list[int]]", shapes)[role]
         asset = invocation.inputs["native_vae"].resolve()
         if not isinstance(asset, (AssetRef, LocalAssetRef)):
             raise ValueError("Expected a MiniMax H3 VAE asset")
-        runtime = import_module("dinkster_runtime")
-        size, blocks, scratch, extra = runtime.minimax_decode_layout(
-            asset.local_path(), video=video, shape=shape
-        )
-        return native_pool.requests(
-            _key(role, asset), size, 1, extra, None, 0, blocks, scratch, False
-        )
+        role = "video" if invocation.node_type == _VIDEO_DECODE else "audio"
+        return NativeVAE(asset).plan_native_decode(invocation, role)
     reference = invocation.node_type == "dinkster.minimax.mini_max_h3_reference_to_video"
     image_prompt = (
         reference or invocation.node_type == "dinkster.minimax.mini_max_h3_image_to_video"
     )
     if not image_prompt and invocation.node_type != "dinkster.minimax.mini_max_h3_add_guide":
         return ()
-    if "native_vae" not in invocation.inputs and not (
-        reference and "audio_latent" in invocation.inputs
-    ):
+    vae = invocation.inputs["vae"].resolve() if "vae" in invocation.inputs else None
+    direct = (
+        invocation.inputs["native_vae"].resolve() if "native_vae" in invocation.inputs else None
+    )
+    if direct is not None and not isinstance(direct, (AssetRef, LocalAssetRef)):
+        raise ValueError("Expected a MiniMax video VAE asset")
+    asset = video_asset(vae, direct)
+    if asset is None and not (reference and "audio_latent" in invocation.inputs):
         return ()
     runtime = import_module("dinkster_runtime")
     frame_plan = None
@@ -299,11 +306,8 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         name.startswith("ref_images.") if reference else name in ("first_frame", "last_frame")
         for name in invocation.inputs
     ):
-        if "native_vae" not in invocation.inputs:
-            raise ValueError("MiniMax image references require native_vae")
-        asset = invocation.inputs["native_vae"].resolve()
-        if not isinstance(asset, (AssetRef, LocalAssetRef)):
-            raise ValueError("Expected a native MiniMax video VAE asset")
+        if asset is None:
+            raise ValueError("MiniMax image references require a video VAE")
         size, block = runtime.DinksterMiniMaxFrameEncoder.host_capacities(asset.local_path())
         key = _key("frame", asset)
         if not image_prompt:
@@ -312,11 +316,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     clip = invocation.inputs["clip"].resolve()
     if not isinstance(clip, NativeClip):
         raise ValueError("Expected a native MiniMax H3 encoder")
-    extra = (
-        0
-        if default_pool().pin_for_invocation(_key("tokenizer", clip.tokenizer))
-        else clip.tokenizer.size
-    )
+    extra = 0 if default_pool().pin_for_invocation(clip.tokenizer_key) else clip.tokenizer_size
     if frame_plan is None:
         return native_pool.requests(
             _key("encoder", clip.weights),
@@ -385,7 +385,8 @@ def add_frame_guide(
     native_vae: Asset | None = None,
     image: object = None,
 ) -> ConditioningCarrier:
-    if not isinstance(positive, ConditioningCarrier) or len(positive.conditioning.records) != 1:
+    positive = _native_text(positive)
+    if len(positive.conditioning.records) != 1:
         raise ValueError("Encoded guides require one native MiniMax H3 conditioning record")
     if not isinstance(samples, EncodedMultiStreamLatent) or samples.roles != ("video", "audio"):
         raise ValueError("Expected a MiniMax H3 AV target")
@@ -417,10 +418,26 @@ def add_frame_guide(
 @dataclass(frozen=True)
 class NativeClip:
     weights: Asset
-    tokenizer: Asset
+    tokenizer: Asset | None
     host_bytes: int
     blocks: int
     scratch: int
+
+    @property
+    def tokenizer_key(self) -> str:
+        return _key("tokenizer", self.tokenizer) if self.tokenizer else "minimax_h3:bundled_qwen"
+
+    @property
+    def tokenizer_size(self) -> int:
+        if self.tokenizer is not None:
+            return self.tokenizer.size
+        from importlib.resources import files
+
+        root = files("dinkster_inference") / "text_encoders" / "qwen25_tokenizer"
+        return sum(
+            Path(str(root / name)).stat().st_size
+            for name in ("vocab.json", "merges.txt", "tokenizer_config.json")
+        )
 
     @property
     def _dinkster_reservation_plan(self) -> tuple[str, int, int, int, str, int, int, int]:
@@ -428,25 +445,44 @@ class NativeClip:
             _key("encoder", self.weights),
             self.host_bytes,
             1,
-            self.tokenizer.size,
-            _key("tokenizer", self.tokenizer),
+            self.tokenizer_size,
+            self.tokenizer_key,
             0,
             self.blocks,
             self.scratch,
         )
 
     def tokenize(self, prompt: str) -> list[int]:
-        self.tokenizer.local_path()
+        if self.tokenizer is not None:
+            self.tokenizer.local_path()
+
+        def load() -> Any:
+            if self.tokenizer is not None:
+                return import_module("tokenizers").Tokenizer.from_buffer(
+                    self.tokenizer.read_bytes()
+                )
+            # Use the same vocabulary and H3-specific tokens as the managed Python loader.
+            initialize_inference_process()
+            module = import_module("dinkster_inference.text_encoders.minimax")
+            return module.MiniMaxQwenSDTokenizer(
+                embedding_size=5120, embedding_key="qwen3vl_32b"
+            ).tokenizer.backend_tokenizer
+
         tokenizer = obtain_resident(
-            _key("tokenizer", self.tokenizer),
-            lambda: import_module("tokenizers").Tokenizer.from_buffer(self.tokenizer.read_bytes()),
-            ram_bytes=lambda _: self.tokenizer.size,
+            self.tokenizer_key,
+            load,
+            ram_bytes=lambda _: self.tokenizer_size,
         )
         return tokenizer.encode(prompt, add_special_tokens=False).ids or [151643]
 
-    def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier:
+    def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier | list[Any]:
         with native_pool.use_devices(1):
             encoded = _engine(self.weights, "encoder").encode_buffer(tokens)
+        if MIXED_WORKER:
+            # Ordinary conditioning nodes and Python samplers consume tensor pairs.
+            torch = import_module("torch")
+            text = torch.frombuffer(bytearray(encoded), dtype=torch.float32)
+            return [[text.view(1, *encoded.shape), {"pooled_output": None}]]
         binding = PayloadBinding("text", (1, *encoded.shape), "F32", _SPACE, encoded.tobytes())
         return make_conditioning_carrier(_text_record(binding), (binding,))
 
@@ -528,7 +564,7 @@ def _encode_pictures(
     clip: NativeClip, vae: Asset | None, prompt: str, frames: list[Any], has_audio: bool = False
 ) -> tuple[ConditioningCarrier, list[EncodedLatentTensor]]:
     if frames and vae is None:
-        raise ValueError("MiniMax image references require native_vae")
+        raise ValueError("MiniMax image references require a video VAE")
     tokens: list[int] = []
     images: list[tuple[int, int, int, memoryview[float]]] = []
     spans: list[tuple[int, int]] = []
@@ -545,7 +581,7 @@ def _encode_pictures(
     if prompt or not tokens:
         tokens.extend(clip.tokenize(prompt))
     if not frames:
-        return clip.encode_from_tokens_scheduled(tokens), []
+        return _native_text(clip.encode_from_tokens_scheduled(tokens)), []
     assert vae is not None
     with native_pool.use_devices(1):
         encoded = _engine(clip.weights, "encoder").encode_images_buffer(
@@ -586,6 +622,31 @@ class _Model:
     adapters: Adapters = ()
     factor_bytes: int = 0
     controls: tuple[_Control, ...] = ()
+    attention: str = "auto_exact"
+    strategy: str = "auto"
+
+    def with_execution_preferences(
+        self, *, max_gpus: int | None, attention: str | None, strategy: str | None
+    ) -> _Model:
+        automatic_count = strategy is not None and max_gpus is None
+        if strategy is None:
+            strategy = self.strategy
+        policy = self.attention
+        if attention is not None:
+            policy = "ck_int8" if attention == "comfy_kitchen_int8" else "auto_exact"
+        # Resolve once so the reservation plan and sampler see the same ceiling.
+        devices = self.devices if max_gpus is None and not automatic_count else 1
+        if automatic_count or (max_gpus is not None and max_gpus > 1):
+            visible = import_module("dinkster_runtime").cuda_visible_device_count()
+            if visible >= 2:
+                devices = visible if max_gpus is None else min(visible, max_gpus)
+            elif not automatic_count:
+                report_log(
+                    "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
+                )
+        if devices == self.devices and policy == self.attention and strategy == self.strategy:
+            return self
+        return replace(self, devices=devices, attention=policy, strategy=strategy)
 
     def with_native_lora(self, asset: Asset, strength: float) -> _Model:
         if not math.isfinite(strength):
@@ -603,11 +664,11 @@ class _Model:
         self,
     ) -> tuple[str, int, int, int, dict[str, object], int, int, int, int, int, str | None]:
         return (
-            _key("diffusion", self.weights, self.devices, self.adapters),
+            _key("diffusion", self.weights, self.adapters),
             self.host_bytes,
             self.devices,
             self.projection_bytes,
-            self.windows or {},
+            {"windows": self.windows, "strategy": self.strategy, "controlled": bool(self.controls)},
             self.largest_projection,
             self.blocks,
             self.scratch,
@@ -616,7 +677,7 @@ class _Model:
             + max(
                 (max(c.crop if self.windows else 0, c.modulation) for c in self.controls), default=0
             ),
-            _checkpoint(self.weights, self.devices),
+            _checkpoint(self.weights),
         )
 
     def with_native_context(
@@ -635,12 +696,13 @@ class _Model:
         self,
         *,
         latent: Mapping[str, Any],
-        positive: ConditioningCarrier,
-        negative: ConditioningCarrier,
+        positive: object,
+        negative: object,
         seed: int,
         steps: int,
         cfg: float,
         sampler: str,
+        progress: Callable[[int, int], None] | None = None,
     ) -> Mapping[str, object]:
         from .continuation import av_streams, prefix_lengths
 
@@ -660,6 +722,8 @@ class _Model:
             prefix = (memoryview(v[:, :, :nv].copy()), memoryview(a[..., :na].copy()))
         elif any(x.data.count(0) != len(x.data) for x in (video, audio)):
             raise ValueError("Native MiniMax H3 sampling requires empty latents or a masked prefix")
+        positive = _native_text(positive)
+        negative = _native_text(negative)
         pos, guides, pos_tags, pos_images, pos_audio = _conditioning(
             positive, video.shape, self.controls
         )
@@ -681,21 +745,69 @@ class _Model:
                     control.end,
                 )
             )
-        active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
-            self.devices, steps, cfg, self.windows, video.shape, audio.shape
-        )
+        active = planned_device_count()
+        if active is None:
+            active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
+                self.devices,
+                steps,
+                cfg,
+                self.windows,
+                video.shape,
+                audio.shape,
+                strategy=self.strategy,
+                controlled=bool(self.controls),
+            )
         with native_pool.use_devices(active):
             engine = _engine(
                 self.weights,
                 "diffusion",
-                devices=self.devices,
                 active=active,
                 adapters=self.adapters,
             )
             context = current_execution_context()
+
+            def dispatched(count: int, split: str) -> None:
+                label = {
+                    "single": "single GPU",
+                    "window": "context windows",
+                    "guidance": "split CFG",
+                    "sequence": "Ulysses",
+                    "ring": "Ring attention (BF16 transfer)",
+                    "ring_fp8": "Ring attention (FP8 transfer)",
+                }[split]
+                preference = ""
+                if self.strategy in ("sequence", "ring", "ring_fp8") and split != self.strategy:
+                    if self.windows:
+                        reason = "context windows take precedence"
+                    elif self.controls:
+                        reason = "sequence splitting does not support control latents"
+                    elif self.devices < 2:
+                        reason = "only one GPU is available to this model"
+                    elif active == 1:
+                        reason = "no pair with bidirectional CUDA peer access was selected"
+                    else:
+                        reason = "CUDA peer access could not be enabled on the selected GPUs"
+                    preference = f" (requested {self.strategy}: {reason})"
+                elif self.strategy not in ("auto", split):
+                    preference = f" (requested {self.strategy})"
+                report_log(
+                    "info",
+                    f"Rust MiniMax H3: {sampler}, {count} of {self.devices} allowed GPUs, "
+                    f"{label}{preference}, CFG {cfg:g}, attention policy {self.attention}.",
+                    data={
+                        "deviceOrdinals": list(range(count)),
+                        "attentionPolicy": self.attention,
+                        "preferredSplit": self.strategy,
+                        "actualSplit": split,
+                    },
+                )
+
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
+                granted_devices=active,
+                attention=self.attention,
+                strategy=self.strategy,
                 prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],
@@ -714,6 +826,8 @@ class _Model:
                 negative_images=neg_images if cfg != 1 else (),
                 positive_audio=pos_audio,
                 negative_audio=neg_audio if cfg != 1 else (),
+                progress=progress,
+                dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,
             )
         streams = tuple(
@@ -775,7 +889,7 @@ class ApplyMiniMaxH3ControlLatent(Node):
     ) -> Mapping[str, object]:
         from .continuation import av_streams
 
-        if not isinstance(model, _Model) or not isinstance(positive, ConditioningCarrier):
+        if not isinstance(model, _Model):
             raise ValueError("Expected a native MiniMax H3 model and conditioning")
         if not (0 <= strength <= 10 and 0 <= start_percent <= end_percent <= 1):
             raise ValueError("Invalid MiniMax control strength or interval")
@@ -784,6 +898,7 @@ class ApplyMiniMaxH3ControlLatent(Node):
         if model.projection_bytes:
             raise ValueError("MiniMax Fun control requires a curve-pruned base with adaln_t_table")
         video, _ = av_streams(hint["samples"])
+        positive = _native_text(positive)
         _conditioning(positive, video.shape, model.controls)
         sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
         size, blocks, scratch, modulation = sampler.control_host_layout(patch.local_path())
@@ -834,16 +949,50 @@ def _decode_schema(video: bool) -> NodeSchema:
     )
 
 
-def _decode(samples: Mapping[str, Any], asset: Asset, role: Literal["video", "audio"]) -> Any:
-    import numpy as np
+@dataclass(frozen=True)
+class NativeVAE:
+    asset: Asset
 
-    from .continuation import av_streams
+    def plan_native_decode(
+        self, invocation: InvocationView, role: Literal["video", "audio"]
+    ) -> tuple[ReservationRequest, ...]:
+        shapes = invocation.inputs["samples"].meta.get("stream_shapes")
+        if not isinstance(shapes, Mapping) or role not in shapes:
+            raise ValueError("Expected MiniMax H3 latent stream shapes")
+        shape = cast("Mapping[str, list[int]]", shapes)[role]
+        runtime = import_module("dinkster_runtime")
+        size, blocks, scratch, extra = runtime.minimax_decode_layout(
+            self.asset.local_path(), video=role == "video", shape=shape
+        )
+        return native_pool.requests(
+            _key(role, self.asset), size, 1, extra, None, 0, blocks, scratch, False
+        )
 
-    video, audio = av_streams(samples["samples"])
-    latent = video if role == "video" else audio
-    with native_pool.use_devices(1):
-        engine = _engine(asset, role)
-        return np.asarray(engine.decode_buffer(memoryview(latent.data).cast("f", latent.shape)))
+    def decode_native(self, samples: Mapping[str, Any], role: Literal["video", "audio"]) -> Any:
+        import numpy as np
+
+        from .continuation import av_streams
+
+        streams = samples["samples"]
+        if isinstance(streams, MultiStreamLatent):
+            # A sampler in the same worker can return live tensors. Transfer only
+            # the requested stream, without serializing the entire AV latent.
+            tensor = cast("MultiStreamLatent[Any]", streams).by_role(role)
+            if hasattr(tensor, "detach"):
+                tensor = tensor.detach().cpu().float().numpy()
+            view = memoryview(np.ascontiguousarray(tensor, dtype=np.float32))
+        else:
+            video, audio = av_streams(streams)
+            latent = video if role == "video" else audio
+            view = memoryview(latent.data).cast("f", latent.shape)
+        with native_pool.use_devices(1):
+            engine = _engine(self.asset, role)
+            data = np.asarray(engine.decode_buffer(view))
+        if role == "video":
+            return data[0]
+        waveform = data.transpose(0, 2, 1)
+        waveform /= max(1.0, 5.0 * waveform.std(ddof=1))
+        return {"waveform": waveform, "sample_rate": samples.get("sample_rate", 32000)}
 
 
 class DecodeMiniMaxH3Video(Node):
@@ -853,7 +1002,7 @@ class DecodeMiniMaxH3Video(Node):
 
     @classmethod
     def execute(cls, *, samples: Mapping[str, Any], native_vae: Asset) -> Mapping[str, object]:
-        return cls.outputs(IMAGE=_decode(samples, native_vae, "video")[0])
+        return cls.outputs(IMAGE=NativeVAE(native_vae).decode_native(samples, "video"))
 
 
 class DecodeMiniMaxH3Audio(Node):
@@ -863,9 +1012,70 @@ class DecodeMiniMaxH3Audio(Node):
 
     @classmethod
     def execute(cls, *, samples: Mapping[str, Any], native_vae: Asset) -> Mapping[str, object]:
-        waveform = _decode(samples, native_vae, "audio").transpose(0, 2, 1)
-        waveform /= max(1.0, 5.0 * waveform.std(ddof=1))
-        return cls.outputs(AUDIO={"waveform": waveform, "sample_rate": 32000})
+        return cls.outputs(AUDIO=NativeVAE(native_vae).decode_native(samples, "audio"))
+
+
+def _load_model(model: Asset) -> _Model:
+    path = model.local_path()
+
+    def load() -> _Model:
+        sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+        return _Model(model, 1, *sampler.host_capacities(path, encoder=False))
+
+    key = json.dumps(["minimax_h3", "model_handle", _grant(model)])
+    return obtain_resident(key, load, ram_bytes=lambda _: 0)
+
+
+def _load_clip(encoder: Asset, tokenizer: Asset | None) -> NativeClip:
+    path = encoder.local_path()
+    if tokenizer is not None:
+        tokenizer.local_path()
+
+    def load() -> NativeClip:
+        sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+        text, _, _, blocks, scratch = sampler.host_capacities(path, encoder=True)
+        return NativeClip(encoder, tokenizer, text, blocks, scratch)
+
+    key = json.dumps(
+        ["minimax_h3", "clip_handle", _grant(encoder), _grant(tokenizer) if tokenizer else None]
+    )
+    return obtain_resident(key, load, ram_bytes=lambda _: 0)
+
+
+def load_h3(kind: str, asset: Asset) -> object | None:
+    if kind not in ("vae", "diffusion", "text-encoder/minimax"):
+        return None
+    path = asset.local_path()
+    if path.suffix.lower() != ".safetensors":
+        return None
+    with import_module("safetensors").safe_open(path, framework="numpy") as weights:
+        keys = set(weights.keys())
+
+        def matches(name: str, shape: list[int]) -> bool:
+            return name in keys and weights.get_slice(name).get_shape() == shape
+
+        if kind == "vae" and (
+            matches("pre_block.attn.zero_k_bias", [2048])
+            or (
+                "decoder.transformer_blocks.0.scale1" in keys
+                and matches("decoder.x_embedder.weight", [2048, 24])
+            )
+        ):
+            return NativeVAE(asset)
+        if (
+            kind == "diffusion"
+            and matches("video_patch_proj.weight", [5376, 96])
+            and matches("audio_patch_proj.weight", [5376, 32])
+        ):
+            return _load_model(asset)
+        if (
+            kind == "text-encoder/minimax"
+            and matches("model.layers.49.input_layernorm.weight", [5120])
+            and "model.layers.50.input_layernorm.weight" not in keys
+            and "visual.blocks.0.attn.proj.weight" in keys
+        ):
+            return _load_clip(asset, None)
+    return None
 
 
 class LoadNativeMiniMaxH3(Node):
@@ -900,14 +1110,7 @@ class LoadNativeMiniMaxH3(Node):
     ) -> Mapping[str, object]:
         if devices not in (1, 2):
             raise ValueError("Expected one or two assigned CUDA devices")
-        model_path, encoder_path = model.local_path(), encoder.local_path()
-        tokenizer.local_path()
-        sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
-        base, projections, largest, blocks, scratch = sampler.host_capacities(
-            model_path, encoder=False
-        )
-        text, _, _, text_blocks, text_scratch = sampler.host_capacities(encoder_path, encoder=True)
         return cls.outputs(
-            MODEL=_Model(model, devices, base, projections, largest, blocks, scratch),
-            CLIP=NativeClip(encoder, tokenizer, text, text_blocks, text_scratch),
+            MODEL=apply_model_preferences(_load_model(model), max_gpus=devices),
+            CLIP=_load_clip(encoder, tokenizer),
         )

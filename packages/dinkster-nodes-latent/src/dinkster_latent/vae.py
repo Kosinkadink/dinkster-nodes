@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     BooleanWidget,
     Formula,
     Input,
+    InvocationView,
     MappingSource,
     MultiStreamLatent,
     Node,
@@ -25,6 +26,7 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementMigration,
     ReplacementRule,
+    ReservationRequest,
     Section,
     TypeExpr,
     materialize_image,
@@ -166,6 +168,17 @@ def _schema(*, encode: bool) -> NodeSchema:
     )
 
 
+def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
+    role = {
+        "dinkster.latent.vae_decode": "video",
+        "dinkster.latent.vae_decode_audio": "audio",
+    }.get(invocation.node_type)
+    if role is None:
+        return ()
+    plan = getattr(invocation.inputs["vae"].resolve(), "plan_native_decode", None)
+    return plan(invocation, role) if plan is not None else ()
+
+
 def decode_stream(latent: Any, role: str) -> Any:
     if isinstance(latent, MultiStreamLatent):
         streams = cast(MultiStreamLatent[Any], latent)
@@ -197,6 +210,11 @@ class VAEDecode(Node):
         temporal_overlap: int = 8,
         loop_overlap: int = 0,
     ) -> Mapping[str, object]:
+        native = getattr(vae, "decode_native", None)
+        if native is not None:
+            if tiles or loop_overlap:
+                raise ValueError("Native video decode does not support tiles or loop overlap")
+            return cls.outputs(IMAGE=native(samples, "video"))
         tensor = materialize_image(decode_stream(materialize_latent(samples)["samples"], "video"))
         images = cls._decode(
             vae, tensor, tiles, tile_size, overlap, temporal_size, temporal_overlap

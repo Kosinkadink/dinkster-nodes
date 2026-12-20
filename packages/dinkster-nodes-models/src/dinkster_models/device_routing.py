@@ -1,4 +1,4 @@
-"""Native device-routing nodes for resident inference values."""
+"""Optional placement hints for resident inference values."""
 
 from __future__ import annotations
 
@@ -10,7 +10,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
+    ComboOption,
     ComboWidget,
+    Formula,
     Input,
     NamedList,
     Node,
@@ -20,6 +22,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
 from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
@@ -32,9 +35,8 @@ def _model_management() -> Any:
     return importlib.import_module("dinkster_inference.model_management")
 
 
-def _multigpu() -> Any:
-    initialize_inference_process()
-    return importlib.import_module("dinkster_inference.multigpu")
+def device_hints_enabled() -> bool:
+    return os.environ.get("DINKSTER_DEVICE_HINTS") != "off"
 
 
 def _device_input(choice_id: str) -> Input:
@@ -138,6 +140,161 @@ def _prune_multigpu_collision(model: Any, primary_device: object) -> None:
         model.match_multigpu_clones()
 
 
+def apply_model_preferences(
+    model: Any,
+    *,
+    max_gpus: int | None = None,
+    attention: str | None = None,
+    strategy: str | None = None,
+) -> Any:
+    if not device_hints_enabled():
+        return model
+    prefer = getattr(model, "with_execution_preferences", None)
+    if prefer is not None:
+        return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    if attention is not None:
+        initialize_inference_process()
+        module = importlib.import_module("dinkster_inference.ldm.modules.attention")
+        function = module.get_attention_function(attention, None)
+        if function is None:
+            logging.warning(
+                "Attention method '%s' is unavailable; using PyTorch attention.", attention
+            )
+            function = module.get_attention_function("pytorch")
+        model = model.clone()
+        model.set_model_optimized_attention(function)
+    if max_gpus is None or strategy not in (None, "auto", "guidance"):
+        return model
+    if not getattr(model, "cached_patcher_init", None):
+        logging.info("Ignoring GPU split: this loader cannot recreate model weights.")
+        return model
+    initialize_inference_process()
+    multigpu = importlib.import_module("dinkster_inference.multigpu")
+    return multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
+
+
+class ExecutionPreferences(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        automatic = ComboOption("auto", "Automatic")
+        approximate = Formula("allow_approximate")
+        return NodeSchema(
+            node_type="dinkster.models.execution_preferences",
+            display_name="Execution Preferences",
+            category="model",
+            description="Suggest how to run this branch. The runner may ignore preferences.",
+            search_terms=("multigpu", "attention", "backend"),
+            body=(
+                Input("model", _MODEL),
+                Input(
+                    "backend",
+                    _COMBO,
+                    label="backend",
+                    default="auto",
+                    widget=ComboWidget(
+                        (automatic, ComboOption("rust", "Rust"), ComboOption("python", "Python"))
+                    ),
+                    tooltip="A loaded model keeps its backend if the runner cannot switch it.",
+                ),
+                Input(
+                    "gpu_count",
+                    _COMBO,
+                    label="GPU count",
+                    default="auto",
+                    widget=ComboWidget((automatic, ComboOption("limit", "Limit"))),
+                ),
+                Input(
+                    "max_gpus",
+                    _INT,
+                    label="up to",
+                    default=2,
+                    widget=NumberWidget(min=1, step=1),
+                    visible=Formula("gpu_count == 'limit'"),
+                    tooltip="The runner may use fewer GPUs.",
+                ),
+                Input(
+                    "strategy",
+                    _COMBO,
+                    label="multi-GPU mode",
+                    default="auto",
+                    widget=ComboWidget(
+                        (
+                            automatic,
+                            ComboOption("guidance", "Split CFG"),
+                            ComboOption("window", "Context windows"),
+                            ComboOption("sequence", "Ulysses"),
+                            ComboOption("ring", "Ring attention"),
+                        )
+                    ),
+                    tooltip=(
+                        "Automatic uses active windows first, then splits positive and negative "
+                        "predictions when CFG needs both. Ulysses splits attention heads. "
+                        "Ring attention passes keys and values between GPUs. Both require a full "
+                        "clip without controls on the Rust MiniMax backend."
+                    ),
+                ),
+                Input(
+                    "allow_approximate", _BOOLEAN, label="allow approximate methods", default=False
+                ),
+                Input(
+                    "attention",
+                    _COMBO,
+                    label="attention",
+                    default="default",
+                    visible=approximate,
+                    widget=ComboWidget(
+                        (
+                            ComboOption("default", "Default"),
+                            ComboOption("comfy_kitchen_int8", "CK INT8"),
+                        )
+                    ),
+                ),
+                Input(
+                    "transfer",
+                    _COMBO,
+                    label="ring transfer",
+                    default="uncompressed",
+                    visible=Formula("allow_approximate and strategy == 'ring'"),
+                    widget=ComboWidget(
+                        (ComboOption("uncompressed", "BF16"), ComboOption("fp8", "FP8"))
+                    ),
+                    tooltip="FP8 compresses data sent between GPUs and can change the result.",
+                ),
+                Output("MODEL", _MODEL),
+            ),
+            occupies=("gpu",),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        model: Any,
+        backend: str = "auto",
+        gpu_count: str = "auto",
+        max_gpus: int = 2,
+        strategy: str = "auto",
+        allow_approximate: bool = False,
+        attention: str = "default",
+        transfer: str = "uncompressed",
+    ) -> Mapping[str, object]:
+        if not device_hints_enabled():
+            return cls.outputs(MODEL=model)
+        native = hasattr(model, "with_execution_preferences")
+        loaded = "rust" if native else "python"
+        if backend not in ("auto", loaded):
+            logging.info("Keeping the loaded %s model; this runner cannot switch backends.", loaded)
+        if strategy == "ring" and allow_approximate and transfer == "fp8":
+            strategy = "ring_fp8"
+        limit = max_gpus if gpu_count == "limit" else None
+        method = attention if allow_approximate and attention == "comfy_kitchen_int8" else None
+        return cls.outputs(
+            MODEL=apply_model_preferences(
+                model, max_gpus=limit, attention=method, strategy=strategy
+            )
+        )
+
+
 class MultiGPUWorkUnits(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -145,6 +302,7 @@ class MultiGPUWorkUnits(Node):
             NodeSchema(
                 node_type="dinkster.models.multi_gpu_work_units",
                 display_name="Multi-GPU CFG Split",
+                description="Prefer up to this many GPUs when the worker can split the work.",
                 category="advanced/multigpu",
                 body=(
                     Input("model", _MODEL),
@@ -164,8 +322,7 @@ class MultiGPUWorkUnits(Node):
 
     @classmethod
     def execute(cls, *, model: object, max_gpus: int = 2) -> Mapping[str, object]:
-        routed = _multigpu().create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
-        return cls.outputs(MODEL=routed)
+        return cls.outputs(MODEL=apply_model_preferences(model, max_gpus=max_gpus))
 
 
 class SelectModelDevice(Node):
@@ -188,6 +345,8 @@ class SelectModelDevice(Node):
 
     @classmethod
     def execute(cls, *, model: Any, device: str = "default") -> Mapping[str, object]:
+        if not device_hints_enabled() or not hasattr(model, "clone"):
+            return cls.outputs(MODEL=model)
         routed = model.clone()
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
@@ -230,6 +389,8 @@ class SelectCLIPDevice(Node):
 
     @classmethod
     def execute(cls, *, clip: Any, device: str = "default") -> Mapping[str, object]:
+        if not device_hints_enabled() or not hasattr(clip, "clone"):
+            return cls.outputs(CLIP=clip)
         routed = clip.clone()
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
@@ -268,6 +429,8 @@ class SelectVAEDevice(Node):
 
     @classmethod
     def execute(cls, *, vae: Any, device: str = "default") -> Mapping[str, object]:
+        if not device_hints_enabled() or not hasattr(vae, "clone"):
+            return cls.outputs(VAE=vae)
         routed = vae.clone()
         management = _model_management()
         resolved = management.resolve_gpu_device_option(device)

@@ -8,7 +8,57 @@ from zipfile import ZipFile
 
 from packaging.requirements import Requirement
 
-from scripts.build_native_worker import build
+from scripts.build_native_worker import build, managed_source
+
+
+def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path: Path) -> None:
+    from dinkster_workers import load_manifest
+    from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
+
+    source = tmp_path / "managed"
+    managed_source(source)
+    manifest = load_manifest(source / "dinkster-pack.toml")
+    assert {"torch", "dinkster-inference", "dinkster-runtime[text]==0.1.6"} <= set(
+        manifest.requires_for("cuda")
+    )
+    wheel = tmp_path / wheel_filename(manifest)
+    build_pack_archive(source, wheel)
+    installed = tmp_path / "installed"
+    with ZipFile(wheel) as archive:
+        archive.extractall(installed)
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import json, sys
+from importlib import import_module
+from pathlib import Path
+from dinkster_workers import load_manifest
+from dinkster_workers.doctor import prepare_catalog
+sys.path.insert(0, sys.argv[1])
+path = Path(sys.argv[1]) / 'dinkster_minimax/dinkster-pack.toml'
+report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
+assert report.ok, report.to_json()
+manifest = load_manifest(path)
+module, attr = manifest.nodes_entry.split(':')
+classes = getattr(import_module(module), attr)
+english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale == 'en')
+assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
+from dinkster_minimax import NODES, LoadNativeMiniMaxH3, MiniMaxH3ImageToVideo
+from dinkster_minimax import DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio
+assert set(NODES) < set(classes)
+assert set(classes).isdisjoint({LoadNativeMiniMaxH3, DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio})
+inputs = MiniMaxH3ImageToVideo.schema().inputs
+vaes = {i.id: i.required for i in inputs if i.id.endswith('vae')}
+assert vaes == {'vae': True}
+assert not any(i.id == 'native_vae' for cls in classes for i in cls.schema().inputs)
+""",
+            str(installed),
+        ],
+        check=True,
+    )
 
 
 def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Path) -> None:
@@ -34,7 +84,7 @@ def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Pa
             dependencies.update(Requirement(r) for r in headers.get_all("Requires-Dist", []))
             archive.extractall(installed)
     assert not {r.name for r in dependencies} & {"torch", "dinkster-inference"}
-    assert any(r.name == "dinkster-runtime" and "text" in r.extras for r in dependencies)
+    assert Requirement("dinkster-runtime[text]==0.1.6") in dependencies
 
     # Import in a fresh process: pytest has already imported the full catalogs.
     subprocess.run(
@@ -65,6 +115,24 @@ for _, path in installed_pack_manifests(Path(sys.argv[1])):
 assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
 assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
 assert 'MiniMaxMusic3TextEncode' not in nodes
+from dinkster_sampling import KSampler
+widgets = {i.id: i.widget for i in KSampler.schema().inputs}
+assert [o.value for o in widgets['scheduler'].options] == ['simple']
+samplers = {o.value for o in widgets['sampler_name'].options}
+assert samplers == {'res_multistep', 'euler', 'heun', 'dpmpp_2m', 'uni_pc', 'uni_pc_bh2'}
+assert widgets['steps'].max == 1000
+assert widgets['denoise'].min == widgets['denoise'].max == 1.0
+from dinkster_schema import failed_rules
+valid = dict(scheduler='simple', sampler_name='res_multistep', steps=1000, denoise=1.0)
+assert not failed_rules(KSampler.schema(), valid)
+for name in ('uni_pc', 'uni_pc_bh2'):
+    assert not failed_rules(KSampler.schema(), valid | dict(sampler_name=name, steps=999))
+for change in (
+    dict(scheduler='normal'), dict(sampler_name='uni_pc'), dict(sampler_name='uni_pc_bh2'),
+    dict(sampler_name='euler_ancestral'),
+    dict(steps=1001), dict(steps=0), dict(denoise=0.8),
+):
+    assert failed_rules(KSampler.schema(), valid | change), change
 from dinkster_minimax import MiniMaxH3ImageToVideo
 native = MiniMaxH3ImageToVideo.schema()
 assert [i.id for i in native.inputs if i.id.endswith('vae') and i.required] == ['native_vae']

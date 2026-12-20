@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import importlib
-from collections.abc import Mapping
+import json
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -24,11 +25,26 @@ from dinkster_api.v1 import (
     ReplacementMigration,
     ReplacementRule,
     TypeExpr,
+    default_pool,
     initialize_inference_process,
+    obtain_resident,
     resolve_asset_selection,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.operation_logs import loading
+
+# Only opt-in catalogs install loaders in the shared inference worker.
+native_loaders: list[Callable[[str, AssetRef | LocalAssetRef], object | None]] = []
+
+
+def load_native(kind: str, asset: object) -> object | None:
+    if isinstance(asset, (AssetRef, LocalAssetRef)):
+        for loader in native_loaders:
+            result = loader(kind, asset)
+            if result is not None:
+                return result
+    return None
 
 
 class VAELoader(Node):
@@ -92,11 +108,41 @@ class VAELoader(Node):
     def execute(cls, *, vae_name: str | AssetRef | LocalAssetRef) -> Mapping[str, object]:
         selected = resolve_asset_selection("model/vae", vae_name)
         with loading("VAE"):
+            native = load_native("vae", selected)
+            if native is not None:
+                return cls.outputs(VAE=native)
             initialize_inference_process()
             utils = importlib.import_module("dinkster_inference.utils")
             sd = importlib.import_module("dinkster_inference.sd")
+            if isinstance(selected, (AssetRef, LocalAssetRef)):
+                # Separate grants can refer to the same unchanged file.
+                if isinstance(selected, AssetRef):
+                    path = selected.local_path()
+                    identity = ("verified", selected.digest)
+                else:
+                    path, revision = local_model_revision(selected)
+                    identity = ("local", revision)
+
+                def load() -> Any:
+                    weights, info = utils.load_torch_file(
+                        str(path), safe_load=True, return_metadata=True
+                    )
+                    model = sd.VAE(sd=weights, metadata=info)
+                    model.throw_exception_if_invalid()
+                    model.patcher.cached_patcher_init = (
+                        sd.load_vae_patcher,
+                        (str(path), info, None),
+                    )
+                    return model
+
+                vae = obtain_resident(
+                    json.dumps(["vae", identity, str(path)]),
+                    load,
+                    ram_bytes=lambda v: v.model_size(),
+                )
+                default_pool().label(vae, f"VAE: {path.name} (estimated weights)")
+                return cls.outputs(VAE=vae)
             metadata = None
-            path = None
             state_dict: dict[str, Any]
             if selected is None:
                 torch = importlib.import_module("torch")
@@ -135,17 +181,10 @@ class VAELoader(Node):
                     state_dict["vae_shift"] = latent_format.latents_mean[0]
                 elif vae_name == "taef2":
                     metadata = {"tae_latent_channels": 128}
-            elif isinstance(selected, (AssetRef, LocalAssetRef)):
-                path = str(selected.local_path())
-                state_dict, metadata = utils.load_torch_file(
-                    path, safe_load=True, return_metadata=True
-                )
             else:
                 raise TypeError(
                     "VAE selection requires a file, encoder/decoder pair or pixel_space"
                 )
             vae = sd.VAE(sd=state_dict, metadata=metadata)
             vae.throw_exception_if_invalid()
-            if path is not None:
-                vae.patcher.cached_patcher_init = (sd.load_vae_patcher, (path, metadata, None))
         return cls.outputs(VAE=vae)

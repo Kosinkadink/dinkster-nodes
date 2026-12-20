@@ -24,6 +24,8 @@ def sampling_callback(
             report_progress(done, total, text="Sampling")
 
     def result(completed: bool) -> str:
+        if not completed and not done:
+            return f"Stopped sampling after {monotonic() - started:.1f}s"
         action = "Sampled" if completed else "Stopped sampling after"
         unit = "step" if done == 1 else "steps"
         return f"{action} {done} {unit} in {monotonic() - started:.1f}s"

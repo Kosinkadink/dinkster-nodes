@@ -24,6 +24,8 @@ class VAE:
     def __init__(self, **kwargs):
         self.arguments = kwargs
         self.patcher = SimpleNamespace()
+    def model_size(self):
+        return len(self.arguments['sd']['weight'])
     def throw_exception_if_invalid(self):
         self.validated = True
 

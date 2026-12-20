@@ -114,6 +114,9 @@ class VAEDecodeAudio(Node):
 
     @classmethod
     def execute(cls, *, samples: object, vae: Any) -> Mapping[str, object]:
+        native = getattr(vae, "decode_native", None)
+        if native is not None:
+            return cls.outputs(AUDIO=native(samples, "audio"))
         return cls.outputs(AUDIO=_decode_audio(vae, samples))
 
 

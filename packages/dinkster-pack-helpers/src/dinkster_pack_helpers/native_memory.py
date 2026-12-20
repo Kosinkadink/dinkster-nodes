@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
 import threading
 import weakref
 from collections import Counter
@@ -11,7 +14,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
     InvocationView,
@@ -22,23 +25,38 @@ from dinkster_api.v1 import (
     device_reclaimer,
     granted_bytes,
     hold_for_invocation,
+    obtain_resident,
 )
 
-_layout: ContextVar[tuple[int, int, int, int] | None] = ContextVar("native_layout", default=None)
-_initial: ContextVar[dict[int, int] | None] = ContextVar("native_initial_bytes", default=None)
+from .conditioning import single_text_conditioning
+
+
+@dataclass(frozen=True)
+class _NativePlan:
+    devices: int
+    persistent: int
+    fixed: int
+    projection: int
+    scratch: int
+    initial: dict[int, int]
+
+
+_layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
 
 
 @contextmanager
-def _staging_plan(
-    persistent: int, fixed: int, projection: int, scratch: int
-) -> Generator[None, None, None]:
-    token = _layout.set((persistent, fixed, projection, scratch))
-    initial = _initial.set({})
+def _staging_plan(plan: _NativePlan) -> Generator[None, None, None]:
+    token = _layout.set(plan)
     try:
         yield
     finally:
-        _initial.reset(initial)
         _layout.reset(token)
+
+
+def planned_device_count() -> int | None:
+    """Number of devices in runner order reserved for this call, or None for direct calls."""
+    plan = _layout.get()
+    return plan.devices if plan is not None else None
 
 
 def staging_budget() -> tuple[int | None, int | None]:
@@ -48,10 +66,9 @@ def staging_budget() -> tuple[int | None, int | None]:
     layout = _layout.get()
     if layout is None:
         raise MemoryError("Missing native host allocation plan")
-    persistent, fixed, projection, scratch = layout
-    if grant >= persistent + projection:
-        return grant - persistent, None
-    return projection, grant - fixed - projection - scratch
+    if grant >= layout.persistent + layout.projection:
+        return grant - layout.persistent, None
+    return layout.projection, grant - layout.fixed - layout.projection - layout.scratch
 
 
 class NativeBackend(Protocol):
@@ -100,6 +117,7 @@ class NativePoolConsumer:
         self._lock = threading.Lock()
         self._reclaim_lock = threading.Lock()
         self._active: Counter[str] = Counter()
+        self._mapped: weakref.WeakKeyDictionary[Any, dict[str, int]] = weakref.WeakKeyDictionary()
         self._peers: dict[str, Callable[[str, int], int]] = {}
 
     def peer_reclaimer(self, ordinal: int) -> Callable[[int], int]:
@@ -131,10 +149,63 @@ class NativePoolConsumer:
         try:
             yield
         finally:
-            with self._reclaim_lock, self._lock:
-                for device in devices:
-                    self._peers.pop(device, None)
-                self._active.subtract(devices)
+            with self._reclaim_lock:
+                with self._lock:
+                    for device in devices:
+                        self._peers.pop(device, None)
+                    self._active.subtract(devices)
+                self._refresh_mappings()
+
+    def _refresh_mappings(self) -> None:
+        # Rust lends mutable ranks to the sampler. Read mappings only between
+        # invocations; the panel can read the last snapshot while ranks are busy.
+        if any(self._active.values()) or not self._mapped:
+            return
+        models = list(self._mapped)
+        host = import_module("dinkster_runtime").host_weight_bytes_by_model(models)
+        for model, ram in zip(models, host, strict=True):
+            sizes = self._mapped[model]
+            sizes["ram"] = ram
+            try:
+                if hasattr(model, "mapped_bytes_by_rank"):
+                    values = zip(model.backends, model.mapped_bytes_by_rank(), strict=True)
+                else:
+                    values = [(model.backend, model.mapped_vmm_bytes)]
+                sizes.update({f"vram:cuda:{be.device_ordinal}": size for be, size in values})
+            except RuntimeError:
+                # A failed counter read must not replace a sampling error or
+                # leave a stale manual unload target in Model Control.
+                sizes.clear()
+                logging.getLogger(__name__).warning(
+                    "Cannot read native model mappings", exc_info=True
+                )
+
+    def label_model(self, model: Any, name: str) -> None:
+        with self._reclaim_lock:
+            sizes = self._mapped.setdefault(model, {})
+
+        def park(device: str) -> int:
+            if not self._reclaim_lock.acquire(blocking=False):
+                return 0
+            try:
+                if any(self._active.values()) or not sizes.get(device):
+                    return 0
+                before = self.footprint(device)
+                if hasattr(model, "park_rank"):
+                    rank = next(
+                        i
+                        for i, be in enumerate(model.backends)
+                        if device == f"vram:cuda:{be.device_ordinal}"
+                    )
+                    reported = model.park_rank(rank)
+                else:
+                    reported = model.park_to_host()
+                self._refresh_mappings()
+                return min(reported, max(0, before - self.footprint(device)))
+            finally:
+                self._reclaim_lock.release()
+
+        default_pool().label(model, name, pooled=sizes, park=park)
 
     def track(self, backend: NativeBackend, *, shared: bool = False) -> None:
         with self._lock:
@@ -195,17 +266,49 @@ class NativePoolConsumer:
             return None
         # Admission can trim idle pages. Snapshot after admission, before any
         # stage spends the grant, so later stages cannot count those bytes again.
-        initial = _initial.get()
-        if initial is None:
+        plan = _layout.get()
+        if plan is None:
             held = self._reusable(ordinal)
         else:
-            if ordinal not in initial:
-                initial[ordinal] = self._reusable(ordinal)
-            held = initial[ordinal]
+            if not 0 <= ordinal < plan.devices:
+                raise MemoryError(f"Device outside the native allocation plan: {device}")
+            if ordinal not in plan.initial:
+                plan.initial[ordinal] = self._reusable(ordinal)
+            held = plan.initial[ordinal]
         limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
         if not limit:
             raise MemoryError(f"No native memory available on {device}")
         return limit
+
+    def backends(self, count: int) -> tuple[tuple[Any, ...], bool]:
+        """Apply this invocation's grants even when the model is already resident."""
+        runtime = import_module("dinkster_runtime")
+        staging, cache = staging_budget()
+
+        def acquire(ordinal: int) -> Any:
+            limit = self.device_budget(ordinal)
+
+            def create() -> Any:
+                budget = runtime.cuda_device_capacity(ordinal) if limit is None else limit
+                backend = runtime.DinksterBackend(
+                    budget_gib=budget / (1 << 30), device_ordinal=ordinal
+                )
+                backend.set_host_reclaimer(self.peer_reclaimer(ordinal))
+                return backend
+
+            backend = obtain_resident(
+                json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
+                create,
+                ram_bytes=lambda _: 0,
+            )
+            if limit is not None:
+                backend.resize_budget(limit)
+                # Every rank stages blocks, but only the primary fills a partial cache.
+                backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
+            self.track(backend, shared=True)
+            return backend
+
+        return tuple(acquire(i) for i in range(count)), cache is not None
 
     def requests(
         self,
@@ -265,7 +368,8 @@ class NativePoolConsumer:
         persistent = ram - temporary
         # Ranks share retained blocks but each can stage a different missing block.
         required = min(persistent, fixed + devices * scratch) + projection
-        hold_for_invocation(_staging_plan(persistent, fixed, projection, devices * scratch))
+        plan = _NativePlan(devices, persistent, fixed, projection, devices * scratch, {})
+        hold_for_invocation(_staging_plan(plan))
         # Prefer repeated denoising passes over retaining an idle encoder.
         # A single text pass can stream without displacing the denoiser.
         reusable = max(0, working_set + rows - persistent) + reclaimable if repeated else None
@@ -378,6 +482,7 @@ class NativePoolConsumer:
                 credited += min(max(0, reported), max(0, before - after))
                 if credited >= pressure.bytes_needed:
                     break
+            self._refresh_mappings()
             return min(credited, max(0, initial - self.footprint(pressure.device)))
 
 
@@ -412,7 +517,8 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         or type(size) is not int
         or size <= 0
         or type(devices) is not int
-        or devices not in (1, 2)
+        or devices < 1
+        or (name == "clip" and devices != 1)
         or type(extra) is not int
         or extra < 0
         or type(largest) is not int
@@ -443,8 +549,12 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             if not isinstance(shapes, Mapping) or not shapes:
                 raise ValueError("Missing native latent stream shapes")
             runtime = import_module("dinkster_runtime")
+            # Older model packs supply only the window specification.
+            options = cast(dict[str, object], detail)
+            if "windows" not in options:
+                options = {"windows": options}
             devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-                devices, steps, cfg, detail, **shapes
+                devices, steps, cfg, **options, **shapes
             )
         size += devices * (per_rank + control_bytes)
         if extra:
@@ -454,7 +564,13 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
             schedule = (steps, sampler)
         # The native sampler copies each active text stream into the host pool.
         for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
-            nbytes = invocation.inputs[stream].meta.get("storage_bytes")
+            source = invocation.inputs[stream]
+            nbytes = source.meta.get("storage_bytes")
+            if nbytes is None:
+                # Resident Torch conditioning has no serialized size. The sampler
+                # imports its text as float32 regardless of the encoder dtype.
+                text, _ = single_text_conditioning(source.resolve())
+                nbytes = text.numel() * 4
             if type(nbytes) is not int or nbytes <= 0:
                 raise ValueError("Missing native conditioning size")
             size += nbytes
