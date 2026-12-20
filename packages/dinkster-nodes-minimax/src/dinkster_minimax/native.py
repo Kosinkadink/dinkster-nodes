@@ -775,9 +775,21 @@ class _Model:
                     "ring": "Ring attention (BF16 transfer)",
                     "ring_fp8": "Ring attention (FP8 transfer)",
                 }[split]
-                preference = (
-                    "" if self.strategy in ("auto", split) else f" (requested {self.strategy})"
-                )
+                preference = ""
+                if self.strategy in ("sequence", "ring", "ring_fp8") and split != self.strategy:
+                    if self.windows:
+                        reason = "context windows take precedence"
+                    elif self.controls:
+                        reason = "sequence splitting does not support control latents"
+                    elif self.devices < 2:
+                        reason = "only one GPU is available to this model"
+                    elif active == 1:
+                        reason = "no pair with bidirectional CUDA peer access was selected"
+                    else:
+                        reason = "CUDA peer access could not be enabled on the selected GPUs"
+                    preference = f" (requested {self.strategy}: {reason})"
+                elif self.strategy not in ("auto", split):
+                    preference = f" (requested {self.strategy})"
                 report_log(
                     "info",
                     f"Rust MiniMax H3: {sampler}, {count} of {self.devices} allowed GPUs, "
