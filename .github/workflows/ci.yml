@@ -87,6 +87,8 @@ jobs:
     outputs:
       matrix: ${{ steps.inputs.outputs.matrix }}
       publication: ${{ steps.inputs.outputs.publication }}
+      publication_minutes: ${{ steps.inputs.outputs.publication_minutes }}
+      publication_job_minutes: ${{ steps.inputs.outputs.publication_job_minutes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,9 +145,15 @@ jobs:
           else:
               publication = ()
           publication = tuple(pack for pack in publication if pack in admitted)
+          # Sequential activation measured about 1.7 minutes per pack in production.
+          publication_minutes = 5 + 6 * len(publication)
+          if publication_minutes > 350:
+              raise ValueError("publication selection exceeds the hosted job budget")
           with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
               print("matrix=" + json.dumps({"include": rows}), file=stream)
               print("publication=" + json.dumps(publication), file=stream)
+              print(f"publication_minutes={publication_minutes}", file=stream)
+              print(f"publication_job_minutes={publication_minutes + 5}", file=stream)
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -522,7 +530,7 @@ jobs:
       (github.event_name == 'push' && github.ref == format('refs/tags/packs-node-declaration-snapshot-{0}', github.sha))) &&
       needs.published-inputs.outputs.publication != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ fromJSON(needs.published-inputs.outputs.publication_job_minutes) }}
     concurrency:
       group: official-pack-publication
       cancel-in-progress: false
@@ -593,7 +601,7 @@ jobs:
           arguments=()
           for base in .admission-inputs/bases/*/manifest.json; do arguments+=(--base-manifest "$base"); done
           for lock in .publication/locks/*.pack-lock.json; do arguments+=(--pack-lock "$lock"); done
-          timeout --kill-after=30s 12m uv run --no-sync python -m scripts.publish_official_packs \
+          timeout --kill-after=30s "${{ needs.published-inputs.outputs.publication_minutes }}m" uv run --no-sync python -m scripts.publish_official_packs \
             --release .admission-inputs/engine \
             --sources .publication/sources "${arguments[@]}" \
             --output .publication/submitted --publish
