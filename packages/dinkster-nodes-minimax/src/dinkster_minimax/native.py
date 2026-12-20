@@ -723,13 +723,19 @@ class _Model:
         elif any(x.data.count(0) != len(x.data) for x in (video, audio)):
             raise ValueError("Native MiniMax H3 sampling requires empty latents or a masked prefix")
         positive = _native_text(positive)
-        negative = _native_text(negative)
         pos, guides, pos_tags, pos_images, pos_audio = _conditioning(
             positive, video.shape, self.controls
         )
-        neg, negative_guides, neg_tags, neg_images, neg_audio = _conditioning(negative, video.shape)
-        if negative_guides:
-            raise ValueError("MiniMax H3 frame guides require positive conditioning")
+        if negative is None:
+            if cfg != 1:
+                raise ValueError("MiniMax H3 requires negative conditioning for CFG")
+            neg, neg_tags, neg_images, neg_audio = None, b"", (), ()
+        else:
+            neg, negative_guides, neg_tags, neg_images, neg_audio = _conditioning(
+                _native_text(negative), video.shape
+            )
+            if negative_guides:
+                raise ValueError("MiniMax H3 frame guides require positive conditioning")
         hints = {b.reference_id: b for b in positive.bindings if isinstance(b, PayloadBinding)}
         controls: list[tuple[Path, memoryview[float], float, float, float]] = []
         for control in self.controls:

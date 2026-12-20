@@ -626,7 +626,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
 
     text = encode()
 
-    def sample(model, cfg=1.0, positive=text):
+    def sample(model, cfg=1.0, positive=text, negative: ConditioningCarrier | None = text):
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
@@ -640,13 +640,17 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                 "negative": SimpleNamespace(meta={"storage_bytes": 36}),
             },
         )
+        if negative is None:
+            del invocation.inputs["negative"]
         assert isinstance(invocation, InvocationView)
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
             assert ("vram:cuda:1" in {r.residency for r in requests}) == (
-                (model is windowed and sequential < 2) or cfg == 3 or model.strategy == "sequence"
+                (model is windowed and sequential < 2)
+                or (cfg == 3 and negative is not None)
+                or model.strategy == "sequence"
             )
-            expected = (0 if loads else 120) + (24 if cfg == 1 else 60)
+            expected = (0 if loads else 120) + (24 if cfg == 1 or negative is None else 60)
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
             with monkeypatch.context() as admitted:
                 admitted.setattr(Sampler, "sampling_ranks", lambda *args: pytest.fail("replanned"))
@@ -658,7 +662,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                     sampler_name="res_multistep",
                     scheduler="simple",
                     positive=positive,
-                    negative=text,
+                    **({"negative": negative} if negative is not None else {}),
                     latent_image=decode_latent(encode_latent(latent)),
                     denoise=1.0,
                 )["LATENT"]
@@ -672,6 +676,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     ):
         sample(windowed)
     assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
+    assert sample(base, cfg=3.0, negative=None) == latent
     assert sample(apply_model_preferences(base, strategy="sequence")) == latent
     rows = {
         item.display_name: item.bytes_by_residency for item in resident.default_pool().details()

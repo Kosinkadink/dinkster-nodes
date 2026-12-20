@@ -18,6 +18,9 @@
     "dinkster.sampling.k_sampler_advanced": {
       "displayName": "K Sampler (Advanced)"
     },
+    "dinkster.sampling.prepare_sampling": {
+      "displayName": "Prepare Sampling"
+    },
     "dinkster.sampling.sampler_custom": {
       "displayName": "Sampler Custom"
     },
@@ -35,6 +38,9 @@
     },
     "dinkster.sampling.cfg_guider": {
       "displayName": "CFG Guider"
+    },
+    "dinkster.sampling.optional_cfg_guider": {
+      "displayName": "Optional CFG Guider"
     },
     "dinkster.sampling.basic_guider": {
       "displayName": "Basic Guider"

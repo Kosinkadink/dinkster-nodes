@@ -196,6 +196,38 @@ class CFGGuider(Node):
         return cls.outputs(GUIDER=guider)
 
 
+class OptionalCFGGuider(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return _guider_schema(
+            "dinkster.sampling.optional_cfg_guider",
+            "Optional CFG Guider",
+            (
+                Input("model", _MODEL),
+                Input("positive", _CONDITIONING),
+                Input(
+                    "negative",
+                    _CONDITIONING,
+                    required=False,
+                    tooltip="Leave empty to sample with positive only and ignore CFG.",
+                ),
+                _cfg_input(8.0),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls, *, model: Any, positive: Any, cfg: float, negative: Any = None
+    ) -> Mapping[str, object]:
+        if negative is not None:
+            return CFGGuider.execute(model=model, positive=positive, negative=negative, cfg=cfg)
+        if model.model_options.get("disable_cfg1_optimization"):
+            raise ValueError(
+                "Connect negative conditioning. This model requests both guidance branches."
+            )
+        return BasicGuider.execute(model=model, conditioning=positive)
+
+
 class DualCFGGuider(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
