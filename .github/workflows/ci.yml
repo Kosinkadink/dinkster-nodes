@@ -506,6 +506,7 @@ jobs:
             disposable-controls.json
             disposable-publication.json
             disposable-scanner.log
+            disposable-publication-*-static/
           if-no-files-found: error
           retention-days: 1
 

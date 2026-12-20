@@ -432,11 +432,15 @@ def check_publication(
         scanning.result()
         if docker("wait", scanner) != "0":
             raise RuntimeError("isolated scanner worker did not exit cleanly on an empty queue")
+        # Preserve the public consumer bytes before the disposable volume is removed.
+        snapshot = root / (name + "-static")
+        docker("cp", registry + ":/data/objects/static", str(snapshot))
         return {
             "scannerTopology": "assignment-only-worker-with-separate-delivery",
             "serviceImage": service_id,
             "publisherImage": publisher_id,
             "externalNetworkDenied": True,
+            "staticSnapshot": snapshot.name,
             "submissions": submissions,
             "elapsedSeconds": time.monotonic() - start,
         }
