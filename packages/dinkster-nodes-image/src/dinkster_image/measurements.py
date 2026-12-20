@@ -148,25 +148,46 @@ def _match(left: Mapping[str, object], right: Mapping[str, object], *fields: str
             raise ValueError(f"Different {field}: {left.get(field)} and {right.get(field)}.")
 
 
-def _match_offsets(a: Mapping[str, Any], b: Mapping[str, Any]) -> None:
+def _match_offsets(a: Mapping[str, Any], b: Mapping[str, Any], *, video: bool) -> None:
     _match(a, b, "offset", "start_time", "offset_samples")
+    if a.get("timeline") != b.get("timeline"):
+        raise ValueError("Cannot verify source offsets across different timeline documents.")
 
-    def offsets(value: Mapping[str, Any]) -> list[tuple[str, int | float]]:
+    # A decoder rebases each clip, so validate every boundary before reading samples.
+    def windows(value: Mapping[str, Any]) -> list[Mapping[str, Any]]:
         return [
-            (key, start)
+            edit
             for edit in value.get("edits", ())
-            for operation, key in (
-                ("trim", "start_sample"),
-                ("trim", "start_time"),
-                ("frames", "start_frame"),
-                ("select_range", "start"),
-            )
-            if (start := edit.get(operation, {}).get(key))
+            if {"trim", "frames", "select_range", "concat"}.intersection(edit)
         ]
 
-    left, right = offsets(a), offsets(b)
-    if left != right:
-        raise ValueError(f"Different source offsets: {left} and {right}.")
+    left, right = windows(a), windows(b)
+    if len(left) != len(right):
+        raise ValueError("Different source offsets or clip boundaries.")
+    for x, y in zip(left, right, strict=True):
+        if "concat" not in x or "concat" not in y:
+            if x != y:
+                raise ValueError("Different source offsets or clip windows.")
+            continue
+        if len(x["concat"]) != len(y["concat"]):
+            raise ValueError("Different concatenated clip counts.")
+        for first, second in zip(x["concat"], y["concat"], strict=True):
+            if video:
+                _match(
+                    effective_video_facts(first),
+                    effective_video_facts(second),
+                    "duration",
+                    "frame_count",
+                    "fps",
+                )
+            else:
+                _match(
+                    effective_audio_facts(first),
+                    effective_audio_facts(second),
+                    "frames",
+                    "sample_rate",
+                )
+            _match_offsets(first, second, video=video)
 
 
 class MeasureVideo(Node):
@@ -188,7 +209,6 @@ class MeasureVideo(Node):
 
     @classmethod
     def execute(cls, *, a: Mapping[str, object], b: Mapping[str, object]) -> Mapping[str, object]:
-        _match_offsets(a, b)
         _match(
             effective_video_facts(a),
             effective_video_facts(b),
@@ -198,6 +218,7 @@ class MeasureVideo(Node):
             "duration",
             "frame_count",
         )
+        _match_offsets(a, b, video=True)
         errors: list[float] = []
         worst, when = -1.0, 0.0
         with closing(iter_video_pixels(a)) as left, closing(iter_video_pixels(b)) as right:
@@ -236,11 +257,11 @@ class MeasureAudio(Node):
 
     @classmethod
     def execute(cls, *, a: Mapping[str, object], b: Mapping[str, object]) -> Mapping[str, object]:
-        _match_offsets(a, b)
         facts = effective_audio_facts(a)
         _match(
             facts, effective_audio_facts(b), "sample_rate", "channels", "layout", "frames", "batch"
         )
+        _match_offsets(a, b, video=False)
         delta = _delta(materialize_audio(a)["waveform"], materialize_audio(b)["waveform"])
         return cls.outputs(
             residual={

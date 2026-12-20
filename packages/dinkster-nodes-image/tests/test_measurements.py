@@ -57,6 +57,11 @@ def test_video_offsets_are_checked_before_timestamps_rebase() -> None:
     ]
     with pytest.raises(ValueError, match="offsets"):
         MeasureVideo.execute(a=a, b=b)
+    first = {**video, "edits": [{"concat": [a]}]}
+    second = {**video, "edits": [{"concat": [b]}]}
+    with pytest.raises(ValueError, match="offsets"):
+        MeasureVideo.execute(a=first, b=second)
+    assert MeasureVideo.execute(a=second, b=second)["frame_errors"] == [0.0] * 6
 
 
 def test_audio_residual_is_signed_and_unclipped() -> None:
