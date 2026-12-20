@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +29,11 @@ from dinkster_minimax import (
     MiniMaxH3ReferenceToVideo,
     native,
 )
-from dinkster_models.device_routing import MultiGPUWorkUnits, apply_model_preferences
+from dinkster_models.device_routing import (
+    ExecutionPreferences,
+    MultiGPUWorkUnits,
+    apply_model_preferences,
+)
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_pack_helpers import native_memory
@@ -170,7 +175,22 @@ def test_gpu_hint_is_branch_local_and_limited_by_the_worker(monkeypatch):
     assert one.devices == 1 and one.attention == "ck_int8"
     assert split.attention == base.attention == "auto_exact"
     assert MultiGPUWorkUnits.execute(model=split, max_gpus=1)["MODEL"] == base
+    prefer = partial(
+        ExecutionPreferences.execute,
+        model=base,
+        max_gpus=1,
+        attention="comfy_kitchen_int8",
+        transfer="fp8",
+    )
+    assert prefer()["MODEL"] == split
+    assert prefer(gpu_count="limit")["MODEL"] == base
+    opted_in = prefer(strategy="sequence", allow_approximate=True)["MODEL"]
+    assert opted_in == replace(kitchen, strategy="sequence")
+    with monkeypatch.context() as disabled:
+        disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
+        assert prefer(allow_approximate=True)["MODEL"] is base
     runtime.cuda_visible_device_count = lambda: 1
+    assert ExecutionPreferences.execute(model=base)["MODEL"] is base
     assert MultiGPUWorkUnits.execute(model=base, max_gpus=2)["MODEL"] is base
 
 

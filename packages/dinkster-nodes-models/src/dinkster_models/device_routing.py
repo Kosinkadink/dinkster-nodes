@@ -10,7 +10,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
+    ComboOption,
     ComboWidget,
+    Formula,
     Input,
     NamedList,
     Node,
@@ -20,6 +22,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
 from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
@@ -168,6 +171,122 @@ def apply_model_preferences(
     initialize_inference_process()
     multigpu = importlib.import_module("dinkster_inference.multigpu")
     return multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
+
+
+class ExecutionPreferences(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        automatic = ComboOption("auto", "Automatic")
+        approximate = Formula("allow_approximate")
+        return NodeSchema(
+            node_type="dinkster.models.execution_preferences",
+            display_name="Execution preferences",
+            category="model",
+            description="Suggest how to run this branch. The runner may ignore preferences.",
+            search_terms=("multigpu", "attention", "backend"),
+            body=(
+                Input("model", _MODEL),
+                Input(
+                    "backend",
+                    _COMBO,
+                    label="Backend",
+                    default="auto",
+                    widget=ComboWidget(
+                        (automatic, ComboOption("rust", "Rust"), ComboOption("python", "Python"))
+                    ),
+                    tooltip="A loaded model keeps its backend if the runner cannot switch it.",
+                ),
+                Input(
+                    "gpu_count",
+                    _COMBO,
+                    label="GPU count",
+                    default="auto",
+                    widget=ComboWidget((automatic, ComboOption("limit", "Limit"))),
+                ),
+                Input(
+                    "max_gpus",
+                    _INT,
+                    label="Up to",
+                    default=2,
+                    widget=NumberWidget(min=1, step=1),
+                    visible=Formula("gpu_count == 'limit'"),
+                    tooltip="The runner may use fewer GPUs.",
+                ),
+                Input(
+                    "strategy",
+                    _COMBO,
+                    label="Split work",
+                    default="auto",
+                    widget=ComboWidget(
+                        (
+                            automatic,
+                            ComboOption("guidance", "Guidance"),
+                            ComboOption("window", "Windows"),
+                            ComboOption("sequence", "Sequence"),
+                        )
+                    ),
+                ),
+                Input(
+                    "allow_approximate", _BOOLEAN, label="Allow approximate methods", default=False
+                ),
+                Input(
+                    "attention",
+                    _COMBO,
+                    label="Attention",
+                    default="default",
+                    visible=approximate,
+                    widget=ComboWidget(
+                        (
+                            ComboOption("default", "Default"),
+                            ComboOption("comfy_kitchen_int8", "CK INT8"),
+                        )
+                    ),
+                ),
+                Input(
+                    "transfer",
+                    _COMBO,
+                    label="Transfer",
+                    default="uncompressed",
+                    visible=approximate,
+                    widget=ComboWidget(
+                        (ComboOption("uncompressed", "Uncompressed"), ComboOption("fp8", "FP8"))
+                    ),
+                ),
+                Output("MODEL", _MODEL),
+            ),
+            occupies=("gpu",),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        model: Any,
+        backend: str = "auto",
+        gpu_count: str = "auto",
+        max_gpus: int = 2,
+        strategy: str = "auto",
+        allow_approximate: bool = False,
+        attention: str = "default",
+        transfer: str = "uncompressed",
+    ) -> Mapping[str, object]:
+        if not device_hints_enabled():
+            return cls.outputs(MODEL=model)
+        native = hasattr(model, "with_execution_preferences")
+        loaded = "rust" if native else "python"
+        if backend not in ("auto", loaded):
+            logging.info("Keeping the loaded %s model; this runner cannot switch backends.", loaded)
+        if allow_approximate and transfer == "fp8":
+            logging.info(
+                "FP8 transfer is unavailable on this runner; keeping uncompressed transfers."
+            )
+        limit = max_gpus if gpu_count == "limit" else None
+        method = attention if allow_approximate and attention == "comfy_kitchen_int8" else None
+        return cls.outputs(
+            MODEL=apply_model_preferences(
+                model, max_gpus=limit, attention=method, strategy=strategy
+            )
+        )
 
 
 class MultiGPUWorkUnits(Node):

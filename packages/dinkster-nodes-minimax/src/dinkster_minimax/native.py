@@ -641,17 +641,18 @@ class _Model:
     def with_execution_preferences(
         self, *, max_gpus: int | None, attention: str | None, strategy: str | None
     ) -> _Model:
+        automatic_count = strategy is not None and max_gpus is None
         if strategy is None:
             strategy = self.strategy
         policy = self.attention
         if attention is not None:
             policy = "ck_int8" if attention == "comfy_kitchen_int8" else "auto_exact"
         # Resolve once so the reservation plan and sampler see the same ceiling.
-        devices = self.devices if max_gpus is None else 1
-        if max_gpus is not None and max_gpus > 1:
+        devices = self.devices if max_gpus is None and not automatic_count else 1
+        if automatic_count or (max_gpus is not None and max_gpus > 1):
             if import_module("dinkster_runtime").cuda_visible_device_count() >= 2:
                 devices = 2
-            else:
+            elif not automatic_count:
                 report_log(
                     "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
                 )

@@ -23,6 +23,7 @@ from .context_windows import (
     ContextWindowsManual,
 )
 from .device_routing import (
+    ExecutionPreferences,
     MultiGPUWorkUnits,
     SelectCLIPDevice,
     SelectModelDevice,
@@ -204,6 +205,7 @@ NODES = (
     ModelAttentionBackend,
     HypernetworkLoader,
     ModelPatchLoader,
+    ExecutionPreferences,
     MultiGPUWorkUnits,
     SelectModelDevice,
     SelectCLIPDevice,
