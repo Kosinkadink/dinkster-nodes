@@ -10,7 +10,7 @@ def test_image_compare_passes_original_sides_and_previews_each_nonempty_side(cha
     from io import BytesIO
 
     import numpy as np
-    from dinkster_api.v1 import ABSENT
+    from dinkster_api.v1 import ABSENT, IMAGE_TYPE, TypeRegistry
     from dinkster_image.ported.compare import NativeImageCompare
     from dinkster_schema import schema_from_wire, schema_to_wire, use_reporter
     from PIL import Image
@@ -33,11 +33,14 @@ def test_image_compare_passes_original_sides_and_previews_each_nonempty_side(cha
         assert name == "preview"
         reports.append((data, blob))
 
+    registry = TypeRegistry()
+    registry.register(IMAGE_TYPE)
     with use_reporter(capture):
-        result = NativeImageCompare.execute(image_a=a, image_b=b)
-        assert result["image_a"] is a and result["image_b"] is b
-        empty = np.empty((0, 2, 3, 3))
-        result = NativeImageCompare.execute(image_a=empty)
+        left, right = registry.wrap(IMAGE_TYPE, a), registry.wrap(IMAGE_TYPE, b)
+        result = NativeImageCompare.execute(input_values={"image_a": left, "image_b": right})
+        assert result["image_a"] is left and result["image_b"] is right
+        empty = registry.wrap(IMAGE_TYPE, np.empty((0, 2, 3, 3)))
+        result = NativeImageCompare.execute(input_values={"image_a": empty})
         assert result["image_a"] is empty and result["image_b"] is ABSENT
     assert [(data["stream"], data["frameIndex"], data["frameCount"]) for data, _ in reports] == [
         ("image_a", 0, 2),
