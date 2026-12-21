@@ -9,6 +9,10 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+# Published engine/API releases and the development source they qualified.
+# Extend this map when a release sorts above development builds it does not contain.
+ENGINE_RELEASE_BASELINES = {Version("0.0.23"): Version("0.0.23.dev1827")}
+
 
 @pytest.mark.parametrize("path", sorted(Path("packages").glob("*/*.toml")))
 def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> None:
@@ -20,21 +24,31 @@ def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> N
         if library.get("official-library") is not True:
             return
     requirements = [*pack.get("requires", []), *project.get("dependencies", [])]
-    ranges = [value for value in (pack.get("engine"), library.get("engine")) if value]
+    ranges = [("dinkster", value) for value in (pack.get("engine"), library.get("engine")) if value]
     for value in requirements:
         requirement = Requirement(value)
-        if canonicalize_name(requirement.name) in {
+        runtime = canonicalize_name(requirement.name)
+        if runtime in {
             "dinkster",
             "dinkster-api",
             "dinkster-engine",
             "dinkster-inference",
         }:
             assert requirement.url is None, f"{path}: source-pinned runtime: {value}"
-            ranges.append(str(requirement.specifier))
-    for value in ranges:
-        for specifier in SpecifierSet(value):
+            ranges.append((runtime, str(requirement.specifier)))
+    for runtime, value in ranges:
+        allowed = SpecifierSet(value)
+        for specifier in allowed:
             assert specifier.operator not in {"==", "==="}, f"{path}: exact runtime pin: {value}"
-            assert (
-                not Version(specifier.version.rstrip(".*")).is_devrelease
-                or specifier.operator == ">="
-            ), f"{path}: development runtime bounds must be minimums: {value}"
+            minimum = Version(specifier.version.rstrip(".*"))
+            if not minimum.is_devrelease:
+                continue
+            assert specifier.operator == ">=", (
+                f"{path}: development runtime bounds must be minimums: {value}"
+            )
+            if runtime != "dinkster-inference":
+                for release, baseline in ENGINE_RELEASE_BASELINES.items():
+                    if baseline < minimum < release:
+                        assert not allowed.contains(release, prereleases=True), (
+                            f"{path}: runtime must exclude incompatible {release}: {value}"
+                        )
