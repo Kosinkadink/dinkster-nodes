@@ -1281,7 +1281,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-ltx"
-version = "0.0.20"
+version = "0.0.21"
 source = { editable = "packages/dinkster-nodes-ltx" }
 dependencies = [
     { name = "av" },
@@ -1992,7 +1992,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.27"
+version = "0.0.28"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },
