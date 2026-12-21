@@ -38,7 +38,6 @@ EXPECTED_GPU_NODE_TYPES = {
     "dinkster.vision.sam3.sam3_detect",
     "dinkster.vision.sam3.sam3_video_track",
     "dinkster.llm.load_qwen3",
-    "dinkster.llm.text_generate",
     "dinkster.llm.text_generate_v2",
 }
 

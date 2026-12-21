@@ -202,8 +202,10 @@ def test_text_generate_moves_scalar_media_without_changing_sampling_or_consumers
     source: str, mode: str
 ) -> None:
     from dinkster_llm.text_generation import TextGenerateV2
+    from dinkster_schema.replace import validate_replacement_references
 
     schema = schema_from_wire(schema_to_wire(TextGenerateV2.define_schema()))
+    assert validate_replacement_references({schema.node_type: schema}) == ()
     inputs: dict[str, object] = {
         "clip": Link("encoder", "clip"),
         "prompt": "<start_of_turn>user\n<image_soft_token>Inspect<end_of_turn>",
@@ -233,8 +235,7 @@ def test_text_generate_moves_scalar_media_without_changing_sampling_or_consumers
         "sampling_mode.repetition_penalty": 1.13,
         "sampling_mode.presence_penalty": 0.37,
     }
-    if mode == "on":
-        inputs.update(sampling)
+    inputs.update(sampling)
     consumers = {
         output: GraphNode("consumer", {"value": Link("generate", output)})
         for output in ("generated_text", "thinking", "model_state")
@@ -251,6 +252,8 @@ def test_text_generate_moves_scalar_media_without_changing_sampling_or_consumers
     assert generate.node_type == schema.node_type
     assert generate.slot_variants == {"sampling_mode": mode}
     expected = {key: value for key, value in inputs.items() if key not in media_paths.values()}
+    if mode == "off":
+        expected = {key: value for key, value in expected.items() if key not in sampling}
     expected.update(
         {
             "images.image7" if source == "TextGenerateV2" else "images.image1": inputs[
