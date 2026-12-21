@@ -536,7 +536,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         if default_pool().pin_for_invocation(detail):
             extra = 0
     else:
-        cfg = invocation.inputs["cfg"].resolve()
+        cfg = invocation.inputs["cfg"].resolve() if "negative" in invocation.inputs else 1.0
         steps = invocation.inputs["steps"].resolve()
         if (
             not isinstance(cfg, (float, int))
