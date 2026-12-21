@@ -17,14 +17,14 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
 torchvision = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
-dinkster = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "4089a21274e1e639b43cf472c82b1faad609a3a7" }
-dinkster-api = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "4089a21274e1e639b43cf472c82b1faad609a3a7", subdirectory = "packages/dinkster-api" }
-dinkster-engine = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "4089a21274e1e639b43cf472c82b1faad609a3a7", subdirectory = "packages/dinkster-engine" }
-dinkster-supervisor = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "4089a21274e1e639b43cf472c82b1faad609a3a7", subdirectory = "packages/dinkster-supervisor" }
+dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster_api-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-engine = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster_engine-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-supervisor = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster_supervisor-0.0.18.dev1836-py3-none-any.whl" }
 
 [tool.dinkster.published]
-dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-20-0.0.23.dev1827-a20aad17/dinkster-0.0.23.dev1827-py3-none-any.whl" }
-dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-20-0.0.23.dev1827-a20aad17/dinkster_api-0.0.23.dev1827-py3-none-any.whl" }
+dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster_api-0.0.23.dev1836-py3-none-any.whl" }
 
 [tool.uv.workspace]
 members = ["packages/*"]
@@ -33,7 +33,7 @@ members = ["packages/*"]
 native-worker = ["dinkster>=0.0.21"]
 dev = [
     "dinkster>=0.0.2",
-    "dinkster-inference==0.1.19.dev6373",
+    "dinkster-inference==0.1.19.dev6409",
     "dinkster-engine",
     "dinkster-supervisor>=0.0.3",
     "pytest>=8",
