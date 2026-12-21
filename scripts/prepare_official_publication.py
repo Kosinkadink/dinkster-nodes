@@ -94,6 +94,7 @@ def prepare_inputs(
         sources = work / "sources"
         build(root, sources, packs=packs)
         catalog = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
+        versions = {pack.pack: pack.version for pack in catalog.packs}
         for pack in catalog.packs:
             archive = sources / (
                 f"{pack.pack.replace('-', '_').replace('.', '_')}-{pack.version}-py3-none-any.whl"
@@ -114,6 +115,14 @@ def prepare_inputs(
             if manifest.compatibility is None:
                 raise ValueError(f"pack {pack.pack} lacks engine compatibility")
             manifest.compatibility.require_engine(pack.pack, engine["version"])
+            for dependency in manifest.dependencies:
+                provider = versions.get(dependency.pack)
+                if provider is None or not dependency.accepts(provider):
+                    raise ValueError(
+                        f"publication pack {pack.pack}@{pack.version} requires "
+                        f"{dependency.pack}{dependency.version}; selected source set provides "
+                        f"{provider or 'no matching pack'}"
+                    )
         work.rename(output)
     return rows
 

@@ -80,6 +80,11 @@ versions are not resubmitted. Submissions are serialized without cancellation,
 and the job waits for public activation rather than treating a queue receipt as
 acceptance. The credential is available only to the submission step.
 
+Publication preparation requires every declared pack dependency to have a
+matching version in the prepared source set. A partial `--pack` selection must
+include its providers; the normal full-catalog workflow supplies them together.
+Every pack must also admit the pinned published engine.
+
 This repository is the only publisher of these packs. The engine does not
 publish them; the two repositories must never publish the same pack name
 concurrently.
