@@ -57,7 +57,19 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     monkeypatch.setattr(native, "_engine", lambda *_: encoder)
     monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
     clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None, 1, 1, 1)
-    managed = clip.encode_from_tokens_scheduled([7, 11])
+    # The bundled Transformers tokenizer need not expose a fast backend.
+    tokenizer = SimpleNamespace(encode=lambda text, *, add_special_tokens: [7, 11] if text else [])
+    module = SimpleNamespace(
+        MiniMaxQwenSDTokenizer=lambda **kw: SimpleNamespace(tokenizer=tokenizer)
+    )
+    monkeypatch.setattr(native, "initialize_inference_process", lambda: None)
+    monkeypatch.setattr(
+        native, "import_module", lambda name: module if name.endswith(".minimax") else torch
+    )
+    monkeypatch.setattr(native, "obtain_resident", lambda key, load, **kw: load())
+    assert clip.tokenize("") == [151643]
+    assert clip.tokenize("<Video 1>: ") == [7, 11]
+    managed = clip.encode_from_tokens_scheduled(clip.tokenize("<Video 1>: "))
     assert isinstance(managed, list)
     assert torch.equal(managed[0][0], torch.from_numpy(rows)[None])
     latent = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]

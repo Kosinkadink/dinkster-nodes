@@ -484,14 +484,15 @@ class NativeClip:
             module = import_module("dinkster_inference.text_encoders.minimax")
             return module.MiniMaxQwenSDTokenizer(
                 embedding_size=5120, embedding_key="qwen3vl_32b"
-            ).tokenizer.backend_tokenizer
+            ).tokenizer
 
         tokenizer = obtain_resident(
             self.tokenizer_key,
             load,
             ram_bytes=lambda _: self.tokenizer_size,
         )
-        return tokenizer.encode(prompt, add_special_tokens=False).ids or [151643]
+        encoded = tokenizer.encode(prompt, add_special_tokens=False)
+        return (encoded.ids if self.tokenizer is not None else encoded) or [151643]
 
     def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier | list[Any]:
         with native_pool.use_devices(1):
