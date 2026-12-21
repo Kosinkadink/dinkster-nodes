@@ -186,7 +186,14 @@ class MiniMaxH3Join(Node):
             prefix, body = np.split(right, [n], axis=axis)
             if not np.array_equal(np.split(left, [-n], axis=axis)[1], prefix):
                 raise ValueError("Continuation prefix differs from the previous clip")
-            joined = np.concatenate((left, body), axis=axis)
-            streams.append((role, EncodedLatentTensor("float32", joined.shape, joined.tobytes())))
+            # Each channel has contiguous time spans. Freeze them directly in C order.
+            shape = list(first.shape)
+            shape[axis] += body.shape[axis]
+            data = b"".join(
+                memoryview(clip[index])
+                for index in np.ndindex(first.shape[:axis])
+                for clip in (left, body)
+            )
+            streams.append((role, EncodedLatentTensor("float32", tuple(shape), data)))
         latent = av_latent(EncodedMultiStreamLatent(tuple(streams)), length)
         return cls.outputs(LATENT=latent)
