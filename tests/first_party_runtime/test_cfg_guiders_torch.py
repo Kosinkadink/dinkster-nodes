@@ -24,6 +24,7 @@ from dinkster_sampling.cfg_guiders import (
     CFGOverride,
     DualCFGGuider,
     DualModelGuider,
+    OptionalCFGGuider,
 )
 
 _CONDITIONING_TYPE = TypeExpr.concrete(CONDITIONING_TYPE)
@@ -63,6 +64,22 @@ def _patcher() -> Any:
 
 def _conditioning(value: float, tag: str) -> list[list[object]]:
     return [[torch.tensor([value]), {"tag": tag}]]
+
+
+def test_optional_guidance_only_uses_cfg_with_a_negative() -> None:
+    model = _patcher()
+    positive = _conditioning(2, "positive")
+    single = OptionalCFGGuider.execute(model=model, positive=positive, cfg=8)["GUIDER"]
+    assert set(single.original_conds) == {"positive"}
+    assert single.cfg == 1
+    model.model_options["disable_cfg1_optimization"] = True
+    with pytest.raises(ValueError, match="Connect negative"):
+        OptionalCFGGuider.execute(model=model, positive=positive, cfg=1)
+    guided = OptionalCFGGuider.execute(
+        model=model, positive=positive, negative=_conditioning(-3, "negative"), cfg=8
+    )["GUIDER"]
+    assert set(guided.original_conds) == {"positive", "negative"}
+    assert guided.cfg == 8
 
 
 class GuiderSource(Node):

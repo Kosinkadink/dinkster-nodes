@@ -4,34 +4,47 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from dataclasses import replace
 from importlib.util import find_spec
 from typing import Any, cast
 
 from dinkster_api.v1 import (
+    BooleanWidget,
     ComboOption,
     ComboWidget,
     Formula,
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementPredicate,
+    ReplacementRule,
     Rule,
     Section,
+    ValueTransform,
     initialize_inference_process,
     materialize_latent,
     prepare_sampling_model,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
 from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import NOISE as _NOISE
+from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .noise import seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -49,6 +62,102 @@ def _combo(name: str, options: tuple[str, ...]) -> Input:
         _COMBO,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
     )
+
+
+_LEFTOVER = Input(
+    "return_with_leftover_noise",
+    _BOOLEAN,
+    default=False,
+    widget=BooleanWidget(label_on="on", label_off="off"),
+)
+_LEFTOVER_VALUE = MappingSource.from_value(
+    _LEFTOVER.id, ValueTransform.enum_rename({"disable": False, "enable": True})
+)
+
+
+def _leftover_migration(node_type: str) -> ReplacementRule:
+    return ReplacementRule(
+        node_type,
+        migration=ReplacementMigration((_LEFTOVER.id,)),
+        cases=(ReplacementCase.build(node_type, inputs={_LEFTOVER.id: _LEFTOVER_VALUE}),),
+    )
+
+
+class PrepareSampling(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.sampling.prepare_sampling",
+            replacements=(_leftover_migration("dinkster.sampling.prepare_sampling"),),
+            display_name="Prepare Sampling",
+            category="model/sampling/custom",
+            body=(
+                Input("model", _MODEL),
+                Input(
+                    "noise_seed",
+                    _INT,
+                    default=0,
+                    widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                    after_run="fixed",
+                    seed=True,
+                ),
+                _integer("steps", 20, 1, 10_000),
+                _combo("sampler_name", SAMPLER_NAMES),
+                _combo("scheduler", SCHEDULER_NAMES),
+                Input(
+                    "denoise", _FLOAT, default=1.0, widget=NumberWidget(min=0.0, max=1.0, step=0.01)
+                ),
+                _combo("add_noise", ("enable", "disable")),
+                _integer("start_at_step", 0, 0, 10_000),
+                _integer("end_at_step", 10_000, 0, 10_000),
+                _LEFTOVER,
+                Output("prepared_model", _MODEL),
+                Output("noise", _NOISE),
+                Output("sampler", _SAMPLER),
+                Output("sigmas", _SIGMAS),
+            ),
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        model: Any,
+        noise_seed: int,
+        steps: int,
+        sampler_name: str,
+        scheduler: str,
+        denoise: float,
+        add_noise: str,
+        start_at_step: int,
+        end_at_step: int,
+        return_with_leftover_noise: bool,
+    ) -> Mapping[str, object]:
+        initialize_inference_process()
+        samplers = importlib.import_module("dinkster_inference.samplers")
+        model = prepare_sampling_model(model)
+        schedule = samplers.KSampler(
+            model,
+            steps=steps,
+            device=model.load_device,
+            sampler=sampler_name,
+            scheduler=scheduler,
+            denoise=denoise,
+            model_options=model.model_options,
+        )
+        sigmas = schedule.sigmas
+        if end_at_step < len(sigmas) - 1:
+            sigmas = sigmas[: end_at_step + 1]
+            if not return_with_leftover_noise:
+                sigmas[-1] = 0
+        # A singleton is not a step. CFGGuider skips sampling for an empty schedule.
+        sigmas = sigmas[start_at_step:] if start_at_step < len(sigmas) - 1 else sigmas[:0]
+        return cls.outputs(
+            prepared_model=model,
+            noise=seeded_noise(noise_seed, add_noise != "disable"),
+            sampler=samplers.sampler_object(sampler_name),
+            sigmas=sigmas,
+        )
 
 
 def _sample(
@@ -157,8 +266,8 @@ class KSampler(Node):
                 node_type="dinkster.sampling.k_sampler",
                 category="model/sampling",
                 description=(
-                    "Uses the provided model, positive and negative conditioning "
-                    "to denoise the latent image."
+                    "Denoises the latent with positive conditioning. Connect negative "
+                    "conditioning to use CFG."
                 ),
                 search_terms=(
                     "sampler",
@@ -189,7 +298,12 @@ class KSampler(Node):
                     _combo("sampler_name", _NATIVE_SAMPLERS if _NATIVE_WORKER else SAMPLER_NAMES),
                     _combo("scheduler", ("simple",) if _NATIVE_WORKER else SCHEDULER_NAMES),
                     Input("positive", _CONDITIONING),
-                    Input("negative", _CONDITIONING),
+                    Input(
+                        "negative",
+                        _CONDITIONING,
+                        required=False,
+                        tooltip="Leave empty to sample with positive only and ignore CFG.",
+                    ),
                     Input("latent_image", _LATENT),
                     Input(
                         "denoise",
@@ -238,16 +352,43 @@ class KSampler(Node):
         sampler_name: str,
         scheduler: str,
         positive: Any,
-        negative: Any,
+        negative: Any = None,
         latent_image: object,
         denoise: float,
     ) -> Mapping[str, object]:
+        if negative is None and not hasattr(model, "sample_native"):
+            from .cfg_guiders import OptionalCFGGuider
+            from .custom_sampling import SamplerCustomAdvanced
+
+            prepared = PrepareSampling.execute(
+                model=model,
+                noise_seed=seed,
+                steps=steps,
+                sampler_name=sampler_name,
+                scheduler=scheduler,
+                denoise=denoise,
+                add_noise="enable",
+                start_at_step=0,
+                end_at_step=steps,
+                return_with_leftover_noise=False,
+            )
+            guider = OptionalCFGGuider.execute(
+                model=prepared["prepared_model"], positive=positive, cfg=cfg
+            )
+            sampled = SamplerCustomAdvanced.execute(
+                noise=prepared["noise"],
+                guider=guider["GUIDER"],
+                sampler=prepared["sampler"],
+                sigmas=prepared["sigmas"],
+                latent_image=latent_image,
+            )
+            return cls.outputs(LATENT=sampled["output"])
         return cls.outputs(
             LATENT=_sample(
                 model,
                 seed,
                 steps,
-                cfg,
+                cfg if negative is not None else 1.0,
                 sampler_name,
                 scheduler,
                 positive,
@@ -265,68 +406,99 @@ class KSampler(Node):
 class KSamplerAdvanced(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.sampling.k_sampler_advanced",
-                display_name="K Sampler (Advanced)",
-                category="model/sampling",
-                body=(
-                    Input("model", _MODEL),
-                    Input(
-                        "noise_seed",
-                        _INT,
-                        default=0,
-                        widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
-                        after_run="fixed",
-                        seed=True,
+        schema = NodeSchema(
+            node_type="dinkster.sampling.k_sampler_advanced",
+            display_name="K Sampler (Advanced)",
+            category="model/sampling",
+            body=(
+                Input("model", _MODEL),
+                Input(
+                    "noise_seed",
+                    _INT,
+                    default=0,
+                    widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                    after_run="fixed",
+                    seed=True,
+                ),
+                _integer("steps", 20, 1, 10_000),
+                Input(
+                    "cfg",
+                    _FLOAT,
+                    default=8.0,
+                    widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
+                ),
+                _combo("sampler_name", SAMPLER_NAMES),
+                _combo("scheduler", SCHEDULER_NAMES),
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("latent_image", _LATENT),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "add_noise",
+                            _COMBO,
+                            widget=ComboWidget((ComboOption("enable"), ComboOption("disable"))),
+                        ),
+                        _integer(
+                            "start_at_step",
+                            0,
+                            0,
+                            10_000,
+                        ),
+                        _integer(
+                            "end_at_step",
+                            10_000,
+                            0,
+                            10_000,
+                        ),
+                        _LEFTOVER,
                     ),
-                    _integer("steps", 20, 1, 10_000),
-                    Input(
-                        "cfg",
-                        _FLOAT,
-                        default=8.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.1, precision=2),
-                    ),
-                    _combo("sampler_name", SAMPLER_NAMES),
-                    _combo("scheduler", SCHEDULER_NAMES),
-                    Input("positive", _CONDITIONING),
-                    Input("negative", _CONDITIONING),
-                    Input("latent_image", _LATENT),
-                    Section(
-                        "advanced",
-                        label="Advanced",
-                        collapsed=True,
-                        rows=(
-                            Input(
-                                "add_noise",
-                                _COMBO,
-                                widget=ComboWidget((ComboOption("enable"), ComboOption("disable"))),
+                ),
+                Output("LATENT", _LATENT),
+            ),
+            occupies=("gpu",),
+            search_terms=("KSampler (Advanced)", "KSamplerAdvanced"),
+        )
+        # ComfyUI stores add_noise before the seed, outside the advanced section.
+        source = {spec.id: spec for spec in schema.inputs}
+        add_noise = source.pop("add_noise")
+        model = source.pop("model")
+        source[_LEFTOVER.id] = _combo(_LEFTOVER.id, ("disable", "enable"))
+        copied = {
+            spec.id: MappingSource.copy(spec.id)
+            for spec in schema.inputs
+            if spec.id != _LEFTOVER.id
+        }
+        return replace(
+            schema,
+            replacements=(
+                _leftover_migration(schema.node_type),
+                ReplacementRule(
+                    "KSamplerAdvanced",
+                    source_body=(model, add_noise, *source.values(), *schema.outputs),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            when=ReplacementPredicate.input_connected(_LEFTOVER.id),
+                            warning=(
+                                "Return with leftover noise now requires a Boolean. "
+                                "If the connected source is a combo, replace it with a Boolean "
+                                "source (enable = true, disable = false)."
                             ),
-                            _integer(
-                                "start_at_step",
-                                0,
-                                0,
-                                10_000,
-                            ),
-                            _integer(
-                                "end_at_step",
-                                10_000,
-                                0,
-                                10_000,
-                            ),
-                            Input(
-                                "return_with_leftover_noise",
-                                _COMBO,
-                                widget=ComboWidget((ComboOption("disable"), ComboOption("enable"))),
-                            ),
+                            inputs={**copied, _LEFTOVER.id: MappingSource.link(_LEFTOVER.id)},
+                            outputs={"LATENT": "LATENT"},
+                        ),
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={**copied, _LEFTOVER.id: _LEFTOVER_VALUE},
+                            outputs={"LATENT": "LATENT"},
                         ),
                     ),
-                    Output("LATENT", _LATENT),
                 ),
-                occupies=("gpu",),
-                search_terms=("KSampler (Advanced)",),
             ),
-            "KSamplerAdvanced",
         )
 
     @classmethod
@@ -345,7 +517,7 @@ class KSamplerAdvanced(Node):
         latent_image: object,
         start_at_step: int,
         end_at_step: int,
-        return_with_leftover_noise: str,
+        return_with_leftover_noise: bool,
     ) -> Mapping[str, object]:
         return cls.outputs(
             LATENT=_sample(
@@ -362,6 +534,6 @@ class KSamplerAdvanced(Node):
                 disable_noise=add_noise == "disable",
                 start_step=start_at_step,
                 last_step=end_at_step,
-                force_full_denoise=return_with_leftover_noise != "enable",
+                force_full_denoise=not return_with_leftover_noise,
             )
         )
