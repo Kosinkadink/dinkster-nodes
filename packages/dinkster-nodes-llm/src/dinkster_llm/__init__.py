@@ -13,11 +13,11 @@ from dinkster_pack_helpers.native_memory import consumers as consumers
 
 from .model_state import MODEL_STATE_TYPE, OpenModelState, SaveModelState
 from .qwen3 import LoadQwen3
-from .text_generation import TextGenerate, TextGenerateV2
+from .text_generation import TextGenerateV2
 from .wevisone import WeVisOneDetect
 
 NATIVE_ONLY = (LoadQwen3,)
-NODES = (TextGenerate, TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState)
+NODES = (TextGenerateV2, WeVisOneDetect, OpenModelState, SaveModelState)
 
 __all__ = ["NODES", "register_types"]
 

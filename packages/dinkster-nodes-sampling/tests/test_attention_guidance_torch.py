@@ -5,6 +5,7 @@ import math
 import pytest
 import torch
 from dinkster_api.v1 import initialize_inference_process
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_sampling.attention_guidance import (
     SelfAttentionGuidance,
     SkipLayerGuidanceDiT,
@@ -116,8 +117,8 @@ def flux_model(request: pytest.FixtureRequest):
     return patcher, request.param
 
 
-@pytest.mark.parametrize("simple", (False, True))
-def test_skip_layer_guidance_inclusive_window_and_rescaling(flux_model, simple: bool) -> None:
+@pytest.mark.parametrize("mode", ("full", "simple", "sd3"))
+def test_skip_layer_guidance_inclusive_window_and_rescaling(flux_model, mode: str) -> None:
     from dinkster_inference import sampler_helpers, samplers
 
     source, kind = flux_model
@@ -125,7 +126,29 @@ def test_skip_layer_guidance_inclusive_window_and_rescaling(flux_model, simple: 
         "double_layers": "0" if kind == "double" else "",
         "single_layers": "0" if kind == "single" else "",
     }
-    if simple:
+    if mode == "sd3":
+        schema = SkipLayerGuidanceDiT.schema()
+        graph = Graph(
+            {
+                "guidance": GraphNode(
+                    "dinkster.sd.skip_layer_guidance_sd3",
+                    {
+                        "model": Link("source", "MODEL"),
+                        "layers": "0, 4",
+                        "scale": 0.7,
+                        "start_percent": 0.25,
+                        "end_percent": 0.75,
+                    },
+                ),
+                "consumer": GraphNode("consumer", {"model": Link("guidance", "MODEL")}),
+            }
+        )
+        migrated = migrate_node_replacements(graph, {schema.node_type: schema})
+        assert migrated.nodes["consumer"].inputs["model"] == Link("guidance", "MODEL")
+        inputs = dict(migrated.nodes["guidance"].inputs)
+        assert inputs.pop("model") == Link("source", "MODEL")
+        patched = SkipLayerGuidanceDiT.execute(model=source, **inputs)["MODEL"]
+    elif mode == "simple":
         patched = SkipLayerGuidanceDiTSimple.execute(
             model=source, **layers, start_percent=0.25, end_percent=0.75
         )["MODEL"]
@@ -164,13 +187,17 @@ def test_skip_layer_guidance_inclusive_window_and_rescaling(flux_model, simple: 
         (0.2499, False),
     ):
         expected = x.double() - sigma * full * projection
-        if active:
+        if active and (mode != "sd3" or kind == "double"):
             difference = sigma * (skipped - full) * projection
-            if simple:
+            if mode == "simple":
                 expected += difference  # CFG 2: 2*full - skipped.
             else:
                 guided = expected + 0.7 * difference
-                expected = guided * (0.4 * expected.std() / guided.std() + 0.6)
+                expected = (
+                    guided
+                    if mode == "sd3"
+                    else guided * (0.4 * expected.std() / guided.std() + 0.6)
+                )
         with torch.inference_mode():
             actual = samplers.sampling_function(
                 source.model,

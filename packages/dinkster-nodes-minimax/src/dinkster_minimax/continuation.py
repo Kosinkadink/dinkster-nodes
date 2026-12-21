@@ -237,7 +237,12 @@ class MiniMaxH3Join(Node):
             length = end
         streams: list[tuple[str, EncodedLatentTensor]] = []
         for role, parts, axis in (("video", videos, 2), ("audio", audios, 3)):
-            joined = np.concatenate(parts, axis=axis)
-            streams.append((role, EncodedLatentTensor("float32", joined.shape, joined.tobytes())))
+            # Each channel has contiguous time spans. Freeze them directly in C order.
+            shape = list(parts[0].shape)
+            shape[axis] = sum(part.shape[axis] for part in parts)
+            data = b"".join(
+                memoryview(part[index]) for index in np.ndindex(*shape[:axis]) for part in parts
+            )
+            streams.append((role, EncodedLatentTensor("float32", tuple(shape), data)))
         latent = av_latent(EncodedMultiStreamLatent(tuple(streams)), length)
         return cls.outputs(LATENT=latent)

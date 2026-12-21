@@ -23,7 +23,10 @@ from dinkster_api.v1 import (
     ComboWidget,
     Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     Item,
+    MappingSource,
     Members,
     Node,
     NodeSchema,
@@ -32,6 +35,7 @@ from dinkster_api.v1 import (
     Option,
     Output,
     Record,
+    ReplacementRule,
     Section,
     StringWidget,
     TypeExpr,
@@ -120,6 +124,7 @@ class TextGenerate(Node):
                                     TypeExpr.concrete(CORE_INT),
                                     default=0,
                                     widget=NumberWidget(min=0, max=0xFFFFFFFFFFFFFFFF),
+                                    after_run="fixed",
                                     seed=cls is TextGenerate,
                                 ),
                                 Input(
@@ -332,12 +337,14 @@ class TextGenerateV2(Node):
                 min_members=0,
                 max_members=media[row.id][1],
                 keys=Numbered(row.id, start=1),
+                reorderable=True,
+                add_label=f"Add {row.id}",
             )
             if isinstance(row, Input) and row.id in media
             else row
             for row in parent.body
         )
-        return with_identity_replacement(
+        declared = with_identity_replacement(
             replace(
                 parent,
                 node_type="dinkster.llm.text_generate_v2",
@@ -346,6 +353,54 @@ class TextGenerateV2(Node):
                 replacements=(),
             ),
             "TextGenerateV2",
+        )
+        scalar_rule = parent.replacements[0]
+        copied_inputs = tuple(
+            {
+                name: mapping
+                for case in scalar_rule.cases
+                for name, mapping in case.inputs
+                if name not in media
+            }.items()
+        )
+        return replace(
+            declared,
+            replacements=(
+                *(
+                    replace(
+                        rule,
+                        cases=tuple(replace(case, inputs=copied_inputs) for case in rule.cases),
+                    )
+                    for rule in declared.replacements
+                ),
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        source_body=parent.body,
+                        cases=tuple(
+                            replace(
+                                case,
+                                to=declared.node_type,
+                                inputs=copied_inputs,
+                                input_families=tuple(
+                                    (
+                                        family,
+                                        InputFamilyMapping.from_members(
+                                            InputFamilyMember.build(
+                                                f"{name}1",
+                                                inputs={name: MappingSource.copy(name)},
+                                            )
+                                        ),
+                                    )
+                                    for name, (family, _) in media.items()
+                                ),
+                            )
+                            for case in scalar_rule.cases
+                        ),
+                    )
+                    for source in ("TextGenerate", parent.node_type)
+                ),
+            ),
         )
 
     @classmethod
@@ -377,6 +432,15 @@ class TextGenerateV2(Node):
         if not use_default_template or state.metadata:
             system_prompt = ""
         image_batches = [materialize_image(item.value) for item in images if item.value is not None]
+        video_batches = [materialize_image(item.value) for item in videos if item.value is not None]
+        audio_inputs = [materialize_audio(item.value) for item in audios if item.value is not None]
+        # A lone member retains the scalar batch's custom-template binding.
+        if len(image_batches) == 1:
+            image, image_batches = image_batches[0], []
+        if len(video_batches) == 1:
+            video, video_batches = video_batches[0], []
+        if len(audio_inputs) == 1:
+            audio, audio_inputs = audio_inputs[0], []
         tokens = clip.tokenize(
             prompt,
             image=materialize_image(image) if image is not None else None,
@@ -386,9 +450,9 @@ class TextGenerateV2(Node):
                 for index in range(batch.shape[0])
             ],
             video=materialize_image(video) if video is not None else None,
-            videos=[materialize_image(item.value) for item in videos if item.value is not None],
+            videos=video_batches,
             audio=materialize_audio(audio) if audio is not None else None,
-            audios=[materialize_audio(item.value) for item in audios if item.value is not None],
+            audios=audio_inputs,
             skip_template=not use_default_template,
             min_length=1,
             thinking=thinking,

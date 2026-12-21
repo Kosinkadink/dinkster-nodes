@@ -52,7 +52,7 @@
         "nodes": {
           "n1": { "position": { "x": 0, "y": 0 } },
           "n2": { "position": { "x": 0, "y": 280 } },
-          "n3": { "position": { "x": 460, "y": 80 } }
+          "n3": { "position": { "x": 380, "y": 80 } }
         }
       }
     }

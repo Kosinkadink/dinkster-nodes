@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-minimax"
-version = "0.0.38"
+version = "0.0.39"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.minimax"]

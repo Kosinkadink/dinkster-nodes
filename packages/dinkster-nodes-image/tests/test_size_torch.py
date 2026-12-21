@@ -2,6 +2,7 @@
 
 import asyncio
 from itertools import product
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -22,6 +23,7 @@ from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_image import register_types
 from dinkster_image.size import ImageInfo, Pad, Resize, Transform
 from dinkster_schema import build_node_types, build_schemas
+from dinkster_schema.execution import use_needed_outputs
 from dinkster_utilities.math import ComfyMathExpression
 from dinkster_utilities.primitive import PrimitiveInt
 from dinkster_values import TypeRegistry, register_core_types
@@ -343,6 +345,39 @@ def test_image_info_reports_dimensions_and_pixel_statistics() -> None:
         "megapixels": 0.000006,
         "average": 0.5,
     }
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_image_info_after_megapixel_resize_of_4k_frames(count: int) -> None:
+    source = torch.zeros(count, 2160, 3840, 3)
+    source[:, ::7, ::2] = 1
+    source[:, :2] = 1
+    source[1:2] = 0.75
+    resized = Resize.execute(input=source, to=Record("megapixels", {"megapixels": 0.5}))["output"]
+    with (
+        use_needed_outputs(("width", "height", "count", "image")),
+        patch(
+            "dinkster_image.size.open_media_window",
+            side_effect=AssertionError("unexpected pixel read"),
+        ),
+    ):
+        info = ImageInfo.execute(image=resized)
+    assert info["image"] is resized
+    assert (info["width"], info["height"], info["count"]) == (965, 543, count)
+    expected = (
+        torch.nn.functional.interpolate(
+            source.movedim(-1, 1),
+            size=(543, 965),
+            mode="bicubic",
+            antialias=True,
+            align_corners=False,
+        )
+        .double()
+        .mean()
+        .item()
+    )
+    with use_needed_outputs(("average",)):
+        assert ImageInfo.execute(image=resized)["average"] == pytest.approx(expected, abs=1e-6)
 
 
 def test_imported_mask_resize_keeps_zero_sides_from_values_or_wires() -> None:

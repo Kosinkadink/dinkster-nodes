@@ -3,12 +3,6 @@
     "dinkster.models.vae_compute_dtype": {
       "displayName": "VAE Calculation Format"
     },
-    "dinkster.models.model_merge_moss_image": {
-      "displayName": "Merge MOSS Image Models"
-    },
-    "dinkster.models.model_merge_minimax_h3": {
-      "displayName": "Merge MiniMax H3 Models"
-    },
     "dinkster.models.u_net_self_attention_multiply": {
       "displayName": "UNet Self Attention Multiply"
     },
@@ -27,11 +21,8 @@
     "dinkster.models.lazy_cache": {
       "displayName": "LazyCache"
     },
-    "dinkster.models.triple_clip_loader": {
-      "displayName": "Load CLIP (Triple)"
-    },
-    "dinkster.models.quadruple_clip_loader": {
-      "displayName": "Load CLIP (Quadruple)"
+    "dinkster.models.load_clip": {
+      "displayName": "Load CLIP"
     },
     "dinkster.models.model_merge_simple": {
       "displayName": "Model Merge Simple"
@@ -51,56 +42,8 @@
     "dinkster.models.clip_merge_add": {
       "displayName": "CLIP Merge Add"
     },
-    "dinkster.models.model_merge_blocks": {
+    "dinkster.models.model_merge_blocks_v2": {
       "displayName": "Model Merge Blocks"
-    },
-    "dinkster.models.model_merge_sd1": {
-      "displayName": "Model Merge SD1"
-    },
-    "dinkster.models.model_merge_sd2": {
-      "displayName": "Model Merge SD2"
-    },
-    "dinkster.models.model_merge_sdxl": {
-      "displayName": "Model Merge SDXL"
-    },
-    "dinkster.models.model_merge_sd3_2_b": {
-      "displayName": "Model Merge SD3 2B"
-    },
-    "dinkster.models.model_merge_auraflow": {
-      "displayName": "Model Merge AuraFlow"
-    },
-    "dinkster.models.model_merge_flux1": {
-      "displayName": "Model Merge Flux 1"
-    },
-    "dinkster.models.model_merge_sd35_large": {
-      "displayName": "Model Merge SD3.5 Large"
-    },
-    "dinkster.models.model_merge_mochi_preview": {
-      "displayName": "Model Merge Mochi Preview"
-    },
-    "dinkster.models.model_merge_ltxv": {
-      "displayName": "Model Merge LTXV"
-    },
-    "dinkster.models.model_merge_cosmos7_b": {
-      "displayName": "Model Merge Cosmos 7B"
-    },
-    "dinkster.models.model_merge_cosmos14_b": {
-      "displayName": "Model Merge Cosmos 14B"
-    },
-    "dinkster.models.model_merge_wan2_1": {
-      "displayName": "Model Merge Wan 2.1"
-    },
-    "dinkster.models.model_merge_cosmos_predict2_2_b": {
-      "displayName": "Model Merge Cosmos Predict2 2B"
-    },
-    "dinkster.models.model_merge_cosmos_predict2_14_b": {
-      "displayName": "Model Merge Cosmos Predict2 14B"
-    },
-    "dinkster.models.model_merge_qwen_image": {
-      "displayName": "Model Merge Qwen Image"
-    },
-    "dinkster.models.model_merge_krea2": {
-      "displayName": "Model Merge Krea 2"
     },
     "dinkster.models.model_sampling_discrete": {
       "displayName": "Model Sampling Discrete"
@@ -198,14 +141,8 @@
     "dinkster.models.hook_keyframes_from_curve": {
       "displayName": "Hook Keyframes from Curve"
     },
-    "dinkster.models.combine_hooks2": {
-      "displayName": "Combine Hooks [2]"
-    },
-    "dinkster.models.combine_hooks4": {
-      "displayName": "Combine Hooks [4]"
-    },
-    "dinkster.models.combine_hooks8": {
-      "displayName": "Combine Hooks [8]"
+    "dinkster.models.combine_hooks": {
+      "displayName": "Combine Hooks"
     },
     "dinkster.models.latent_upscale_model_loader": {
       "displayName": "Load Latent Upscale Model"
@@ -225,23 +162,14 @@
     "dinkster.models.context_windows_manual": {
       "displayName": "Context Windows (Manual)"
     },
-    "dinkster.models.conditioning_set_properties": {
-      "displayName": "Conditioning Set Properties"
+    "dinkster.models.conditioning_branches_set_properties": {
+      "displayName": "Conditioning Branches Set Properties"
     },
-    "dinkster.models.conditioning_set_properties_and_combine": {
-      "displayName": "Conditioning Set Properties Combine"
+    "dinkster.models.conditioning_branches_set_properties_and_combine": {
+      "displayName": "Conditioning Branches Set Properties Combine"
     },
-    "dinkster.models.pair_conditioning_set_properties": {
-      "displayName": "Conditioning Pair Set Properties"
-    },
-    "dinkster.models.pair_conditioning_set_properties_and_combine": {
-      "displayName": "Conditioning Pair Set Properties Combine"
-    },
-    "dinkster.models.conditioning_set_default_combine": {
-      "displayName": "Conditioning Set Default Combine"
-    },
-    "dinkster.models.pair_conditioning_set_default_combine": {
-      "displayName": "Conditioning Pair Set Default Combine"
+    "dinkster.models.conditioning_branches_set_default_combine": {
+      "displayName": "Conditioning Branches Set Default Combine"
     },
     "dinkster.models.pair_conditioning_combine": {
       "displayName": "Conditioning Pair Combine"
@@ -266,12 +194,6 @@
     },
     "dinkster.models.unet_loader": {
       "displayName": "Load Diffusion Model"
-    },
-    "dinkster.models.clip_loader": {
-      "displayName": "Load CLIP"
-    },
-    "dinkster.models.dual_clip_loader": {
-      "displayName": "Load CLIP (Dual)"
     },
     "dinkster.models.clip_vision_loader": {
       "displayName": "Load CLIP Vision"
@@ -334,10 +256,10 @@
     "dinkster.models.lazy_cache": [
       "LazyCache"
     ],
-    "dinkster.models.triple_clip_loader": [
-      "TripleCLIPLoader"
-    ],
-    "dinkster.models.quadruple_clip_loader": [
+    "dinkster.models.load_clip": [
+      "CLIPLoader",
+      "DualCLIPLoader",
+      "TripleCLIPLoader",
       "QuadrupleCLIPLoader"
     ],
     "dinkster.models.model_merge_simple": [
@@ -358,56 +280,8 @@
     "dinkster.models.clip_merge_add": [
       "CLIPMergeAdd"
     ],
-    "dinkster.models.model_merge_blocks": [
+    "dinkster.models.model_merge_blocks_v2": [
       "ModelMergeBlocks"
-    ],
-    "dinkster.models.model_merge_sd1": [
-      "ModelMergeSD1"
-    ],
-    "dinkster.models.model_merge_sd2": [
-      "ModelMergeSD2"
-    ],
-    "dinkster.models.model_merge_sdxl": [
-      "ModelMergeSDXL"
-    ],
-    "dinkster.models.model_merge_sd3_2_b": [
-      "ModelMergeSD3_2B"
-    ],
-    "dinkster.models.model_merge_auraflow": [
-      "ModelMergeAuraflow"
-    ],
-    "dinkster.models.model_merge_flux1": [
-      "ModelMergeFlux1"
-    ],
-    "dinkster.models.model_merge_sd35_large": [
-      "ModelMergeSD35_Large"
-    ],
-    "dinkster.models.model_merge_mochi_preview": [
-      "ModelMergeMochiPreview"
-    ],
-    "dinkster.models.model_merge_ltxv": [
-      "ModelMergeLTXV"
-    ],
-    "dinkster.models.model_merge_cosmos7_b": [
-      "ModelMergeCosmos7B"
-    ],
-    "dinkster.models.model_merge_cosmos14_b": [
-      "ModelMergeCosmos14B"
-    ],
-    "dinkster.models.model_merge_wan2_1": [
-      "ModelMergeWAN2_1"
-    ],
-    "dinkster.models.model_merge_cosmos_predict2_2_b": [
-      "ModelMergeCosmosPredict2_2B"
-    ],
-    "dinkster.models.model_merge_cosmos_predict2_14_b": [
-      "ModelMergeCosmosPredict2_14B"
-    ],
-    "dinkster.models.model_merge_qwen_image": [
-      "ModelMergeQwenImage"
-    ],
-    "dinkster.models.model_merge_krea2": [
-      "ModelMergeKrea2"
     ],
     "dinkster.models.model_sampling_discrete": [
       "ModelSamplingDiscrete"
@@ -519,15 +393,8 @@
       "strength list to keyframes",
       "CreateHookKeyframesFromFloats"
     ],
-    "dinkster.models.combine_hooks2": [
-      "merge hooks",
-      "CombineHooks2"
-    ],
-    "dinkster.models.combine_hooks4": [
-      "CombineHooks4"
-    ],
-    "dinkster.models.combine_hooks8": [
-      "CombineHooks8"
+    "dinkster.models.combine_hooks": [
+      "merge hooks"
     ],
     "dinkster.models.latent_upscale_model_loader": [
       "LatentUpscaleModelLoader"
@@ -547,22 +414,16 @@
     "dinkster.models.context_windows_manual": [
       "ContextWindowsManual"
     ],
-    "dinkster.models.conditioning_set_properties": [
-      "ConditioningSetProperties"
-    ],
-    "dinkster.models.conditioning_set_properties_and_combine": [
-      "ConditioningSetPropertiesAndCombine"
-    ],
-    "dinkster.models.pair_conditioning_set_properties": [
+    "dinkster.models.conditioning_branches_set_properties": [
+      "ConditioningSetProperties",
       "PairConditioningSetProperties"
     ],
-    "dinkster.models.pair_conditioning_set_properties_and_combine": [
+    "dinkster.models.conditioning_branches_set_properties_and_combine": [
+      "ConditioningSetPropertiesAndCombine",
       "PairConditioningSetPropertiesAndCombine"
     ],
-    "dinkster.models.conditioning_set_default_combine": [
-      "ConditioningSetDefaultCombine"
-    ],
-    "dinkster.models.pair_conditioning_set_default_combine": [
+    "dinkster.models.conditioning_branches_set_default_combine": [
+      "ConditioningSetDefaultCombine",
       "PairConditioningSetDefaultCombine"
     ],
     "dinkster.models.pair_conditioning_combine": [
@@ -599,12 +460,6 @@
     ],
     "dinkster.models.unet_loader": [
       "UNETLoader"
-    ],
-    "dinkster.models.clip_loader": [
-      "CLIPLoader"
-    ],
-    "dinkster.models.dual_clip_loader": [
-      "DualCLIPLoader"
     ],
     "dinkster.models.clip_vision_loader": [
       "CLIPVisionLoader"

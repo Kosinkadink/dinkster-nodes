@@ -6,14 +6,18 @@ import importlib
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementRule,
     Section,
     StringWidget,
     initialize_inference_process,
@@ -240,7 +244,7 @@ class PerturbedAttentionGuidance(Node):
 class SkipLayerGuidanceDiT(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.skip_layer_guidance_di_t",
                 category="advanced/guidance",
@@ -297,6 +301,62 @@ class SkipLayerGuidanceDiT(Node):
                 display_name="Skip Layer Guidance DiT",
             ),
             "SkipLayerGuidanceDiT",
+        )
+        source_body = (
+            Input("model", _MODEL),
+            Input("layers", _STRING, default="7, 8, 9", widget=StringWidget(multiline=False)),
+            Input("scale", _FLOAT, default=3.0, widget=NumberWidget(min=0.0, max=10.0, step=0.1)),
+            Input(
+                "start_percent",
+                _FLOAT,
+                default=0.01,
+                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+            ),
+            Input(
+                "end_percent",
+                _FLOAT,
+                default=0.15,
+                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+            ),
+            Output("MODEL", _MODEL),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        source_body=source_body,
+                        preset_name="Skip Layer Guidance SD3"
+                        if source == "SkipLayerGuidanceSD3"
+                        else "",
+                        preset_category="advanced/guidance",
+                        preset_search_terms=("SkipLayerGuidanceSD3",),
+                        cases=(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                inputs={
+                                    **{
+                                        name: MappingSource.copy(name)
+                                        for name in (
+                                            "model",
+                                            "scale",
+                                            "start_percent",
+                                            "end_percent",
+                                        )
+                                    },
+                                    "double_layers": MappingSource.copy("layers"),
+                                    "single_layers": MappingSource.constant(""),
+                                    "rescaling_scale": MappingSource.constant(0.0),
+                                },
+                                outputs={"MODEL": "MODEL"},
+                            ),
+                        ),
+                    )
+                    for source in ("SkipLayerGuidanceSD3", "dinkster.sd.skip_layer_guidance_sd3")
+                ),
+            ),
         )
 
     @classmethod

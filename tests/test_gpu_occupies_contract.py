@@ -25,7 +25,7 @@ EXPECTED_GPU_NODE_TYPES = {
     "dinkster.models.checkpoint_loader_simple",
     "dinkster.models.execution_preferences",
     "dinkster.models.unet_loader",
-    "dinkster.models.clip_loader",
+    "dinkster.models.load_clip",
     "dinkster.models.vae_loader",
     "dinkster.models.lora_loader",
     "dinkster.models.load_lora_model",
@@ -38,7 +38,6 @@ EXPECTED_GPU_NODE_TYPES = {
     "dinkster.vision.sam3.sam3_detect",
     "dinkster.vision.sam3.sam3_video_track",
     "dinkster.llm.load_qwen3",
-    "dinkster.llm.text_generate",
     "dinkster.llm.text_generate_v2",
 }
 

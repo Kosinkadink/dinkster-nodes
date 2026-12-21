@@ -59,6 +59,28 @@ def test_core_class_pure_rename_preserves_graph_state(
     assert migrate_node_replacements(migrated, schemas) == migrated
 
 
+def test_sampler_migration_preserves_links_and_maps_only_leftover_noise() -> None:
+    from dinkster_sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
+
+    port = "return_with_leftover_noise"
+    link = Link("choice", "value")
+    for cls in (PrepareSampling, KSamplerAdvanced):
+        schema = schema_from_wire(schema_to_wire(cls.define_schema()))
+        schemas = {schema.node_type: schema}
+        sources = [schema.node_type]
+        if cls is KSamplerAdvanced:
+            sources.append("KSamplerAdvanced")
+        for source in sources:
+            for raw, expected in (("disable", False), ("enable", True), (link, link)):
+                node = GraphNode(source, {port: raw, "add_noise": "disable"})
+                migrated = migrate_node_replacements(Graph({"n": node}), schemas)
+                result = migrated.nodes["n"]
+                assert isinstance(result, GraphNode) and result.node_type == schema.node_type
+                assert result.inputs[port] == expected
+                assert result.inputs["add_noise"] == "disable"
+                assert migrate_node_replacements(migrated, schemas) == migrated
+
+
 def test_wevisone_import_keeps_reference_boxes_and_detection_consumers() -> None:
     from dinkster_llm.wevisone import WeVisOneDetect
 
@@ -172,3 +194,80 @@ def test_vhs_split_preserves_positions_and_connected_counts() -> None:
             schemas,
         ).nodes["split"]
         assert migrated.inputs["split_at"] == wire
+
+
+@pytest.mark.parametrize("source", ["TextGenerate", "dinkster.llm.text_generate", "TextGenerateV2"])
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_text_generate_moves_scalar_media_without_changing_sampling_or_consumers(
+    source: str, mode: str
+) -> None:
+    from dinkster_llm.text_generation import TextGenerateV2
+    from dinkster_schema.replace import validate_replacement_references
+
+    schema = schema_from_wire(schema_to_wire(TextGenerateV2.define_schema()))
+    assert validate_replacement_references({schema.node_type: schema}) == ()
+    inputs: dict[str, object] = {
+        "clip": Link("encoder", "clip"),
+        "prompt": "<start_of_turn>user\n<image_soft_token>Inspect<end_of_turn>",
+        "image": Link("pictures", "image"),
+        "video": {"assetId": "video-17"},
+        "audio": {"assetId": "audio-31"},
+        "max_length": 97,
+        "thinking": True,
+        "use_default_template": False,
+        "mtp": "off",
+        "system_prompt": "stored system",
+        "model_state": Link("conversation", "model_state"),
+    }
+    media_paths = (
+        {"image": "images.image7", "video": "videos.video3", "audio": "audios.audio5"}
+        if source == "TextGenerateV2"
+        else {"image": "image", "video": "video", "audio": "audio"}
+    )
+    for old, new in media_paths.items():
+        inputs[new] = inputs.pop(old)
+    sampling = {
+        "sampling_mode.seed": 2**64 - 19,
+        "sampling_mode.temperature": 0.43,
+        "sampling_mode.top_k": Link("settings", "top_k"),
+        "sampling_mode.top_p": 0.82,
+        "sampling_mode.min_p": 0.12,
+        "sampling_mode.repetition_penalty": 1.13,
+        "sampling_mode.presence_penalty": 0.37,
+    }
+    inputs.update(sampling)
+    consumers = {
+        output: GraphNode("consumer", {"value": Link("generate", output)})
+        for output in ("generated_text", "thinking", "model_state")
+    }
+    graph = Graph(
+        {
+            "generate": GraphNode(source, inputs, slot_variants={"sampling_mode": mode}),
+            **consumers,
+        }
+    )
+    migrated = migrate_node_replacements(graph, {schema.node_type: schema})
+    generate = migrated.nodes["generate"]
+    assert isinstance(generate, GraphNode)
+    assert generate.node_type == schema.node_type
+    assert generate.slot_variants == {"sampling_mode": mode}
+    expected = {key: value for key, value in inputs.items() if key not in media_paths.values()}
+    if mode == "off":
+        expected = {key: value for key, value in expected.items() if key not in sampling}
+    expected.update(
+        {
+            "images.image7" if source == "TextGenerateV2" else "images.image1": inputs[
+                media_paths["image"]
+            ],
+            "videos.video3" if source == "TextGenerateV2" else "videos.video1": inputs[
+                media_paths["video"]
+            ],
+            "audios.audio5" if source == "TextGenerateV2" else "audios.audio1": inputs[
+                media_paths["audio"]
+            ],
+        }
+    )
+    assert generate.inputs == expected
+    for output, consumer in consumers.items():
+        assert migrated.nodes[output] == consumer
+    assert migrate_node_replacements(migrated, {schema.node_type: schema}) == migrated

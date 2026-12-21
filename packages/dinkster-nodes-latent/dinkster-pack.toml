@@ -1,7 +1,7 @@
 [pack]
 name = "dinkster-latent"
-version = "0.0.28"
-engine = ">=0.0.21,<0.1"
+version = "0.0.29"
+engine = ">=0.0.23.dev1817,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.latent"]
 requires = ["torch", "safetensors", "numpy>=1.26", "dinkster-inference", "dinkster-pack-helpers>=0.0.19,<1"]
