@@ -35,6 +35,7 @@ from dinkster_api.v1 import (
     InputFamilyMember,
     MappingSource,
     Members,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -67,6 +68,7 @@ from dinkster_api.v1 import (
     attach_saved_artifact,
     current_export_snapshot,
     is_edited_image,
+    materialize_image,
     media_semantics,
     needed_outputs,
     open_media_window,
@@ -83,7 +85,7 @@ from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declarations import integer_input as _integer
 
 from .ported import advanced_image_encoding as encoders
-from .ported.image_file_tools import image_batch, image_writer, load_image, load_image_batch
+from .ported.image_file_tools import check_save_shape, image_writer, load_image, load_image_batch
 
 _IMAGE_TYPES = (
     "image/png",
@@ -852,18 +854,23 @@ class LoadImages(Node):
 
 
 @contextmanager
-def _save_frames(source: Any) -> Generator[tuple[Any, Iterator[Any]]]:
+def _save_frames(source: Any, *, png: bool) -> Generator[tuple[Any, Iterator[Any]]]:
+    if not hasattr(source, "shape"):
+        source = materialize_image(source)
+    check_save_shape(source.shape, png=png)
     if is_edited_image(source):
-        with open_media_window(source, max_window_bytes=IMAGE_WORKING_SET_LIMIT_BYTES) as reader:
+        # The reader can hold raw, stacked, transformed and output frames together.
+        with open_media_window(
+            source, max_window_bytes=IMAGE_WORKING_SET_LIMIT_BYTES // 4
+        ) as reader:
             frames = (
-                frame
-                for chunk in reader.iter_chunks(chunk_frames=1, normalize=True)
-                for frame in image_batch(chunk)
+                materialize_image(reader.read(i, 1, normalize=True))[0]
+                for i in range(source.shape[0])
             )
             yield source.shape, frames
     else:
-        batch = image_batch(source, allow_empty=True)
-        yield batch.shape, iter(batch)
+        # Slice before converting: read-only arrays need a writable Torch copy.
+        yield source.shape, (materialize_image(source[i]) for i in range(source.shape[0]))
 
 
 def _avif_quality_cases() -> Iterator[tuple[ReplacementPredicate, MappingSource | None]]:
@@ -893,6 +900,7 @@ class SaveImage(Node):
             "dinkster.image.save_image",
             display_name="Save Image",
             category="image",
+            mirror_bindings={"original": MirrorBinding("images")},
             body=(
                 TypeChoice(
                     "images",
@@ -975,7 +983,12 @@ class SaveImage(Node):
                         ),
                     ),
                 ),
-                Output("images", TypeExpr.variable("T"), preserve_precision=False),
+                Output(
+                    "images",
+                    TypeExpr.variable("T"),
+                    preserve_precision=False,
+                    mirror=Formula("original"),
+                ),
             ),
             idempotent=False,
             output_node=True,
@@ -1482,7 +1495,7 @@ class SaveImage(Node):
         pil = importlib.import_module("PIL.Image")
         torch = importlib.import_module("torch")
         for index, source in enumerate(items):
-            with _save_frames(source) as (shape, frames):
+            with _save_frames(source, png=format.key == "png") as (shape, frames):
                 prefix = filename_prefix
                 if file_names is not None:
                     name = file_names[index].replace("\\", "/").rsplit("/", 1)[-1]
@@ -1532,6 +1545,7 @@ class SaveImage(Node):
                                     metadata if text is None else {**metadata, "parameters": text},
                                 )
                             )
+                            del encoded
                         elif format.key == "avif" and bit_depth == "10-bit":
                             stream.write(
                                 encoders.encode_avif(
@@ -1543,7 +1557,15 @@ class SaveImage(Node):
                                 )
                             )
                         else:
-                            pixels = (frame.clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
+                            pixels = (
+                                frame.detach()
+                                .clamp(0, 1)
+                                .mul_(255)
+                                .round_()
+                                .to(torch.uint8)
+                                .cpu()
+                                .numpy()
+                            )
                             image = pil.fromarray(
                                 pixels[..., 0] if pixels.shape[-1] == 1 else pixels
                             )
@@ -1586,6 +1608,9 @@ class SaveImage(Node):
                                 if format.key == "jpeg":
                                     image = image.convert("RGB")
                             image.save(stream, format=format.key.upper(), **options)
+                            image.close()
+                            del pixels
+                        del frame
                         ref = writer.save_stream(
                             target,
                             stream,
