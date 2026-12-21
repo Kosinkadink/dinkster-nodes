@@ -35,6 +35,7 @@ from dinkster_api.v1 import (
     InputFamilyMember,
     MappingSource,
     Members,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -893,6 +894,7 @@ class SaveImage(Node):
             "dinkster.image.save_image",
             display_name="Save Image",
             category="image",
+            mirror_bindings={"original": MirrorBinding("images")},
             body=(
                 TypeChoice(
                     "images",
@@ -975,7 +977,12 @@ class SaveImage(Node):
                         ),
                     ),
                 ),
-                Output("images", TypeExpr.variable("T"), preserve_precision=False),
+                Output(
+                    "images",
+                    TypeExpr.variable("T"),
+                    preserve_precision=False,
+                    mirror=Formula("original"),
+                ),
             ),
             idempotent=False,
             output_node=True,

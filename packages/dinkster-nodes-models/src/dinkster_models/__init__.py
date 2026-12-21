@@ -53,9 +53,7 @@ from .hook_lora import (
     CreateHookLoraModelOnly,
 )
 from .hook_scheduling import (
-    CombineHooks2,
-    CombineHooks4,
-    CombineHooks8,
+    CombineHooks,
     CreateHookKeyframe,
     CreateHookKeyframesFromFloats,
     CreateHookKeyframesInterpolated,
@@ -186,9 +184,7 @@ NODES = (
     CreateHookKeyframesInterpolated,
     CreateHookKeyframesFromFloats,
     HookKeyframesFromCurve,
-    CombineHooks2,
-    CombineHooks4,
-    CombineHooks8,
+    CombineHooks,
     LatentUpscaleModelLoader,
     CreateHookModelAsLora,
     CreateHookModelAsLoraModelOnly,

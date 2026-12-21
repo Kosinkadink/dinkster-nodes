@@ -14,11 +14,21 @@ from dinkster_api.v1 import (
     ComboWidget,
     Curve,
     CurveWidget,
+    Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    Item,
+    MappingSource,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
     Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
     Section,
     TypeExpr,
     initialize_inference_process,
@@ -373,60 +383,68 @@ class CreateHookKeyframesFromFloats(Node):
         return cls.outputs(HOOK_KF=result)
 
 
-def _combine_schema(node_type: str, count: int) -> NodeSchema:
-    return NodeSchema(
-        node_type=node_type,
-        display_name=f"Combine Hooks [{count}]",
-        category="advanced/hooks/combine",
-        search_terms=("merge hooks",) if count == 2 else (),
-        body=(
-            *tuple(
-                Input(f"hooks_{letter}", _HOOKS, required=False) for letter in "ABCDEFGH"[:count]
+class CombineHooks(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        node_type = "dinkster.models.combine_hooks"
+        rules: list[ReplacementRule] = []
+        for count in (2, 4, 8):
+            names = tuple(f"hooks_{letter}" for letter in "ABCDEFGH"[:count])
+            source_body = (
+                *(Input(name, _HOOKS, required=False) for name in names),
+                Output("HOOKS", _HOOKS),
+            )
+            case = ReplacementCase.build(
+                node_type,
+                input_families={
+                    "hooks": InputFamilyMapping.from_members(
+                        *(
+                            InputFamilyMember.build(
+                                str(index), inputs={"hook": MappingSource.copy(name)}
+                            )
+                            for index, name in enumerate(names, start=1)
+                        )
+                    )
+                },
+                outputs={"HOOKS": "HOOKS"},
+            )
+            for source in (f"CombineHooks{count}", f"dinkster.models.combine_hooks{count}"):
+                rules.append(
+                    ReplacementRule(
+                        source,
+                        migration=ReplacementMigration(names),
+                        source_body=source_body,
+                        cases=(case,),
+                        preset_name=f"Combine Hooks [{count}]"
+                        if source.startswith("dinkster.")
+                        else "",
+                        preset_category="advanced/hooks/combine",
+                        preset_search_terms=(f"CombineHooks{count}",),
+                    )
+                )
+        return NodeSchema(
+            node_type=node_type,
+            display_name="Combine Hooks",
+            category="advanced/hooks/combine",
+            search_terms=("merge hooks",),
+            body=(
+                Output("HOOKS", _HOOKS, own_row=True),
+                Group(
+                    "hooks",
+                    value=Input("hook", _HOOKS, required=False),
+                    keys=Numbered("", start=1),
+                    grows="button",
+                    min_members=2,
+                    reorderable=True,
+                    add_label="Add hook",
+                    open_name=False,
+                ),
             ),
-            Output("HOOKS", _HOOKS),
-        ),
-    )
-
-
-class CombineHooks2(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _combine_schema("dinkster.models.combine_hooks2", 2), "CombineHooks2"
+            replacements=tuple(rules),
         )
 
     @classmethod
-    def execute(
-        cls, *, hooks_A: Any | None = None, hooks_B: Any | None = None
-    ) -> Mapping[str, object]:
-        candidates = [hooks_A, hooks_B]
-        result = _hooks().HookGroup.combine_all_hooks(candidates)
-        return cls.outputs(HOOKS=retain_hook_weights(result, *candidates))
-
-
-class CombineHooks4(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _combine_schema("dinkster.models.combine_hooks4", 4), "CombineHooks4"
-        )
-
-    @classmethod
-    def execute(cls, **inputs: Any) -> Mapping[str, object]:
-        candidates = [inputs.get(f"hooks_{letter}") for letter in "ABCD"]
-        result = _hooks().HookGroup.combine_all_hooks(candidates)
-        return cls.outputs(HOOKS=retain_hook_weights(result, *candidates))
-
-
-class CombineHooks8(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _combine_schema("dinkster.models.combine_hooks8", 8), "CombineHooks8"
-        )
-
-    @classmethod
-    def execute(cls, **inputs: Any) -> Mapping[str, object]:
-        candidates = [inputs.get(f"hooks_{letter}") for letter in "ABCDEFGH"]
+    def execute(cls, *, hooks: Members[Item]) -> Mapping[str, object]:
+        candidates = [member.value for member in hooks]
         result = _hooks().HookGroup.combine_all_hooks(candidates)
         return cls.outputs(HOOKS=retain_hook_weights(result, *candidates))
