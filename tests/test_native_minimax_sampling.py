@@ -163,6 +163,13 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
         np.concatenate((video, v[:, :, 2:]), axis=2), np.concatenate((audio, a[..., 8:]), axis=3)
     )
     assert "noise_mask" not in result
+    # Reuse all 22 frames of the carried clip, which has 36 rather than 37 ticks.
+    full = MiniMaxH3Continue.execute(previous=target, length=39, overlap=22)["LATENT"]
+    assert isinstance(full, dict)
+    extended = MiniMaxH3Join.execute(previous=source, continuations=[target, full])["LATENT"]
+    assert isinstance(extended, dict)
+    assert extended["stream_metadata"]["video"]["picture_frames"] == 56
+    assert extended["samples"].streams[1][1].shape == (1, 32, 2, 93)
     # Repeat carries only the most recent sample. At 40 Hz, 17 new frames
     # alternate between 28 and 29 ticks depending on the absolute endpoint.
     clips = [target]
