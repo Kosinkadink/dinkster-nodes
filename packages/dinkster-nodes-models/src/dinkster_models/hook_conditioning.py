@@ -10,12 +10,19 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     BooleanWidget,
     ComboWidget,
+    Formula,
+    Group,
     Input,
+    InputFamilyMapping,
+    InputFamilyMember,
     MappingSource,
+    Members,
+    Named,
     Node,
     NodeSchema,
     NumberWidget,
     Output,
+    Record,
     ReplacementCase,
     ReplacementLink,
     ReplacementMigration,
@@ -46,9 +53,8 @@ def _hooks() -> Any:
     return importlib.import_module("dinkster_inference.hooks")
 
 
-def _properties_inputs(*inputs: Input) -> tuple[Input, ...]:
+def _properties_inputs() -> tuple[Input, ...]:
     return (
-        *inputs,
         Input(
             "strength",
             _FLOAT,
@@ -77,42 +83,129 @@ def _retain_conditioning_weights(
     return results
 
 
-def _properties(
-    conds: Sequence[Sequence[Any]],
-    strength: float,
-    set_cond_area: str,
-    mask: object | None,
-    hooks: object | None,
-    timesteps: tuple[float, float] | None,
-) -> list[list[Any]]:
-    results = _hooks().set_conds_props(
-        list(conds),
-        strength,
-        set_cond_area,
-        mask=None if mask is None else materialize_image(mask),
-        hooks=hooks,
-        timesteps_range=timesteps,
+def _branch_schema(
+    operation: str,
+    title: str,
+    source: str,
+    short_name: str,
+    *,
+    combine: bool,
+    fallback: bool = False,
+) -> NodeSchema:
+    target = f"dinkster.models.conditioning_branches_{operation}"
+    shared = (Input("hooks", _HOOKS, required=False),) if fallback else _properties_inputs()
+    added = "DEFAULT" if fallback else "NEW"
+    rules: list[ReplacementRule] = []
+    for pair in (False, True):
+        sides = ("positive", "negative") if pair else ("cond",)
+        outputs = sides if pair else ("conditioning",)
+        old_inputs: list[str] = list(sides) if combine else []
+        old_inputs.extend(f"{side}_{added}" for side in sides)
+        body = (
+            *(Input(name, _CONDITIONING) for name in old_inputs),
+            *shared,
+            *(Output(name, _CONDITIONING) for name in outputs),
+        )
+        case = ReplacementCase.build(
+            target,
+            inputs={spec.id: MappingSource.copy(spec.id) for spec in shared},
+            input_families={
+                "branches": InputFamilyMapping.from_members(
+                    *(
+                        InputFamilyMember.build(
+                            side,
+                            inputs={
+                                **({"existing": MappingSource.copy(side)} if combine else {}),
+                                "added": MappingSource.copy(f"{side}_{added}"),
+                            },
+                        )
+                        for side in sides
+                    )
+                )
+            },
+            outputs={
+                f"branches.{side}.conditioning": name
+                for side, name in zip(sides, outputs, strict=True)
+            },
+        )
+        foreign = ("Pair" if pair else "") + source
+        native = f"dinkster.models.{'pair_' if pair else ''}conditioning_{operation}"
+        role = "Pair " if pair else ""
+        rules.extend(
+            (
+                ReplacementRule(foreign, cases=(case,), source_body=body),
+                ReplacementRule(
+                    native,
+                    cases=(case,),
+                    source_body=body,
+                    preset_name=f"Conditioning {role}{title}",
+                    preset_category=f"{_CATEGORY}/cond {'pair' if pair else 'single'}",
+                    preset_search_terms=(foreign, f"Cond {role}{short_name}"),
+                ),
+            )
+        )
+    return NodeSchema(
+        node_type=target,
+        display_name=f"Conditioning Branches {title}",
+        category=f"{_CATEGORY}/conditioning",
+        body=(
+            Group(
+                "branches",
+                keys=Named(
+                    ("cond", "positive", "negative", *(f"branch_{i}" for i in range(4, 513)))
+                ),
+                grows="button",
+                min_members=1,
+                reorderable=True,
+                add_label="Add branch",
+                open_name=False,
+                member_label=Formula(
+                    '"Positive" if key() == "positive" else "Negative" if key() == "negative" '
+                    'else "Branch " + str(index() + 1)'
+                ),
+                member=(
+                    *((Input("existing", _CONDITIONING),) if combine else ()),
+                    Input("added", _CONDITIONING, label="Default" if fallback else "New"),
+                    Output("conditioning", _CONDITIONING),
+                ),
+            ),
+            *shared,
+        ),
+        replacements=tuple(rules),
     )
-    return _retain_conditioning_weights(results, conds, hooks)
+
+
+def _packets(branches: Members[Record], field: str) -> list[Sequence[Any]]:
+    return [cast(Sequence[Any], branch[field]) for branch in branches]
+
+
+def _branch_outputs(
+    branches: Members[Record], results: list[list[Any]], hooks: object | None
+) -> Mapping[str, object]:
+    originals = [
+        [*cast(Sequence[Any], branch.get("existing", ())), *cast(Sequence[Any], branch["added"])]
+        for branch in branches
+    ]
+    retained = _retain_conditioning_weights(results, originals, hooks)
+    return {
+        "branches": {
+            branch.key: {"conditioning": result}
+            for branch, result in zip(branches, retained, strict=True)
+        }
+    }
 
 
 class ConditioningSetProperties(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.conditioning_set_properties",
-                display_name="Conditioning Set Properties",
-                category=f"{_CATEGORY}/cond single",
-                body=(
-                    *_properties_inputs(Input("cond_NEW", _CONDITIONING)),
-                    Output("conditioning", _CONDITIONING),
-                ),
-                search_terms=("Cond Set Props",),
-            ),
+        schema = _branch_schema(
+            "set_properties",
+            "Set Properties",
             "ConditioningSetProperties",
+            "Set Props",
+            combine=False,
         )
-        combine = "dinkster.models.conditioning_set_properties_and_combine"
+        combine = "dinkster.models.conditioning_branches_set_properties_and_combine"
         return replace(
             schema,
             replacements=(
@@ -162,89 +255,49 @@ class ConditioningSetProperties(Node):
                                     else None
                                 ),
                                 nodes={
-                                    **{
-                                        f"{side}{i}": ReplacementNode(
-                                            schema.node_type if i == 1 else combine
-                                        )
-                                        for i in range(1, count + 1)
-                                        for side in ("positive", "negative")
-                                        if (side, i) != ("positive", count)
-                                    },
-                                    **{
-                                        f"mask{i}": ReplacementNode("dinkster.image.info")
-                                        for i in range(1, count + 1)
-                                    },
-                                    **{
-                                        f"strength{i}": ReplacementNode(
-                                            "dinkster.utilities.primitive_float"
-                                        )
-                                        for i in range(1, count + 1)
-                                    },
+                                    f"pair{i}": ReplacementNode(
+                                        schema.node_type if i == 1 else combine
+                                    )
+                                    for i in range(1, count)
                                 },
                                 inputs={
-                                    **{
-                                        f"{prefix}cond_NEW": MappingSource.copy(f"{side}_{i}")
-                                        for i in range(1, count + 1)
-                                        for side in ("positive", "negative")
-                                        for prefix in (
-                                            f"{side}{i}:"
-                                            if (side, i) != ("positive", count)
-                                            else "",
-                                        )
-                                    },
-                                    **{
-                                        f"mask{i}:image": MappingSource.copy(f"mask_{i}")
-                                        for i in range(1, count + 1)
-                                    },
-                                    **{
-                                        f"strength{i}:value": MappingSource.copy(
-                                            f"mask_{i}_strength"
-                                        )
-                                        for i in range(1, count + 1)
-                                    },
-                                    **{
-                                        f"{prefix}set_cond_area": MappingSource.constant(
-                                            area if area is not None else "default"
-                                        )
-                                        for prefix in (
-                                            "",
-                                            *(f"positive{i}:" for i in range(1, count)),
-                                            *(f"negative{i}:" for i in range(1, count + 1)),
-                                        )
-                                    },
+                                    f"{prefix}{field}": mapping
+                                    for i in range(1, count + 1)
+                                    for prefix in (f"pair{i}:" if i < count else "",)
+                                    for field, mapping in (
+                                        ("mask", MappingSource.copy(f"mask_{i}")),
+                                        ("strength", MappingSource.copy(f"mask_{i}_strength")),
+                                        (
+                                            "set_cond_area",
+                                            MappingSource.constant(area or "default"),
+                                        ),
+                                    )
                                 },
-                                links=(
-                                    *(
-                                        ReplacementLink(
-                                            f"{helper}{i}:{output}", f"{prefix}{input_}"
+                                input_families={
+                                    f"{prefix}branches": InputFamilyMapping.from_members(
+                                        *(
+                                            InputFamilyMember.build(
+                                                side,
+                                                inputs={"added": MappingSource.copy(f"{side}_{i}")},
+                                            )
+                                            for side in ("positive", "negative")
                                         )
-                                        for i in range(1, count + 1)
-                                        for helper, output, input_ in (
-                                            ("mask", "image", "mask"),
-                                            ("strength", "FLOAT", "strength"),
-                                        )
-                                        for prefix in (
-                                            f"positive{i}:" if i < count else "",
-                                            f"negative{i}:",
-                                        )
-                                    ),
-                                    *(
-                                        ReplacementLink(
-                                            f"{side}{i}:conditioning",
-                                            f"{prefix}cond",
-                                        )
-                                        for i in range(1, count)
-                                        for side in ("positive", "negative")
-                                        for prefix in (
-                                            f"{side}{i + 1}:"
-                                            if (side, i + 1) != ("positive", count)
-                                            else "",
-                                        )
-                                    ),
+                                    )
+                                    for i in range(1, count + 1)
+                                    for prefix in (f"pair{i}:" if i < count else "",)
+                                },
+                                links=tuple(
+                                    ReplacementLink(
+                                        f"pair{i}:branches.{side}.conditioning",
+                                        f"{prefix}branches.{side}.existing",
+                                    )
+                                    for i in range(1, count)
+                                    for side in ("positive", "negative")
+                                    for prefix in (f"pair{i + 1}:" if i + 1 < count else "",)
                                 ),
                                 outputs={
-                                    "conditioning": "combined_positive",
-                                    f"negative{count}:conditioning": "combined_negative",
+                                    f"branches.{side}.conditioning": f"combined_{side}"
+                                    for side in ("positive", "negative")
                                 },
                                 warning=(
                                     "The area choice could not be read; default was used."
@@ -264,43 +317,40 @@ class ConditioningSetProperties(Node):
     def execute(
         cls,
         *,
-        cond_NEW: Sequence[Sequence[Any]],
+        branches: Members[Record],
         strength: float = 1.0,
         set_cond_area: str = "default",
         mask: object | None = None,
         hooks: object | None = None,
         timesteps: tuple[float, float] | None = None,
     ) -> Mapping[str, object]:
-        return cls.outputs(
-            conditioning=_properties([cond_NEW], strength, set_cond_area, mask, hooks, timesteps)[0]
+        results = _hooks().set_conds_props(
+            _packets(branches, "added"),
+            strength,
+            set_cond_area,
+            mask=None if mask is None else materialize_image(mask),
+            hooks=hooks,
+            timesteps_range=timesteps,
         )
+        return _branch_outputs(branches, results, hooks)
 
 
 class ConditioningSetPropertiesAndCombine(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.conditioning_set_properties_and_combine",
-                display_name="Conditioning Set Properties Combine",
-                category=f"{_CATEGORY}/cond single",
-                body=(
-                    *_properties_inputs(
-                        Input("cond", _CONDITIONING), Input("cond_NEW", _CONDITIONING)
-                    ),
-                    Output("conditioning", _CONDITIONING),
-                ),
-                search_terms=("Cond Set Props Combine",),
-            ),
+        return _branch_schema(
+            "set_properties_and_combine",
+            "Set Properties Combine",
             "ConditioningSetPropertiesAndCombine",
+            "Set Props Combine",
+            combine=True,
         )
 
     @classmethod
     def execute(
         cls,
         *,
-        cond: Sequence[Sequence[Any]],
-        cond_NEW: Sequence[Sequence[Any]],
+        branches: Members[Record],
         strength: float = 1.0,
         set_cond_area: str = "default",
         mask: object | None = None,
@@ -308,182 +358,40 @@ class ConditioningSetPropertiesAndCombine(Node):
         timesteps: tuple[float, float] | None = None,
     ) -> Mapping[str, object]:
         result = _hooks().set_conds_props_and_combine(
-            [cond],
-            [cond_NEW],
+            _packets(branches, "existing"),
+            _packets(branches, "added"),
             strength,
             set_cond_area,
             mask=None if mask is None else materialize_image(mask),
             hooks=hooks,
             timesteps_range=timesteps,
         )
-        return cls.outputs(
-            conditioning=_retain_conditioning_weights(result, [[*cond, *cond_NEW]], hooks)[0]
-        )
-
-
-class PairConditioningSetProperties(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.pair_conditioning_set_properties",
-                display_name="Conditioning Pair Set Properties",
-                category=f"{_CATEGORY}/cond pair",
-                body=(
-                    *_properties_inputs(
-                        Input("positive_NEW", _CONDITIONING),
-                        Input("negative_NEW", _CONDITIONING),
-                    ),
-                    Output("positive", _CONDITIONING),
-                    Output("negative", _CONDITIONING),
-                ),
-                search_terms=("Cond Pair Set Props",),
-            ),
-            "PairConditioningSetProperties",
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        positive_NEW: Sequence[Sequence[Any]],
-        negative_NEW: Sequence[Sequence[Any]],
-        strength: float = 1.0,
-        set_cond_area: str = "default",
-        mask: object | None = None,
-        hooks: object | None = None,
-        timesteps: tuple[float, float] | None = None,
-    ) -> Mapping[str, object]:
-        positive, negative = _properties(
-            [positive_NEW, negative_NEW], strength, set_cond_area, mask, hooks, timesteps
-        )
-        return cls.outputs(positive=positive, negative=negative)
-
-
-class PairConditioningSetPropertiesAndCombine(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.pair_conditioning_set_properties_and_combine",
-                display_name="Conditioning Pair Set Properties Combine",
-                category=f"{_CATEGORY}/cond pair",
-                body=(
-                    *_properties_inputs(
-                        Input("positive", _CONDITIONING),
-                        Input("negative", _CONDITIONING),
-                        Input("positive_NEW", _CONDITIONING),
-                        Input("negative_NEW", _CONDITIONING),
-                    ),
-                    Output("positive", _CONDITIONING),
-                    Output("negative", _CONDITIONING),
-                ),
-                search_terms=("Cond Pair Set Props Combine",),
-            ),
-            "PairConditioningSetPropertiesAndCombine",
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        positive: Sequence[Sequence[Any]],
-        negative: Sequence[Sequence[Any]],
-        positive_NEW: Sequence[Sequence[Any]],
-        negative_NEW: Sequence[Sequence[Any]],
-        strength: float = 1.0,
-        set_cond_area: str = "default",
-        mask: object | None = None,
-        hooks: object | None = None,
-        timesteps: tuple[float, float] | None = None,
-    ) -> Mapping[str, object]:
-        results = _hooks().set_conds_props_and_combine(
-            [positive, negative],
-            [positive_NEW, negative_NEW],
-            strength,
-            set_cond_area,
-            mask=None if mask is None else materialize_image(mask),
-            hooks=hooks,
-            timesteps_range=timesteps,
-        )
-        positive, negative = _retain_conditioning_weights(
-            results, [[*positive, *positive_NEW], [*negative, *negative_NEW]], hooks
-        )
-        return cls.outputs(positive=positive, negative=negative)
+        return _branch_outputs(branches, result, hooks)
 
 
 class ConditioningSetDefaultCombine(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.conditioning_set_default_combine",
-                display_name="Conditioning Set Default Combine",
-                category=f"{_CATEGORY}/cond single",
-                body=(
-                    Input("cond", _CONDITIONING),
-                    Input("cond_DEFAULT", _CONDITIONING),
-                    Input("hooks", _HOOKS, required=False),
-                    Output("conditioning", _CONDITIONING),
-                ),
-                search_terms=("Cond Set Default Combine",),
-            ),
+        return _branch_schema(
+            "set_default_combine",
+            "Set Default Combine",
             "ConditioningSetDefaultCombine",
+            "Set Default Combine",
+            combine=True,
+            fallback=True,
         )
 
     @classmethod
     def execute(
         cls,
         *,
-        cond: Sequence[Sequence[Any]],
-        cond_DEFAULT: Sequence[Sequence[Any]],
-        hooks: object | None = None,
-    ) -> Mapping[str, object]:
-        result = _hooks().set_default_conds_and_combine([cond], [cond_DEFAULT], hooks=hooks)
-        return cls.outputs(
-            conditioning=_retain_conditioning_weights(result, [[*cond, *cond_DEFAULT]], hooks)[0]
-        )
-
-
-class PairConditioningSetDefaultCombine(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.pair_conditioning_set_default_combine",
-                display_name="Conditioning Pair Set Default Combine",
-                category=f"{_CATEGORY}/cond pair",
-                body=(
-                    Input("positive", _CONDITIONING),
-                    Input("negative", _CONDITIONING),
-                    Input("positive_DEFAULT", _CONDITIONING),
-                    Input("negative_DEFAULT", _CONDITIONING),
-                    Input("hooks", _HOOKS, required=False),
-                    Output("positive", _CONDITIONING),
-                    Output("negative", _CONDITIONING),
-                ),
-                search_terms=("Cond Pair Set Default Combine",),
-            ),
-            "PairConditioningSetDefaultCombine",
-        )
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        positive: Sequence[Sequence[Any]],
-        negative: Sequence[Sequence[Any]],
-        positive_DEFAULT: Sequence[Sequence[Any]],
-        negative_DEFAULT: Sequence[Sequence[Any]],
+        branches: Members[Record],
         hooks: object | None = None,
     ) -> Mapping[str, object]:
         results = _hooks().set_default_conds_and_combine(
-            [positive, negative], [positive_DEFAULT, negative_DEFAULT], hooks=hooks
+            _packets(branches, "existing"), _packets(branches, "added"), hooks=hooks
         )
-        positive, negative = _retain_conditioning_weights(
-            results, [[*positive, *positive_DEFAULT], [*negative, *negative_DEFAULT]], hooks
-        )
-        return cls.outputs(positive=positive, negative=negative)
+        return _branch_outputs(branches, results, hooks)
 
 
 class PairConditioningCombine(Node):

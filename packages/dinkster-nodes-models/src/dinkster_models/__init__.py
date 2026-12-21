@@ -42,9 +42,6 @@ from .hook_conditioning import (
     ConditioningSetPropertiesAndCombine,
     ConditioningTimestepsRange,
     PairConditioningCombine,
-    PairConditioningSetDefaultCombine,
-    PairConditioningSetProperties,
-    PairConditioningSetPropertiesAndCombine,
     SetClipHooks,
 )
 from .hook_lora import (
@@ -189,10 +186,7 @@ NODES = (
     ContextWindowsManual,
     ConditioningSetProperties,
     ConditioningSetPropertiesAndCombine,
-    PairConditioningSetProperties,
-    PairConditioningSetPropertiesAndCombine,
     ConditioningSetDefaultCombine,
-    PairConditioningSetDefaultCombine,
     PairConditioningCombine,
     SetClipHooks,
     ConditioningTimestepsRange,
