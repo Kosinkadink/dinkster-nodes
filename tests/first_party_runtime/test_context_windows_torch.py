@@ -253,18 +253,27 @@ def test_context_windows_execute_twice_with_separate_fixture_pack_in_both_hosts(
                     "conditioning",
                     "models",
                     "llm",
+                    "utilities",
                     "video",
                     "wan",
                     "ltx",
                 )
             )
             for manifest in (*manifests, fixture_manifest):
+                record = load_manifest(manifest)
                 await composer.add_pack(
                     PackSpec(
                         manifest=manifest,
                         in_process=in_process,
                         trust_reserved=True,
-                        packs={load_manifest(manifest).name: PackInfo("Runtime", version="0.0.1")}
+                        packs={
+                            record.name: PackInfo(
+                                "Runtime",
+                                version=record.compatibility.version
+                                if record.compatibility is not None
+                                else "0.0.1",
+                            )
+                        }
                         if manifest != fixture_manifest
                         else None,
                         worker_group=None if in_process else "context-window-fixture",

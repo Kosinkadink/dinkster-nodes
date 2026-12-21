@@ -340,6 +340,7 @@ def test_ordinary_manifest_executes_video_latent_transforms_twice(
                 ("dinkster-latent", "dinkster_latent"),
                 ("dinkster-conditioning", "dinkster_conditioning"),
                 ("dinkster-image", "dinkster_image"),
+                ("dinkster-utilities", "dinkster_utilities"),
                 ("dinkster-video", "dinkster_video"),
                 ("dinkster-models", "dinkster_models"),
                 ("dinkster-llm", "dinkster_llm"),
