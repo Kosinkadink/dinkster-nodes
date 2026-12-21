@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     materialize_latent,
 )
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_wan import register_types
 from dinkster_wan.wan22_latent import Wan22ImageToVideoLatent
@@ -25,7 +26,7 @@ from dinkster_wan.wan_control_conditioning import (
     WanPhantomSubjectToVideo,
     WanVaceToVideo,
 )
-from dinkster_wan.wan_image_conditioning import WanImageToVideo
+from dinkster_wan.wan_image_conditioning import WanFirstLastFrameToVideo, WanImageToVideo
 from dinkster_wan.wan_infinite_talk import WanInfiniteTalkToVideo
 from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
 from dinkster_wan.wan_scail_conditioning import WanSCAILToVideo
@@ -181,6 +182,78 @@ def test_wan_reference_cells_do_not_increase_output_picture_counts() -> None:
         temporal = latent["description"]["temporal"]
         if reference_cells:
             assert temporal["sizes"] == [0] * reference_cells + [1, 4, 4]
+
+    from dinkster_inference.clip_vision import Output
+
+    vision = Output()
+    vision.penultimate_hidden_states = torch.arange(24).reshape(1, 3, 8).float()
+    source_values = {
+        "positive": [[torch.ones(1, 2, 8), {"kept": "positive"}]],
+        "negative": [[torch.zeros(1, 2, 8), {"kept": "negative"}]],
+        "vae": vae,
+        "clip_vision_output": vision,
+        "start_image": reference[:2],
+        "end_image": reference[-1:],
+    }
+    schema = WanFirstLastFrameToVideo.schema()
+    for source in ("WanFunInpaintToVideo", "dinkster.wan.wan_fun_inpaint_to_video"):
+        for populated in (False, True):
+            names = ("positive", "negative", "vae", "clip_vision_output")
+            if populated:
+                names += ("start_image", "end_image")
+            graph = Graph(
+                nodes={
+                    "inpaint": GraphNode(
+                        source,
+                        {
+                            **{name: Link("source", name) for name in names},
+                            "width": 48,
+                            "height": 32,
+                            "length": 9,
+                            "batch_size": 2,
+                        },
+                    ),
+                    "consumer": GraphNode(
+                        "consumer",
+                        {
+                            name: Link("inpaint", name)
+                            for name in ("positive", "negative", "latent")
+                        },
+                    ),
+                }
+            )
+            migrated = migrate_node_replacements(graph, {schema.node_type: schema})
+            assert migrated.nodes["consumer"] == graph.nodes["consumer"]
+            assert migrated.nodes["inpaint"].inputs["clip_vision_start_image"] == Link(
+                "source", "clip_vision_output"
+            )
+            inputs = {
+                name: source_values[value.output_id] if isinstance(value, Link) else value
+                for name, value in migrated.nodes["inpaint"].inputs.items()
+            }
+            result = WanFirstLastFrameToVideo.execute(**inputs)
+            image = torch.full((9, 32, 48, 3), 0.5)
+            mask = torch.ones(1, 4, 3, 4, 6)
+            if populated:
+                image[:2] = reference[:2]
+                image[-1:] = reference[-1:]
+                mask[:, :, 0] = 0
+                mask[:, 0, 1] = 0
+                mask[:, 3, 2] = 0
+            for name in ("positive", "negative"):
+                metadata = result[name][0][1]
+                assert metadata["kept"] == name
+                torch.testing.assert_close(
+                    metadata["concat_latent_image"], vae.encode(image), rtol=0, atol=0
+                )
+                torch.testing.assert_close(metadata["concat_mask"], mask, rtol=0, atol=0)
+                torch.testing.assert_close(
+                    metadata["clip_vision_output"].penultimate_hidden_states,
+                    vision.penultimate_hidden_states,
+                    rtol=0,
+                    atol=0,
+                )
+            assert result["latent"]["samples"].shape == (2, 16, 3, 4, 6)
 
     model = CoreModelPatcher(torch.nn.Identity(), torch.device("cpu"), torch.device("cpu"))
     projection = torch.nn.Module()
