@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, cast
 
 from dinkster_api.v1 import (
     Input,
+    MappingSource,
     Node,
     NodeSchema,
     Output,
+    ReplacementCase,
+    ReplacementRule,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
@@ -142,7 +146,46 @@ class WanFirstLastFrameToVideo(Node):
             occupies=("gpu",),
             display_name="Wan First Last Frame to Video",
         )
-        return with_identity_replacement(schema, "WanFirstLastFrameToVideo")
+        schema = with_identity_replacement(schema, "WanFirstLastFrameToVideo")
+        source_body = tuple(
+            replace(row, id="clip_vision_output") if row.id == "clip_vision_start_image" else row
+            for row in schema.body
+            if isinstance(row, (Input, Output)) and row.id != "clip_vision_end_image"
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        source_body=source_body,
+                        preset_name="Wan Fun Inpaint to Video"
+                        if source == "WanFunInpaintToVideo"
+                        else "",
+                        preset_category="model/conditioning/wan/fun inpaint",
+                        preset_search_terms=("WanFunInpaintToVideo",),
+                        cases=(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                inputs={
+                                    row.id: MappingSource.copy(row.id)
+                                    for row in source_body
+                                    if isinstance(row, Input) and row.id != "clip_vision_output"
+                                }
+                                | {
+                                    "clip_vision_start_image": MappingSource.copy(
+                                        "clip_vision_output"
+                                    )
+                                },
+                                outputs={name: name for name in ("positive", "negative", "latent")},
+                            ),
+                        ),
+                    )
+                    for source in ("WanFunInpaintToVideo", "dinkster.wan.wan_fun_inpaint_to_video")
+                ),
+            ),
+        )
 
     @classmethod
     def execute(
@@ -212,57 +255,3 @@ class WanFirstLastFrameToVideo(Node):
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
         return cls.outputs(positive=positive, negative=negative, latent=result)
-
-
-class WanFunInpaintToVideo(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.wan.wan_fun_inpaint_to_video",
-            category="model/conditioning/wan/fun inpaint",
-            body=(
-                Input("positive", _CONDITIONING),
-                Input("negative", _CONDITIONING),
-                Input("vae", _VAE),
-                _integer("width", 832, 16, 16384, 16),
-                _integer("height", 480, 16, 16384, 16),
-                _integer("length", 81, 1, 16384, 4),
-                _integer("batch_size", 1, 1, 4096),
-                Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
-                Input("start_image", _IMAGE, required=False),
-                Input("end_image", _IMAGE, required=False),
-                Output("positive", _CONDITIONING, label="positive"),
-                Output("negative", _CONDITIONING, label="negative"),
-                Output("latent", _LATENT, label="latent"),
-            ),
-            display_name="Wan Fun Inpaint to Video",
-        )
-        return with_identity_replacement(schema, "WanFunInpaintToVideo")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        positive: Sequence[Sequence[Any]],
-        negative: Sequence[Sequence[Any]],
-        vae: Any,
-        width: int,
-        height: int,
-        length: int,
-        batch_size: int,
-        start_image: object | None = None,
-        end_image: object | None = None,
-        clip_vision_output: object | None = None,
-    ) -> Mapping[str, object]:
-        return WanFirstLastFrameToVideo.execute(
-            positive=positive,
-            negative=negative,
-            vae=vae,
-            width=width,
-            height=height,
-            length=length,
-            batch_size=batch_size,
-            start_image=start_image,
-            end_image=end_image,
-            clip_vision_start_image=clip_vision_output,
-        )

@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     CLIP_TYPE,
     CORE_FLOAT,
     MODEL_TYPE,
+    Choice,
     Group,
     Input,
     InputFamilyMapping,
@@ -21,7 +22,9 @@ from dinkster_api.v1 import (
     Node,
     NodeSchema,
     NumberWidget,
+    Option,
     Output,
+    Record,
     ReplacementCase,
     ReplacementRule,
     TypeExpr,
@@ -247,8 +250,28 @@ class ModelMergeBlocks(Node):
         return replace(schema, replacements=(rule,))
 
     @classmethod
-    def execute(cls, *, model1: Any, model2: Any, ratios: Members[Item]) -> Mapping[str, object]:
-        prefixes = dict(zip((_block_key(name) for name in cls.BLOCKS), cls.BLOCKS, strict=True))
+    def execute(
+        cls,
+        *,
+        model1: Any,
+        model2: Any,
+        ratios: Members[Item] | None = None,
+        layout: Record | None = None,
+    ) -> Mapping[str, object]:
+        blocks = cls.BLOCKS
+        if layout is not None:
+            from .model_merging_specific import MERGE_LAYOUTS
+
+            selected = next(
+                node for node in (ModelMergeBlocks, *MERGE_LAYOUTS) if node.SOURCE == layout.key
+            )
+            blocks = selected.BLOCKS
+            ratios = Members(
+                Item(_block_key(name), layout[f"{selected.SOURCE}_{_block_key(name)}"])
+                for name in blocks
+            )
+        assert ratios is not None
+        prefixes = dict(zip((_block_key(name) for name in blocks), blocks, strict=True))
         by_prefix = {prefixes[member.key]: cast("float", member.value) for member in ratios}
         merged = model1.clone()
         patches = model2.get_key_patches("diffusion_model.")
@@ -263,3 +286,88 @@ class ModelMergeBlocks(Node):
                     longest = len(prefix)
             merged.add_patches({key: patches[key]}, 1.0 - ratio, ratio)
         return cls.outputs(MODEL=merged)
+
+
+class ModelMergeBlocksV2(ModelMergeBlocks):
+    NODE_TYPE = "dinkster.models.model_merge_blocks_v2"
+
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return _merge_layout_schema()
+
+
+def _merge_layout_schema() -> NodeSchema:
+    from .model_merging_specific import MERGE_LAYOUTS
+
+    layouts = (ModelMergeBlocks, *MERGE_LAYOUTS)
+    rules: list[ReplacementRule] = []
+    options: list[Option] = []
+    for node in layouts:
+        keys = tuple(_block_key(name) for name in node.BLOCKS)
+        ratios = Group(
+            "ratios",
+            value=_coefficient("ratio"),
+            keys=Named(keys),
+            min_members=len(keys),
+            max_members=len(keys),
+            label="Block ratios",
+        )
+        options.append(
+            Option(
+                node.SOURCE,
+                label=node.DISPLAY_NAME,
+                rows=tuple(
+                    replace(_coefficient(f"{node.SOURCE}_{key}"), label=key) for key in keys
+                ),
+            )
+        )
+        for native in (False, True):
+            source = node.NODE_TYPE if native else node.SOURCE
+            source_body = (
+                Input("model1", TypeExpr.concrete(MODEL_TYPE)),
+                Input("model2", TypeExpr.concrete(MODEL_TYPE)),
+                *((ratios,) if native else tuple(_coefficient(name) for name in node.BLOCKS)),
+                Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
+            )
+            inputs = {name: MappingSource.copy(name) for name in ("model1", "model2")}
+            inputs.update(
+                {
+                    f"layout.{node.SOURCE}_{key}": MappingSource.copy(
+                        f"ratios.{key}" if native else name
+                    )
+                    for key, name in zip(keys, node.BLOCKS, strict=True)
+                }
+            )
+            rules.append(
+                ReplacementRule(
+                    from_type=source,
+                    source_body=source_body,
+                    preset_name=node.DISPLAY_NAME
+                    if not native and node is not ModelMergeBlocks
+                    else "",
+                    preset_category=node.CATEGORY,
+                    preset_search_terms=(node.SOURCE,),
+                    cases=(
+                        ReplacementCase.build(
+                            ModelMergeBlocksV2.NODE_TYPE,
+                            inputs=inputs,
+                            outputs={"MODEL": "MODEL"},
+                            slot_variants={"layout": node.SOURCE},
+                        ),
+                    ),
+                )
+            )
+    return NodeSchema(
+        node_type=ModelMergeBlocksV2.NODE_TYPE,
+        display_name=ModelMergeBlocks.DISPLAY_NAME,
+        category=ModelMergeBlocks.CATEGORY,
+        body=(
+            Input("model1", TypeExpr.concrete(MODEL_TYPE)),
+            Input("model2", TypeExpr.concrete(MODEL_TYPE)),
+            Choice(
+                "layout", options=tuple(options), default=ModelMergeBlocks.SOURCE, label="Layout"
+            ),
+            Output("MODEL", TypeExpr.concrete(MODEL_TYPE)),
+        ),
+        replacements=tuple(rules),
+    )
