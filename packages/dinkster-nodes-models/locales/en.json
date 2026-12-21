@@ -219,23 +219,14 @@
     "dinkster.models.context_windows_manual": {
       "displayName": "Context Windows (Manual)"
     },
-    "dinkster.models.conditioning_set_properties": {
-      "displayName": "Conditioning Set Properties"
+    "dinkster.models.conditioning_branches_set_properties": {
+      "displayName": "Conditioning Branches Set Properties"
     },
-    "dinkster.models.conditioning_set_properties_and_combine": {
-      "displayName": "Conditioning Set Properties Combine"
+    "dinkster.models.conditioning_branches_set_properties_and_combine": {
+      "displayName": "Conditioning Branches Set Properties Combine"
     },
-    "dinkster.models.pair_conditioning_set_properties": {
-      "displayName": "Conditioning Pair Set Properties"
-    },
-    "dinkster.models.pair_conditioning_set_properties_and_combine": {
-      "displayName": "Conditioning Pair Set Properties Combine"
-    },
-    "dinkster.models.conditioning_set_default_combine": {
-      "displayName": "Conditioning Set Default Combine"
-    },
-    "dinkster.models.pair_conditioning_set_default_combine": {
-      "displayName": "Conditioning Pair Set Default Combine"
+    "dinkster.models.conditioning_branches_set_default_combine": {
+      "displayName": "Conditioning Branches Set Default Combine"
     },
     "dinkster.models.pair_conditioning_combine": {
       "displayName": "Conditioning Pair Combine"
@@ -534,22 +525,16 @@
     "dinkster.models.context_windows_manual": [
       "ContextWindowsManual"
     ],
-    "dinkster.models.conditioning_set_properties": [
-      "ConditioningSetProperties"
-    ],
-    "dinkster.models.conditioning_set_properties_and_combine": [
-      "ConditioningSetPropertiesAndCombine"
-    ],
-    "dinkster.models.pair_conditioning_set_properties": [
+    "dinkster.models.conditioning_branches_set_properties": [
+      "ConditioningSetProperties",
       "PairConditioningSetProperties"
     ],
-    "dinkster.models.pair_conditioning_set_properties_and_combine": [
+    "dinkster.models.conditioning_branches_set_properties_and_combine": [
+      "ConditioningSetPropertiesAndCombine",
       "PairConditioningSetPropertiesAndCombine"
     ],
-    "dinkster.models.conditioning_set_default_combine": [
-      "ConditioningSetDefaultCombine"
-    ],
-    "dinkster.models.pair_conditioning_set_default_combine": [
+    "dinkster.models.conditioning_branches_set_default_combine": [
+      "ConditioningSetDefaultCombine",
       "PairConditioningSetDefaultCombine"
     ],
     "dinkster.models.pair_conditioning_combine": [
