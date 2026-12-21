@@ -36,9 +36,8 @@ from .conditioning import single_text_conditioning
 class _NativePlan:
     devices: int
     persistent: int
-    fixed: int
+    minimum_persistent: int
     projection: int
-    scratch: int
     initial: dict[int, int]
 
 
@@ -67,9 +66,10 @@ def staging_budget() -> tuple[int | None, int | None]:
     layout = _layout.get()
     if layout is None:
         raise MemoryError("Missing native host allocation plan")
-    if grant >= layout.persistent + layout.projection:
-        return grant - layout.persistent, None
-    return layout.projection, grant - layout.fixed - layout.projection - layout.scratch
+    # Even a full grant must use block staging. None selects the unmanaged
+    # loader, which can pack the entire checkpoint before reporting its RAM.
+    staging = max(layout.projection, grant - layout.persistent)
+    return staging, grant - staging - layout.minimum_persistent
 
 
 class NativeBackend(Protocol):
@@ -304,7 +304,7 @@ class NativePoolConsumer:
             )
             if limit is not None:
                 backend.resize_budget(limit)
-                # Every rank stages blocks, but only the primary fills a partial cache.
+                # Every rank stages blocks, but only the primary fills the shared cache.
                 backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
             self.track(backend, shared=True)
             return backend
@@ -368,8 +368,9 @@ class NativePoolConsumer:
         projection = largest if temporary else 0
         persistent = ram - temporary
         # Ranks share retained blocks but each can stage a different missing block.
-        required = min(persistent, fixed + devices * scratch) + projection
-        plan = _NativePlan(devices, persistent, fixed, projection, devices * scratch, {})
+        minimum_persistent = min(persistent, fixed + devices * scratch)
+        required = minimum_persistent + projection
+        plan = _NativePlan(devices, persistent, minimum_persistent, projection, {})
         hold_for_invocation(_staging_plan(plan))
         # Prefer repeated denoising passes over retaining an idle encoder.
         # A single text pass can stream without displacing the denoiser.

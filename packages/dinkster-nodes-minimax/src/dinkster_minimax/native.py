@@ -121,7 +121,7 @@ def _engine(
     files = tuple((item.local_path(), strength) for item, strength in adapters)
     key = _key(purpose, asset, adapters)
     runtime = import_module("dinkster_runtime")
-    backends, partial_cache = native_pool.backends(active)
+    backends, bounded_cache = native_pool.backends(active)
 
     def load() -> Any:
         if purpose == "video":
@@ -132,10 +132,10 @@ def _engine(
             return runtime.DinksterMiniMaxFrameEncoder(backends[0], path)
         if purpose == "encoder":
             return runtime.DinksterQwen3VlEncoder(backends[0], path)
-        # With a partial grant the primary must pack first. Otherwise a replica
+        # With a bounded cache the primary must pack first. Otherwise a replica
         # can win the cold load and leave the shared cache empty for every rank.
         return runtime.DinksterDiffusionSampler(
-            path, backends=backends[:1] if partial_cache else backends, adapters=files
+            path, backends=backends[:1] if bounded_cache else backends, adapters=files
         )
 
     # The physical pools charge weights. The resident owns only their lifetime.

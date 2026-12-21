@@ -441,9 +441,10 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
 @pytest.mark.parametrize(
     "temporary, required, grant, staging",
     [
-        (80, 90, 167, (47, None)),
+        (80, 90, 200, (80, 60)),
+        (80, 90, 167, (47, 60)),
         (80, 90, 90, (30, 0)),
-        (0, 60, 120, (0, None)),
+        (0, 60, 120, (0, 60)),
         (0, 60, 73, (0, 13)),
     ],
 )
