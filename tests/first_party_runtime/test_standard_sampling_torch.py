@@ -169,7 +169,7 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
 def test_sampler_schedule_uses_extra_interval_before_advanced_cutoffs(sampler: str) -> None:
     model, _ = _model()
 
-    def schedule(start: int, leftover: str) -> Any:
+    def schedule(start: int, leftover: bool) -> Any:
         return PrepareSampling.execute(
             model=model,
             noise_seed=739,
@@ -184,14 +184,14 @@ def test_sampler_schedule_uses_extra_interval_before_advanced_cutoffs(sampler: s
         )["sigmas"]
 
     # The fixture's linear schedule spans five intervals instead of four.
-    torch.testing.assert_close(schedule(1, "enable"), torch.tensor([0.8, 0.6, 0.4]))
-    torch.testing.assert_close(schedule(1, "disable"), torch.tensor([0.8, 0.6, 0.0]))
-    assert schedule(3, "enable").numel() == 0
+    torch.testing.assert_close(schedule(1, True), torch.tensor([0.8, 0.6, 0.4]))
+    torch.testing.assert_close(schedule(1, False), torch.tensor([0.8, 0.6, 0.0]))
+    assert schedule(3, True).numel() == 0
 
 
-@pytest.mark.parametrize("leftover,scale", (("enable", 0.375), ("disable", 0.75)))
+@pytest.mark.parametrize("leftover,scale", ((True, 0.375), (False, 0.75)))
 def test_advanced_partial_interval_distinguishes_leftover_from_full_denoise(
-    leftover: str, scale: float
+    leftover: bool, scale: float
 ) -> None:
     model, raw = _model()
     source = _latent()
@@ -237,7 +237,7 @@ def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
         latent_image=source,
         start_at_step=1,
         end_at_step=2,
-        return_with_leftover_noise="enable",
+        return_with_leftover_noise=True,
     )["LATENT"]
 
     assert len(raw.inputs) == 1
@@ -304,7 +304,7 @@ def test_av_streams_execute_real_pinned_cpu_sampler_and_callback(advanced: bool)
                 latent_image=source,
                 start_at_step=0,
                 end_at_step=1,
-                return_with_leftover_noise="disable",
+                return_with_leftover_noise=False,
             )["LATENT"],
         )
     assert len(raw.inputs) == 1

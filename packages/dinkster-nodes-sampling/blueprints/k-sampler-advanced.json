@@ -21,12 +21,12 @@
             "add_noise": "enable",
             "start_at_step": 0,
             "end_at_step": 10000,
-            "return_with_leftover_noise": "disable"
+            "return_with_leftover_noise": false
           }
         },
         "n2": {
           "id": "n2",
-          "type": "dinkster.sampling.cfg_guider",
+          "type": "dinkster.sampling.optional_cfg_guider",
           "values": {
             "cfg": 8
           }
