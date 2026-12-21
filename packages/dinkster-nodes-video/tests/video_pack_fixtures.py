@@ -25,11 +25,14 @@ async def compose_video_packs(
 ) -> None:
     # The video pack saves animated images with the image pack's encoders.
     image = native.parents[1] / "dinkster-nodes-image" / "dinkster-pack.toml"
+    utilities = native.parents[1] / "dinkster-nodes-utilities" / "dinkster-pack.toml"
     published = {
         image: {"dinkster-image": PackInfo("Image", version="0.0.1")},
+        utilities: {"dinkster-utilities": PackInfo("Utilities", version="0.0.27")},
         native: {"dinkster-video": PackInfo("Video", version="0.0.1")},
     }
-    for manifest in (image, native, fixture):
+    manifests = (image, utilities, native, fixture)
+    for manifest in manifests:
         await composer.add_pack(
             PackSpec(
                 manifest,
@@ -37,6 +40,6 @@ async def compose_video_packs(
                 trust_reserved=True,
                 packs=published.get(manifest),
                 worker_group=None if in_process else worker_group,
-                group_manifests=() if in_process else (image, native, fixture),
+                group_manifests=() if in_process else manifests,
             )
         )
