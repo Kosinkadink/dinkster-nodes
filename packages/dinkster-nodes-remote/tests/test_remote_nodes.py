@@ -7,7 +7,7 @@ import json
 import ssl
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
@@ -132,6 +132,7 @@ class FakeGateway:
         self.epoch_headers: list[str | None] = []
         self.download_authorizations: list[str | None] = []
         self.downloads: list[str] = []
+        self.requests: list[tuple[str, str]] = []
         self.cancelled = asyncio.Event()
         self.submitted = asyncio.Event()
         self.polled = asyncio.Event()
@@ -139,7 +140,14 @@ class FakeGateway:
         self.base_url = ""
 
     async def __aenter__(self) -> FakeGateway:
-        app = web.Application()
+        @web.middleware
+        async def record(
+            request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
+        ) -> web.StreamResponse:
+            self.requests.append((request.method, request.path))
+            return await handler(request)
+
+        app = web.Application(middlewares=[record])
 
         async def environment_document(request: web.Request) -> web.Response:
             assert "Authorization" not in request.headers
@@ -1092,6 +1100,14 @@ class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
 
 
+@dataclass(frozen=True)
+class PartnerContext(ExecutionContext):
+    partner_operation: (
+        Callable[[str, Mapping[str, object], bytes], Awaitable[tuple[dict[str, object], bytes]]]
+        | None
+    ) = None
+
+
 @pytest.mark.parametrize("seed", [0, 37])
 @pytest.mark.parametrize("mode", ["initial", "poll", "lost", "refresh"])
 def test_same_invocation_continuation_preserves_submission_and_refreshes_credentials(
@@ -1426,6 +1442,194 @@ def test_project_run_credentials_isolate_concurrent_jobs_and_refresh_before_poll
             assert selected.auth_token(required=False) == ""
             parsed = RemoteConfig.from_env({"DINKSTER_REMOTE_RUN_TOKEN_DIRECTORY": str(directory)})
             assert parsed.run_token_directory == directory
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("source", ["run", "file", "direct"])
+@pytest.mark.parametrize(
+    "credential",
+    [
+        '{"format":"dinkster.partner-run/1","engine_key":{"d":"synthetic-private-canary"}}',
+        '{"engine_key":{"d":"synthetic-private-canary"',
+        '["synthetic-private-canary"]',
+        b'{"d":"synthetic-private-canary\xff"}',
+    ],
+    ids=["document", "malformed-document", "array", "invalid-encoding"],
+)
+def test_structured_credentials_make_no_requests(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, source: str, credential: str | bytes
+) -> None:
+    async def scenario() -> None:
+        async with FakeGateway() as gateway:
+            directory = tmp_path / "runs"
+            directory.mkdir()
+            token_file = directory / hashlib.sha256(b"canary-run").hexdigest()
+            if isinstance(credential, bytes):
+                token_file.write_bytes(credential)
+                direct = credential.decode("latin1")
+            else:
+                token_file.write_text(credential, encoding="utf-8")
+                direct = credential
+            selected = replace(
+                config(gateway.base_url, tmp_path / "catalog.json", token="broader-fallback"),
+                environment="production",
+                token=direct if source == "direct" else "broader-fallback",
+                token_file=token_file if source == "file" else None,
+                run_token_directory=directory if source == "run" else None,
+            )
+            with use_execution_context(ProjectRunContext(None, None, job_ref="canary-run")):
+                for required in (True, False):
+                    with pytest.raises(GatewayError) as error:
+                        selected.auth_token(required=required)
+                    assert error.value.code == "unauthenticated"
+                    assert "synthetic-private-canary" not in str(error.value)
+                with pytest.raises(GatewayError):
+                    await asyncio.to_thread(RemoteRuntime, selected)
+            assert gateway.requests == []
+            assert "synthetic-private-canary" not in caplog.text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("source", ["run", "file"])
+@pytest.mark.parametrize("boundary", ["catalog", "preview", "output", "cancel"])
+def test_rotated_structured_credentials_stop_network_activity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    boundary: str,
+) -> None:
+    async def scenario() -> None:
+        directory = tmp_path / "runs"
+        directory.mkdir()
+        token_file = directory / hashlib.sha256(b"canary-run").hexdigest()
+        token_file.write_text("session-token", encoding="utf-8")
+        reached = asyncio.Event()
+        requests_at_rotation: list[tuple[str, str]] = []
+
+        class RotatingGateway(FakeGateway):
+            def rotate(self) -> None:
+                token_file.write_text('{"d":"synthetic-private-canary"', encoding="utf-8")
+                requests_at_rotation.extend(self.requests)
+                reached.set()
+
+            async def _submit(self, request: web.Request) -> web.Response:
+                response = await super()._submit(request)
+                if boundary == "preview":
+                    self.rotate()
+                return response
+
+            async def _poll(self, request: web.Request) -> web.Response:
+                response = await super()._poll(request)
+                if boundary in ("output", "cancel"):
+                    self.rotate()
+                return response
+
+        gateway = RotatingGateway()
+        async with gateway:
+            gateway.run_forever = boundary == "cancel"
+            selected = replace(
+                config(gateway.base_url, tmp_path / "catalog.json", token="broader-fallback"),
+                environment="production",
+                token_file=token_file,
+                run_token_directory=directory if source == "run" else None,
+            )
+            runtime = await asyncio.to_thread(RemoteRuntime, selected)
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            with use_execution_context(ProjectRunContext(None, None, job_ref="canary-run")):
+                if boundary == "catalog":
+                    gateway.rotate()
+                    with pytest.raises(GatewayError, match="not a bearer token"):
+                        await runtime.catalog.refresh(conditional=False)
+                elif boundary == "cancel":
+                    task = asyncio.create_task(
+                        runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "canary"})
+                    )
+                    await asyncio.wait_for(reached.wait(), 2)
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+                else:
+                    with pytest.raises(GatewayError, match="not a bearer token") as error:
+                        await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "canary"})
+                    assert "synthetic-private-canary" not in str(error.value)
+            assert reached.is_set()
+            assert gateway.requests == requests_at_rotation
+            assert "synthetic-private-canary" not in caplog.text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("token", ["opaque-AZaz09._~+/==", "header.payload.signature", "null"])
+def test_opaque_bearers_keep_working(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, token: str
+) -> None:
+    async def scenario() -> None:
+        async with FakeGateway() as gateway:
+            gateway.accepted_token = token
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog.json", token=token)
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "opaque"})
+            assert cast(AssetRef, result["image"]).read_bytes() == gateway.output_bytes
+            assert gateway.catalog_authorizations == [f"Bearer {token}"]
+            assert len(gateway.submissions) == 1
+            assert gateway.download_authorizations == [None, None]
+
+    asyncio.run(scenario())
+
+
+def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        async with FakeGateway() as gateway:
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog.json", token="")
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            data = b"chunked partner output" * 60_000
+            digest = digest_bytes(data)
+            descriptor = {
+                "digest": digest,
+                "size": len(data),
+                "mediaType": "image/png",
+                "downloadUrl": gateway.base_url + "/not-a-worker-download",
+            }
+            refused = False
+
+            async def operation(
+                name: str,
+                document: Mapping[str, object],
+                payload: bytes = b"",
+            ) -> tuple[dict[str, object], bytes]:
+                assert document["gateway"] == gateway.base_url and payload == b""
+                if refused:
+                    raise RuntimeError("synthetic-engine-private-canary")
+                if name == "submit":
+                    return {
+                        "job": {
+                            "jobId": "engine-job",
+                            "state": "succeeded",
+                            "outputs": {"image": descriptor},
+                        }
+                    }, b""
+                assert name == "read" and document["digest"] == digest
+                offset = cast(int, document["offset"])
+                return {"size": len(data)}, data[offset : offset + 1024 * 1024]
+
+            context = PartnerContext("native", None, partner_operation=operation)
+            with use_execution_context(context):
+                result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "bound"})
+                assert cast(AssetRef, result["image"]).read_bytes() == data
+                refused = True
+                with pytest.raises(GatewayError, match="engine refused") as error:
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "refused"})
+                assert "private-canary" not in str(error.value)
+            assert gateway.submissions == [] and gateway.download_authorizations == []
 
     asyncio.run(scenario())
 
