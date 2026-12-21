@@ -640,6 +640,26 @@ def test_save_image_writes_formats_names_metadata_and_captions(
     assert (tmp_path / "original_00001.png").is_file()
 
 
+def test_png_budget_is_per_frame_for_plain_and_edited_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_image.ported import image_file_tools
+
+    _mount(tmp_path, monkeypatch)
+    # Scale the 4K case and working budget down by the same area factor.
+    monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 512 * 1024**2 // 100)
+    pixels = np.zeros((4, 216, 384, 4), dtype=np.float32)
+    pixels[:, -1, -1] = [[i / 255, 0.5, 1, 0.25] for i in range(4)]
+    for name, source in (
+        ("plain", torch.from_numpy(pixels)),
+        ("edited", edited_image_from_array(pixels)),
+    ):
+        SaveImage.execute(images=source, format=Record("png", {}), filename_prefix=name)
+        for i in range(4):
+            with Image.open(tmp_path / f"{name}_{i + 1:05d}.png") as saved:
+                assert saved.getpixel((383, 215)) == (i, 128, 255, 64)
+
+
 @pytest.mark.parametrize(
     ("format", "depth", "repeats"),
     [
