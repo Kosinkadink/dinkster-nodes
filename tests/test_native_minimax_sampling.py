@@ -419,6 +419,14 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         (second,), _ = pool.backends(1)
         assert second.remaining == 40
     with ExitStack() as holds:
+        single = plan_for_invocation(
+            lambda _: pool.requests("cold", 100, 1, 7, None, 0, 90, 20, False),
+            invocation,
+            holds,
+        )[0]
+        # Fixed weights, tokenizer and one staging block, even with abundant RAM.
+        assert single.nbytes == single.required == 10 + 7 + 20
+    with ExitStack() as holds:
         plan_for_invocation(
             lambda _: pool.requests("encoder", 100, 1, 0, None, 0, 90, 20, False),
             invocation,
