@@ -1151,6 +1151,7 @@ class SaveVideo(Node):
             ),
             replacements=tuple(replacements),
             output_node=True,
+            emits_previews=True,
             idempotent=False,
         )
 
