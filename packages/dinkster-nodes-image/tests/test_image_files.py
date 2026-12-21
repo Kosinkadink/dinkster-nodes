@@ -317,6 +317,30 @@ def test_repeated_small_blends_keep_the_measured_storage_difference(
     asyncio.run(scenario())
 
 
+def test_single_and_folder_png_loads_budget_decoder_separately_from_retained_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_image.ported import image_file_tools
+
+    monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 6 * 1024**2)
+    for name in ("a.png", "b.png"):
+        Image.new("RGBA", (384, 216), (12, 34, 56, 77)).save(tmp_path / name)
+    table = _mount(tmp_path, monkeypatch)
+    single = LoadImage.execute(image=table.ref("mounts/images/a.png"))
+    listed = LoadImages.execute(place="mounts/images", limit=1)["load_as"]
+    batch = Record("batch", {})
+    grouped = LoadImages.execute(place="mounts/images", limit=1, load_as=batch)["load_as"]
+    for images, masks in (
+        (single["images"], single["mask"]),
+        (listed["images"][0], listed["masks"][0]),
+        (grouped["images"], grouped["masks"]),
+    ):
+        torch.testing.assert_close(images[0, -1, -1], torch.tensor([12, 34, 56, 77]) / 255)
+        assert masks[0, -1, -1].item() == pytest.approx(1 - 77 / 255)
+    with pytest.raises(ValueError, match="batch exceeds"):
+        LoadImages.execute(place="mounts/images", load_as=batch)
+
+
 def test_load_images_masks_follow_files_and_batch_fitting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -638,6 +662,26 @@ def test_save_image_writes_formats_names_metadata_and_captions(
         workflow=False,
     )
     assert (tmp_path / "original_00001.png").is_file()
+
+
+def test_png_budget_is_per_frame_for_plain_and_edited_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_image.ported import image_file_tools
+
+    _mount(tmp_path, monkeypatch)
+    # Scale the 4K case and working budget down by the same area factor.
+    monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 512 * 1024**2 // 100)
+    pixels = np.zeros((4, 216, 384, 4), dtype=np.float32)
+    pixels[:, -1, -1] = [[i / 255, 0.5, 1, 0.25] for i in range(4)]
+    for name, source in (
+        ("plain", torch.from_numpy(pixels)),
+        ("edited", edited_image_from_array(pixels)),
+    ):
+        SaveImage.execute(images=source, format=Record("png", {}), filename_prefix=name)
+        for i in range(4):
+            with Image.open(tmp_path / f"{name}_{i + 1:05d}.png") as saved:
+                assert saved.getpixel((383, 215)) == (i, 128, 255, 64)
 
 
 @pytest.mark.parametrize(
