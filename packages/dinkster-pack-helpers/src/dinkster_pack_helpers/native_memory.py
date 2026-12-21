@@ -17,6 +17,7 @@ from importlib import import_module
 from typing import Any, Protocol, cast
 
 from dinkster_api.v1 import (
+    FullReleaseResult,
     InvocationView,
     PressureSignal,
     ReservationRequest,
@@ -452,6 +453,27 @@ class NativePoolConsumer:
     def footprint(self, device: str) -> int:
         return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
 
+    async def full_release(self) -> FullReleaseResult:
+        return await asyncio.to_thread(self._full_release)
+
+    def _full_release(self) -> FullReleaseResult:
+        with self._reclaim_lock:
+            if any(self._active.values()):
+                return FullReleaseResult("busy")
+            # The resident pool owns live models. Only trim idle native pages;
+            # CUDA can retain its context after all model storage is gone.
+            for (physical, _), pool in self._pools().items():
+                if pool.backend is not None and pool.nbytes:
+                    self._trim(pool.backend, physical, pool.nbytes)
+            self._refresh_mappings()
+            return FullReleaseResult("complete")
+
+    @staticmethod
+    def _trim(backend: NativeBackend, physical: str, size: int) -> int:
+        if physical == "ram":
+            return backend.release_host_ram(size)
+        return backend.reclaim_vram(size)
+
     async def shed(self, pressure: PressureSignal) -> int:
         # Item-targeted requests belong to the resident pool's reference gates.
         if pressure.items is not None or pressure.bytes_needed <= 0:
@@ -472,10 +494,7 @@ class NativePoolConsumer:
                     continue
                 before = self.footprint(pressure.device)
                 remaining = pressure.bytes_needed - credited
-                if physical == "ram":
-                    reported = pool.backend.release_host_ram(remaining)
-                else:
-                    reported = pool.backend.reclaim_vram(remaining)
+                reported = self._trim(pool.backend, physical, remaining)
                 # Concurrent allocation can reduce the observed drop; unrelated
                 # release can increase it. Neither may inflate our reclaim credit.
                 after = self.footprint(pressure.device)
