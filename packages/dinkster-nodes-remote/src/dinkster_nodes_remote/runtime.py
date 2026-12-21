@@ -396,6 +396,27 @@ def _asset_target_atoms(expression: TypeExpr, *, inside_asset: bool = False) -> 
         yield from _asset_target_atoms(expression.element, inside_asset=inside_asset)
 
 
+def _output_identity(value: object, *, output_map: bool = False) -> object:
+    """Only signed links and their expiry may change when recovering outputs."""
+    if _is_string_mapping(value):
+        asset = (
+            not output_map
+            and isinstance(value.get("digest"), str)
+            and type(value.get("size")) is int
+            and cast("int", value["size"]) >= 0
+            and isinstance(value.get("downloadUrl"), str)
+            and isinstance(value.get("mediaType", "application/octet-stream"), str)
+        )
+        return {
+            key: _output_identity(child)
+            for key, child in value.items()
+            if not (asset and key in ("downloadUrl", "expiresAt"))
+        }
+    if isinstance(value, list):
+        return [_output_identity(child) for child in cast("list[object]", value)]
+    return type(value), value
+
+
 class RemoteRuntime:
     def __init__(self, config: RemoteConfig) -> None:
         self.config = config
@@ -711,6 +732,13 @@ class RemoteRuntime:
                             )
                         writer.commit()
             except httpx.HTTPError as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403:
+                    raise GatewayError(
+                        "download_url_invalid",
+                        "gateway",
+                        False,
+                        f"{subject} download link is no longer valid.",
+                    ) from exc
                 if attempt >= self.config.max_retries:
                     raise GatewayError(
                         "download_failed", "gateway", True, f"{subject} download failed: {exc}"
@@ -833,6 +861,68 @@ class RemoteRuntime:
             ]
         return value
 
+    async def _ingest_outputs(
+        self,
+        client: httpx.AsyncClient,
+        vault: AssetVault,
+        token: Callable[[], str],
+        job: Mapping[str, object],
+    ) -> Mapping[str, object]:
+        original = job
+        for attempt in range(self.config.max_retries + 1):
+            outputs = job.get("outputs")
+            if outputs is None and "outputs" in job:
+                raise GatewayError(
+                    "result_unavailable",
+                    "gateway",
+                    False,
+                    "The remote job succeeded, but its temporary results are no longer available. "
+                    "Recovery will not submit another paid job.",
+                )
+            if not _is_string_mapping(outputs):
+                raise GatewayError(
+                    "malformed_output",
+                    "gateway",
+                    False,
+                    "Succeeded remote job returned no output mapping.",
+                )
+            if _output_identity(outputs, output_map=True) != _output_identity(
+                original.get("outputs"), output_map=True
+            ):
+                raise GatewayError(
+                    "output_identity_mismatch",
+                    "gateway",
+                    False,
+                    "Recovered remote outputs changed their original identity or digest.",
+                )
+            try:
+                return {
+                    name: await self._ingest_output(client, vault, value, name)
+                    for name, value in outputs.items()
+                }
+            except GatewayError as exc:
+                if exc.code != "download_url_invalid" or attempt >= self.config.max_retries:
+                    raise
+            response = await self._request(
+                client,
+                "GET",
+                f"{self.config.gateway_base}/v1/jobs/{original['jobId']}",
+                token,
+            )
+            job = _json(response, "job recovery response")
+            if (
+                job.get("jobId") != original["jobId"]
+                or job.get("projectId") != original.get("projectId")
+                or job.get("state") != "succeeded"
+            ):
+                raise GatewayError(
+                    "job_identity_mismatch",
+                    "gateway",
+                    False,
+                    "Recovery changed the original job, project or successful state.",
+                )
+        raise AssertionError("output recovery retry loop exhausted")
+
     async def _cancel_job(
         self, client: httpx.AsyncClient, token: Callable[[], str], job_id: str
     ) -> None:
@@ -954,18 +1044,7 @@ class RemoteRuntime:
                     )
                     state = job.get("state")
                     if state == "succeeded":
-                        outputs = job.get("outputs")
-                        if not _is_string_mapping(outputs):
-                            raise GatewayError(
-                                "malformed_output",
-                                "gateway",
-                                False,
-                                "Succeeded remote job returned no output mapping.",
-                            )
-                        return {
-                            name: await self._ingest_output(client, vault, value, name)
-                            for name, value in outputs.items()
-                        }
+                        return await self._ingest_outputs(client, vault, token, job)
                     if state == "failed":
                         error = _gateway_error_from_mapping(job.get("error", {}))
                         if error.code in (

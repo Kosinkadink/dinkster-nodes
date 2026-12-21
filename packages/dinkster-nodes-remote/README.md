@@ -5,6 +5,29 @@ current `NodeSchema` catalog, exposes valid `dinkster.remote.*` nodes, uploads
 asset inputs, submits authenticated jobs, forwards progress and previews, and
 verifies downloaded output digests before adding them to Dinkster's asset vault.
 
+If an output download link returns HTTP 403, the invocation reads the original
+job through authenticated `GET /v1/jobs/{jobId}` to renew its links. Recovery
+rereads the current project-run credentials, verifies the original job, project,
+successful state and complete nested output identity, and still verifies each
+download's size and digest. Only download URLs and their expiry may change.
+Recovery allows at most `DINKSTER_REMOTE_MAX_RETRIES` refreshes (default three);
+each GET and download also uses the existing bounded transport retry budget.
+It never submits or continues a job to recover results. A succeeded job with
+`outputs: null` reports non-retryable `result_unavailable` with the original job
+ID: temporary result access has ended, but the paid job remains successful.
+
+Recovery currently lasts only for the active invocation. Cross-restart recovery
+still needs a durable host-owned receipt binding the local run and node
+invocation to its gateway environment, account/project, original remote job ID,
+and known output identities. The host must durably record submission intent and
+the returned job ID, reacquire project-scoped credentials, and resume through
+authenticated job reads without generating a new submission or idempotency key.
+A crash before recording the response also needs authenticated reconciliation
+of the ambiguous submission; it must not silently replay outside the submission
+idempotency window.
+Persisting signed URLs or bearer tokens is not a recovery strategy. Automatic
+workflow reruns are separate new invocations and can submit new paid jobs.
+
 Public catalogs are cached under the pack scratch directory and bound to their
 catalog endpoint. Cache files are separated by expected environment and endpoints,
 so switching between production and QA preserves each public catalog independently.
