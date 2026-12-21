@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module
 from typing import Any, Protocol, cast
 
@@ -39,6 +39,7 @@ class _NativePlan:
     minimum_persistent: int
     projection: int
     initial: dict[int, int]
+    backends: dict[int, NativeBackend] = field(default_factory=dict)
 
 
 _layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
@@ -285,8 +286,12 @@ class NativePoolConsumer:
         """Apply this invocation's grants even when the model is already resident."""
         runtime = import_module("dinkster_runtime")
         staging, cache = staging_budget()
+        plan = _layout.get()
 
         def acquire(ordinal: int) -> Any:
+            # Text and frame encoders in a reference node spend one grant.
+            if plan is not None and ordinal in plan.backends:
+                return plan.backends[ordinal]
             limit = self.device_budget(ordinal)
 
             def create() -> Any:
@@ -304,8 +309,10 @@ class NativePoolConsumer:
             )
             if limit is not None:
                 backend.resize_budget(limit)
-                # Every rank stages blocks, but only the primary fills the shared cache.
+                # Only the primary rank can retain shared blocks.
                 backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
+                if plan is not None:
+                    plan.backends[ordinal] = backend
             self.track(backend, shared=True)
             return backend
 

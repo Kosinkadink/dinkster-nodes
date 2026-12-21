@@ -333,6 +333,12 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         _handle = object()
         allocated_vmm_bytes = 540
 
+        def resize_budget(self, limit):
+            self.limit = limit
+
+        def set_host_staging(self, staging, cache):
+            self.remaining = cache
+
         @staticmethod
         def idle_context_bytes(ordinal):
             return 35
@@ -406,6 +412,12 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         )[0]
         assert not protected
         assert (request.required, request.nbytes, request.reusable_bytes) == (60, 200, 75)
+        monkeypatch.setattr(native_memory, "obtain_resident", lambda *args, **kwargs: backend)
+        (first,), _ = pool.backends(1)
+        assert first.remaining == 140
+        first.remaining -= 100
+        (second,), _ = pool.backends(1)
+        assert second.remaining == 40
     with ExitStack() as holds:
         plan_for_invocation(
             lambda _: pool.requests("encoder", 100, 1, 0, None, 0, 90, 20, False),
@@ -416,6 +428,8 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         assert pool.device_budget(0) == grant + 400
         backend.allocated_vmm_bytes = 540
         assert pool.device_budget(0) == grant + 400
+        (next_call,), _ = pool.backends(1)
+        assert next_call.remaining == 0
         with pytest.raises(MemoryError, match="outside the native allocation plan"):
             pool.device_budget(1)
     assert pool.device_budget(0) == 8 << 30
