@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
+    MirrorBinding,
     Node,
     NodeSchema,
     NumberChain,
@@ -1696,12 +1697,13 @@ class ImageInfo(Node):
             "dinkster.image.info",
             display_name="Image Info",
             category="image/size",
+            mirror_bindings={"original": MirrorBinding("image")},
             search_terms=("Get Image Size", "dimensions", "resolution"),
             body=(
                 Input("image", MEDIA, accepts_edits=True),
                 *(Output(name, INT) for name in ("width", "height", "count")),
                 *(Output(name, FLOAT) for name in ("ratio", "megapixels", "average")),
-                Output("image", MEDIA),
+                Output("image", MEDIA, mirror=Formula("original")),
             ),
         )
         return replace(
