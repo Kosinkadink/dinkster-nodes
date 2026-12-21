@@ -16,6 +16,7 @@ from dinkster_api.v1 import (
     Section,
     initialize_inference_process,
     materialize_latent,
+    needed_outputs,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
@@ -66,11 +67,13 @@ def _outputs(
     latent: dict[str, object],
     public_samples: object,
     samples: object,
-    x0_output: Mapping[str, object],
+    x0_output: Mapping[str, object] | None,
 ) -> Mapping[str, object]:
     output = dict(latent)
     sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
+    if x0_output is None:
+        return {"output": output}
     if "x0" not in x0_output:
         return {"output": output, "denoised_output": output}
     denoised = dict(output)
@@ -210,7 +213,10 @@ class SamplerCustomAdvanced(Node):
         latent, public_samples, samples, noise_mask = _prepare_latent(
             guider.model_patcher, latent_image
         )
-        x0_output: dict[str, object] = {}
+        needed = needed_outputs()
+        x0_output: dict[str, object] | None = (
+            {} if needed is None or "denoised_output" in needed else None
+        )
         with sampling_callback(x0_output) as callback:
             sampled = guider.sample(
                 to_runtime(noise.generate_noise(latent)),

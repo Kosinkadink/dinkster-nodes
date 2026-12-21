@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from dinkster_api.v1 import (
+    BooleanWidget,
     Input,
     Node,
     NodeSchema,
@@ -17,6 +18,7 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
@@ -66,6 +68,11 @@ class _EmptyNoise:
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
 
 
+def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:
+    # Stochastic samplers still use the seed when the initial noise is zero.
+    return _RandomNoise(seed) if add_noise else _EmptyNoise(seed)
+
+
 class RandomNoise(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -82,6 +89,12 @@ class RandomNoise(Node):
                         after_run="fixed",
                         seed=True,
                     ),
+                    Input(
+                        "add_noise",
+                        _BOOLEAN,
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
                     Output("NOISE", _NOISE),
                 ),
                 display_name="Random Noise",
@@ -90,8 +103,8 @@ class RandomNoise(Node):
         )
 
     @classmethod
-    def execute(cls, *, noise_seed: int) -> Mapping[str, object]:
-        return cls.outputs(NOISE=_RandomNoise(noise_seed))
+    def execute(cls, *, noise_seed: int, add_noise: bool = True) -> Mapping[str, object]:
+        return cls.outputs(NOISE=seeded_noise(noise_seed, add_noise))
 
 
 class DisableNoise(Node):
