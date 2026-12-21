@@ -25,7 +25,7 @@ from .deflicker import VideoDeflicker
 from .interpolation import FrameInterpolate
 from .interpolation_loader import FrameInterpolationModelLoader
 from .optical_flow import OpticalFlowLoader
-from .video_components import ConcatenateVideo, CreateVideo, PreviewVideo
+from .video_components import ConcatenateVideo, CreateVideo
 from .video_edits import (
     ChangeVideoRate,
     OrientVideo,
@@ -49,7 +49,6 @@ NODES = (
     LoadVideo,
     OpticalFlowLoader,
     OrientVideo,
-    PreviewVideo,
     RepeatVideo,
     ReverseVideo,
     SaveVideo,
