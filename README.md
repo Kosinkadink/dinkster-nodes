@@ -1,9 +1,9 @@
 # dinkster-nodes
 
 First-party Dinkster node packs and their shared helper library. The development
-lock builds the engine and API from the same commit so native workers can
-reclaim memory. Publication and upstream compatibility checks use the release
-wheels pinned under `tool.dinkster.published` in `pyproject.toml`.
+lock installs matching engine, API and supervisor release wheels. Publication
+and upstream compatibility checks use the same release pinned under
+`tool.dinkster.published` in `pyproject.toml`.
 
 ## Development
 
