@@ -3,12 +3,6 @@
     "dinkster.models.vae_compute_dtype": {
       "displayName": "VAE Calculation Format"
     },
-    "dinkster.models.model_merge_moss_image": {
-      "displayName": "Merge MOSS Image Models"
-    },
-    "dinkster.models.model_merge_minimax_h3": {
-      "displayName": "Merge MiniMax H3 Models"
-    },
     "dinkster.models.u_net_self_attention_multiply": {
       "displayName": "UNet Self Attention Multiply"
     },
@@ -48,56 +42,8 @@
     "dinkster.models.clip_merge_add": {
       "displayName": "CLIP Merge Add"
     },
-    "dinkster.models.model_merge_blocks": {
+    "dinkster.models.model_merge_blocks_v2": {
       "displayName": "Model Merge Blocks"
-    },
-    "dinkster.models.model_merge_sd1": {
-      "displayName": "Model Merge SD1"
-    },
-    "dinkster.models.model_merge_sd2": {
-      "displayName": "Model Merge SD2"
-    },
-    "dinkster.models.model_merge_sdxl": {
-      "displayName": "Model Merge SDXL"
-    },
-    "dinkster.models.model_merge_sd3_2_b": {
-      "displayName": "Model Merge SD3 2B"
-    },
-    "dinkster.models.model_merge_auraflow": {
-      "displayName": "Model Merge AuraFlow"
-    },
-    "dinkster.models.model_merge_flux1": {
-      "displayName": "Model Merge Flux 1"
-    },
-    "dinkster.models.model_merge_sd35_large": {
-      "displayName": "Model Merge SD3.5 Large"
-    },
-    "dinkster.models.model_merge_mochi_preview": {
-      "displayName": "Model Merge Mochi Preview"
-    },
-    "dinkster.models.model_merge_ltxv": {
-      "displayName": "Model Merge LTXV"
-    },
-    "dinkster.models.model_merge_cosmos7_b": {
-      "displayName": "Model Merge Cosmos 7B"
-    },
-    "dinkster.models.model_merge_cosmos14_b": {
-      "displayName": "Model Merge Cosmos 14B"
-    },
-    "dinkster.models.model_merge_wan2_1": {
-      "displayName": "Model Merge Wan 2.1"
-    },
-    "dinkster.models.model_merge_cosmos_predict2_2_b": {
-      "displayName": "Model Merge Cosmos Predict2 2B"
-    },
-    "dinkster.models.model_merge_cosmos_predict2_14_b": {
-      "displayName": "Model Merge Cosmos Predict2 14B"
-    },
-    "dinkster.models.model_merge_qwen_image": {
-      "displayName": "Model Merge Qwen Image"
-    },
-    "dinkster.models.model_merge_krea2": {
-      "displayName": "Model Merge Krea 2"
     },
     "dinkster.models.model_sampling_discrete": {
       "displayName": "Model Sampling Discrete"
@@ -343,56 +289,8 @@
     "dinkster.models.clip_merge_add": [
       "CLIPMergeAdd"
     ],
-    "dinkster.models.model_merge_blocks": [
+    "dinkster.models.model_merge_blocks_v2": [
       "ModelMergeBlocks"
-    ],
-    "dinkster.models.model_merge_sd1": [
-      "ModelMergeSD1"
-    ],
-    "dinkster.models.model_merge_sd2": [
-      "ModelMergeSD2"
-    ],
-    "dinkster.models.model_merge_sdxl": [
-      "ModelMergeSDXL"
-    ],
-    "dinkster.models.model_merge_sd3_2_b": [
-      "ModelMergeSD3_2B"
-    ],
-    "dinkster.models.model_merge_auraflow": [
-      "ModelMergeAuraflow"
-    ],
-    "dinkster.models.model_merge_flux1": [
-      "ModelMergeFlux1"
-    ],
-    "dinkster.models.model_merge_sd35_large": [
-      "ModelMergeSD35_Large"
-    ],
-    "dinkster.models.model_merge_mochi_preview": [
-      "ModelMergeMochiPreview"
-    ],
-    "dinkster.models.model_merge_ltxv": [
-      "ModelMergeLTXV"
-    ],
-    "dinkster.models.model_merge_cosmos7_b": [
-      "ModelMergeCosmos7B"
-    ],
-    "dinkster.models.model_merge_cosmos14_b": [
-      "ModelMergeCosmos14B"
-    ],
-    "dinkster.models.model_merge_wan2_1": [
-      "ModelMergeWAN2_1"
-    ],
-    "dinkster.models.model_merge_cosmos_predict2_2_b": [
-      "ModelMergeCosmosPredict2_2B"
-    ],
-    "dinkster.models.model_merge_cosmos_predict2_14_b": [
-      "ModelMergeCosmosPredict2_14B"
-    ],
-    "dinkster.models.model_merge_qwen_image": [
-      "ModelMergeQwenImage"
-    ],
-    "dinkster.models.model_merge_krea2": [
-      "ModelMergeKrea2"
     ],
     "dinkster.models.model_sampling_discrete": [
       "ModelSamplingDiscrete"

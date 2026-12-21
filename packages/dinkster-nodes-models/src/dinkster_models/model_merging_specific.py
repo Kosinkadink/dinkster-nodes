@@ -305,3 +305,25 @@ class ModelMergeMiniMaxH3(ModelMergeBlocks):
         "final_layer.video_out.",
         "final_layer.audio_out.",
     )
+
+
+MERGE_LAYOUTS = (
+    ModelMergeSD1,
+    ModelMergeSD2,
+    ModelMergeSDXL,
+    ModelMergeSD3_2B,
+    ModelMergeAuraflow,
+    ModelMergeFlux1,
+    ModelMergeSD35_Large,
+    ModelMergeMochiPreview,
+    ModelMergeLTXV,
+    ModelMergeCosmos7B,
+    ModelMergeCosmos14B,
+    ModelMergeWAN2_1,
+    ModelMergeCosmosPredict2_2B,
+    ModelMergeCosmosPredict2_14B,
+    ModelMergeQwenImage,
+    ModelMergeKrea2,
+    ModelMergeMOSSImage,
+    ModelMergeMiniMaxH3,
+)
