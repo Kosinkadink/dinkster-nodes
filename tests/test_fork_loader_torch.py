@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from dinkster_api.v1 import AbsentOutput
+from dinkster_api.v1 import AbsentOutput, Item, Members
 
 torch = cast("Any", pytest.importorskip("torch"))
 
@@ -20,9 +20,9 @@ from dinkster_assets import (  # noqa: E402
     digest_file,
 )
 from dinkster_inference_wire.process import initialize_inference_process  # noqa: E402
+from dinkster_models.clip_loaders import OrderedCLIPLoader  # noqa: E402
 from dinkster_models.model_file_loaders import (  # noqa: E402
     CheckpointLoaderSimple,
-    CLIPLoader,
     UNETLoader,
 )
 from dinkster_models.model_selections import VAELoader  # noqa: E402
@@ -210,7 +210,9 @@ def test_native_clip_real_checkpoint(tmp_path: Path, vault_backed: bool) -> None
     torch.save(state, path)
     assert path.stat().st_size < 100_000
     asset = _asset(path, "model/text-encoder", vault_backed)
-    loaded = CLIPLoader.execute(clip_name=asset, type="stable_diffusion", device="cpu")
+    loaded = OrderedCLIPLoader.execute(
+        encoders=Members((Item("1", asset),)), type="stable_diffusion", device="cpu"
+    )
     clip = cast("Any", loaded["CLIP"])
     transformer = clip.cond_stage_model.clip_l.transformer
     assert torch.equal(transformer.text_model.final_layer_norm.bias, bias)
