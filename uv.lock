@@ -997,7 +997,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-audio"
-version = "0.0.11"
+version = "0.0.12"
 source = { editable = "packages/dinkster-nodes-audio" }
 dependencies = [
     { name = "av" },
@@ -1166,7 +1166,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-image"
-version = "0.0.40"
+version = "0.0.41"
 source = { editable = "packages/dinkster-nodes-image" }
 dependencies = [
     { name = "av" },
@@ -1729,7 +1729,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-video"
-version = "0.0.23"
+version = "0.0.24"
 source = { editable = "packages/dinkster-nodes-video" }
 dependencies = [
     { name = "av" },
