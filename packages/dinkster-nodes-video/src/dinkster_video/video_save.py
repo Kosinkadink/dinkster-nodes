@@ -31,6 +31,7 @@ from dinkster_api.v1 import (
     InputFamilyMapping,
     InputFamilyMember,
     MappingSource,
+    MirrorBinding,
     MountSnapshotWriter,
     MountWidget,
     Node,
@@ -951,6 +952,7 @@ class SaveVideo(Node):
             node_type="dinkster.video.save_video",
             display_name="Save Video",
             category="video",
+            mirror_bindings={"original": MirrorBinding("video")},
             search_terms=(
                 "image",
                 "video",
@@ -1145,10 +1147,11 @@ class SaveVideo(Node):
                         *encoding_rows("format", ("avif",)),
                     ),
                 ),
-                Output("result", TypeExpr.variable("T"), preview=True),
+                Output("result", TypeExpr.variable("T"), preview=True, mirror=Formula("original")),
             ),
             replacements=tuple(replacements),
             output_node=True,
+            emits_previews=True,
             idempotent=False,
         )
 

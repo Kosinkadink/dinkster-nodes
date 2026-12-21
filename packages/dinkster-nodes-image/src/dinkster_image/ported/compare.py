@@ -15,9 +15,11 @@ from dinkster_api.v1 import (
     VIDEO_TYPE,
     CustomWidgetDescriptor,
     Editor,
+    Formula,
     Group,
     Input,
     MappingSource,
+    MirrorBinding,
     Node,
     NodeSchema,
     Numbered,
@@ -43,6 +45,7 @@ class NativeImageCompare(Node):
         schema = NodeSchema(
             node_type="dinkster.image.image_compare",
             display_name="Compare",
+            mirror_bindings={"left": MirrorBinding("image_a"), "right": MirrorBinding("image_b")},
             search_terms=("Compare Images", "compare masks", "compare audio", "compare video"),
             category="image",
             replacements=(
@@ -116,9 +119,16 @@ class NativeImageCompare(Node):
             ),
             body=(
                 Input("image_a", TypeExpr.variable("a", _MEDIA), required=False),
-                Output("image_a", TypeExpr.variable("a", _MEDIA), optional=True),
+                Output(
+                    "image_a", TypeExpr.variable("a", _MEDIA), optional=True, mirror=Formula("left")
+                ),
                 Input("image_b", TypeExpr.variable("b", _MEDIA), required=False),
-                Output("image_b", TypeExpr.variable("b", _MEDIA), optional=True),
+                Output(
+                    "image_b",
+                    TypeExpr.variable("b", _MEDIA),
+                    optional=True,
+                    mirror=Formula("right"),
+                ),
                 Editor(
                     "comparison",
                     CustomWidgetDescriptor(
