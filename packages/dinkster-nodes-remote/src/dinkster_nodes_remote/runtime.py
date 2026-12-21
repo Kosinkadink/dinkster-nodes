@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import math
 import os
+import re
 import socket
 import time
 import uuid
@@ -214,12 +215,13 @@ class RemoteConfig:
         )
 
     def auth_token(self, *, required: bool = True) -> str:
+        token = self.token
         token_file = self.token_file
         if self.run_token_directory is not None:
-            if not required:
-                return ""
             job_ref = getattr(current_execution_context(), "job_ref", None)
             if not isinstance(job_ref, str) or not job_ref:
+                if not required:
+                    return ""
                 raise GatewayError(
                     "unauthenticated", "client", False, "Remote nodes require a project-bound run."
                 )
@@ -227,23 +229,31 @@ class RemoteConfig:
         if token_file is not None:
             try:
                 token = token_file.read_text(encoding="utf-8").strip()
-            except OSError as exc:
-                if not required:
+            except (OSError, UnicodeError) as exc:
+                if not required and isinstance(exc, OSError):
                     return ""
                 raise GatewayError(
                     "unauthenticated",
                     "client",
                     False,
-                    f"The remote session token could not be read: {exc}",
-                ) from exc
-            if token or not required:
-                return token
+                    "The remote session token could not be read.",
+                ) from None
+            if not token and required:
+                raise GatewayError(
+                    "unauthenticated", "client", False, "The remote session token file is empty."
+                )
+        elif not token and required:
             raise GatewayError(
-                "unauthenticated", "client", False, "The remote session token file is empty."
+                "unauthenticated", "client", False, "No remote session token is set."
             )
-        if self.token or not required:
-            return self.token
-        raise GatewayError("unauthenticated", "client", False, "No remote session token is set.")
+        # RFC 6750 b64token allows opaque bearers, never structured credential documents.
+        if token and re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) is None:
+            raise GatewayError(
+                "unauthenticated", "client", False, "The remote credential is not a bearer token."
+            )
+        if self.run_token_directory is not None and not required:
+            return ""
+        return token
 
 
 class GatewayError(RuntimeError):
@@ -451,6 +461,27 @@ class RemoteRuntime:
         if await self.catalog.refresh(conditional=False) is not None:
             self._force_reload.set()
 
+    def _partner_operation(self):
+        return getattr(current_execution_context(), "partner_operation", None)
+
+    async def _partner_call(
+        self,
+        operation: str,
+        document: Mapping[str, object],
+        payload: bytes = b"",
+    ) -> tuple[dict[str, object], bytes]:
+        callback = self._partner_operation()
+        if callback is None:
+            raise GatewayError("unauthenticated", "client", False, "No partner operation is bound.")
+        try:
+            return await callback(
+                operation, {"gateway": self.config.gateway_base, **document}, payload
+            )
+        except (RuntimeError, ValueError, TimeoutError):
+            raise GatewayError(
+                "policy_denied", "engine", False, "The engine refused this partner operation."
+            ) from None
+
     async def _request(
         self,
         client: httpx.AsyncClient,
@@ -463,6 +494,15 @@ class RemoteRuntime:
         extra_headers: Mapping[str, str] | None = None,
         accepted: Sequence[int] = (200,),
     ) -> httpx.Response:
+        if self._partner_operation() is not None:
+            base = f"{self.config.gateway_base}/v1/jobs"
+            if method == "POST" and url == base and json_body is not None:
+                result, _ = await self._partner_call("submit", {"submission": dict(json_body)})
+            elif method == "GET" and url.startswith(base + "/"):
+                result, _ = await self._partner_call("poll", {"jobId": url[len(base) + 1 :]})
+            else:
+                raise GatewayError("policy_denied", "client", False, "Unsupported partner request.")
+            return httpx.Response(200, json=result)
         authentication_retried = False
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
@@ -533,6 +573,28 @@ class RemoteRuntime:
     async def _upload_asset(
         self, client: httpx.AsyncClient, token: Callable[[], str], asset: AssetRef
     ) -> None:
+        if self._partner_operation() is not None:
+            offset = 0
+            async for chunk in self._asset_content(asset):
+                await self._partner_call(
+                    "upload",
+                    {
+                        "digest": asset.digest,
+                        "offset": offset,
+                        "final": False,
+                    },
+                    chunk,
+                )
+                offset += len(chunk)
+            await self._partner_call(
+                "upload",
+                {
+                    "digest": asset.digest,
+                    "offset": offset,
+                    "final": True,
+                },
+            )
+            return
         response = await self._request(
             client,
             "POST",
@@ -646,8 +708,29 @@ class RemoteRuntime:
         subject: str,
     ) -> bytes:
         url, expected, expected_size = self._download_identity(descriptor, subject)
+        if self._partner_operation() is not None:
+            data = bytearray()
+            while len(data) < expected_size:
+                _ensure_running()
+                reply, chunk = await self._partner_call(
+                    "read",
+                    {
+                        "digest": expected,
+                        "offset": len(data),
+                    },
+                )
+                if reply.get("size") != expected_size or not chunk:
+                    raise AssetError("Partner output returned incomplete bytes")
+                data.extend(chunk)
+                if len(data) > expected_size:
+                    raise AssetError("Partner output exceeds its declared size")
+            downloaded = bytes(data)
+            if digest_bytes(downloaded) != expected:
+                raise AssetError("Partner output digest mismatch")
+            return downloaded
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
+            self.config.auth_token()
             try:
                 data = bytearray()
                 async with client.stream("GET", url) as response:
@@ -689,8 +772,15 @@ class RemoteRuntime:
         subject: str,
     ) -> None:
         url, expected, expected_size = self._download_identity(descriptor, subject)
+        if self._partner_operation() is not None:
+            data = await self._download_bytes(client, descriptor, subject=subject)
+            with vault.writer(expected) as writer:
+                writer.write(data)
+                writer.commit()
+            return
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
+            self.config.auth_token()
             try:
                 size = 0
                 async with client.stream("GET", url) as response:
@@ -837,6 +927,9 @@ class RemoteRuntime:
         self, client: httpx.AsyncClient, token: Callable[[], str], job_id: str
     ) -> None:
         with contextlib.suppress(Exception):
+            if self._partner_operation() is not None:
+                await self._partner_call("cancel", {"jobId": job_id})
+                return
             await client.delete(
                 f"{self.config.gateway_base}/v1/jobs/{job_id}",
                 headers={"Authorization": f"Bearer {token()}"},
@@ -871,7 +964,8 @@ class RemoteRuntime:
                 "No remote gateway base URL is configured.",
             )
         token = self.config.auth_token
-        token()
+        if self._partner_operation() is None:
+            token()
         vault_root = os.environ.get("DINKSTER_ASSET_VAULT", "")
         if not vault_root:
             raise GatewayError(

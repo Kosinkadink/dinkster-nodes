@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-nodes-remote"
-version = "0.0.19"
+version = "0.0.21"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 node-source = "remote-gateway-catalog"
