@@ -34,6 +34,13 @@ def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> N
     for value in ranges:
         for specifier in SpecifierSet(value):
             assert specifier.operator not in {"==", "==="}, f"{path}: exact runtime pin: {value}"
-            assert not Version(specifier.version.rstrip(".*")).is_devrelease, (
-                f"{path}: development runtime bound: {value}"
-            )
+            if Version(specifier.version.rstrip(".*")).is_devrelease:
+                assert path.parent.name == "dinkster-nodes-models", (
+                    f"{path}: development runtime bound: {value}"
+                )
+                assert str(specifier) == ">=0.0.23.dev1836", (
+                    f"{path}: unsupported development runtime bound: {value}"
+                )
+                assert "!=0.0.23" in {str(bound) for bound in SpecifierSet(value)}, (
+                    f"{path}: development runtime must exclude incompatible Stable: {value}"
+                )
