@@ -1,11 +1,11 @@
 [project]
 name = "dinkster-utilities"
-version = "0.0.27"
+version = "0.0.28"
 description = "Dinkster primitive, logic, list and loop nodes"
 requires-python = ">=3.12"
 dependencies = [
     "dinkster-pack-helpers>=0.0.18,<1",
-    "dinkster-api>=0.0.21,<0.1",
+    "dinkster-api>=0.0.23.dev1817,!=0.0.23,<0.1",
     "simpleeval==1.0.8",
 ]
 
