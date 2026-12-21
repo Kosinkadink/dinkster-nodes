@@ -21,11 +21,8 @@
     "dinkster.models.lazy_cache": {
       "displayName": "LazyCache"
     },
-    "dinkster.models.triple_clip_loader": {
-      "displayName": "Load CLIP (Triple)"
-    },
-    "dinkster.models.quadruple_clip_loader": {
-      "displayName": "Load CLIP (Quadruple)"
+    "dinkster.models.load_clip": {
+      "displayName": "Load CLIP"
     },
     "dinkster.models.model_merge_simple": {
       "displayName": "Model Merge Simple"
@@ -198,12 +195,6 @@
     "dinkster.models.unet_loader": {
       "displayName": "Load Diffusion Model"
     },
-    "dinkster.models.clip_loader": {
-      "displayName": "Load CLIP"
-    },
-    "dinkster.models.dual_clip_loader": {
-      "displayName": "Load CLIP (Dual)"
-    },
     "dinkster.models.clip_vision_loader": {
       "displayName": "Load CLIP Vision"
     },
@@ -265,10 +256,10 @@
     "dinkster.models.lazy_cache": [
       "LazyCache"
     ],
-    "dinkster.models.triple_clip_loader": [
-      "TripleCLIPLoader"
-    ],
-    "dinkster.models.quadruple_clip_loader": [
+    "dinkster.models.load_clip": [
+      "CLIPLoader",
+      "DualCLIPLoader",
+      "TripleCLIPLoader",
       "QuadrupleCLIPLoader"
     ],
     "dinkster.models.model_merge_simple": [
@@ -469,12 +460,6 @@
     ],
     "dinkster.models.unet_loader": [
       "UNETLoader"
-    ],
-    "dinkster.models.clip_loader": [
-      "CLIPLoader"
-    ],
-    "dinkster.models.dual_clip_loader": [
-      "DualCLIPLoader"
     ],
     "dinkster.models.clip_vision_loader": [
       "CLIPVisionLoader"

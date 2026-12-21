@@ -69,7 +69,7 @@ __all__ = [
 ]
 
 
-_CLIP_TYPES = (
+CLIP_TYPES = (
     "stable_diffusion",
     "stable_cascade",
     "sd3",
@@ -106,7 +106,7 @@ _CLIP_TYPES = (
 )
 
 
-_DUAL_CLIP_TYPES = (
+DUAL_CLIP_TYPES = (
     "sdxl",
     "sd3",
     "flux",
@@ -668,7 +668,7 @@ class CLIPLoader(Node):
                 description=_CLIP_DESCRIPTION,
                 body=(
                     _asset("clip_name", "model/text-encoder", label="CLIP"),
-                    _combo("type", _CLIP_TYPES, "stable_diffusion"),
+                    _combo("type", CLIP_TYPES, "stable_diffusion"),
                     Section(
                         "advanced",
                         label="Advanced",
@@ -724,7 +724,7 @@ class DualCLIPLoader(Node):
                 body=(
                     _asset("clip_name1", "model/text-encoder", label="CLIP 1"),
                     _asset("clip_name2", "model/text-encoder", label="CLIP 2"),
-                    _combo("type", _DUAL_CLIP_TYPES, "sdxl"),
+                    _combo("type", DUAL_CLIP_TYPES, "sdxl"),
                     Section(
                         "advanced",
                         label="Advanced",
