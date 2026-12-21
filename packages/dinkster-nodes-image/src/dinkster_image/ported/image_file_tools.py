@@ -64,29 +64,34 @@ def image_writer() -> AssetWriter:
     return AssetWriter(MountSnapshotWriter(snapshot))
 
 
-def _check_dimensions(width: int, height: int) -> None:
+def _check_dimensions(width: int, height: int, *, bytes_per_pixel: int = 96) -> None:
     if min(width, height) < 1 or max(width, height) > _MAX_IMAGE_DIMENSION:
         raise ValueError(f"image dimensions must be between 1 and {_MAX_IMAGE_DIMENSION}")
-    # Float RGB/mask lists and stack outputs coexist with Pillow and conversion scratch.
-    if width * height * 96 > IMAGE_WORKING_SET_LIMIT_BYTES:
+    if width * height * bytes_per_pixel > IMAGE_WORKING_SET_LIMIT_BYTES:
         raise ValueError("decoded image exceeds the image working-set limit")
 
 
-def image_batch(
-    images: Any, *, channels: tuple[int, ...] = (1, 3, 4), allow_empty: bool = False
-) -> Any:
+def check_save_shape(shape: Sequence[int | None], *, png: bool) -> None:
+    if len(shape) != 4 or shape[3] not in (1, 3, 4):
+        raise ValueError("images must be a [B,H,W,1|3|4] batch")
+    count, height, width, _ = shape
+    if count is None or height is None or width is None:
+        raise ValueError("image batch must have known dimensions and frame count")
+    if count > _MAX_IMAGE_FRAMES:
+        raise ValueError("image batch exceeds the frame limit")
+    # PNG uses one frame, with room for four float32 RGBA planes including
+    # conversion and codec scratch. Other codecs retain their larger allowance.
+    _check_dimensions(width, height, bytes_per_pixel=64 if png else 96)
+
+
+def image_batch(images: Any, *, channels: tuple[int, ...] = (1, 3, 4)) -> Any:
     batch = materialize_image(images)
-    if (
-        batch.ndim != 4
-        or (not allow_empty and batch.shape[0] < 1)
-        or batch.shape[3] not in channels
-    ):
-        nonempty = "" if allow_empty else "nonempty "
-        raise ValueError(f"images must be a {nonempty}[B,H,W,{'|'.join(map(str, channels))}] batch")
+    if batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[3] not in channels:
+        raise ValueError(f"images must be a nonempty [B,H,W,{'|'.join(map(str, channels))}] batch")
     if batch.shape[0] > _MAX_IMAGE_FRAMES:
         raise ValueError("image batch exceeds the frame limit")
     _check_dimensions(int(batch.shape[2]), int(batch.shape[1]))
-    # Source, clamp/quantization tensors, byte frames and codec scratch can coexist.
+    # Unlike saving, these callers materialize the whole batch for processing.
     peak_bytes = batch.numel() * (4 * max(4, batch.element_size()) + 8)
     if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
         raise ValueError("image batch exceeds the image working-set limit")
@@ -156,17 +161,17 @@ def load_image(
             color = components.color
             if len(images) >= _MAX_IMAGE_FRAMES:
                 raise ValueError("image asset exceeds the frame limit")
-            height, width = components.pixels.shape[:2]
-            frame_pixels = width * height
             # RGB may retain its RGBA backing array; include that alpha storage
             # as well as the separately inverted output mask without copying RGB.
-            frame_bytes = components.pixels.nbytes + (
-                components.alpha.nbytes * 2 if components.alpha is not None else 64 * 64 * 4
-            )
-            peak_bytes = 2 * (decoded_bytes + frame_bytes) + frame_pixels * 64 + 32_768
-            if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
+            decoded_bytes += components.pixels.nbytes
+            if components.alpha is not None:
+                decoded_bytes += components.alpha.nbytes
+            if include_mask:
+                decoded_bytes += (
+                    components.alpha.nbytes if components.alpha is not None else 64 * 64 * 4
+                )
+            if decoded_bytes > IMAGE_WORKING_SET_LIMIT_BYTES // 2:
                 raise ValueError("decoded image batch exceeds the image working-set limit")
-            decoded_bytes += frame_bytes
             pixels = torch.from_numpy(components.pixels)
             if keep_alpha and components.alpha is not None:
                 pixels = torch.cat((pixels, torch.from_numpy(components.alpha)), dim=-1)
@@ -177,9 +182,15 @@ def load_image(
                     if components.alpha is not None
                     else torch.zeros((64, 64), dtype=torch.float32)
                 )
+            del components
+
+    # The decoder is closed, so stacking can reuse its half of the budget.
+    def batch_frames(values: list[Any]) -> Any:
+        return values[0].unsqueeze(0) if len(values) == 1 else torch.stack(values)
+
     return (
-        annotate_image(torch.stack(images), color=color, preserve_precision=preserve_precision),
-        annotate_mask(torch.stack(masks), preserve_precision=preserve_precision)
+        annotate_image(batch_frames(images), color=color, preserve_precision=preserve_precision),
+        annotate_mask(batch_frames(masks), preserve_precision=preserve_precision)
         if include_mask
         else None,
     )
@@ -256,7 +267,10 @@ def load_image_batch(
             counts.append(1)
         else:
             with asset.open() as handle, image_module.open(handle) as source:
-                _check_dimensions(*source.size)
+                # The shared decoder checks still PNGs against their actual pixel format.
+                _check_dimensions(
+                    *source.size, bytes_per_pixel=64 if source.format == "PNG" else 96
+                )
                 counts.append(getattr(source, "n_frames", 1))
     count = sum(counts)
     if count > _MAX_IMAGE_FRAMES:
@@ -416,6 +430,7 @@ def load_image_batch(
                         else None,
                         components.color,
                     )
+                    del components
     if result is None or position != count:
         raise ValueError("image frame count changed while loading")
     return (
