@@ -85,6 +85,18 @@ def _frames(value: object) -> Generator[Any]:
         yield from cast(Any, image_input(value))
 
 
+def _video_size(w: int, h: int) -> tuple[int, int]:
+    ratio = w / h
+    cw, ch = (768 * ratio, 768.0) if ratio >= 1 else (768.0, 768 / ratio)
+    scale = min(1.0, math.sqrt(768 * 1344 / (cw * ch)))
+    width = max(32, round(cw * scale / 32) * 32)
+    height = max(32, round(ch * scale / 32) * 32)
+    # H3 compares areas after grid alignment, which can change the shorter side.
+    if w * h < width * height:
+        return max(32, round(w / 32) * 32), max(32, round(h / 32) * 32)
+    return width, height
+
+
 def _video_pixels(value: object, limit: int) -> Any:
     import numpy as np
 
@@ -94,9 +106,7 @@ def _video_pixels(value: object, limit: int) -> Any:
         for frame in islice(stream, limit):
             if not count:
                 vh, vw = frame.shape[:2]
-                scale = min(1.0, 768 / min(vh, vw), math.sqrt(768 * 1344 / (vh * vw)))
-                width = max(32, round(vw * scale / 32) * 32)
-                height = max(32, round(vh * scale / 32) * 32)
+                width, height = _video_size(vw, vh)
             rgb.extend(resized_rgb(frame[None], height, width, center=False).tobytes())
             count += 1
     if count < 5:
