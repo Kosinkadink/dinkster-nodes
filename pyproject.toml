@@ -17,10 +17,10 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
 torchvision = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
-dinkster = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "ebbc57a58154b503aebef8cd7757d94167d20130" }
-dinkster-api = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "ebbc57a58154b503aebef8cd7757d94167d20130", subdirectory = "packages/dinkster-api" }
-dinkster-engine = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "ebbc57a58154b503aebef8cd7757d94167d20130", subdirectory = "packages/dinkster-engine" }
-dinkster-supervisor = { git = "https://github.com/Kosinkadink/Dinkster.git", rev = "ebbc57a58154b503aebef8cd7757d94167d20130", subdirectory = "packages/dinkster-supervisor" }
+dinkster = { url = "https://files.pythonhosted.org/packages/a5/5e/061daf93eac35a9228a8f4165a9b0df5308ef2271f4a091aca823d4226aa/dinkster-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-api = { url = "https://files.pythonhosted.org/packages/26/db/8572d9c8c00418512fcea9d9a62698d7044d0002d131a19e2c4d0926553d/dinkster_api-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-engine = { url = "https://files.pythonhosted.org/packages/c8/b5/bd057dd3d884e8fac42a135a9870eef42b8fa3ab59c2c19cc10e4998cdea/dinkster_engine-0.0.23.dev1836-py3-none-any.whl" }
+dinkster-supervisor = { url = "https://files.pythonhosted.org/packages/63/ff/bb4b10b49a8f140c3c2e6019ca8a506c60af3bbb65df4a35eb6b478ac2ca/dinkster_supervisor-0.0.18.dev1836-py3-none-any.whl" }
 
 [tool.dinkster.published]
 dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/main-2026-12-21-0.0.23.dev1836-017a50e9/dinkster-0.0.23.dev1836-py3-none-any.whl" }
