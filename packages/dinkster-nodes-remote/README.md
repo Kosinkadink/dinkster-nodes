@@ -55,9 +55,13 @@ credential becomes invalid.
 An engine-bound partner operation uses a separate path without reading bearer
 files. The engine owns the destination, run authority and stable invocation
 identity. The worker can submit its invocation, poll or cancel its job, and
-transfer bounded input and output media chunks. Refusal never falls back to
-bearer authentication. Engines without that negotiated interface cannot execute
-a partner-authorized run; ordinary bearer integrations remain available.
+transfer bounded input and output media chunks. Output and preview descriptors
+carry digest, size and descriptive metadata only; the engine retains gateway
+download URLs and serves verified bytes through invocation-bound digest/offset
+reads. A URL-bearing descriptor is refused on this path, so the paired engine
+must provide private media descriptors. Refusal never falls back to bearer
+authentication. Engines without that negotiated interface cannot execute a
+partner-authorized run; ordinary bearer HTTP downloads remain unchanged.
 
 `DINKSTER_REMOTE_PARTNER_MODE` optionally selects `fake` or `real` through the
 job submission's `X-Dinkster-Partner-Mode` header. When unset, no override is sent:

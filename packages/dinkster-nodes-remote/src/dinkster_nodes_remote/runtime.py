@@ -32,6 +32,7 @@ from dinkster_api.v1 import (
     TypeRegistry,
     current_execution_context,
     digest_bytes,
+    is_digest,
     pack_logger,
     register_asset_type,
     report_preview,
@@ -669,7 +670,24 @@ class RemoteRuntime:
 
     def _download_identity(
         self, descriptor: Mapping[str, object], subject: str
-    ) -> tuple[str, str, int]:
+    ) -> tuple[str | None, str, int]:
+        expected = descriptor.get("digest")
+        size = descriptor.get("size")
+        if (
+            not isinstance(expected, str)
+            or not is_digest(expected)
+            or type(size) is not int
+            or size < 0
+        ):
+            raise GatewayError(
+                "malformed_output", "gateway", False, f"{subject} has no valid digest and size."
+            )
+        if self._partner_operation() is not None:
+            if "downloadUrl" in descriptor:
+                raise GatewayError(
+                    "malformed_output", "engine", False, "Partner media must not contain a URL."
+                )
+            return None, expected, size
         url = descriptor.get("downloadUrl")
         if not isinstance(url, str):
             raise GatewayError(
@@ -691,12 +709,6 @@ class RemoteRuntime:
                 "gateway",
                 False,
                 f"{subject} has a loopback downloadUrl outside the configured test gateway.",
-            )
-        expected = descriptor.get("digest")
-        size = descriptor.get("size")
-        if not isinstance(expected, str) or type(size) is not int or size < 0:
-            raise GatewayError(
-                "malformed_output", "gateway", False, f"{subject} has no valid digest and size."
             )
         return url, expected, size
 
@@ -728,6 +740,7 @@ class RemoteRuntime:
             if digest_bytes(downloaded) != expected:
                 raise AssetError("Partner output digest mismatch")
             return downloaded
+        assert url is not None
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
             self.config.auth_token()
@@ -778,6 +791,7 @@ class RemoteRuntime:
                 writer.write(data)
                 writer.commit()
             return
+        assert url is not None
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
             self.config.auth_token()

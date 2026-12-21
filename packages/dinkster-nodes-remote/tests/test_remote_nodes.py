@@ -1597,7 +1597,6 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
                 "digest": digest,
                 "size": len(data),
                 "mediaType": "image/png",
-                "downloadUrl": gateway.base_url + "/not-a-worker-download",
             }
             refused = False
 
@@ -1625,6 +1624,10 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
             with use_execution_context(context):
                 result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "bound"})
                 assert cast(AssetRef, result["image"]).read_bytes() == data
+                descriptor["downloadUrl"] = gateway.base_url + "/private?signature=canary"
+                with pytest.raises(GatewayError, match="must not contain a URL"):
+                    await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "url-refused"})
+                del descriptor["downloadUrl"]
                 refused = True
                 with pytest.raises(GatewayError, match="engine refused") as error:
                     await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "refused"})
