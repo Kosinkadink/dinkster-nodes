@@ -54,9 +54,6 @@
     "dinkster.wan.wan_fun_control_to_video": {
       "displayName": "Wan Fun Control to Video"
     },
-    "dinkster.wan.wan_fun_inpaint_to_video": {
-      "displayName": "Wan Fun Inpaint to Video"
-    },
     "dinkster.wan.wan_hu_mo_image_to_video": {
       "displayName": "Wan HuMo Image to Video"
     },
@@ -151,9 +148,6 @@
     ],
     "dinkster.wan.wan_fun_control_to_video": [
       "WanFunControlToVideo"
-    ],
-    "dinkster.wan.wan_fun_inpaint_to_video": [
-      "WanFunInpaintToVideo"
     ],
     "dinkster.wan.wan_hu_mo_image_to_video": [
       "WanHuMoImageToVideo"
