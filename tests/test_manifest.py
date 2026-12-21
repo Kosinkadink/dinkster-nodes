@@ -37,4 +37,4 @@ def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> N
             assert (
                 not Version(specifier.version.rstrip(".*")).is_devrelease
                 or specifier.operator == ">="
-            ), f"{path}: development runtime bounds must be forward-compatible minimums: {value}"
+            ), f"{path}: development runtime bounds must be minimums: {value}"

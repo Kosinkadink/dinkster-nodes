@@ -1,11 +1,9 @@
 # dinkster-nodes
 
 First-party Dinkster node packs and their shared helper library. The development
-lock selects released engine, API, worker and supervisor wheels from the same
-source commit so their versions satisfy pack API minimums. Their URLs and hashes
-come from the authenticated engine release manifest. Publication and upstream
-compatibility checks use the same release pinned under `tool.dinkster.published`
-in `pyproject.toml`.
+lock installs matching engine, API and supervisor release wheels. Publication
+and upstream compatibility checks use the same release pinned under
+`tool.dinkster.published` in `pyproject.toml`.
 
 ## Development
 
