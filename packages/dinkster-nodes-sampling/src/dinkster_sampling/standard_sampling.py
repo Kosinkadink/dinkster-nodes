@@ -15,6 +15,7 @@ from dinkster_api.v1 import (
     Formula,
     Input,
     MappingSource,
+    ModelProfile,
     Node,
     NodeSchema,
     NumberWidget,
@@ -54,6 +55,23 @@ _UNIPC = ("uni_pc", "uni_pc_bh2")
 _NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", *_UNIPC)
 _NATIVE_MAX_STEPS = 1000
 _UNIPC_LIMIT = "UniPC needs an extra scheduler interval. Choose at most 999 steps."
+
+_PROFILES = (
+    ModelProfile(
+        "Flux",
+        "model",
+        (("steps", 20), ("cfg", 1.0), ("scheduler", "simple")),
+        source_types=("dinkster.models.model_sampling_flux",),
+        filenames=("flux1-dev.safetensors", "flux1-dev-fp8.safetensors"),
+    ),
+    ModelProfile(
+        "SD3",
+        "model",
+        (("steps", 28), ("cfg", 4.5), ("scheduler", "simple")),
+        source_types=("dinkster.models.model_sampling_sd3",),
+        filenames=("sd3_medium.safetensors", "sd3_medium_incl_clips.safetensors"),
+    ),
+)
 
 
 def _combo(name: str, options: tuple[str, ...]) -> Input:
@@ -264,6 +282,7 @@ class KSampler(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.k_sampler",
+                model_profiles=_PROFILES,
                 category="model/sampling",
                 description=(
                     "Denoises the latent with positive conditioning. Connect negative "
@@ -408,6 +427,7 @@ class KSamplerAdvanced(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.sampling.k_sampler_advanced",
+            model_profiles=_PROFILES,
             display_name="K Sampler (Advanced)",
             category="model/sampling",
             body=(
