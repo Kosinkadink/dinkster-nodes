@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib import import_module
 from typing import Any, Protocol, cast
 
@@ -39,7 +39,7 @@ class _NativePlan:
     minimum_persistent: int
     projection: int
     initial: dict[int, int]
-    backends: dict[int, NativeBackend] = field(default_factory=dict)
+    backends: dict[int, NativeBackend]
 
 
 _layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
@@ -377,7 +377,9 @@ class NativePoolConsumer:
         # Ranks share retained blocks but each can stage a different missing block.
         minimum_persistent = min(persistent, fixed + devices * scratch)
         required = minimum_persistent + projection
-        plan = _NativePlan(devices, persistent, minimum_persistent, projection, {})
+        plan = _NativePlan(
+            devices, persistent, minimum_persistent, projection, initial={}, backends={}
+        )
         hold_for_invocation(_staging_plan(plan))
         # Prefer repeated denoising passes over retaining an idle encoder.
         # A single text pass can stream without displacing the denoiser.
