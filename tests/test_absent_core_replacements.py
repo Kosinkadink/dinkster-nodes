@@ -59,6 +59,28 @@ def test_core_class_pure_rename_preserves_graph_state(
     assert migrate_node_replacements(migrated, schemas) == migrated
 
 
+def test_sampler_migration_preserves_links_and_maps_only_leftover_noise() -> None:
+    from dinkster_sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
+
+    port = "return_with_leftover_noise"
+    link = Link("choice", "value")
+    for cls in (PrepareSampling, KSamplerAdvanced):
+        schema = schema_from_wire(schema_to_wire(cls.define_schema()))
+        schemas = {schema.node_type: schema}
+        sources = [schema.node_type]
+        if cls is KSamplerAdvanced:
+            sources.append("KSamplerAdvanced")
+        for source in sources:
+            for raw, expected in (("disable", False), ("enable", True), (link, link)):
+                node = GraphNode(source, {port: raw, "add_noise": "disable"})
+                migrated = migrate_node_replacements(Graph({"n": node}), schemas)
+                result = migrated.nodes["n"]
+                assert isinstance(result, GraphNode) and result.node_type == schema.node_type
+                assert result.inputs[port] == expected
+                assert result.inputs["add_noise"] == "disable"
+                assert migrate_node_replacements(migrated, schemas) == migrated
+
+
 def test_wevisone_import_keeps_reference_boxes_and_detection_consumers() -> None:
     from dinkster_llm.wevisone import WeVisOneDetect
 

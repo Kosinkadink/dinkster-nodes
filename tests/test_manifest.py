@@ -34,6 +34,7 @@ def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> N
     for value in ranges:
         for specifier in SpecifierSet(value):
             assert specifier.operator not in {"==", "==="}, f"{path}: exact runtime pin: {value}"
-            assert not Version(specifier.version.rstrip(".*")).is_devrelease, (
-                f"{path}: development runtime bound: {value}"
-            )
+            assert (
+                not Version(specifier.version.rstrip(".*")).is_devrelease
+                or specifier.operator == ">="
+            ), f"{path}: development runtime bounds must be forward-compatible minimums: {value}"
