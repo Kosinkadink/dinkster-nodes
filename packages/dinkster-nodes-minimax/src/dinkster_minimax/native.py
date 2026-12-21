@@ -1012,8 +1012,9 @@ class NativeVAE:
         size, blocks, scratch, extra = runtime.minimax_decode_layout(
             self.asset.local_path(), video=role == "video", shape=shape
         )
+        # Video revisits the same weights for each temporal chunk and tile batch.
         return native_pool.requests(
-            _key(role, self.asset), size, 1, extra, None, 0, blocks, scratch, False
+            _key(role, self.asset), size, 1, extra, None, 0, blocks, scratch, repeated=role == "video"
         )
 
     def decode_native(self, samples: Mapping[str, Any], role: Literal["video", "audio"]) -> Any:

@@ -321,6 +321,30 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
         apply(model=model, positive=positive, hint=hint, patch=patch)
 
 
+@pytest.mark.parametrize(("role", "desired"), [("video", 107), ("audio", 37)])
+def test_native_decode_weight_retention(monkeypatch, role, desired):
+    runtime = SimpleNamespace(
+        minimax_decode_layout=lambda *args, **kwargs: (100, 90, 20, 7),
+        cuda_device_capacity=lambda _: 1024,
+    )
+    monkeypatch.setattr(native, "import_module", lambda _: runtime)
+    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
+    monkeypatch.setattr(native, "_key", lambda role, asset: role)
+    monkeypatch.setattr(native_memory, "default_pool", lambda: resident.ResidentPool())
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda self: Path("vae"))
+    vae = native.NativeVAE(LocalAssetRef("vae", "model/vae", 1, "vae"))
+    shapes = {"video": [1, 24, 17, 48, 84], "audio": [1, 32, 2, 93]}
+    invocation = SimpleNamespace(
+        node_type="decode", inputs={"samples": SimpleNamespace(meta={"stream_shapes": shapes})}
+    )
+    assert isinstance(invocation, InvocationView)
+    with ExitStack() as holds:
+        request = plan_for_invocation(
+            lambda view: vae.plan_native_decode(view, role), invocation, holds
+        )[0]
+        assert (request.required, request.nbytes) == (37, desired)
+
+
 def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(monkeypatch):
     pool = native_memory.NativePoolConsumer()
     monkeypatch.setattr(native_memory, "native_pool", pool)
