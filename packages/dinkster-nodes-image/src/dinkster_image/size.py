@@ -48,8 +48,8 @@ from dinkster_api.v1 import (
     flatten,
     flip_edit,
     from_comfy_layers,
-    is_edited_media,
     materialize_image,
+    needed_outputs,
     open_media_window,
     resize_edit,
     rotate_90_edit,
@@ -1775,28 +1775,24 @@ class ImageInfo(Node):
 
     @classmethod
     def execute(cls, *, image: Any) -> Mapping[str, object]:
-        if is_edited_media(image):
-            import numpy as np
+        count, height, width, _ = media_dimensions(image)
+        needed = needed_outputs()
+        stats: dict[str, float] = {}
+        if needed is None or "average" in needed:
+            import torch
 
-            count, height, width, _ = media_dimensions(image)
-            total = 0.0
-            elements = 0
-            with open_media_window(image) as reader:
-                for chunk in reader.iter_chunks(normalize=True):
-                    total += float(chunk.astype(np.float64, copy=False).sum())
-                    elements += int(chunk.size)
-            average = total / elements if elements else 0.0
-            return cls.outputs(
-                image=image,
-                width=width,
-                height=height,
-                count=count,
-                ratio=width / height,
-                megapixels=width * height / 1_000_000,
-                average=average,
-            )
-        value, _ = tensor(image)
-        count, height, width = value.shape[:3]
+            if not count:
+                stats["average"] = 0.0
+            elif isinstance(image, torch.Tensor) and image.is_floating_point():
+                stats["average"] = float(image.mean())
+            else:
+                total = 0.0
+                elements = 0
+                with open_media_window(image) as reader:
+                    for chunk in reader.iter_pixel_chunks():
+                        total += float(chunk.sum(dtype="float64"))
+                        elements += int(chunk.size)
+                stats["average"] = total / elements
         return cls.outputs(
             image=image,
             width=width,
@@ -1804,7 +1800,7 @@ class ImageInfo(Node):
             count=count,
             ratio=width / height,
             megapixels=width * height / 1_000_000,
-            average=float(value.mean()),
+            **stats,
         )
 
 

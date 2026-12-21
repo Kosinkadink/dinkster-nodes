@@ -34,6 +34,7 @@ from dinkster_graph import Graph, GraphNode, Link
 from dinkster_image.crop import Crop
 from dinkster_image.media_batch import EditBatch, PickFromBatch
 from dinkster_image.size import ImageInfo, Resize, Transform
+from dinkster_schema.execution import use_needed_outputs
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 
@@ -90,7 +91,9 @@ def test_branching_graph_isolates_mutating_legacy_and_storage_consumers() -> Non
                 batch=flipped, pick=Record("every nth", {"nth": 2, "offset": 0})
             )["batch"]
             reversed_batch = EditBatch.execute(batch=picked, do=Record("reverse", {}))["batch"]
-            info = ImageInfo.execute(image=reversed_batch)
+            # The nested call needs more than the producer's image-only output.
+            with use_needed_outputs(None):
+                info = ImageInfo.execute(image=reversed_batch)
             observed["info"] = {k: v for k, v in info.items() if k != "image"}
             assert is_edited_image(info["image"])
             return {"image": info["image"]}
