@@ -13,8 +13,7 @@ from .cache import (
     LazyCache,
 )
 from .clip_loaders import (
-    QuadrupleCLIPLoader,
-    TripleCLIPLoader,
+    OrderedCLIPLoader,
 )
 from .compile import (
     TorchCompileModel,
@@ -93,11 +92,9 @@ from .model_advanced import (
 )
 from .model_file_loaders import (
     CheckpointLoaderSimple,
-    CLIPLoader,
     CLIPVisionLoader,
     ControlNetLoader,
     DiffControlNetLoader,
-    DualCLIPLoader,
     StyleModelLoader,
     UNETLoader,
 )
@@ -142,8 +139,7 @@ NODES = (
     UNetTemporalAttentionMultiply,
     EasyCache,
     LazyCache,
-    TripleCLIPLoader,
-    QuadrupleCLIPLoader,
+    OrderedCLIPLoader,
     ModelMergeSimple,
     ModelMergeSubtract,
     ModelMergeAdd,
@@ -205,8 +201,6 @@ NODES = (
     ControlNetLoader,
     DiffControlNetLoader,
     UNETLoader,
-    CLIPLoader,
-    DualCLIPLoader,
     CLIPVisionLoader,
     StyleModelLoader,
     LoraLoader,

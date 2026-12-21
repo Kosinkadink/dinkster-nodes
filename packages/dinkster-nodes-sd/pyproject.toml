@@ -8,7 +8,7 @@ dependencies = [
     "dinkster-inference",
     "torch",
     "dinkster-conditioning>=0.0.1,<1",
-    "dinkster-sampling>=0.0.31,<1",
+    "dinkster-sampling>=0.0.33,<1",
     "dinkster-pack-helpers>=0.0.21,<1",
 ]
 
