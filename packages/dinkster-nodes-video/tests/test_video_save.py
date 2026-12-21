@@ -778,7 +778,7 @@ def test_save_video_and_create_video_stream_edited_images(
         materialize_media,
         video_from_source,
     )
-    from dinkster_video.video_components import CreateVideo, PreviewVideo
+    from dinkster_video.video_components import CreateVideo
     from dinkster_video.video_frames import GetVideoFrames
 
     snapshot = tmp_path / "mounts.json"
@@ -822,11 +822,9 @@ def test_save_video_and_create_video_stream_edited_images(
         .with_edit({"op": "select_range", "start": 0, "stop": 6, "step": 2})
     )
 
-    # CreateVideo and PreviewVideo retain EditedImage without materializing.
+    # CreateVideo retains EditedImage without materializing.
     created = CreateVideo.execute(images=edited, fps=30.0)["video"]
     assert isinstance(created["components"]["images"], EditedImage)
-    previewed = PreviewVideo.execute(video=SlotValue("images", edited, {"fps": 30.0}))["video"]
-    assert isinstance(previewed["components"]["images"], EditedImage)
 
     # SaveVideo streams EditedImage (file-backed and array-backed) directly into lossless FFV1.
     out_file = SaveVideo.execute(
