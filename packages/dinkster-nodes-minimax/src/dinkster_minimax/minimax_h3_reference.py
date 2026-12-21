@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import importlib
 import math
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import closing
+from itertools import islice
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -10,11 +12,14 @@ from dinkster_api.v1 import (
     CLIP_TYPE,
     CONDITIONING_TYPE,
     CORE_COMBO,
+    CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    VIDEO_TYPE,
+    Choice,
     ComboWidget,
     Group,
     Input,
@@ -24,9 +29,12 @@ from dinkster_api.v1 import (
     NodeSchema,
     Numbered,
     NumberWidget,
+    Option,
     Output,
+    Record,
     TypeExpr,
     initialize_inference_process,
+    iter_video_pixels,
     materialize_audio,
     materialize_image,
     with_identity_replacement,
@@ -37,11 +45,14 @@ from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image
 
 from .minimax_h3_latent import empty_av_latent
 from .native import (
+    MIXED_WORKER,
+    NATIVE_WORKER,
     Asset,
     NativeClip,
     guide_pixels,
     native_vae_inputs,
     reference_prompt,
+    resized_rgb,
     video_asset,
 )
 
@@ -60,6 +71,39 @@ def _resize(image: Any, width: int, height: int) -> Any:
     return utils.common_upscale(
         image[..., :3].movedim(-1, 1), width, height, "lanczos", "disabled"
     ).movedim(1, -1)
+
+
+def _frames(value: object) -> Generator[Any]:
+    if isinstance(value, Mapping):
+        with closing(iter_video_pixels(cast(Mapping[str, object], value))) as stream:
+            for _, frame in stream:
+                yield frame
+    elif hasattr(value, "__iter__"):
+        for frame in cast(Any, value):
+            yield image_input(frame)
+    else:
+        yield from cast(Any, image_input(value))
+
+
+def _video_pixels(value: object, limit: int) -> Any:
+    import numpy as np
+
+    rgb = bytearray()
+    count = width = height = 0
+    with closing(_frames(value)) as stream:
+        for frame in islice(stream, limit):
+            if not count:
+                vh, vw = frame.shape[:2]
+                scale = min(1.0, 768 / min(vh, vw), math.sqrt(768 * 1344 / (vh * vw)))
+                width = max(32, round(vw * scale / 32) * 32)
+                height = max(32, round(vh * scale / 32) * 32)
+            rgb.extend(resized_rgb(frame[None], height, width, center=False).tobytes())
+            count += 1
+    if count < 5:
+        raise ValueError("MiniMax H3 reference videos need at least 5 frames (~0.2s at 24 fps)")
+    count -= (count - 5) % 17
+    del rgb[count * height * width * 3 :]
+    return np.frombuffer(rgb, dtype=np.uint8).reshape(count, height, width, 3)
 
 
 def _encode_audio(vae: Any, audio: object) -> tuple[Any, int]:
@@ -127,10 +171,44 @@ class MiniMaxH3ReferenceToVideo(Node):
                     default="match",
                     widget=ComboWidget(("match", "max")),
                 ),
+                *(
+                    (
+                        Choice(
+                            "reference_optimization",
+                            default="none",
+                            options=(
+                                Option("none", rows=()),
+                                Option(
+                                    "CodecOPSD",
+                                    rows=(
+                                        Input(
+                                            "prune_ratio",
+                                            TypeExpr.concrete(CORE_FLOAT),
+                                            default=0.7,
+                                            widget=NumberWidget(min=0.0, max=0.95, step=0.01),
+                                            tooltip=(
+                                                "Rust only. Remove redundant video reference "
+                                                "tokens. This can change the result."
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                    if NATIVE_WORKER or MIXED_WORKER
+                    else ()
+                ),
                 *tuple(
                     Group(
                         family,
-                        value=Input(member, TypeExpr.concrete(kind), required=False),
+                        value=Input(
+                            member,
+                            TypeExpr.union(IMAGE_TYPE, VIDEO_TYPE)
+                            if family == "ref_videos"
+                            else TypeExpr.concrete(kind),
+                            required=False,
+                        ),
                         min_members=0,
                         max_members=limit,
                         keys=Numbered(member + "_", start=0),
@@ -159,6 +237,7 @@ class MiniMaxH3ReferenceToVideo(Node):
         height: int,
         length: int,
         ref_image_size: str = "match",
+        reference_optimization: Record | None = None,
         vae: Any = None,
         native_vae: Asset | None = None,
         audio_vae: Any = None,
@@ -178,12 +257,8 @@ class MiniMaxH3ReferenceToVideo(Node):
                 or audio_vae is not None
             ):
                 raise ValueError("Use the native MiniMax encoder with a video VAE or audio latent")
-            if any(
-                m.value is not None
-                for group in (ref_videos, ref_video_audios, ref_audios)
-                for m in group
-            ):
-                raise ValueError("Native MiniMax references support images and encoded audio only")
+            if any(m.value is not None for group in (ref_video_audios, ref_audios) for m in group):
+                raise ValueError("Use an encoded audio latent for native MiniMax sound references")
             audio = None
             if audio_latent is not None:
                 samples = audio_latent.get("samples")
@@ -208,7 +283,13 @@ class MiniMaxH3ReferenceToVideo(Node):
                     h, w = pixels.shape[1:3]
                     tw, th = _image_size(w, h, width, height, ref_image_size)
                     pictures.append(guide_pixels(pixels[:1], th, tw, center=False))
-            positive = reference_prompt(clip, native_vae, prompt, pictures, audio)
+            for member in ref_videos:
+                if member.value is not None:
+                    pictures.append(_video_pixels(member.value, frame_count))
+            ratio = 0.0
+            if reference_optimization is not None and reference_optimization.key == "CodecOPSD":
+                ratio = float(cast(float, reference_optimization["prune_ratio"]))
+            positive = reference_prompt(clip, native_vae, prompt, pictures, audio, ratio)
             return cls.outputs(positive=positive, LATENT=latent)
         initialize_inference_process()
         items: list[dict[str, Any]] = []
@@ -239,24 +320,8 @@ class MiniMaxH3ReferenceToVideo(Node):
             soundtrack = (
                 ref_video_audios[position].value if position < len(ref_video_audios) else None
             )
-            pixels = materialize_image(frames)
-            vh, vw = pixels.shape[1:3]
-            ratio = vw / vh
-            cw, ch = (768 * ratio, 768) if ratio >= 1 else (768, 768 / ratio)
-            if cw * ch > 768 * 1344:
-                scale = math.sqrt(768 * 1344 / (cw * ch))
-                cw, ch = cw * scale, ch * scale
-            cw, ch = max(32, round(cw / 32) * 32), max(32, round(ch / 32) * 32)
-            if vw * vh < cw * ch:
-                cw, ch = max(32, round(vw / 32) * 32), max(32, round(vh / 32) * 32)
-            pixels = _resize(pixels, cw, ch)[:frame_count]
-            count = pixels.shape[0]
-            if count < 5:
-                raise ValueError(
-                    "MiniMax H3 reference videos need at least 5 frames (~0.2s at 24 fps)"
-                )
-            count -= (count - 5) % 17
-            pixels = pixels[:count]
+            pixels = materialize_image(image_input(_video_pixels(frames, frame_count)))
+            count, ch, cw = pixels.shape[:3]
             if soundtrack is not None:
                 items.append({"type": "audio"})
             indices = list(range(0, count, 12))

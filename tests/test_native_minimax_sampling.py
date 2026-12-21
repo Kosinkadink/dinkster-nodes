@@ -13,6 +13,8 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     Members,
     MultiStreamLatent,
+    Record,
+    assemble_video,
 )
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
@@ -149,6 +151,20 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
         np.concatenate((video, v[:, :, 2:]), axis=2), np.concatenate((audio, a[..., 8:]), axis=3)
     )
     assert "noise_mask" not in result
+    # Repeat carries only the most recent sample. At 40 Hz, 17 new frames
+    # alternate between 28 and 29 ticks depending on the absolute endpoint.
+    clips = [target]
+    for _ in range(5):
+        next_clip = MiniMaxH3Continue.execute(previous=clips[-1], length=22, overlap=5)["LATENT"]
+        decoded = decode_latent(encode_latent(next_clip))
+        assert isinstance(decoded, dict)
+        clips.append(decoded)
+    joined = MiniMaxH3Join.execute(previous=source, continuations=clips)["LATENT"]
+    assert isinstance(joined, dict)
+    assert joined["stream_metadata"]["video"]["picture_frames"] == 124
+    assert joined["samples"].streams[0][1].shape == (1, 24, 37, 2, 4)
+    assert joined["samples"].streams[1][1].shape == (1, 32, 2, 207)
+    assert MiniMaxH3Join.execute(previous=source, continuations=[])["LATENT"] == source
     for data in (v, a):
         data.flat[0] += 1
         with pytest.raises(ValueError, match="prefix differs"):
@@ -491,6 +507,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             return memoryview(bytes(24)).cast("f", (2, 3))
 
         def encode_images_buffer(self, ids, tags, images):
+            if len(images) == 3:
+                assert images[-1][:3] == (61, 8, 12)
+                pair = images[-1][3]
+                assert (pair[0, 0], pair[0, 256]) == (-1, 1)
+                assert tags == ([1, 1] + [0] * 26) * 2 + [1] * 4 + [0] * 26 + [1, 1]
+                return memoryview(bytes(len(ids) * 3 * 4)).cast("f", (len(ids), 3))
             assert ids == [1, 2, 151652, *([151643] * 24), 151653] * len(images) + audio_label + [
                 1,
                 2,
@@ -507,6 +529,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     loads = []
     sampled_guides = []
     sampled_images = []
+    sampled_ratios = []
     sampled_audio = []
     sampled_tags = []
     policies = []
@@ -561,6 +584,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             calls.append(kw["windows"])
             sampled_guides.append([(index, view.tobytes()) for index, view in kw["keyframes"]])
             sampled_images.append([view.tobytes() for view in kw["positive_images"]])
+            sampled_ratios.append(kw["positive_prune_ratio"])
             sampled_audio.append([view.tobytes() for view in kw["positive_audio"]])
             return (
                 memoryview(bytes(4 * 24 * 12 * 8 * 12)).cast("f", (1, 24, 12, 8, 12)),
@@ -714,6 +738,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             self.backend = backend
 
         def encode_buffer(self, pixels):
+            if pixels.ndim == 4:
+                assert pixels.shape == (22, 3, 128, 192)
+                return memoryview(frame.data * 7).cast("f", (1, 24, 7, 8, 12))
             if pixels.shape == (3, 192, 128):
                 return memoryview(portrait.data).cast("f", portrait.shape)
             assert pixels.shape == (3, 128, 192)
@@ -759,11 +786,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_tags[-1] == b"\x01\x01" + bytes(26) + b"\x01\x01"
     assert sampled_images[-1] == []
 
-    def reference(videos=(), audio=None):
+    def reference(videos=(), audio=None, optimization=None):
         value = MiniMaxH3ReferenceToVideo.execute(
             clip=clip,
             vae=vae,
             audio_latent=audio,
+            reference_optimization=optimization,
             prompt="clouds",
             width=192,
             height=128,
@@ -790,6 +818,19 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_images[-1] == [frame.data, portrait.data]
     assert sampled_guides[-1] == [(17, frame.data)]
     assert sampled_audio[-1] == []
+    pixels = np.zeros((23, 128, 192, 3), dtype=np.uint8)
+    pixels[12] = 255
+    for source, option, ratio in (
+        (pixels, None, 0.0),
+        (assemble_video(pixels), Record("CodecOPSD", {"prune_ratio": 0.7}), 0.7),
+    ):
+        video_ref = reference((Item("ref_video_0", source),), optimization=option)
+        sample(
+            windowed, positive=decode_conditioning_carrier(encode_conditioning_carrier(video_ref))
+        )
+        assert sampled_images[-1] == [frame.data, portrait.data, frame.data * 7]
+        assert sampled_audio[-1] == []
+        assert sampled_ratios[-1] == ratio
     stereo = EncodedLatentTensor("float32", (1, 32, 2, 7), bytes(range(256)) * 7)
     audio_label.append(3)
     mixed = reference(audio={"samples": stereo})
@@ -798,7 +839,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_audio[-1] == [stereo.data]
     with pytest.raises(ValueError, match="stereo audio"):
         reference(audio={"samples": frame})
-    with pytest.raises(ValueError, match="images and encoded audio"):
+    with pytest.raises(ValueError, match="at least 5 frames"):
         reference((Item("ref_video_0", image),))
     with pytest.raises(ValueError, match="outside"):
         add(text, 39)
