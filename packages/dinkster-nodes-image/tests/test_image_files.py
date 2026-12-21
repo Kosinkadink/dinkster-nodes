@@ -317,6 +317,30 @@ def test_repeated_small_blends_keep_the_measured_storage_difference(
     asyncio.run(scenario())
 
 
+def test_single_and_folder_png_loads_budget_decoder_separately_from_retained_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_image.ported import image_file_tools
+
+    monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 6 * 1024**2)
+    for name in ("a.png", "b.png"):
+        Image.new("RGBA", (384, 216), (12, 34, 56, 77)).save(tmp_path / name)
+    table = _mount(tmp_path, monkeypatch)
+    single = LoadImage.execute(image=table.ref("mounts/images/a.png"))
+    listed = LoadImages.execute(place="mounts/images", limit=1)["load_as"]
+    batch = Record("batch", {})
+    grouped = LoadImages.execute(place="mounts/images", limit=1, load_as=batch)["load_as"]
+    for images, masks in (
+        (single["images"], single["mask"]),
+        (listed["images"][0], listed["masks"][0]),
+        (grouped["images"], grouped["masks"]),
+    ):
+        torch.testing.assert_close(images[0, -1, -1], torch.tensor([12, 34, 56, 77]) / 255)
+        assert masks[0, -1, -1].item() == pytest.approx(1 - 77 / 255)
+    with pytest.raises(ValueError, match="batch exceeds"):
+        LoadImages.execute(place="mounts/images", load_as=batch)
+
+
 def test_load_images_masks_follow_files_and_batch_fitting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
