@@ -198,14 +198,8 @@
     "dinkster.models.hook_keyframes_from_curve": {
       "displayName": "Hook Keyframes from Curve"
     },
-    "dinkster.models.combine_hooks2": {
-      "displayName": "Combine Hooks [2]"
-    },
-    "dinkster.models.combine_hooks4": {
-      "displayName": "Combine Hooks [4]"
-    },
-    "dinkster.models.combine_hooks8": {
-      "displayName": "Combine Hooks [8]"
+    "dinkster.models.combine_hooks": {
+      "displayName": "Combine Hooks"
     },
     "dinkster.models.latent_upscale_model_loader": {
       "displayName": "Load Latent Upscale Model"
@@ -519,15 +513,8 @@
       "strength list to keyframes",
       "CreateHookKeyframesFromFloats"
     ],
-    "dinkster.models.combine_hooks2": [
-      "merge hooks",
-      "CombineHooks2"
-    ],
-    "dinkster.models.combine_hooks4": [
-      "CombineHooks4"
-    ],
-    "dinkster.models.combine_hooks8": [
-      "CombineHooks8"
+    "dinkster.models.combine_hooks": [
+      "merge hooks"
     ],
     "dinkster.models.latent_upscale_model_loader": [
       "LatentUpscaleModelLoader"
