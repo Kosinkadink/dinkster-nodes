@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-sampling"
-version = "0.0.25"
+version = "0.0.28"
 description = "First-party Dinkster sampling nodes"
 requires-python = ">=3.12"
 dependencies = [
