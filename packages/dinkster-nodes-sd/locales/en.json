@@ -39,9 +39,6 @@
     "dinkster.sd.svd_img2vid_conditioning": {
       "displayName": "SVD Image to Video Conditioning"
     },
-    "dinkster.sd.skip_layer_guidance_sd3": {
-      "displayName": "Skip Layer Guidance SD3"
-    },
     "dinkster.sd.stable_cascade_empty_latent_image": {
       "displayName": "Empty Stable Cascade Latent Image"
     },
@@ -107,9 +104,6 @@
     ],
     "dinkster.sd.svd_img2vid_conditioning": [
       "SVD_img2vid_Conditioning"
-    ],
-    "dinkster.sd.skip_layer_guidance_sd3": [
-      "SkipLayerGuidanceSD3"
     ],
     "dinkster.sd.stable_cascade_empty_latent_image": [
       "StableCascade_EmptyLatentImage"

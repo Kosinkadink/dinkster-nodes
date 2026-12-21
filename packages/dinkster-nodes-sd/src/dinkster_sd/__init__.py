@@ -14,7 +14,6 @@ from dinkster_api.v1 import (
     resolver_from_env,
 )
 
-from .attention_guidance import SkipLayerGuidanceSD3
 from .checkpoint_save import ImageOnlyCheckpointSave
 from .clip import unCLIPConditioning
 from .clip_sd3 import CLIPTextEncodeSD3
@@ -38,7 +37,6 @@ from .stable_cascade import (
 from .video_conditioning import SVD_img2vid_Conditioning
 
 NODES = (
-    SkipLayerGuidanceSD3,
     ImageOnlyCheckpointSave,
     unCLIPConditioning,
     CLIPTextEncodeSD3,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -143,13 +144,16 @@ def test_manifest_preserves_sdxl_prompt_streams_and_refiner_metadata(
                 encoding="ascii",
             )
             for dependency in ("latent", "conditioning", "sampling"):
+                dependency_manifest = (
+                    manifest.parent.parent / f"dinkster-nodes-{dependency}/dinkster-pack.toml"
+                )
+                release = tomllib.loads(dependency_manifest.read_text(encoding="ascii"))["pack"]
                 await composer.add_pack(
                     PackSpec(
-                        manifest=manifest.parent.parent
-                        / f"dinkster-nodes-{dependency}/dinkster-pack.toml",
+                        manifest=dependency_manifest,
                         in_process=in_process,
                         trust_reserved=True,
-                        packs={f"dinkster-{dependency}": PackInfo(dependency, version="0.0.1")},
+                        packs={release["name"]: PackInfo(dependency, version=release["version"])},
                     )
                 )
             await composer.add_pack(
