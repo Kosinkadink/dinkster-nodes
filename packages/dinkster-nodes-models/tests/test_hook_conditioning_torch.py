@@ -10,6 +10,7 @@ from dinkster_api.v1 import (
     Record,
     initialize_inference_process,
 )
+from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_models.hook_conditioning import (
     ConditioningSetDefaultCombine,
     ConditioningSetProperties,
@@ -159,3 +160,35 @@ def test_fallback_branches_share_cloned_hooks_and_keep_their_weight_owners() -> 
         merged._dinkster_resident_refs
         == prior._dinkster_resident_refs + shared._dinkster_resident_refs
     )
+
+
+def test_mask_chain_keeps_each_side_in_mask_order() -> None:
+    schemas = [ConditioningSetProperties.schema(), ConditioningSetPropertiesAndCombine.schema()]
+    sides = ("positive", "negative")
+    inputs: dict[str, object] = {"set_cond_area": "mask bounds"}
+    for i in range(1, 4):
+        inputs[f"mask_{i}_strength"] = i / 4
+        for name in (*sides, "mask"):
+            inputs[f"{name}_{i}"] = Link("source", f"{name}_{i}")
+    graph = Graph(
+        {
+            "source": GraphNode("source", {}),
+            "old": GraphNode("ConditioningSetMaskAndCombine3", inputs),
+            "sink": GraphNode("sink", {side: Link("old", f"combined_{side}") for side in sides}),
+        }
+    )
+    nodes = migrate_node_replacements(graph, {s.node_type: s for s in schemas}).nodes
+    sink = nodes["sink"]
+    assert isinstance(sink, GraphNode)
+    for side in sides:
+        wire = sink.inputs[side]
+        for i in (3, 2, 1):
+            assert isinstance(wire, Link) and wire.output_id == f"branches.{side}.conditioning"
+            node = nodes[wire.node_id]
+            assert isinstance(node, GraphNode)
+            assert node.inputs["mask"] == inputs[f"mask_{i}"]
+            assert node.inputs["strength"] == i / 4
+            assert node.inputs["set_cond_area"] == "mask bounds"
+            assert node.inputs[f"branches.{side}.added"] == inputs[f"{side}_{i}"]
+            wire = node.inputs.get(f"branches.{side}.existing")
+        assert wire is None
