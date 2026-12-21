@@ -54,7 +54,7 @@ _TEXT_REPRESENTATIONS = WidgetRepresentations(
         WidgetRepresentation("single_line", _TEXT_WIDGET, "Single line"),
         WidgetRepresentation("multiline", StringWidget(multiline=True), "Multiline"),
     ),
-    default="single_line",
+    default="multiline",
     user_switchable=True,
 )
 
