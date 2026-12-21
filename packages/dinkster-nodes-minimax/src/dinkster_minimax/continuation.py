@@ -145,8 +145,8 @@ class MiniMaxH3Continue(Node):
         h, w = v.shape[3:]
         length += (5 - length) % 17
         nv = video_latent_frames(overlap)
-        # A whole carried clip can have one fewer tick than a standalone clip.
-        na = min(_ticks(overlap), a.shape[3])
+        # A carried clip can have one tick more or less than a standalone clip.
+        na = a.shape[3] if overlap == old else _ticks(overlap)
         # Round the joined endpoint once. Rounding each clip independently drifts by ticks.
         next_end = end + length - overlap
         vt, at = video_latent_frames(length), _ticks(next_end) - _ticks(end) + na
@@ -223,7 +223,7 @@ class MiniMaxH3Join(Node):
             end = length + _frames(cv) - overlap
             if (
                 nv % 5 != 2
-                or na != min(_ticks(overlap), last_a.shape[3])
+                or na != (last_a.shape[3] if nv == last_v.shape[2] else _ticks(overlap))
                 or _ticks(length) + ca.shape[3] - na != _ticks(end)
                 or v.shape[3:] != cv.shape[3:]
             ):

@@ -170,6 +170,17 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
     assert isinstance(extended, dict)
     assert extended["stream_metadata"]["video"]["picture_frames"] == 56
     assert extended["samples"].streams[1][1].shape == (1, 32, 2, 93)
+    # The next carry rounds up instead. Lock all 66 ticks, including the first.
+    longer = MiniMaxH3Continue.execute(previous=full, length=39, overlap=22)["LATENT"]
+    assert isinstance(longer, dict)
+    whole = MiniMaxH3Continue.execute(previous=longer, length=56, overlap=39)["LATENT"]
+    assert isinstance(whole, dict)
+    mask = whole["noise_mask"].streams[1][1]
+    np.testing.assert_array_equal(np.frombuffer(mask.data, "f"), [0] * 66 + [1] * 28)
+    chain = [target, full, longer, whole]
+    final = MiniMaxH3Join.execute(previous=source, continuations=chain)["LATENT"]
+    assert isinstance(final, dict)
+    assert final["samples"].streams[1][1].shape == (1, 32, 2, 150)
     # Repeat carries only the most recent sample. At 40 Hz, 17 new frames
     # alternate between 28 and 29 ticks depending on the absolute endpoint.
     clips = [target]
