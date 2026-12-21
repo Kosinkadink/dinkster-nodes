@@ -22,7 +22,7 @@ from .wan_control_conditioning import (
     WanPhantomSubjectToVideo,
     WanVaceToVideo,
 )
-from .wan_image_conditioning import WanFirstLastFrameToVideo, WanFunInpaintToVideo, WanImageToVideo
+from .wan_image_conditioning import WanFirstLastFrameToVideo, WanImageToVideo
 from .wan_infinite_talk import WanInfiniteTalkToVideo
 from .wan_move_conditioning import WanMoveTrackToVideo
 from .wan_move_tracks import GenerateTracks, WanMoveConcatTrack, WanMoveTracksFromCoords
@@ -64,7 +64,6 @@ NODES = (
     WanDancerVideo,
     WanFirstLastFrameToVideo,
     WanFunControlToVideo,
-    WanFunInpaintToVideo,
     WanHuMoImageToVideo,
     WanImageToVideo,
     WanInfiniteTalkToVideo,
