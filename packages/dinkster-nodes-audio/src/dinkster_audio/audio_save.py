@@ -18,8 +18,10 @@ from dinkster_api.v1 import (
     Choice,
     ComboWidget,
     Editor,
+    Formula,
     Input,
     MappingSource,
+    MirrorBinding,
     MountSnapshotWriter,
     MountWidget,
     Node,
@@ -59,6 +61,7 @@ class SaveAudio(Node):
         schema = NodeSchema(
             node_type="dinkster.audio.save_audio",
             display_name="Save Audio",
+            mirror_bindings={"original": MirrorBinding("audio")},
             category="audio",
             search_terms=(
                 "Save Audio (Advanced)",
@@ -115,7 +118,7 @@ class SaveAudio(Node):
                         ),
                     ),
                 ),
-                Output("audio", _AUDIO, preview=True),
+                Output("audio", _AUDIO, preview=True, mirror=Formula("original")),
             ),
             output_node=True,
             idempotent=False,
