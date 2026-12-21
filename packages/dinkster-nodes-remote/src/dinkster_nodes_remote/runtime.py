@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import math
 import os
+import re
 import socket
 import time
 import uuid
@@ -214,12 +215,13 @@ class RemoteConfig:
         )
 
     def auth_token(self, *, required: bool = True) -> str:
+        token = self.token
         token_file = self.token_file
         if self.run_token_directory is not None:
-            if not required:
-                return ""
             job_ref = getattr(current_execution_context(), "job_ref", None)
             if not isinstance(job_ref, str) or not job_ref:
+                if not required:
+                    return ""
                 raise GatewayError(
                     "unauthenticated", "client", False, "Remote nodes require a project-bound run."
                 )
@@ -227,23 +229,31 @@ class RemoteConfig:
         if token_file is not None:
             try:
                 token = token_file.read_text(encoding="utf-8").strip()
-            except OSError as exc:
-                if not required:
+            except (OSError, UnicodeError) as exc:
+                if not required and isinstance(exc, OSError):
                     return ""
                 raise GatewayError(
                     "unauthenticated",
                     "client",
                     False,
-                    f"The remote session token could not be read: {exc}",
-                ) from exc
-            if token or not required:
-                return token
+                    "The remote session token could not be read.",
+                ) from None
+            if not token and required:
+                raise GatewayError(
+                    "unauthenticated", "client", False, "The remote session token file is empty."
+                )
+        elif not token and required:
             raise GatewayError(
-                "unauthenticated", "client", False, "The remote session token file is empty."
+                "unauthenticated", "client", False, "No remote session token is set."
             )
-        if self.token or not required:
-            return self.token
-        raise GatewayError("unauthenticated", "client", False, "No remote session token is set.")
+        # RFC 6750 b64token allows opaque bearers, never structured credential documents.
+        if token and re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) is None:
+            raise GatewayError(
+                "unauthenticated", "client", False, "The remote credential is not a bearer token."
+            )
+        if self.run_token_directory is not None and not required:
+            return ""
+        return token
 
 
 class GatewayError(RuntimeError):
@@ -648,6 +658,7 @@ class RemoteRuntime:
         url, expected, expected_size = self._download_identity(descriptor, subject)
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
+            self.config.auth_token()
             try:
                 data = bytearray()
                 async with client.stream("GET", url) as response:
@@ -691,6 +702,7 @@ class RemoteRuntime:
         url, expected, expected_size = self._download_identity(descriptor, subject)
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
+            self.config.auth_token()
             try:
                 size = 0
                 async with client.stream("GET", url) as response:

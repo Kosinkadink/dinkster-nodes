@@ -46,6 +46,11 @@ SHA-256 of the host invocation's job reference. Project-run tokens are reread
 before uploads, submissions, retries, polling and cancellation. Missing run
 context or credentials never falls back to an install-wide token. Without a
 token, schemas remain visible and invocation fails with a sign-in error.
+Credential files and direct configuration accept only plain RFC 6750 bearer
+tokens. Structured credentials, including `dinkster.partner-run/1` documents,
+are refused before network use; the pack does not implement their signing
+protocol. Catalog and result-download requests also stop if the active
+credential becomes invalid.
 
 `DINKSTER_REMOTE_PARTNER_MODE` optionally selects `fake` or `real` through the
 job submission's `X-Dinkster-Partner-Mode` header. When unset, no override is sent:
