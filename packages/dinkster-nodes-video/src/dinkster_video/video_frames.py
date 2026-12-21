@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     MappingSource,
     Node,
     NodeSchema,
+    NumberChain,
     NumberWidget,
     Option,
     Output,
@@ -224,21 +225,25 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                     automatic_fallback_safe=True,
                     widget=NumberWidget(min=0.0, max=1000.0, step=0.01),
                 ),
-                Input(
-                    "width",
-                    _INT,
-                    default=0,
-                    automatic=Formula(f"width({source})"),
-                    automatic_fallback_safe=True,
-                    widget=NumberWidget(min=0, max=16384, step=2),
-                ),
-                Input(
-                    "height",
-                    _INT,
-                    default=0,
-                    automatic=Formula(f"height({source})"),
-                    automatic_fallback_safe=True,
-                    widget=NumberWidget(min=0, max=16384, step=2),
+                *(
+                    Input(
+                        side,
+                        _INT,
+                        default=0,
+                        # Saved files omit a source-sized side. A wire has no file
+                        # facts at admission, so its omitted side already used zero.
+                        automatic=Formula(f"0 if linked({source}) else {side}({source})"),
+                        automatic_fallback_safe=True,
+                        widget=NumberWidget(
+                            min=0,
+                            max=16384,
+                            step=1,
+                            special={0: "auto"},
+                            chain=NumberChain(("width", "height"), "follow_picture"),
+                            auto_value=Formula(fitted),
+                        ),
+                    )
+                    for side, fitted in (("width", fitted_width), ("height", fitted_height))
                 ),
             ),
         ),
