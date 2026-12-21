@@ -23,6 +23,17 @@ def test_official_runtime_requirements_do_not_pin_engine_builds(path: Path) -> N
     if not pack and not (path.parent / "dinkster-pack.toml").exists():
         if library.get("official-library") is not True:
             return
+    if pack:
+        metadata = tomllib.loads(path.with_name("pyproject.toml").read_text(encoding="utf-8"))
+        (api,) = [
+            req
+            for req in map(Requirement, metadata["project"]["dependencies"])
+            if canonicalize_name(req.name) == "dinkster-api"
+        ]
+        bounds = SpecifierSet(pack["engine"])
+        assert api.marker is None and api.specifier == bounds, path
+        (floor,) = [Version(s.version) for s in bounds if s.operator == ">="]
+        assert bounds.contains(floor, prereleases=True), path
     requirements = [*pack.get("requires", []), *project.get("dependencies", [])]
     ranges = [("dinkster", value) for value in (pack.get("engine"), library.get("engine")) if value]
     for value in requirements:
