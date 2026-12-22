@@ -412,6 +412,44 @@ def add_frame_guide(
     return make_conditioning_carrier(ConditioningSet((updated,)), (*positive.bindings, binding))
 
 
+# The tokens the released H3 tokenizer adds after Qwen's vocabulary, in id order.
+_H3_TOKENS = (
+    "<d>",
+    "</d>",
+    "<|cutoff|>",
+    "<|lyrics_start|>",
+    "<|lyrics_end|>",
+    "<|caption_start|>",
+    "<|caption_end|>",
+)
+
+
+def _bundled_tokenizer_root() -> Path:
+    from importlib.resources import files
+
+    return Path(str(files("dinkster_inference") / "text_encoders" / "qwen25_tokenizer"))
+
+
+def _bundled_tokenizer() -> Any:
+    """The vocabulary and H3 tokens of the managed Python loader, built without Torch.
+
+    A native prompt uses no Torch model, so it must not start Torch's device
+    management beside the runtime's only to read a vocabulary.
+    """
+    try:
+        qwen = import_module("dinkster_inference.text_encoders.tokenizer").Qwen2Tokenizer
+    except (ImportError, AttributeError):
+        # An inference release without the standalone tokenizer builds it with its encoder.
+        initialize_inference_process()
+        module = import_module("dinkster_inference.text_encoders.minimax")
+        return module.MiniMaxQwenSDTokenizer(
+            embedding_size=5120, embedding_key="qwen3vl_32b"
+        ).tokenizer
+    tokenizer = qwen.from_pretrained(str(_bundled_tokenizer_root()))
+    tokenizer.add_special_tokens({"additional_special_tokens": list(_H3_TOKENS)})
+    return tokenizer
+
+
 @dataclass(frozen=True)
 class NativeClip:
     weights: Asset
@@ -425,11 +463,9 @@ class NativeClip:
     def tokenizer_size(self) -> int:
         if self.tokenizer is not None:
             return self.tokenizer.size
-        from importlib.resources import files
-
-        root = files("dinkster_inference") / "text_encoders" / "qwen25_tokenizer"
+        root = _bundled_tokenizer_root()
         return sum(
-            Path(str(root / name)).stat().st_size
+            (root / name).stat().st_size
             for name in ("vocab.json", "merges.txt", "tokenizer_config.json")
         )
 
@@ -452,12 +488,7 @@ class NativeClip:
                 return import_module("tokenizers").Tokenizer.from_buffer(
                     self.tokenizer.read_bytes()
                 )
-            # Use the same vocabulary and H3-specific tokens as the managed Python loader.
-            initialize_inference_process()
-            module = import_module("dinkster_inference.text_encoders.minimax")
-            return module.MiniMaxQwenSDTokenizer(
-                embedding_size=5120, embedding_key="qwen3vl_32b"
-            ).tokenizer
+            return _bundled_tokenizer()
 
         tokenizer = obtain_resident(
             self.tokenizer_key,
