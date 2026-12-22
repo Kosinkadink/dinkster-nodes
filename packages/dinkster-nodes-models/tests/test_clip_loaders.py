@@ -118,10 +118,18 @@ def test_ordered_encoders_keep_dispatch_arguments_and_result(
                 expected["model_options"] = {}
         assert calls == [expected]
         calls.clear()
-    if count == 1:
-        monkeypatch.setattr(model_file_loaders, "load_native", lambda *_: output)
+    if count <= 2:
+        selections: list[tuple[object, ...]] = []
+
+        def native(kind: str, *assets: object) -> object:
+            selections.append((kind, *assets))
+            return output
+
+        monkeypatch.setattr(model_file_loaders, "load_native", native)
         assert OrderedCLIPLoader.execute(encoders=encoders, type=type_name)["CLIP"] is output
         assert calls == []
+        kind = "text-encoder" if count == 1 else "text-encoder-pair"
+        assert selections == [(f"{kind}/{selected}", *(item.value for item in encoders))]
 
 
 @pytest.mark.parametrize(

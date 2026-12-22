@@ -11,12 +11,12 @@ from packaging.requirements import Requirement
 from scripts.build_native_worker import build, managed_source
 
 
-def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path: Path) -> None:
+def _installed_managed_pack(tmp_path: Path, pack: str) -> Path:
     from dinkster_workers import load_manifest
     from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
 
     source = tmp_path / "managed"
-    managed_source(source)
+    managed_source(source, pack)
     manifest = load_manifest(source / "dinkster-pack.toml")
     assert {"torch", "dinkster-inference", "dinkster-runtime[text]==0.1.7"} <= set(
         manifest.requires_for("cuda")
@@ -26,6 +26,44 @@ def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path
     installed = tmp_path / "installed"
     with ZipFile(wheel) as archive:
         archive.extractall(installed)
+    return installed
+
+
+def test_managed_flux_pack_keeps_its_nodes_and_installs_the_native_loader(tmp_path: Path) -> None:
+    installed = _installed_managed_pack(tmp_path, "flux")
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import sys
+from importlib import import_module
+from pathlib import Path
+from dinkster_workers import load_manifest
+from dinkster_workers.doctor import prepare_catalog
+sys.path.insert(0, sys.argv[1])
+path = Path(sys.argv[1]) / 'dinkster_flux/dinkster-pack.toml'
+report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
+assert report.ok, report.to_json()
+manifest = load_manifest(path)
+assert [d.pack for d in manifest.dependencies] == ['dinkster-models']
+module, attr = manifest.nodes_entry.split(':')
+from dinkster_models.model_selections import native_loaders
+assert native_loaders == []
+classes = getattr(import_module(module), attr)
+from dinkster_flux import NODES
+from dinkster_flux.native import load_flux
+assert classes == NODES and native_loaders == [load_flux]
+""",
+            str(installed),
+        ],
+        check=True,
+    )
+
+
+def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path: Path) -> None:
+    installed = _installed_managed_pack(tmp_path, "minimax")
     subprocess.run(
         [
             sys.executable,

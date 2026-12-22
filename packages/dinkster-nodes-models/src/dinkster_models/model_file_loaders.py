@@ -755,6 +755,10 @@ class DualCLIPLoader(Node):
     ) -> Mapping[str, object]:
         paths = [_path(clip_name1, "clip_name1"), _path(clip_name2, "clip_name2")]
         with loading("text encoders"):
+            if device == "default":
+                native = load_native(f"text-encoder-pair/{type}", clip_name1, clip_name2)
+                if native is not None:
+                    return cls.outputs(CLIP=native)
             initialize_inference_process()
             sd = importlib.import_module("dinkster_inference.sd")
             clip = sd.load_clip(
