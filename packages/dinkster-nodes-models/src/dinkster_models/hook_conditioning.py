@@ -20,6 +20,7 @@ from dinkster_api.v1 import (
     Named,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
     Output,
     Record,
@@ -397,37 +398,61 @@ class ConditioningSetDefaultCombine(Node):
 class PairConditioningCombine(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            NodeSchema(
-                node_type="dinkster.models.pair_conditioning_combine",
-                display_name="Conditioning Pair Combine",
-                category=f"{_CATEGORY}/cond pair",
-                body=(
-                    Input("positive_A", _CONDITIONING),
-                    Input("negative_A", _CONDITIONING),
-                    Input("positive_B", _CONDITIONING),
-                    Input("negative_B", _CONDITIONING),
-                    Output("positive", _CONDITIONING),
-                    Output("negative", _CONDITIONING),
+        target = "dinkster.models.pair_conditioning_combine"
+        sides = ("positive", "negative")
+        names = tuple(f"{side}_{letter}" for letter in "AB" for side in sides)
+        outputs = tuple(Output(side, _CONDITIONING, own_row=True) for side in sides)
+        case = ReplacementCase.build(
+            target,
+            input_families={
+                "pairs": InputFamilyMapping.from_members(
+                    *(
+                        InputFamilyMember.build(
+                            str(i),
+                            inputs={side: MappingSource.copy(f"{side}_{letter}") for side in sides},
+                        )
+                        for i, letter in enumerate("AB", start=1)
+                    )
+                )
+            },
+            outputs={side: side for side in sides},
+        )
+        return NodeSchema(
+            node_type=target,
+            display_name="Conditioning Pair Combine",
+            category=f"{_CATEGORY}/cond pair",
+            body=(
+                *outputs,
+                Group(
+                    "pairs",
+                    member=tuple(Input(side, _CONDITIONING) for side in sides),
+                    keys=Numbered("", start=1),
+                    grows="button",
+                    min_members=2,
+                    reorderable=True,
+                    open_name=False,
+                    add_label="Add pair",
+                    member_label=Formula('"Pair " + str(index() + 1)'),
                 ),
-                search_terms=("Cond Pair Combine",),
             ),
-            "PairConditioningCombine",
+            search_terms=("Cond Pair Combine", "PairConditioningCombine"),
+            replacements=tuple(
+                ReplacementRule(
+                    source,
+                    migration=ReplacementMigration(names),
+                    source_body=(*(Input(name, _CONDITIONING) for name in names), *outputs),
+                    cases=(case,),
+                )
+                for source in ("PairConditioningCombine", target)
+            ),
         )
 
     @classmethod
-    def execute(
-        cls,
-        *,
-        positive_A: Sequence[Sequence[Any]],
-        negative_A: Sequence[Sequence[Any]],
-        positive_B: Sequence[Sequence[Any]],
-        negative_B: Sequence[Sequence[Any]],
-    ) -> Mapping[str, object]:
-        positive, negative = _hooks().set_conds_props_and_combine(
-            [positive_A, negative_A], [positive_B, negative_B]
+    def execute(cls, *, pairs: Members[Record]) -> Mapping[str, object]:
+        return cls.outputs(
+            positive=[record for packet in _packets(pairs, "positive") for record in packet],
+            negative=[record for packet in _packets(pairs, "negative") for record in packet],
         )
-        return cls.outputs(positive=positive, negative=negative)
 
 
 class SetClipHooks(Node):
