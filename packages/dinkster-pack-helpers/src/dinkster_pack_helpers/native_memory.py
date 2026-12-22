@@ -381,10 +381,8 @@ class NativePoolConsumer:
             devices, persistent, minimum_persistent, projection, initial={}, backends={}
         )
         hold_for_invocation(_staging_plan(plan))
-        # A single pass can reuse existing weights, but newly packed copies
-        # compete with the file cache and get evicted by the next stage.
-        if not repeated:
-            ram = required
+        # Any pass can use spare RAM. Only repeated use justifies asking the
+        # governor to evict other weights for more than the minimum.
         reusable = max(0, working_set + rows - persistent) + reclaimable if repeated else None
         requests = [ReservationRequest("ram", ram, minimum_bytes=required, reusable_bytes=reusable)]
         capacity = import_module("dinkster_runtime").cuda_device_capacity
