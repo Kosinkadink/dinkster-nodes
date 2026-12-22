@@ -321,8 +321,8 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
         apply(model=model, positive=positive, hint=hint, patch=patch)
 
 
-@pytest.mark.parametrize(("role", "desired"), [("video", 107), ("audio", 37)])
-def test_native_decode_weight_retention(monkeypatch, role, desired):
+@pytest.mark.parametrize(("role", "reusable"), [("video", 0), ("audio", None)])
+def test_native_decode_weight_retention(monkeypatch, role, reusable):
     runtime = SimpleNamespace(
         minimax_decode_layout=lambda *args, **kwargs: (100, 90, 20, 7),
         cuda_device_capacity=lambda _: 1024,
@@ -342,7 +342,24 @@ def test_native_decode_weight_retention(monkeypatch, role, desired):
         request = plan_for_invocation(
             lambda view: vae.plan_native_decode(view, role), invocation, holds
         )[0]
-        assert (request.required, request.nbytes) == (37, desired)
+        assert (request.required, request.nbytes, request.reusable_bytes) == (37, 107, reusable)
+
+
+@pytest.mark.parametrize("grant, cache", [(37, 0), (53, 16), (107, 70)])
+def test_text_weights_can_use_spare_ram_without_requesting_eviction(monkeypatch, grant, cache):
+    runtime = SimpleNamespace(cuda_device_capacity=lambda _: 1024)
+    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
+    monkeypatch.setattr(native_memory, "default_pool", lambda: resident.ResidentPool())
+    monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
+    clip = SimpleNamespace(meta={"reservationPlan": ["encoder", 100, 1, 7, "tok", 0, 90, 20]})
+    invocation = SimpleNamespace(
+        node_type="dinkster.conditioning.clip_text_encode", inputs={"clip": clip}
+    )
+    assert isinstance(invocation, InvocationView)
+    with ExitStack() as holds:
+        ram, _ = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+        assert (ram.required, ram.nbytes, ram.reusable_bytes) == (37, 107, None)
+        assert native_memory.staging_budget() == (0, cache)
 
 
 def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(monkeypatch):
