@@ -321,8 +321,8 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
         apply(model=model, positive=positive, hint=hint, patch=patch)
 
 
-@pytest.mark.parametrize(("role", "reusable"), [("video", 0), ("audio", None)])
-def test_native_decode_weight_retention(monkeypatch, role, reusable):
+@pytest.mark.parametrize("role", ["video", "audio"])
+def test_native_decode_weight_retention(monkeypatch, role):
     runtime = SimpleNamespace(
         minimax_decode_layout=lambda *args, **kwargs: (100, 90, 20, 7),
         cuda_device_capacity=lambda _: 1024,
@@ -342,7 +342,7 @@ def test_native_decode_weight_retention(monkeypatch, role, reusable):
         request = plan_for_invocation(
             lambda view: vae.plan_native_decode(view, role), invocation, holds
         )[0]
-        assert (request.required, request.nbytes, request.reusable_bytes) == (37, 107, reusable)
+        assert (request.required, request.nbytes, request.reusable_bytes) == (37, 107, None)
 
 
 @pytest.mark.parametrize("grant, cache", [(37, 0), (53, 16), (107, 70)])
@@ -439,7 +439,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
             assert protected == set(expected_owners)
-            assert requests[0].reusable_bytes == (75 if expected_owners else 0)
+            assert requests[0].reusable_bytes is None
             assert requests[0].required == (45 if expected_owners else 70)
             assert all(r.required == 0 for r in requests if r.residency.startswith("vram:"))
         assert not protected
@@ -470,7 +470,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
             holds,
         )[0]
         assert not protected
-        assert (request.required, request.nbytes, request.reusable_bytes) == (60, 200, 75)
+        assert (request.required, request.nbytes, request.reusable_bytes) == (60, 200, None)
         monkeypatch.setattr(native_memory, "obtain_resident", lambda *args, **kwargs: backend)
         (first,), _ = pool.backends(1)
         assert first.remaining == 140

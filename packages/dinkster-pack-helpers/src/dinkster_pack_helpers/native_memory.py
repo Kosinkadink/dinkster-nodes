@@ -342,12 +342,10 @@ class NativePoolConsumer:
         elif model is None and checkpoint is not None:
             model = self._pin_sibling(key, checkpoint)
         encoder = self._pin_weights(vision_key) if vision_key is not None else None
-        reclaimable = 0
         # Only this invocation's weights can refill RAM. Idle arenas on a
         # grant-managed backend park without restoring missing host copies.
         fixed = size - blocks
         temporary = 0
-        rows = 0
         if schedule is not None:
             sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
             ram, temporary, rows = hold_for_invocation(
@@ -366,11 +364,11 @@ class NativePoolConsumer:
                     if encoder is not None
                     else runtime.hold_host_weights(models)
                 )
-                # A partial cache must be able to yield space for missing blocks.
-                # Keep its eviction preference, but never credit unpinned bytes.
+                # A partial cache may have to yield space for missing blocks.
+                # Never credit bytes once they can be reclaimed.
                 if repeated and size - held > fixed + devices * scratch:
                     weights.close()
-                    reclaimable, held = held, 0
+                    held = 0
             ram = max(0, size - held) + extra_ram
         projection = largest if temporary else 0
         persistent = ram - temporary
@@ -381,10 +379,9 @@ class NativePoolConsumer:
             devices, persistent, minimum_persistent, projection, initial={}, backends={}
         )
         hold_for_invocation(_staging_plan(plan))
-        # Any pass can use spare RAM. Only repeated use justifies asking the
-        # governor to evict other weights for more than the minimum.
-        reusable = max(0, working_set + rows - persistent) + reclaimable if repeated else None
-        requests = [ReservationRequest("ram", ram, minimum_bytes=required, reusable_bytes=reusable)]
+        # Cache only in spare RAM. Reclaiming for the preferred size can
+        # discard the very weights this invocation is about to reuse.
+        requests = [ReservationRequest("ram", ram, minimum_bytes=required)]
         capacity = import_module("dinkster_runtime").cuda_device_capacity
         for ordinal in range(devices):
             device = f"vram:cuda:{ordinal}"
