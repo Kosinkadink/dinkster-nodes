@@ -983,7 +983,7 @@ class SaveVideo(Node):
                                 ),
                                 Input(
                                     "fps",
-                                    TypeExpr.union(CORE_FLOAT, CORE_INT),
+                                    _FLOAT,
                                     default=24.0,
                                     widget=NumberWidget(min=0.01, max=1000.0, step=0.01),
                                 ),

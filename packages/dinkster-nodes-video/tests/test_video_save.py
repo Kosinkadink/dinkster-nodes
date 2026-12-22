@@ -7,7 +7,7 @@ import av
 import numpy as np
 import pytest
 from dinkster_api.v1 import (
-    CORE_INT,
+    CORE_FLOAT,
     Record,
     SlotValue,
     assemble_video,
@@ -126,7 +126,7 @@ def test_save_video_accepts_image_count_as_runtime_frame_rate(
         slot_variants={"video": "images", "format": "gif"},
     )
     fps = schema.input("video.fps")
-    assert fps is not None and fps.type.accepts_concrete(CORE_INT)
+    assert fps is not None and fps.type.runtime_type_id() == CORE_FLOAT
     snapshot = tmp_path / "mounts.json"
     snapshot.write_text(
         json.dumps(
@@ -553,7 +553,7 @@ def test_video_combine_caps_only_live_crf_at_runtime() -> None:
 
 
 def test_animated_and_advanced_saves_import_with_their_settings() -> None:
-    from dinkster_graph import Graph, GraphNode, Link, TypedLiteral, migrate_node_replacements
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
     from dinkster_image.image_files import SaveImage
     from dinkster_latent.vae import VAEDecode
     from dinkster_utilities.preview import Preview
@@ -593,10 +593,7 @@ def test_animated_and_advanced_saves_import_with_their_settings() -> None:
     assert animated.node_type == "dinkster.video.save_video"
     assert dict(animated.slot_variants) == {"video": "images", "format": "avif"}
     assert animated.inputs["video"] == Link("up", "IMAGE")
-    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (
-        TypedLiteral("FLOAT", 12.0),
-        "once",
-    )
+    assert (animated.inputs["video.fps"], animated.inputs["format.loop"]) == (12.0, "once")
     assert animated.inputs["format.quality"] == 70
     webp = imported("SaveAnimatedWEBP", {}, fps=8.0, quality=55, lossless=False, method="slowest")
     assert webp.node_type == "dinkster.video.save_video"
