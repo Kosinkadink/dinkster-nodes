@@ -16,6 +16,8 @@ def test_models_report_each_visible_card_and_omit_cpu_only_devices(
     manifest = load_manifest("packages/dinkster-nodes-models/dinkster-pack.toml")
     probe = load_telemetry(manifest)
     assert probe is not None
+    # A worker told to use the CPU reports no devices; these stand for a GPU worker.
+    monkeypatch.delenv("DINKSTER_ACCELERATOR", raising=False)
     cuda = SimpleNamespace(
         is_available=lambda: True,
         device_count=lambda: 2,
@@ -40,6 +42,8 @@ def test_unavailable_device_and_counters_do_not_hide_other_measurements(
     manifest = load_manifest("packages/dinkster-nodes-models/dinkster-pack.toml")
     probe = load_telemetry(manifest)
     assert probe is not None
+    # A worker told to use the CPU reports no devices; these stand for a GPU worker.
+    monkeypatch.delenv("DINKSTER_ACCELERATOR", raising=False)
 
     def memory(device: str) -> tuple[int, int]:
         if device == "cuda:0":
