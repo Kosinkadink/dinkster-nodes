@@ -48,6 +48,27 @@ from dinkster_values.latent_codec import decode_latent, encode_latent, latent_st
 from dinkster_workers.execution import ExecutionContext, use_execution_context
 
 
+def _planned(handle):
+    """A graph value for a native handle, as the planner sees it."""
+    return SimpleNamespace(
+        meta={"reservationPlan": handle._dinkster_reservation_plan}, resolve=lambda: handle
+    )
+
+
+def _admissions(required=50, persistent=300):
+    """A runtime admission that records what it was asked and requires a fixed size."""
+    asked = []
+
+    @contextmanager
+    def admit_host(weights, **call):
+        asked.append((weights, call))
+        yield SimpleNamespace(
+            required=required + call["extra"], persistent=persistent, loaded=lambda model: None
+        )
+
+    return asked, admit_host
+
+
 def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
     import torch
 
@@ -56,7 +77,7 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     monkeypatch.setattr(native, "MIXED_WORKER", True)
     monkeypatch.setattr(native, "_engine", lambda *_: encoder)
     monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
-    clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None, 1, 1, 1)
+    clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None)
     # The bundled Transformers tokenizer need not expose a fast backend.
     tokenizer = SimpleNamespace(encode=lambda text, *, add_special_tokens: [7, 11] if text else [])
     module = SimpleNamespace(
@@ -204,21 +225,23 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
         data.flat[0] -= 1
 
 
-def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
+def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(monkeypatch):
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
+    asked, admit_host = _admissions()
     runtime = SimpleNamespace(
         DinksterDiffusionSampler=SimpleNamespace(
-            lora_host_capacity=lambda path: {Path("first"): 12, Path("second"): 7}[path],
             sampling_ranks=lambda devices, steps, cfg, **options: 1 if cfg == 1 else devices,
         ),
         cuda_device_capacity=lambda _: 8 << 30,
+        host_demand=lambda weights: {"schedule_total": 0},
+        admit_host=admit_host,
     )
     monkeypatch.setattr(native, "import_module", lambda _: runtime)
     monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
     monkeypatch.setattr(native_memory, "native_pool", native_memory.NativePoolConsumer())
     residents = resident.ResidentPool()
     monkeypatch.setattr(native_memory, "default_pool", lambda: residents)
-    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, 100, 0, 0, 80, 20)
+    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, curve_pruned=True)
 
     def apply(model, name, strength):
         result = LoraLoaderModelOnly.execute(
@@ -232,17 +255,16 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
     stack = apply(first, "second", -1.0)
     reverse = apply(apply(base, "second", -1.0), "first", 0.5)
     models = (base, first, apply(base, "first", 1.0), stack, reverse)
-    assert len({m._dinkster_reservation_plan[0] for m in models}) == len(models)
+    assert len({m.native_host_plan().key for m in models}) == len(models)
 
     def request(cfg):
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
-                "model": SimpleNamespace(
-                    meta={"reservationPlan": stack._dinkster_reservation_plan}
-                ),
+                "model": _planned(stack),
                 "cfg": SimpleNamespace(resolve=lambda cfg=cfg: cfg),
                 "steps": SimpleNamespace(resolve=lambda: 4),
+                "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
                 "latent_image": SimpleNamespace(meta={"stream_shapes": {"video": [], "audio": []}}),
                 "positive": SimpleNamespace(meta={"storage_bytes": 20}),
                 "negative": SimpleNamespace(meta={"storage_bytes": 20}),
@@ -250,84 +272,86 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
         )
         assert isinstance(invocation, InvocationView)
         with ExitStack() as holds:
-            requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
-            return requests[0].nbytes
+            ram, *devices = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+        ((weights,), call) = asked.pop()
+        assert not asked
+        assert weights == {
+            "kind": "minimax_h3.diffusion",
+            "path": Path("base"),
+            "adapters": [Path("first"), Path("second")],
+            "controls": [],
+            "windowed": False,
+        }
+        # The runtime's figure is the whole request: nothing optional rides on it.
+        assert (ram.nbytes, ram.required, ram.reusable_bytes) == (50 + call["extra"],) * 2 + (None,)
+        assert len(devices) == call["ranks"] and all(r.working_set == 300 for r in devices)
+        assert call["schedule"] == (4, "euler")
+        return call["ranks"], call["extra"], call["models"], call["factors"]
 
-    assert (request(1), request(3)) == (139, 178)
-    key, *_, checkpoint = first._dinkster_reservation_plan
+    assert (request(1), request(3)) == ((1, 20, (), ()), (2, 40, (), ()))
+    plan = first.native_host_plan()
     pool = native_memory.native_pool
-    pool.track_model(key, first, checkpoint=checkpoint)
-    assert request(1) == 139  # An unpinned peer can disappear during admission.
-    residents.obtain(key, lambda: first, ram_bytes=lambda _: 0)
+    pool.track_model(plan.key, first, checkpoint=plan.checkpoint)
+    assert request(1)[2:] == ((), ())  # An unpinned peer can disappear during admission.
+    residents.obtain(plan.key, lambda: first, ram_bytes=lambda _: 0)
+    # A sibling shares the checkpoint's copies, never its private adapter factors.
+    assert request(3) == (2, 40, (first,), ())
 
-    @contextmanager
-    def hold_host_weights(models):
-        assert models == (active,)
-        yield 80
-
-    active = first
-    runtime.hold_host_weights = hold_host_weights
-    assert (request(1), request(3)) == (59, 98)
-
-    active = stack
-    stack_key = stack._dinkster_reservation_plan[0]
+    stack_key = stack.native_host_plan().key
     residents.obtain(stack_key, lambda: stack, ram_bytes=lambda _: 0)
-    pool.track_model(stack_key, stack, checkpoint=checkpoint)
-
-    @contextmanager
-    def hold_factors(model, devices):
-        assert model is stack
-        yield 12 * devices
-
-    runtime.DinksterDiffusionSampler.hold_factors = hold_factors
-    assert (request(1), request(3)) == (47, 74)
+    pool.track_model(stack_key, stack, checkpoint=plan.checkpoint)
+    assert request(3) == (2, 40, (stack,), (stack,))
 
 
 def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches(monkeypatch):
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
-    sampler = SimpleNamespace(control_host_layout=lambda _: (90, 70, 30, 42))
-    monkeypatch.setattr(
-        native, "import_module", lambda _: SimpleNamespace(DinksterDiffusionSampler=sampler)
-    )
+    checked = []
+    runtime = SimpleNamespace(host_demand=checked.append)
+    monkeypatch.setattr(native, "import_module", lambda _: runtime)
     patch = LocalAssetRef("control", "model/patch", 1, "patch")
-    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, 100, 0, 0, 80, 20)
+    base = native._Model(LocalAssetRef("base", "base", 100, "base"), 2, curve_pruned=True)
     text = native.PayloadBinding("text", (1, 2, 3), "F32", "minimax_h3.qwen3_vl", bytes(24))
     positive = native.make_conditioning_carrier(native._text_record(text), (text,))
     hint = EmptyMiniMaxH3LatentAV.execute(width=64, height=32, length=5)["LATENT"]
     assert isinstance(hint, dict)
     apply = native.ApplyMiniMaxH3ControlLatent.execute
-    unpruned = replace(base, projection_bytes=10)
+    unpruned = replace(base, curve_pruned=False)
     inactive = apply(model=unpruned, positive=positive, hint=hint, patch=patch, strength=0)
     assert inactive["MODEL"] is unpruned and inactive["positive"] is positive
     with pytest.raises(ValueError, match="curve-pruned"):
         apply(model=unpruned, positive=positive, hint=hint, patch=patch)
+    assert not checked
     result = apply(model=base, positive=positive, hint=hint, patch=patch, strength=0.8)
     model = result["MODEL"]
     assert isinstance(model, native._Model)
     assert isinstance(result["positive"], ConditioningCarrier)
     value = decode_conditioning_carrier(encode_conditioning_carrier(result["positive"]))
-    assert model.host_bytes == 190 + 24 * 2 * 2 * 4 * 4
-    assert model.blocks == 150 and model.scratch == 30
-    rows = 2 * 1 * 2 * 196 * 4
-    assert model._dinkster_reservation_plan[9] == rows + 42
-    windowed = replace(model, windows={"temporal": {}})
-    assert windowed._dinkster_reservation_plan[9] == rows + 24 * 2 * 2 * 4 * 4
+    # The runtime sizes the patch from its file and the hint's latent shape.
+    control = {"path": Path("model/patch"), "latent": (2, 2, 4)}
+    (named,) = model.host_weights()
+    assert named["controls"] == [control] and not named["windowed"]
+    assert checked == [model.host_weights()]
+    (windowed,) = replace(model, windows={"temporal": {}}).host_weights()
+    assert windowed["windowed"]
     chained = apply(model=model, positive=value, hint=hint, patch=patch)["MODEL"]
     assert isinstance(chained, native._Model)
-    assert chained._dinkster_reservation_plan[9] == 2 * rows + 42
+    assert chained.host_weights()[0]["controls"] == [control, control]
     assert model.controls[0].reference.id in {b.reference_id for b in value.bindings}
-    assert model._dinkster_reservation_plan[0] == base._dinkster_reservation_plan[0]
+    assert model.native_host_plan().key == base.native_host_plan().key
     with pytest.raises(ValueError, match="both MiniMax control outputs"):
         apply(model=model, positive=positive, hint=hint, patch=patch)
 
 
-@pytest.mark.parametrize(("role", "reusable"), [("video", 0), ("audio", None)])
-def test_native_decode_weight_retention(monkeypatch, role, reusable):
-    runtime = SimpleNamespace(
-        minimax_decode_layout=lambda *args, **kwargs: (100, 90, 20, 7),
-        cuda_device_capacity=lambda _: 1024,
-    )
-    monkeypatch.setattr(native, "import_module", lambda _: runtime)
+@pytest.mark.parametrize(
+    ("role", "named"),
+    [
+        ("video", {"kind": "minimax_h3.video_decoder", "latent": [17, 48, 84]}),
+        ("audio", {"kind": "minimax_h3.audio_decoder", "steps": 93}),
+    ],
+)
+def test_native_decode_names_its_weights_and_latent_for_the_runtime(monkeypatch, role, named):
+    asked, admit_host = _admissions(required=37)
+    runtime = SimpleNamespace(admit_host=admit_host, cuda_device_capacity=lambda _: 1024)
     monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
     monkeypatch.setattr(native, "_key", lambda role, asset: role)
     monkeypatch.setattr(native_memory, "default_pool", lambda: resident.ResidentPool())
@@ -342,24 +366,13 @@ def test_native_decode_weight_retention(monkeypatch, role, reusable):
         request = plan_for_invocation(
             lambda view: vae.plan_native_decode(view, role), invocation, holds
         )[0]
-        assert (request.required, request.nbytes, request.reusable_bytes) == (37, 107, reusable)
-
-
-@pytest.mark.parametrize("grant, cache", [(37, 0), (53, 16), (107, 70)])
-def test_text_weights_can_use_spare_ram_without_requesting_eviction(monkeypatch, grant, cache):
-    runtime = SimpleNamespace(cuda_device_capacity=lambda _: 1024)
-    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
-    monkeypatch.setattr(native_memory, "default_pool", lambda: resident.ResidentPool())
-    monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
-    clip = SimpleNamespace(meta={"reservationPlan": ["encoder", 100, 1, 7, "tok", 0, 90, 20]})
-    invocation = SimpleNamespace(
-        node_type="dinkster.conditioning.clip_text_encode", inputs={"clip": clip}
-    )
-    assert isinstance(invocation, InvocationView)
-    with ExitStack() as holds:
-        ram, _ = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
-        assert (ram.required, ram.nbytes, ram.reusable_bytes) == (37, 107, None)
-        assert native_memory.staging_budget() == (0, cache)
+        assert (request.required, request.nbytes, request.reusable_bytes) == (37, 37, None)
+    ((weights,), call) = asked.pop()
+    assert weights == {**named, "path": Path("vae")}
+    assert (call["ranks"], call["extra"], call["models"]) == (1, 0, ())
+    shapes[role][1] += 1
+    with pytest.raises(ValueError, match="decoder latent shape"), ExitStack() as holds:
+        plan_for_invocation(lambda view: vae.plan_native_decode(view, role), invocation, holds)
 
 
 def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(monkeypatch):
@@ -369,10 +382,14 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     protected = set()
 
     @contextmanager
-    def hold_host_weights(models):
+    def admit_host(weights, *, models, **call):
         protected.update(models)
         try:
-            yield 75
+            yield SimpleNamespace(
+                required=(45 if models else 120) + call["extra"],
+                persistent=100,
+                loaded=lambda model: None,
+            )
         finally:
             protected.clear()
 
@@ -381,7 +398,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         return devices
 
     runtime = SimpleNamespace(
-        hold_host_weights=hold_host_weights,
+        admit_host=admit_host,
         cuda_device_capacity=lambda _: budget,
         DinksterDiffusionSampler=SimpleNamespace(sampling_ranks=sampling_ranks),
     )
@@ -394,9 +411,6 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
 
         def resize_budget(self, limit):
             self.limit = limit
-
-        def set_host_staging(self, staging, cache):
-            self.remaining = cache
 
         @staticmethod
         def idle_context_bytes(ordinal):
@@ -423,13 +437,21 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
                 shared_context_bytes=40,
             )
 
+    weights = ({"kind": "test.weights", "path": Path("weights")},)
+    handle = SimpleNamespace(
+        _dinkster_reservation_plan="native",
+        native_host_plan=lambda: native_memory.HostPlan(
+            "sampler", weights, devices=2, sampling={"windows": {}}
+        ),
+    )
+
     def plan(*expected_owners):
-        model = SimpleNamespace(meta={"reservationPlan": ["sampler", 100, 2, 0, {}, 0, 90, 20]})
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
-                "model": model,
+                "model": _planned(handle),
                 "steps": SimpleNamespace(resolve=lambda: 2),
+                "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
                 "latent_image": SimpleNamespace(meta={"stream_shapes": {"image": [1, 16, 8, 12]}}),
                 "cfg": SimpleNamespace(resolve=lambda: 1.0),
                 "positive": SimpleNamespace(meta={"storage_bytes": 20}),
@@ -439,13 +461,12 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
             assert protected == set(expected_owners)
-            assert requests[0].reusable_bytes == (75 if expected_owners else 0)
-            assert requests[0].required == (45 if expected_owners else 70)
+            assert requests[0].required == requests[0].nbytes
             assert all(r.required == 0 for r in requests if r.residency.startswith("vram:"))
         assert not protected
         return {r.residency: r.nbytes for r in requests}
 
-    assert plan() == {"ram": 120, "vram:cuda:0": budget, "vram:cuda:1": budget}
+    assert plan() == {"ram": 140, "vram:cuda:0": budget, "vram:cuda:1": budget}
     backend = Backend()
     pool.track(backend, shared=True)
     encoder = Backend()
@@ -453,52 +474,26 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     residents = resident.ResidentPool()
     monkeypatch.setattr(native_memory, "default_pool", lambda: residents)
     residents.obtain("encoder", lambda: encoder, ram_bytes=lambda _: 0)
-    assert plan() == {"ram": 120, "vram:cuda:0": budget, "vram:cuda:1": budget}
+    assert plan() == {"ram": 140, "vram:cuda:0": budget, "vram:cuda:1": budget}
     pool.track_model("sampler", backend)
-    assert plan()["ram"] == 120
+    assert plan()["ram"] == 140
     residents.obtain("sampler", lambda: backend, ram_bytes=lambda _: 0)
-    assert plan(backend)["ram"] == 45
+    assert plan(backend)["ram"] == 65
     assert pool.footprint("vram:cuda:0") == 540
     grant = (8 << 30) - 540
     monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
     invocation = SimpleNamespace(node_type="image", inputs={})
     assert isinstance(invocation, InvocationView)
     with ExitStack() as holds:
-        request = plan_for_invocation(
-            lambda _: pool.requests("sampler", 200, 1, 0, None, 0, 180, 40, True),
-            invocation,
-            holds,
-        )[0]
-        assert not protected
-        assert (request.required, request.nbytes, request.reusable_bytes) == (60, 200, 75)
-        monkeypatch.setattr(native_memory, "obtain_resident", lambda *args, **kwargs: backend)
-        (first,), _ = pool.backends(1)
-        assert first.remaining == 140
-        first.remaining -= 100
-        (second,), _ = pool.backends(1)
-        assert second.remaining == 40
-    with ExitStack() as holds:
-        single = plan_for_invocation(
-            lambda _: pool.requests("encoder", 200, 1, 7, None, 0, 180, 40, False),
-            invocation,
-            holds,
-        )[0]
+        plan_for_invocation(lambda _: pool.requests("encoder", weights), invocation, holds)
         assert protected == {encoder}
-        assert single.required == 20 + 7 + 40
-        assert single.nbytes == 200 + 7 - 75
-        assert single.reusable_bytes is None
-    with ExitStack() as holds:
-        plan_for_invocation(
-            lambda _: pool.requests("encoder", 100, 1, 0, None, 0, 90, 20, False),
-            invocation,
-            holds,
-        )
+        monkeypatch.setattr(native_memory, "obtain_resident", lambda *args, **kwargs: backend)
         backend.allocated_vmm_bytes = 400
         assert pool.device_budget(0) == grant + 400
         backend.allocated_vmm_bytes = 540
         assert pool.device_budget(0) == grant + 400
-        (next_call,), _ = pool.backends(1)
-        assert next_call.remaining == 0
+        (granted,), managed = pool.backends(1)
+        assert managed and granted.limit == grant + 400
         with pytest.raises(MemoryError, match="outside the native allocation plan"):
             pool.device_budget(1)
     assert pool.device_budget(0) == 8 << 30
@@ -511,7 +506,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         pool.device_budget(1)
     unrelated = Backend()
     pool.track(unrelated)
-    assert plan(backend) == {"ram": 45, "vram:cuda:0": budget, "vram:cuda:1": budget}
+    assert plan(backend) == {"ram": 65, "vram:cuda:0": budget, "vram:cuda:1": budget}
     grant = 40 << 30
     assert pool.device_budget(0) == grant
     unrelated._handle = backend._handle = None
@@ -519,50 +514,6 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     assert pool.device_uuids() == {"vram:cuda:0": "a"}
     assert pool.device_budget(0) == grant + 35
     assert pool.device_budget(1) == grant
-
-
-@pytest.mark.parametrize(
-    "temporary, required, grant, staging",
-    [
-        (80, 90, 200, (80, 60)),
-        (80, 90, 167, (47, 60)),
-        (80, 90, 90, (30, 0)),
-        (0, 60, 120, (0, 60)),
-        (0, 60, 73, (0, 13)),
-    ],
-)
-def test_projection_grant_excludes_persistent_and_cached_rows(
-    monkeypatch, temporary, required, grant, staging
-):
-    import torch
-
-    sampler = SimpleNamespace(
-        hold_schedule=lambda *args: nullcontext((120 + temporary, temporary, 0))
-    )
-    runtime = SimpleNamespace(DinksterDiffusionSampler=sampler, cuda_device_capacity=lambda _: 500)
-    monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
-    monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
-    invocation = SimpleNamespace(
-        node_type="dinkster.sampling.k_sampler",
-        inputs={
-            "model": SimpleNamespace(
-                meta={"reservationPlan": ["model", 100, 1, 80, {}, 30, 80, 20]}
-            ),
-            "cfg": SimpleNamespace(resolve=lambda: 1.0),
-            "positive": SimpleNamespace(
-                meta={}, resolve=lambda: [[torch.zeros(1, 1, 5, dtype=torch.float16), {}]]
-            ),
-            "steps": SimpleNamespace(resolve=lambda: 4),
-            "sampler_name": SimpleNamespace(resolve=lambda: "res_multistep"),
-        },
-    )
-    assert isinstance(invocation, InvocationView)
-    with ExitStack() as holds:
-        ram, _ = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
-        assert (ram.nbytes, ram.required) == (120 + temporary, required)
-        assert native_memory.staging_budget() == staging
-    with pytest.raises(MemoryError, match="Missing native"):
-        native_memory.staging_budget()
 
 
 @pytest.mark.parametrize("freenoise, sequential", [(True, 0), (False, 0), (True, 2)])
@@ -645,11 +596,6 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                 return 1 if sequential == 2 else 2
             return 2 if cfg == 3 else 1
 
-        @staticmethod
-        def host_capacities(path, *, encoder):
-            assert path == Path("encoder" if encoder else "model")
-            return (90 if encoder else 120), 0, 0, 80, 20
-
         def __init__(self, path, *, backends, adapters):
             assert adapters == ()
             loads.append(len(backends))
@@ -690,6 +636,26 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     tokenizer = SimpleNamespace(
         encode=lambda text, **kw: SimpleNamespace(ids=[3] if text == "<Audio 1>: " else [1, 2])
     )
+
+    def host_demand(weights):
+        (named,) = weights
+        assert (named["kind"], named["path"]) in (
+            ("minimax_h3.diffusion", Path("model")),
+            ("qwen3_vl.text", Path("encoder")),
+        )
+        return {"schedule_total": 0}
+
+    reported = []
+
+    @contextmanager
+    def admit_host(weights, *, models, **call):
+        # The runtime requires the weights' bytes only while nothing holds them.
+        yield SimpleNamespace(
+            required=(0 if models else 120) + call["extra"],
+            persistent=120,
+            loaded=reported.append,
+        )
+
     modules = {
         "tokenizers": SimpleNamespace(
             Tokenizer=SimpleNamespace(from_buffer=lambda data: tokenizer)
@@ -700,7 +666,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             DinksterBackend=Backend,
             DinksterDiffusionSampler=Sampler,
             DinksterQwen3VlEncoder=Encoder,
-            hold_host_weights=lambda models: nullcontext(120),
+            host_demand=host_demand,
+            admit_host=admit_host,
             host_weight_bytes_by_model=lambda models: [
                 90 if isinstance(model, Encoder) else 120 for model in models
             ],
@@ -726,8 +693,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             tokenizer=LocalAssetRef("other", "tokenizer", 2, "tokenizer"),
         )
         assert other["CLIP"] is not clip and other["MODEL"] is single["MODEL"]
-    assert base._dinkster_reservation_plan[1:4] == (120, 2, 0)
-    assert clip._dinkster_reservation_plan[1:4] == (90, 1, 2)
+    assert (base.native_host_plan().devices, clip.native_host_plan().devices) == (2, 1)
     windowed = MiniMaxH3ContextWindows.execute(
         model=base,
         context_length=22,
@@ -750,11 +716,10 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
-                "model": SimpleNamespace(
-                    meta={"reservationPlan": model._dinkster_reservation_plan}
-                ),
+                "model": _planned(model),
                 "cfg": SimpleNamespace(resolve=lambda: cfg),
                 "steps": SimpleNamespace(resolve=lambda: 2),
+                "sampler_name": SimpleNamespace(resolve=lambda: "res_multistep"),
                 "latent_image": SimpleNamespace(meta=latent_storage_meta(latent)),
                 "positive": SimpleNamespace(meta={"storage_bytes": 24}),
                 "negative": SimpleNamespace(meta={"storage_bytes": 36}),
@@ -814,6 +779,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sample(base, cfg=1.0000005) == latent
     assert policies[-3:] == ["ck_int8", "auto_exact", "auto_exact"]
     assert loads == [1]
+    # Each admitted call tells its admission what it loaded or found loaded.
+    assert {type(model) for model in reported} == {Sampler}
     assert opened == [(0, 32), (1, 10)]
     assert calls[0]["temporal"]["context_length"] == 7
     assert calls[0]["temporal"]["context_overlap"] == 2
@@ -957,7 +924,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sample(renewed) == latent
     assert loads == [1]
     replaced = replace(renewed, weights=replace(assets["model"], binding="replacement"))
-    assert replaced._dinkster_reservation_plan[0] != renewed._dinkster_reservation_plan[0]
+    assert replaced.native_host_plan().key != renewed.native_host_plan().key
     for name in ("encoder", "tokenizer"):
         revoked.clear()
         revoked.add(name)
