@@ -141,6 +141,10 @@ for prompt, ids in zip(prompts, native_ids, strict=True):
     expected = managed.encode(prompt, add_special_tokens=False) or [151643]
     assert ids == expected, (prompt, ids, expected)
 assert native_ids[6][0] == 151669 and native_ids[6][-1] == 151671, native_ids[6]
+
+import torch
+
+assert not torch.cuda.is_initialized(), "the Python loader initialized CUDA"
 """
 
 
@@ -150,7 +154,9 @@ def test_bundled_tokens_match_the_python_loader_without_starting_torch():
         capture_output=True,
         text=True,
         timeout=120,
-        env={**os.environ, "DINKSTER_ACCELERATOR": "cpu"},
+        # The Python loader asks Torch for the capability of any device it can see.
+        # Windows drops a variable set to an empty value, so hide the devices by index.
+        env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1", "DINKSTER_ACCELERATOR": "cpu"},
     )
     assert result.returncode == 0, result.stderr
 
