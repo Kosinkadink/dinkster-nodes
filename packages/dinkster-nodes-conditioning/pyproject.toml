@@ -4,7 +4,7 @@ version = "0.0.21"
 description = "First-party Dinkster conditioning nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api>=0.0.23.dev1864,!=0.0.23,<0.1",
+    "dinkster-api>=0.0.23.dev1882,!=0.0.23,<0.1",
     "torch",
     "safetensors",
     "dinkster-inference",
