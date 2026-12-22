@@ -1,5 +1,8 @@
 """Native conditioning and AV latents cross the standard sampling nodes."""
 
+import os
+import subprocess
+import sys
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -78,15 +81,10 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     monkeypatch.setattr(native, "_engine", lambda *_: encoder)
     monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
     clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None)
-    # The bundled Transformers tokenizer need not expose a fast backend.
+    # The bundled tokenizer returns ids, not an encoding.
     tokenizer = SimpleNamespace(encode=lambda text, *, add_special_tokens: [7, 11] if text else [])
-    module = SimpleNamespace(
-        MiniMaxQwenSDTokenizer=lambda **kw: SimpleNamespace(tokenizer=tokenizer)
-    )
-    monkeypatch.setattr(native, "initialize_inference_process", lambda: None)
-    monkeypatch.setattr(
-        native, "import_module", lambda name: module if name.endswith(".minimax") else torch
-    )
+    monkeypatch.setattr(native, "_bundled_tokenizer", lambda: tokenizer)
+    monkeypatch.setattr(native, "import_module", lambda name: torch)
     monkeypatch.setattr(native, "obtain_resident", lambda key, load, **kw: load())
     assert clip.tokenize("") == [151643]
     assert clip.tokenize("<Video 1>: ") == [7, 11]
@@ -109,6 +107,52 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     tags[1] = 0
     with pytest.raises(ValueError, match="text-only"):
         guide(python)
+
+
+_COLD_TOKENIZE = """
+import sys
+from dinkster_api.v1 import LocalAssetRef
+from dinkster_minimax import native
+
+native.obtain_resident = lambda key, load, **sizes: load()
+clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None)
+prompts = (
+    "",
+    "A red fox runs through fresh snow at dawn.",
+    "<Picture 1>: ",
+    "<Video 1>: ",
+    "<0.5 seconds>",
+    "<Audio 1>: ",
+    "<d>hello</d><|cutoff|>",
+    "<|lyrics_start|>la<|lyrics_end|><|caption_start|>a song<|caption_end|>",
+    "<|im_start|>user\\ncaf\\u00e9 \\u65e5\\u672c\\u8a9e<|im_end|>",
+)
+native_ids = [clip.tokenize(prompt) for prompt in prompts]
+started = [name for name in ("torch", "dinkster_inference.model_management") if name in sys.modules]
+assert not started, started
+
+from dinkster_inference_wire.process import initialize_inference_process
+
+initialize_inference_process()
+from dinkster_inference.text_encoders.minimax import MiniMaxQwenSDTokenizer
+
+managed = MiniMaxQwenSDTokenizer(embedding_size=5120, embedding_key="qwen3vl_32b").tokenizer
+for prompt, ids in zip(prompts, native_ids, strict=True):
+    expected = managed.encode(prompt, add_special_tokens=False) or [151643]
+    assert ids == expected, (prompt, ids, expected)
+assert native_ids[6][0] == 151669 and native_ids[6][-1] == 151671, native_ids[6]
+"""
+
+
+def test_bundled_tokens_match_the_python_loader_without_starting_torch():
+    result = subprocess.run(
+        [sys.executable, "-c", _COLD_TOKENIZE],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "DINKSTER_ACCELERATOR": "cpu"},
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
