@@ -55,6 +55,11 @@ from dinkster_pack_helpers.declaration_types import MASK as _MASK
 _IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff")
 _MAX_IMAGE_DIMENSION = 16_384
 _MAX_IMAGE_FRAMES = 4096
+_BATCH_CAPACITY_ERROR = (
+    "decoded image batch exceeds the image working-set limit. "
+    "Reduce the frame count or image size. For animations, use Load Video and Trim Video "
+    "before converting to images."
+)
 
 
 def image_writer() -> AssetWriter:
@@ -171,7 +176,7 @@ def load_image(
                     components.alpha.nbytes if components.alpha is not None else 64 * 64 * 4
                 )
             if decoded_bytes > IMAGE_WORKING_SET_LIMIT_BYTES // 2:
-                raise ValueError("decoded image batch exceeds the image working-set limit")
+                raise ValueError(_BATCH_CAPACITY_ERROR)
             pixels = torch.from_numpy(components.pixels)
             if keep_alpha and components.alpha is not None:
                 pixels = torch.cat((pixels, torch.from_numpy(components.alpha)), dim=-1)
@@ -225,7 +230,7 @@ def _load_webp(
                 ) * 4
                 peak_bytes = 2 * (decoded_bytes + frame_bytes) + frame_pixels * 64
                 if peak_bytes > IMAGE_WORKING_SET_LIMIT_BYTES:
-                    raise ValueError("decoded image batch exceeds the image working-set limit")
+                    raise ValueError(_BATCH_CAPACITY_ERROR)
                 frame = image_ops.exif_transpose(frame)
                 if width is None:
                     width, height = frame.size
@@ -300,7 +305,7 @@ def load_image_batch(
             mask_size = (height * width if alpha is not None else 64 * 64) if include_masks else 0
             elements = count * (height * width * channels + mask_size) + previous
             if elements * 4 > IMAGE_WORKING_SET_LIMIT_BYTES // 2:
-                raise ValueError("decoded image batch exceeds the image working-set limit")
+                raise ValueError(_BATCH_CAPACITY_ERROR)
             output = torch.empty((count, height, width, channels), dtype=torch.float32)
             if result is not None:
                 output[:position, ..., :3].copy_(result[:position])
@@ -326,7 +331,7 @@ def load_image_batch(
                 if count * result.shape[1] * result.shape[2] * (result.shape[-1] + 1) * 4 > (
                     IMAGE_WORKING_SET_LIMIT_BYTES // 2
                 ):
-                    raise ValueError("decoded image batch exceeds the image working-set limit")
+                    raise ValueError(_BATCH_CAPACITY_ERROR)
                 # Real alpha needs picture-sized planes; earlier no-alpha frames stay zero.
                 masks = torch.zeros(result.shape[:3], dtype=torch.float32)
             mask = 1.0 - alpha
@@ -363,7 +368,7 @@ def load_image_batch(
                         asset.size + output_bytes + source.width * source.height * 96
                         > IMAGE_WORKING_SET_LIMIT_BYTES
                     ):
-                        raise ValueError("decoded image batch exceeds the image working-set limit")
+                        raise ValueError(_BATCH_CAPACITY_ERROR)
                     handle.seek(0)
                     encoded_tiff = numpy.frombuffer(handle.read(), dtype=numpy.uint8)
                 for index in range(frames):
@@ -375,7 +380,7 @@ def load_image_batch(
                         + (0 if encoded_tiff is None else encoded_tiff.nbytes)
                         > IMAGE_WORKING_SET_LIMIT_BYTES
                     ):
-                        raise ValueError("decoded image batch exceeds the image working-set limit")
+                        raise ValueError(_BATCH_CAPACITY_ERROR)
                     if encoded_tiff is not None:
                         cv2 = importlib.import_module("cv2")
                         okay, pages = cv2.imdecodemulti(
