@@ -1,13 +1,14 @@
 [project]
 name = "dinkster-image"
-version = "0.0.43"
+version = "0.0.44"
 description = "Dinkster first-party image and mask operation nodes"
 requires-python = ">=3.12"
 dependencies = [
     "dinkster-api>=0.0.23.dev1847,!=0.0.23,<0.1",
     "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
     "numpy>=1.26",
-    "opencv-contrib-python-headless>=5.0,<5.1",
+    "opencv-contrib-python-headless>=5.0,<5.1; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    "opencv-contrib-python-headless>=5.0,<5.2; sys_platform == 'win32' and platform_machine == 'ARM64'",
     "pillow>=11.3",
     "PyOpenGL>=3.1.8,<4",
     "av>=18.1,<18.2",
