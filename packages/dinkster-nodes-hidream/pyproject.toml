@@ -1,10 +1,10 @@
 [project]
 name = "dinkster-hidream"
-version = "0.0.15"
+version = "0.0.16"
 description = "Dinkster hidream nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.23.dev1865,!=0.0.23,<0.1",
     "dinkster-inference",
     "torch",
     "dinkster-pack-helpers>=0.0.20,<1",
