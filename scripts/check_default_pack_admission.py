@@ -47,7 +47,7 @@ from dinkster.registries import (
 from scripts.build_official_packs import build, library_metadata, official_library
 from scripts.prepare_admission_engine import read_runtime
 from scripts.run_selected_pack_tests import run_selected_tests, selected_library_wheels
-from scripts.select_official_packs import publication_selection
+from scripts.select_official_packs import validation_selection
 
 
 def _require_accepted(result: StageResult, identity: str) -> None:
@@ -254,7 +254,7 @@ def check_defaults(
             ):
                 raise ValueError("candidate locks do not match the pack source and engine release")
             candidates = (
-                publication_selection(root, candidate_base) if candidate_base is not None else ()
+                validation_selection(root, candidate_base) if candidate_base is not None else ()
             )
             if candidates:
                 output = work / "candidate"

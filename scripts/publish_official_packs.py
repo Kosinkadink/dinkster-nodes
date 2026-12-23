@@ -239,7 +239,8 @@ def publish_official_packs(
                 name = canonicalize_name(requirement.name)
                 if name in node_names:
                     raise ValueError(f"wheel.requires-pack: {pack.pack} requires node pack {name}")
-                if name in libraries:
+                # A consumer-only release still needs the public helper to be active.
+                if name in libraries or name == "dinkster-pack-helpers":
                     if requirement.url:
                         raise ValueError("official library dependencies must use version ranges")
                     dependencies[pack.pack] += (PackDependency(name, str(requirement.specifier)),)

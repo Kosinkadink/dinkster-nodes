@@ -69,7 +69,7 @@ def test_admission_prepared_sources_bind_pack_source_and_published_engine(
         return original(command, **kwargs)
 
     monkeypatch.setattr(subprocess, "check_output", selected_minimums)
-    monkeypatch.setattr(admission, "publication_selection", lambda *args: ("candidate",))
+    monkeypatch.setattr(admission, "validation_selection", lambda *args: ("candidate",))
     monkeypatch.setattr(admission.StaticPackIndex, "catalog", lambda *args, **kwargs: [])
     archives = {}
     entries = {}

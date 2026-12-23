@@ -70,8 +70,20 @@ CLIP and VAE selectors. This does not change which GPUs the worker can see.
 Building or testing a pack does not submit it to the public registry.
 Pull requests, merge groups and forks cannot publish.
 
-A main push affecting pack sources or publication inputs publishes
-their declared versions only after all checks, native dependency locks, selected
+For a local rehearsal, run `uv run --no-sync python -m scripts.select_official_packs
+--before <full-base-sha>` to list release candidates. Changed wheel sources count
+even without a version bump so immutable-version checks still see them. A new
+branch with no base validates the catalog without requesting releases.
+
+`publication_plan(root, before, pack=name)` selects the changed pack and any
+changed providers and consumers connected to it, in provider-first order. Omit
+`pack` to see all groups. Use `validation` for preparation, never for submission:
+it includes reverse consumers and their providers. Shared helper, tooling, engine
+or dependency changes require broad validation. Matching project and editable
+lock version bumps alone do not. The snapshot workflow still selects all 36
+defaults and the helper independently of this push plan.
+
+A main push publishes selected versions only after all checks, native dependency locks, selected
 wheel admission and isolated publisher/scanner checks pass. The publisher uses
 the same source wheels and native locks those jobs checked. It compares the
 selected set with existing public versions without credentials before submitting
