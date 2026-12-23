@@ -2,10 +2,83 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+
+def test_release_roots_are_distinct_from_installed_validation_inputs(tmp_path: Path) -> None:
+    from scripts.select_official_packs import publication_plan, publication_selection
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    # Real Git trees keep the fixture independent of author settings and checkout history.
+    git("init", "-q")
+    git("symbolic-ref", "HEAD", "refs/fixtures/current")
+
+    def snapshot() -> str:
+        git("add", ".")
+        tree = git("write-tree")
+        git("update-ref", "refs/fixtures/current", tree)
+        return tree
+
+    def pack(name: str, version: str, requires: str = "") -> None:
+        directory = tmp_path / "packages" / f"dinkster-nodes-{name}"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "dinkster-pack.toml").write_text(
+            f'[pack]\nname = "{name}"\npublisher = "dinkster"\n'
+            f'version = "{version}"\nengine = ">=0.2,<1"\n'
+            f'[pack.entry]\nnodes = "{name}:NODES"\n'
+            '[pack.contracts]\nhost = "dinkster-pack-host/1"\napi = "dinkster-api/v1"\n'
+            f"[pack.dependencies]\n{requires}\n"
+        )
+        (directory / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\nversion = "{version}"\n'
+        )
+
+    def video(version: str, revision: int = 1) -> None:
+        pack("video", version, 'image = ">=1,<2"')
+        (tmp_path / "uv.lock").write_text(
+            f'revision = {revision}\n[[package]]\nname = "video"\nversion = "{version}"\n'
+            'source = { editable = "packages/dinkster-nodes-video" }\n'
+        )
+
+    pack("image", "1.0")
+    pack("effect", "1.0", 'video = ">=1"')
+    pack("other", "1.0", 'image = ">=1"')
+    pack("broken", "1.0", 'missing = ">=1"')
+    video("1.0")
+    base = snapshot()
+    video("1.1")
+    snapshot()
+    assert publication_selection(tmp_path, base) == ("video",)
+    assert publication_plan(tmp_path, base).validation == ("effect", "image", "video")
+
+    pack("broken", "1.1", 'missing = ">=1"')
+    snapshot()
+    assert publication_plan(tmp_path, base, pack="video").releases == (("video",),)
+    with pytest.raises(ValueError, match="broken requires missing"):
+        publication_plan(tmp_path, base, pack="broken")
+    video("1.1", revision=2)
+    snapshot()
+    with pytest.raises(ValueError, match="broken requires missing"):
+        publication_plan(tmp_path, base, pack="video")
+    video("1.1")
+    pack("image", "2.0")
+    snapshot()
+    with pytest.raises(ValueError, match="video requires image"):
+        publication_plan(tmp_path, base, pack="video")
+    pack("image", "1.1")
+    pack("broken", "1.1")
+    snapshot()
+    plan = publication_plan(tmp_path, base)
+    assert plan.releases == (("broken",), ("image", "video"))
+    assert "other" in plan.validation
+    assert publication_plan(tmp_path, base, pack="video").releases == (("image", "video"),)
+    assert not publication_plan(tmp_path, "0" * 40).releases
 
 
 @pytest.mark.parametrize("version", ["0.0.7.dev1053", "0.0.7", "0.0.7.dev4+g" + "a" * 40])
