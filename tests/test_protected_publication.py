@@ -177,29 +177,37 @@ def _bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool):
         {HELPER: "0.0.1", CONSUMER: None, OTHER: None} if independent else dict.fromkeys(order)
     )
     (bundle / "previous.json").write_text(json.dumps(previous))
+    for job in ("disposable-registry-image", "disposable-probe-inputs"):
+        (bundle / job).mkdir()
+        (bundle / job / "stage").write_text(job)
     return root, bundle, journal, report, gates, rows
 
 
 def _needs(bundle: Path, independent: bool) -> dict:
-    needs: dict[str, dict] = {
-        k: dict(result="success", outputs={"qualification": publisher.qualification_digest()})
-        for k in (
-            "tests",
-            "checks",
-            "native-publication-contracts",
-            "published-inputs",
-            "native",
-            "installed",
-            "disposable-publication",
-            "admission",
-        )
-    }
+    needs = {}
 
-    for job in ("installed", "admission", "disposable-publication", "native", "published-inputs"):
-        scope = {"native": "native", "published-inputs": "inputs"}.get(job, "")
-        needs[job]["outputs"]["qualification"] = publisher.qualification_digest(bundle / scope)
-    needs["native"]["result"] = "failure" if independent else "success"
-    needs["native"]["outputs"]["outcome"] = "dependency-conflict" if independent else "complete"
+    def emit(job, *paths, packs=(), conflict=False):
+        proof = publisher.job_proof(
+            job,
+            *(publisher.qualification_digest(bundle / path) for path in paths),
+            packs=packs,
+            conflict=conflict,
+        )
+        needs[job] = dict(result="failure" if conflict else "success", outputs=proof)
+
+    emit("checks")
+    for suite in ("root", "packages"):
+        for shard in (1, 2):
+            emit(f"tests/{suite}/{shard}")
+    for platform in ("macos", "windows"):
+        emit(f"native-publication-contracts/{platform}-latest")
+    emit("published-inputs", "inputs")
+    for job in ("disposable-registry-image", "disposable-probe-inputs"):
+        emit(job, "inputs", job)
+    emit("native-pack-locks/linux-cpu", "inputs", "native/linux-cpu", conflict=independent)
+    emit("admission-prepare", "")
+    emit("admission/1", "", packs=(CONSUMER,))
+    emit("disposable-publication", "")
     return needs
 
 
@@ -299,6 +307,7 @@ def test_protected_main_push(
     server = _serve_artifacts(files, requests)
     registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(publisher, "REGISTRY", registry.endpoint)
+    (journal / "registry").write_text(registry.endpoint)
 
     def run():
         return publisher.publish_main(root, bundle, needs, registry, journal)
@@ -335,30 +344,45 @@ def test_protected_main_push(
             with monkeypatch.context() as patch, pytest.raises(ValueError):
                 patch.setenv("GITHUB_" + key, value)
                 run()
-        with monkeypatch.context() as patch, pytest.raises(ValueError, match="shared job"):
-            patch.setitem(needs["tests"], "result", "cancelled")
+        for job in tuple(needs):
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="missing"):
+                patch.delitem(needs, job)
+                run()
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="contradicts"):
+            patch.setitem(needs["tests/root/1"], "result", "cancelled")
             run()
         with monkeypatch.context() as patch, pytest.raises(ValueError, match="contradicts"):
-            patch.setitem(needs["native"], "result", "failure")
+            patch.setitem(needs["native-pack-locks/linux-cpu"], "result", "failure")
             run()
         with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
-            patch.setitem(needs["installed"]["outputs"], "qualification", "stale")
+            patch.setitem(needs, "tests/root/1", needs["tests/root/2"])
+            run()
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+            patch.setitem(
+                needs["admission/1"],
+                "outputs",
+                publisher.job_proof(
+                    "admission/1", publisher.qualification_digest(bundle), packs=(OTHER,)
+                ),
+            )
             run()
         original = report.read_bytes()
         report.write_bytes(original + b" ")
         with pytest.raises(ValueError, match="different run"):
             run()
         report.write_bytes(original)
-        guard = journal / "publishing"
-        guard.mkdir()
-        with pytest.raises(FileExistsError):
+        with publisher.publication_writer(journal), pytest.raises(FileExistsError):
             run()
-        guard.rmdir()
         assert not requests
         with pytest.raises(RegistryPublishError, match="malformed receipt"):
             run()
         with pytest.raises(RegistryPublishError, match="unconfirmed"):
             run()
+        with (
+            pytest.raises(RegistryPublishError, match="unconfirmed"),
+            publisher.publication_writer(journal),
+        ):
+            pytest.fail("a different writer entered during recovery")
         activate(HELPER)
         static = next(k for k in files if k.startswith("/static/locks/"))
         with (
@@ -368,6 +392,13 @@ def test_protected_main_push(
             patch.setitem(files, static, b"stale")
             run()
         assert submissions == [HELPER]
+        intent = journal / "unconfirmed.json"
+        before = intent.read_bytes()
+        preview = publisher.publish_main(root, bundle, needs, None, journal)
+        assert preview["active"] == [HELPER] and preview["remaining"] == [CONSUMER]
+        assert (
+            not preview["submitted"] and intent.read_bytes() == before and submissions == [HELPER]
+        )
         resumed = run()
         assert not resumed["failed"] and resumed["submitted"] == [CONSUMER]
         assert resumed["active"] == order
