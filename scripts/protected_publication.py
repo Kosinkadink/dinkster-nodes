@@ -1,0 +1,344 @@
+"""Ordinary main push publication policy. No workflow or CLI enables this path."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from dinkster_registry import Lockfile, artifact_digest
+from dinkster_supervisor.environment_state import content_digest
+from dinkster_workers.manifest import PackDependency
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
+
+from dinkster.registries import (
+    NamedRegistry,
+    RegistryPublishError,
+    StaticPackIndex,
+    publish_release,
+)
+from scripts.check_candidate_receipts import _read, check_receipts
+from scripts.publish_official_packs import _wait_active, publish_official_packs
+from scripts.select_official_packs import candidate_groups
+
+REPOSITORY = "Kosinkadink/dinkster-nodes"
+MAIN = "refs/heads/main"
+REGISTRY = "https://registry.dinkster.org"
+
+
+def qualification_digest(bundle: Path | None = None) -> str:
+    """Bind a protected job's output to the push, attempt and exact inputs it checked."""
+    event = _read(Path(os.environ["GITHUB_EVENT_PATH"]))
+    if (
+        os.environ["GITHUB_REPOSITORY"] != REPOSITORY
+        or os.environ["GITHUB_WORKFLOW_REF"] != f"{REPOSITORY}/.github/workflows/ci.yml@{MAIN}"
+        or os.environ["GITHUB_WORKFLOW_SHA"] != event["after"]
+        or os.environ["GITHUB_EVENT_NAME"] != "push"
+        or os.environ["GITHUB_REF_PROTECTED"] != "true"
+        or os.environ["GITHUB_REF"] != MAIN
+        or event["ref"] != MAIN
+        or event["repository"]["full_name"] != REPOSITORY
+        or event["after"] != os.environ["GITHUB_SHA"]
+        or event["before"] == "0" * 40
+        or any(event[k] is not False for k in ("created", "deleted", "forced"))
+    ):
+        raise ValueError("requires an ordinary protected main push")
+    files = {}
+    if bundle is not None:
+        if bundle.is_symlink() or not bundle.is_dir():
+            raise ValueError("expected a qualification directory")
+        for path in bundle.rglob("*"):
+            if path.is_symlink():
+                raise ValueError("qualification inputs must not contain links")
+            if path.is_file():
+                files[path.relative_to(bundle).as_posix()] = content_digest(path)
+    identity = [
+        REPOSITORY,
+        MAIN,
+        event["before"],
+        event["after"],
+        os.environ["GITHUB_RUN_ID"],
+        os.environ["GITHUB_RUN_ATTEMPT"],
+        files,
+    ]
+    return "sha256:" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
+    digest = qualification_digest(bundle)
+    before = _read(Path(os.environ["GITHUB_EVENT_PATH"]))["before"]
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if (
+        head != os.environ["GITHUB_SHA"]
+        or before == head
+        or not re.fullmatch("[0-9a-f]{40}", before)
+    ):
+        raise ValueError("checkout differs from push")
+    subprocess.run(["git", "merge-base", "--is-ancestor", before, head], cwd=root, check=True)
+    push = qualification_digest()
+    proofs = {
+        "checks": push,
+        "tests": push,
+        "native-publication-contracts": push,
+        "published-inputs": qualification_digest(bundle / "inputs"),
+        "native": qualification_digest(bundle / "native"),
+        "admission": digest,
+        "disposable-publication": digest,
+        "installed": digest,
+    }
+    if needs.keys() != proofs.keys() or any(
+        needs[k]["result"] != "success" for k in proofs if k != "native"
+    ):
+        raise ValueError("missing or unsuccessful shared job")
+    for name, expected in proofs.items():
+        if needs[name]["outputs"]["qualification"] != expected:
+            raise ValueError(f"{name}: different run or qualification inputs")
+
+    native = bundle / "native"
+    result = check_receipts(root, before, bundle / "inputs", native, bundle / "gates.json")
+    catalog = candidate_groups(root, before)
+    selected = bundle / "selected"
+    packs = Lockfile.from_record_json((selected / "sources/official-packs.lock").read_text()).packs
+    versions = {p.pack: p.version for p in packs}
+    previous = _read(bundle / "previous.json")
+    if previous.keys() != catalog.versions.keys() or len(versions) != len(packs):
+        raise ValueError("incomplete resulting selection")
+    pending = []
+    failed = set()
+    for group in result["groups"]:
+        releases = [name for unit in group["releases"] for name in unit]
+        if errors := group["errors"]:
+            # A resolver also reports transport and tool errors as ProvisionError.
+            # Never classify those, or a conflict in a shared provider, as independent.
+            if catalog.shared or not errors.keys() <= result["native"].keys():
+                raise ValueError("shared or unattributed failure")
+            for error in errors.values():
+                conflict = re.fullmatch(
+                    r"pack ([a-z0-9-]+) dependency conflict: (?:\u00d7 |error: )"
+                    r"No solution found when resolving dependencies:?\s+"
+                    r"(?:\u2570\u2500\u25b6 |cause: )you require \S+ and \S+, "
+                    r"which are incompatible",
+                    error,
+                )
+                if not conflict or conflict[1] not in releases:
+                    raise ValueError("unknown native failure")
+            failed.update(releases)
+            continue
+        key = "shared" if catalog.shared else releases[0]
+        for name in group["validation"]:
+            version = versions[name]
+            if version != catalog.versions[name]:
+                raise ValueError("qualified dependency version changed")
+            wheel = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+            if (selected / "sources" / wheel).read_bytes() != (
+                bundle / "inputs/sources" / wheel
+            ).read_bytes():
+                raise ValueError("qualified wheel changed")
+            for variant in result["native"]:
+                filename = f"{name}-{version}-{variant}.pack-lock.json"
+                if (selected / "locks" / filename).read_bytes() != (
+                    native / variant / key / "locks" / filename
+                ).read_bytes():
+                    raise ValueError("qualified native lock changed")
+        pending.extend(group["eligible"])
+    outcome = (needs["native"]["result"], needs["native"]["outputs"]["outcome"])
+    if outcome != (("failure", "dependency-conflict") if failed else ("success", "complete")):
+        raise ValueError("native job contradicts receipts")
+    retained = {name for name, version in previous.items() if version is not None}
+    if versions.keys() != retained | set(pending) or any(
+        (name not in pending and previous[name] != version)
+        or (
+            name in pending
+            and previous[name] is not None
+            and Version(previous[name]) >= Version(version)
+        )
+        or (name in failed and version == catalog.versions[name])
+        for name, version in versions.items()
+    ):
+        raise ValueError("selection differs from qualified retained versions")
+    return result, pending
+
+
+def _static(path: str, size: int) -> bytes:
+    request = urllib.request.Request(
+        f"{REGISTRY}/static/{path}", headers={"Cache-Control": "no-cache"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read(size + 1)
+
+
+def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str]) -> list[str]:
+    public = NamedRegistry("", REGISTRY)
+    index = StaticPackIndex()
+    entries = index.catalog(public, include_libraries=True)
+    latest = {r["name"]: r for r in entries}
+    selected = {r["pack"] for r in rows}
+    if any(r["publisher"] == "dinkster" and r["name"] not in selected for r in entries):
+        raise RegistryPublishError("official selection expanded since qualification")
+    missing = []
+    wheels = {}
+    for row in rows:
+        name, version = row["pack"], row["version"]
+        archive = sources / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        data = archive.read_bytes()
+        wheels[name] = dict(
+            filename=archive.name, size=len(data), sha256=hashlib.sha256(data).hexdigest()
+        )
+    for row in rows:
+        name, version = row["pack"], row["version"]
+        bindings = _read(Path(row["locks"]))
+        for binding in bindings.values():
+            lock = binding["lock"]
+            packages = {p["name"]: p for p in lock["packages"]}
+            required = {canonicalize_name(Requirement(r).name) for r in lock["requirements"]}
+            if required & wheels.keys() != packages.keys() & wheels.keys():
+                raise ValueError(f"{name}: inconsistent helper requirements")
+            for req in map(Requirement, lock["requirements"]):
+                provider = canonicalize_name(req.name)
+                if provider not in wheels:
+                    continue
+                package = packages[provider]
+                (locked,) = package["wheels"]
+                if package["version"] not in req.specifier or any(
+                    locked[k] != v for k, v in wheels[provider].items()
+                ):
+                    raise ValueError(f"{name}: helper binding differs from selection")
+        absent = row["state"] == "absent"
+        if absent:
+            if name not in pending:
+                raise RegistryPublishError(f"missing retained pack: {name}")
+            missing.append(name)
+        expected = previous[name] if absent else version
+        entry = latest.get(name)
+        if expected is None and entry is None:
+            continue
+        if not entry or entry["latestVersion"] != expected or entry["publisher"] != "dinkster":
+            raise RegistryPublishError(f"static selection changed: {name}")
+        releases = {
+            item["version"]: item for item in index.releases(public, name, include_libraries=True)
+        }
+        if expected not in releases or (version in releases) == absent:
+            raise RegistryPublishError(f"API and static versions disagree: {name}")
+        if absent:
+            continue
+        item: dict = releases[version]
+        (wheel,) = item["wheels"]
+        identity = wheels[name]
+        url = f"wheels/{identity['sha256']}/{identity['filename']}"
+        if (
+            item["publisher"] != "dinkster"
+            or item["library"] != entry["library"]
+            or wheel["url"] != url
+            or any(wheel[k] != v for k, v in identity.items())
+            or wheel["digest"] != row["artifactDigest"]
+            or _static(url, identity["size"]) != (sources / identity["filename"]).read_bytes()
+        ):
+            raise RegistryPublishError(f"static archive differs: {name}")
+        if bindings.keys() != item["installLocks"].keys():
+            raise RegistryPublishError(f"static variants differ: {name}")
+        for variant, binding in bindings.items():
+            lock = binding["lock"]
+            body = json.dumps(lock, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+                "ascii"
+            )
+            digest = artifact_digest(body)
+            url = f"locks/blake3/{digest.removeprefix('blake3:')}.json"
+            if (
+                item["installLocks"][variant]
+                != dict(
+                    baseId=binding["baseId"],
+                    artifactDigest=row["artifactDigest"],
+                    digest=digest,
+                    size=len(body),
+                    url=url,
+                )
+                or _static(url, len(body)) != body
+            ):
+                raise RegistryPublishError(f"static lock differs: {name} {variant}")
+    return [name for name in pending if name in missing]
+
+
+def publish_main(
+    root: Path, bundle: Path, needs: dict, registry: NamedRegistry, journal: Path
+) -> dict:
+    """Caller supplies protected job outputs and a persistent, exclusive publisher journal."""
+    if registry.endpoint != REGISTRY:
+        raise ValueError("unexpected official registry")
+    guard = journal / "publishing"
+    guard.mkdir()
+    try:
+        result, pending = _qualify(root, bundle, needs)
+        previous = _read(bundle / "previous.json")
+        inputs = bundle / "inputs"
+        selected = bundle / "selected"
+        sources = selected / "sources"
+        intent = journal / "unconfirmed.json"
+        submitted = []
+        while True:
+            with tempfile.TemporaryDirectory() as directory:
+                rows = publish_official_packs(
+                    inputs / "engine",
+                    sources,
+                    sorted(inputs.glob("bases/*/manifest.json")),
+                    sorted(selected.glob("locks/*.pack-lock.json")),
+                    Path(directory) / "maps",
+                    preflight_registry=REGISTRY,
+                    candidate_releases=frozenset(pending),
+                )
+                remaining = _readback(rows, sources, previous, pending)
+                if qualification_digest(bundle) != needs["installed"]["outputs"]["qualification"]:
+                    raise ValueError("qualification changed during preflight")
+                identities = {
+                    str(r["pack"]): {k: str(r[k]) for k in ("pack", "version", "artifactDigest")}
+                    | {"bindings": content_digest(Path(str(r["locks"])))}
+                    for r in rows
+                }
+                for name, identity in identities.items():
+                    confirmed = journal / f"{name}-{identity['version']}.active.json"
+                    if confirmed.exists() and (name in remaining or _read(confirmed) != identity):
+                        raise RegistryPublishError(f"{name}: confirmed release changed or vanished")
+                if remaining and remaining != pending[-len(remaining) :]:
+                    raise RegistryPublishError("active releases are not a provider-first prefix")
+                if intent.exists():
+                    prior = _read(intent)
+                    if identities.get(prior["pack"]) != prior or prior["pack"] in remaining:
+                        raise RegistryPublishError("unconfirmed submission; reconcile before retry")
+                    intent.replace(journal / f"{prior['pack']}-{prior['version']}.active.json")
+                if not remaining:
+                    return result | {"submitted": submitted, "active": pending}
+                name = remaining[0]
+                version = identities[name]["version"]
+                with intent.open("x") as stream:
+                    json.dump(identities[name], stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                verdict = publish_release(
+                    registry,
+                    sources / f"{name.replace('-', '_')}-{version}-py3-none-any.whl",
+                    name,
+                    version,
+                    locks=Path(directory) / "maps" / f"{name}-{version}.json",
+                    engine={
+                        "commit": _read(inputs / "engine/release-manifest.json")["commit"],
+                        "manifestDigest": result["engineRelease"],
+                    },
+                )
+                _wait_active(
+                    registry,
+                    PackDependency(name, "==" + version),
+                    version,
+                    verdict.candidate_id,
+                    time.monotonic() + 600,
+                    identities[name]["artifactDigest"],
+                )
+                submitted.append(name)
+    finally:
+        guard.rmdir()

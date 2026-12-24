@@ -114,6 +114,40 @@ the exit status nonzero but preserves eligible names in independent groups.
 Failed shared checks or incomplete or inconsistent evidence invalidate the
 whole report. This tool does not authenticate its inputs or authorize releases.
 
+`scripts.protected_publication.publish_main` is dormant. No workflow, CLI or
+credential is wired to it. Its integration contract is limited to ordinary
+protected `main` pushes in this repository. Keep the existing publisher for
+other events. A trusted workflow must pass direct job results and outputs
+(`needs`), never a copy from a checkout or artifact. The digest binds inputs;
+only the protected workflow can establish who ran the checks.
+
+Each job emits `outputs.qualification` with `qualification_digest` after
+checking the indicated scope. Every proof includes the push range, run and
+attempt. Do not mix attempts, even when the head has not changed.
+
+| Job | Digest input |
+| --- | --- |
+| `checks`, `tests`, `native-publication-contracts` | No files |
+| `published-inputs` | `inputs/` with verified engine, bases and sources |
+| `native` | `native/` with complete per-variant group results |
+| `admission`, `disposable-publication`, `installed` | Entire immutable bundle |
+
+The bundle includes both directories, the offline `gates.json` above,
+`previous.json` mapping every catalog identity to its active version or null,
+and `selected/{sources,locks}` for the complete resulting installation. Include
+retained versions of held groups. The trusted native collector must account for
+every matrix job before emitting `outputs.outcome`: `complete` on success or
+`dependency-conflict` only for isolated unsatisfiable requirements in changed
+packs. Any other failure, missing proof or failed shared check stops all writes.
+Keep the aggregate red when the result contains `failed: true`.
+
+Use one durable, operator-controlled journal across runs and writers inside
+the existing publication concurrency group. An ephemeral runner directory
+cannot provide recovery. A stale `publishing` guard requires operator review.
+Never clear an unconfirmed intent to retry: reconcile the exact ACTIVE API
+and static bytes first. If they disagree, stop. The returned `submitted`
+list distinguishes new requests from already active releases on replay.
+
 A main push publishes selected versions only after all checks, native dependency locks, selected
 wheel admission and isolated publisher/scanner checks pass. The publisher uses
 the same source wheels and native locks those jobs checked. It compares the
