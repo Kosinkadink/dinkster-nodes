@@ -151,6 +151,20 @@ def reserved_devices() -> tuple[int, ...] | None:
     return plan.devices if plan is not None else None
 
 
+def refuse_unported(what: str) -> None:
+    """Refuse a native model that runs under no grant in a call the worker manages.
+
+    Such a model opens a backend of its own, and the runtime holds none of its loads or
+    runs to a grant, so a managed call would run it on memory nothing planned. A direct
+    caller is not refused.
+    """
+    if granted_bytes("ram", default=None) is not None:
+        raise MemoryError(
+            f"{what} does not run under a memory grant, so a call the worker manages "
+            "cannot load or run it"
+        )
+
+
 class NativeBackend(Protocol):
     device_ordinal: int
 
@@ -437,6 +451,7 @@ class NativePoolConsumer:
         checkpoint: str | None = None,
         vision_key: str | None = None,
         conditioning: Mapping[str, object] | None = None,
+        latent: object = None,
     ) -> tuple[ReservationRequest, ...]:
         """Reserve what running ``weights`` on ``devices`` requires.
 
@@ -445,7 +460,9 @@ class NativePoolConsumer:
         copies to the host, and ``schedule`` the sampler's steps and name.
         ``conditioning`` describes what a sampling call is given, stream by stream. The
         runtime works out the copies its sampler makes of them, so their bytes are no
-        part of ``extra_ram``.
+        part of ``extra_ram``. ``latent`` is the shape of the latent a sampling call
+        starts from, or of each of its streams by role. The runtime refuses the call a
+        sample of another schedule or from another latent.
         """
         model = self._pin_weights(key, checkpoint)
         # Only this handle's ranks hold its adapter factors.
@@ -466,6 +483,7 @@ class NativePoolConsumer:
                 schedule=schedule,
                 vision=encoder is not None,
                 conditioning=conditioning,
+                latent=latent,
             )
         )
         hold_for_invocation(_device_plan(_NativePlan(ordinals, {}, {}, grant)))
@@ -678,18 +696,23 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     sampler = invocation.inputs["sampler_name"].resolve()
     if not isinstance(cfg, (float, int)) or type(steps) is not int or not isinstance(sampler, str):
         raise ValueError("Invalid native sampling plan")
+    # The call samples from this latent and no other: the runtime holds it to the shape
+    # of each of the model's streams by role, or of the one tensor of a latent that has
+    # no streams.
+    meta = invocation.inputs["latent_image"].meta
+    latent: object = meta.get("shape")
+    shapes: list[object] = [latent]
+    if plan.streams:
+        found = meta.get("stream_shapes")
+        streams: Mapping[str, object] = (
+            cast("Mapping[str, object]", found) if isinstance(found, Mapping) else {}
+        )
+        by_role = {role: streams.get(role) for role in plan.streams}
+        latent, shapes = by_role, list(by_role.values())
+    if not all(isinstance(shape, list) for shape in shapes):
+        raise ValueError("Missing native latent shapes")
     devices: tuple[int, ...] = (0,)
     if plan.devices > 1:
-        meta = invocation.inputs["latent_image"].meta
-        shapes: list[object] = [meta.get("shape")]
-        if plan.streams:
-            found = meta.get("stream_shapes")
-            streams: Mapping[str, object] = (
-                cast("Mapping[str, object]", found) if isinstance(found, Mapping) else {}
-            )
-            shapes = [streams.get(role) for role in plan.streams]
-        if not all(isinstance(shape, list) for shape in shapes):
-            raise ValueError("Missing native latent shapes")
         devices = offered_ranks(plan, steps, cfg, cast("list[list[int]]", shapes)).devices
     # At CFG one the sampler receives no negative stream.
     conditioning: dict[str, object] = {
@@ -705,6 +728,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         schedule=(steps, sampler),
         checkpoint=plan.checkpoint,
         conditioning=conditioning,
+        latent=latent,
     )
 
 
