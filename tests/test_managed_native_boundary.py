@@ -270,32 +270,54 @@ class _World:
         monkeypatch.setattr(native_memory, "obtain_resident", obtain_resident)
 
 
-def _native_model() -> SimpleNamespace:
-    weights = ({"kind": "minimax_h3.diffusion", "path": Path("h3.safetensors")},)
-    return SimpleNamespace(
-        _dinkster_reservation_plan="native",
-        native_host_plan=lambda: native_memory.HostPlan("sampler", weights),
-    )
-
-
 class _Text:
-    """Resident text conditioning: a tensor of one prompt, a value to each token."""
+    """Text conditioning of one prompt: a value to each token, held in half or in single
+    precision."""
 
-    def __init__(self, values: int) -> None:
+    def __init__(self, values: int, held: str) -> None:
         self.shape = (1, values, 1)
+        self.held = held
 
     def numel(self) -> int:
         return self.shape[1]
 
 
-def _stored(nbytes: int) -> SimpleNamespace:
-    """Conditioning that arrives with the size it was stored at."""
-    return SimpleNamespace(meta={"storage_bytes": nbytes})
+def _described(value: object) -> native_memory.TextStream:
+    """What the stand-in family states of one prompt, as a family's plan does: the shape
+    and element type of its text for the runtime, and the bytes of the float32 copy
+    Python makes of a text it holds in another type."""
+    if not isinstance(value, list):
+        raise ValueError("Expected one text conditioning")
+    ((text, _),) = value
+    copied = 0 if text.held == "F32" else 4 * text.numel()
+    return native_memory.TextStream({"shape": list(text.shape), "dtype": text.held}, copied)
 
 
-def _resident(values: int) -> SimpleNamespace:
-    """Conditioning that is still a tensor in the worker and carries no stored size."""
-    return SimpleNamespace(meta={}, resolve=lambda: [[_Text(values), {}]])
+def _native_model(text: Any = _described) -> SimpleNamespace:
+    weights = ({"kind": "minimax_h3.diffusion", "path": Path("h3.safetensors")},)
+    return SimpleNamespace(
+        _dinkster_reservation_plan="native",
+        native_host_plan=lambda: native_memory.HostPlan("sampler", weights, text=text),
+    )
+
+
+def _prompt(values: int, held: str = "F32") -> SimpleNamespace:
+    """A conditioning input as the planner sees it: the value is read to be described."""
+    return SimpleNamespace(meta={}, resolve=lambda: [[_Text(values, held), {}]])
+
+
+def _told(values: int, held: str = "F32") -> dict[str, object]:
+    """What the runtime is told of `_prompt(values, held)`."""
+    return {"shape": [1, values, 1], "dtype": held}
+
+
+def _unread() -> SimpleNamespace:
+    """A conditioning input the planner must not read: the sampler is not handed it."""
+
+    def resolve() -> object:
+        raise AssertionError("the planner read a stream the sampler does not run")
+
+    return SimpleNamespace(meta={"storage_bytes": 12}, resolve=resolve)
 
 
 SAMPLER = "dinkster.sampling.k_sampler"
@@ -308,8 +330,9 @@ def _sampling(
     positive: SimpleNamespace | None = None,
     negative: SimpleNamespace | None = None,
     cfg: float = 1.0,
+    text: Any = _described,
 ) -> InvocationView:
-    model = _native_model()
+    model = _native_model(text)
     meta = {"reservationPlan": model._dinkster_reservation_plan} if plan_metadata else {}
     inputs = {
         "model": SimpleNamespace(meta=meta, resolve=lambda: model),
@@ -320,7 +343,7 @@ def _sampling(
         "latent_image": SimpleNamespace(
             meta={"shape": [1, 16, 8, 12], "stream_shapes": {"video": [], "audio": []}}
         ),
-        "positive": _stored(20) if positive is None else positive,
+        "positive": _prompt(20) if positive is None else positive,
     }
     if negative is not None:
         inputs["negative"] = negative
@@ -360,27 +383,10 @@ def _streams(call: dict[str, Any]) -> list[dict[str, Any]]:
     return [told[name] for name in ("positive", "negative") if name in told]
 
 
-def _conditioning_told(call: dict[str, Any]) -> list[int] | None:
-    """What the runtime's admission was told of the call's text conditioning: one size
-    per active stream. None: it was told no stream, only a sum the planner made."""
-    streams = _streams(call)
-    return [stream["storage_bytes"] for stream in streams] if streams else None
-
-
-def _conditioning_charged(call: dict[str, Any]) -> int:
-    """Host bytes of text conditioning the admission was asked to count, in whatever form
-    it was told: bytes the planner added to the caller's own data, and the bytes of each
-    stream it described, which for a tensor are four to a value."""
-    described = 0
-    for stream in _streams(call):
-        if "storage_bytes" in stream:
-            described += stream["storage_bytes"]
-        else:
-            values = 1
-            for extent in stream["shape"]:
-                values *= extent
-            described += 4 * values
-    return int(call.get("extra", 0)) + described
+def _python_copies(call: dict[str, Any]) -> int:
+    """Host bytes of the caller's own data the admission was asked to count: the copies
+    Python makes of the streams before the runtime reads them."""
+    return int(call.get("extra", 0))
 
 
 # What the door raises when it refuses. A stand-in that lacks an attribute raises
@@ -512,69 +518,99 @@ def test_a_context_copied_from_a_call_that_ended_gets_no_backend(
 @pytest.mark.parametrize(
     ("cfg", "negative", "streams"),
     [
-        # Without guidance the sampler copies the positive stream only.
-        (1.0, None, [20]),
-        (1.0, _stored(12), [20]),
-        # With guidance it copies both.
-        (7.0, _stored(12), [20, 12]),
+        # Without guidance the sampler runs the positive stream only, and a negative
+        # that is wired is not read.
+        (1.0, None, [_told(20)]),
+        (1.0, _unread(), [_told(20)]),
+        # With guidance it runs both.
+        (7.0, _prompt(12), [_told(20), _told(12)]),
+        (7.0, _prompt(12, "F16"), [_told(20), _told(12, "F16")]),
     ],
-    ids=["positive_only", "negative_unused", "both"],
+    ids=["positive_only", "negative_unused", "both", "both_of_two_types"],
 )
 def test_each_text_stream_the_sampler_copies_reaches_the_runtime_with_its_own_size(
     monkeypatch: pytest.MonkeyPatch,
     cfg: float,
     negative: SimpleNamespace | None,
-    streams: list[int],
+    streams: list[dict[str, object]],
 ) -> None:
-    """A stored size is a fact about the input. What the native copies of a stream take,
-    after dtype conversion and for each pass guidance adds, is for the runtime to work
-    out, and it can only do that for streams it is told of one by one."""
+    """What the native copies of a stream take, after dtype conversion and for each pass
+    guidance adds, is for the runtime to work out, and it can only do that for streams it
+    is told of one by one: each as its family describes the value itself, unchanged."""
     world = _World(monkeypatch)
     with _invocation(_sampling(cfg=cfg, negative=negative)):
         pass
     (call,) = world.admitted
-    assert _conditioning_told(call) == streams, (
+    assert _streams(call) == streams, (
         f"the admission was told {call.get('extra')} bytes of text and no stream"
     )
+    assert call["conditioning"]["cfg"] == cfg
 
 
 @pytest.mark.parametrize(
-    ("positive", "negative", "cfg", "expected"),
+    ("positive", "negative", "cfg", "copied"),
     [
-        (_stored(20), None, 1.0, 20),
-        (_stored(20), _stored(12), 7.0, 32),
-        # A resident tensor has no stored size: four bytes for each value, whatever
-        # dtype the encoder left it in, because the sampler imports text as float32.
-        (_resident(6), None, 1.0, 24),
-        (_resident(6), _stored(12), 7.0, 36),
-        (_stored(20), _resident(5), 7.0, 40),
+        # A text held as float32 is read where it is: Python copies nothing.
+        (_prompt(20), None, 1.0, 0),
+        (_prompt(20), _prompt(12), 7.0, 0),
+        # A text held in another type is copied to float32, four bytes for each value.
+        (_prompt(6, "F16"), None, 1.0, 24),
+        (_prompt(6, "F16"), _prompt(12), 7.0, 24),
+        (_prompt(20), _prompt(5, "F16"), 7.0, 20),
+        (_prompt(6, "F16"), _prompt(5, "F16"), 7.0, 44),
+        # A stream the sampler does not run is not copied and not counted.
+        (_prompt(6, "F16"), _unread(), 1.0, 24),
     ],
-    ids=["stored", "stored_both", "resident", "resident_and_stored", "stored_and_resident"],
+    ids=[
+        "single",
+        "single_both",
+        "half",
+        "half_and_single",
+        "single_and_half",
+        "half_both",
+        "unused",
+    ],
 )
 def test_text_conditioning_is_counted_once_and_never_dropped(
     monkeypatch: pytest.MonkeyPatch,
     positive: SimpleNamespace,
     negative: SimpleNamespace | None,
     cfg: float,
-    expected: int,
+    copied: int,
 ) -> None:
-    """However the admission is told of the text, the input bytes it is asked to count
-    come to the streams the sampler copies, once each. Leaving them out is not a way to
-    stop Python adding them up."""
+    """The copies Python makes of the text are the caller's own data: the admission is
+    asked to count them for the streams the sampler runs, once each. The runtime's own
+    copies are no part of that sum, and every stream it runs is still described to it."""
     world = _World(monkeypatch)
     with _invocation(_sampling(positive=positive, negative=negative, cfg=cfg)):
         pass
     (call,) = world.admitted
     assert call["weights"] == [{"kind": "minimax_h3.diffusion", "path": Path("h3.safetensors")}]
     assert call["schedule"] == (4, "euler")
-    assert _conditioning_charged(call) == expected
+    assert _python_copies(call) == copied
+    assert len(_streams(call)) == (1 if cfg == 1 else 2)
 
 
-def test_conditioning_with_no_size_and_no_tensor_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("text", "positive", "refusal"),
+    [
+        # The family's plan states no description of its text.
+        (None, _prompt(20), "Missing native conditioning description"),
+        # The value is no text the family can describe.
+        (_described, SimpleNamespace(meta={"storage_bytes": 20}, resolve=lambda: None), "Expected"),
+    ],
+    ids=["no_description", "not_conditioning"],
+)
+def test_conditioning_the_runtime_cannot_be_told_of_is_refused(
+    monkeypatch: pytest.MonkeyPatch, text: Any, positive: SimpleNamespace, refusal: str
 ) -> None:
+    """A size the input was stored at is no description: a stream nothing describes
+    stops the call before anything is admitted."""
     world = _World(monkeypatch)
-    with pytest.raises(ValueError), _invocation(_sampling(positive=_stored(0))):
+    with (
+        pytest.raises(ValueError, match=refusal),
+        _invocation(_sampling(positive=positive, text=text)),
+    ):
         pass
     assert world.admitted == []
 

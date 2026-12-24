@@ -42,6 +42,8 @@ GIB = 1 << 30
 CAPACITY = 48 * GIB
 # Bytes of the whole model, as the stand-in selection knows them.
 WHOLE = 20 * GIB
+# One plain Flux.1 prompt, as the planner reads it to describe a call's text.
+PROMPT = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
 # What the door raises when it refuses. A stand-in that lacks an attribute raises
 # something else, and must not count as a refusal.
 REFUSAL = (MemoryError, RuntimeError)
@@ -291,8 +293,8 @@ class _World:
                 "steps": SimpleNamespace(resolve=lambda: 4),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
                 "latent_image": SimpleNamespace(meta=latent or {"shape": [1, 16, 8, 12]}),
-                "positive": SimpleNamespace(meta={"storage_bytes": 20}),
-                "negative": SimpleNamespace(meta={"storage_bytes": 20}),
+                "positive": SimpleNamespace(meta={}, resolve=lambda: PROMPT),
+                "negative": SimpleNamespace(meta={}, resolve=lambda: PROMPT),
             },
         )
         assert isinstance(invocation, InvocationView)
@@ -700,8 +702,12 @@ def test_the_reservation_reads_the_latent_shapes_in_the_order_the_plan_names_its
     weights = ({"kind": "minimax_h3.diffusion", "path": Path("h3.safetensors")},)
     video, audio = [1, 24, 5, 30, 52], [1, 32, 2, 80]
 
+    flux_plan = world.model.native_host_plan()
+
     def planned(streams: tuple[str, ...], meta: dict[str, object]) -> None:
-        plan = native_memory.HostPlan("sampler", weights, devices=2, streams=streams)
+        plan = native_memory.HostPlan(
+            "sampler", weights, devices=2, streams=streams, text=flux_plan.text
+        )
         model = SimpleNamespace(_dinkster_reservation_plan="native", native_host_plan=lambda: plan)
         invocation = world.invocation(3.5, model=model, latent=meta)
         with ExitStack() as holds:
