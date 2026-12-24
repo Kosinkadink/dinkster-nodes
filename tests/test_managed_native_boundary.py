@@ -26,7 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from dinkster_api.v1 import InvocationView
+from dinkster_api.v1 import InvocationView, LocalAssetRef
 from dinkster_memory import resident
 from dinkster_memory.reservations import granted_bytes, invocation_grants, plan_for_invocation
 from dinkster_pack_helpers import native_memory
@@ -255,6 +255,8 @@ class _World:
             return residents[key]
 
         pins = resident.ResidentPool()
+        self.runtime = runtime
+        self.obtain_resident = obtain_resident
         monkeypatch.setattr(native_memory, "import_module", lambda name: runtime)
         monkeypatch.setattr(native_memory, "native_pool", self.pool)
         monkeypatch.setattr(native_memory, "default_pool", lambda: pins)
@@ -533,58 +535,169 @@ def test_conditioning_with_no_size_and_no_tensor_is_refused(
     assert world.admitted == []
 
 
-def _qwen3_engine_loader(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[object]]:
-    """The function `LoadQwen3` hands its encoder to load the native engine with, and the
-    backends it has opened. The engine loads when the encoder first runs, in whichever
-    call that is."""
-    qwen3 = import_module("dinkster_llm.qwen3")
-    opened: list[object] = []
-    handed: dict[str, Any] = {}
+class _Qwen3:
+    """`LoadQwen3` on a stand-in runtime. `handle()` runs the node and returns the function
+    it hands its encoder to load the native engine with; the engine loads when the encoder
+    first runs, in whichever call that is, and stays resident for later calls. `opened` is
+    every backend the loader opened."""
 
-    def open_backend() -> object:
-        backend = object()
-        opened.append(backend)
-        return backend
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.opened: list[object] = []
+        self._qwen3 = import_module("dinkster_llm.qwen3")
+        self._handed: dict[str, Any] = {}
+        residents: dict[str, object] = {}
 
-    runtime = {
-        "dinkster_runtime.patcher": SimpleNamespace(
-            DinksterBackend=open_backend,
-            DinksterLlmEngine=lambda backend, path: SimpleNamespace(backend=backend),
-        ),
-        "dinkster_runtime.qwen3": SimpleNamespace(
-            Qwen3TextEncoder=lambda **parts: handed.update(parts)
-        ),
-    }
-    monkeypatch.setattr(qwen3, "import_module", runtime.__getitem__)
-    monkeypatch.setattr(qwen3, "obtain_resident", lambda key, load, *, ram_bytes: load())
-    monkeypatch.setattr(qwen3, "native_pool", SimpleNamespace(track=lambda backend: None))
-    monkeypatch.setattr(qwen3, "_load_keys", lambda *parts: ("encoder", "decoder"))
-    monkeypatch.setattr(qwen3, "_device", lambda: "cuda:0")
-    asset = SimpleNamespace(local_path=lambda: "qwen3.safetensors", size=1)
-    qwen3.LoadQwen3.execute(weights=asset, config=asset, tokenizer=asset)
-    return handed["get_engine"], opened
+        def open_backend() -> object:
+            backend = object()
+            self.opened.append(backend)
+            return backend
+
+        def obtain_resident(key: str, load: Any, *, ram_bytes: object) -> object:
+            if key not in residents:
+                residents[key] = load()
+            return residents[key]
+
+        runtime = {
+            "dinkster_runtime.patcher": SimpleNamespace(
+                DinksterBackend=open_backend,
+                DinksterLlmEngine=lambda backend, path: SimpleNamespace(backend=backend),
+            ),
+            "dinkster_runtime.qwen3": SimpleNamespace(
+                Qwen3TextEncoder=lambda **parts: self._handed.update(parts)
+            ),
+        }
+        monkeypatch.setattr(self._qwen3, "import_module", runtime.__getitem__)
+        monkeypatch.setattr(self._qwen3, "obtain_resident", obtain_resident)
+        monkeypatch.setattr(self._qwen3, "native_pool", SimpleNamespace(track=lambda backend: None))
+        monkeypatch.setattr(self._qwen3, "_load_keys", lambda *parts: ("encoder", "decoder"))
+        monkeypatch.setattr(self._qwen3, "_device", lambda: "cuda:0")
+
+    def handle(self) -> Any:
+        asset = SimpleNamespace(local_path=lambda: "qwen3.safetensors", size=1)
+        self._qwen3.LoadQwen3.execute(weights=asset, config=asset, tokenizer=asset)
+        return self._handed["get_engine"]
 
 
-UNPORTED_LOADERS = {"dinkster-nodes-llm/src/dinkster_llm/qwen3.py": _qwen3_engine_loader}
+UNPORTED_LOADERS = {"dinkster-nodes-llm/src/dinkster_llm/qwen3.py": _Qwen3}
+
+# What a call the worker manages was granted: nothing at all, or host and device memory.
+MANAGED_GRANTS = pytest.mark.parametrize(
+    "granted",
+    [{}, {"ram": 1 << 30, "vram:cuda:0": GRANT}],
+    ids=["granted_nothing", "granted_memory"],
+)
 
 
+@MANAGED_GRANTS
 @pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
 def test_an_unported_loader_gets_no_backend_in_a_call_the_worker_manages(
-    monkeypatch: pytest.MonkeyPatch, module: str
+    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int]
 ) -> None:
     """An unported model is kept out of managed execution, not ported by this rule: in a
-    call the worker manages its loader is refused before it opens a backend."""
-    load_engine, opened = UNPORTED_LOADERS[module](monkeypatch)
-    with invocation_grants():
+    call the worker manages it is refused before it opens a backend, whatever the call
+    was granted."""
+    loader = UNPORTED_LOADERS[module](monkeypatch)
+    with invocation_grants() as grants:
+        grants.update(granted)
+        with pytest.raises(REFUSAL):
+            loader.handle()()
+    assert loader.opened == [], "an unported loader opened a backend in a managed call"
+    # The process is not closed to it: a caller outside any managed call is served.
+    engine = loader.handle()()
+    assert loader.opened == [engine.backend]
+
+
+@MANAGED_GRANTS
+@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
+def test_an_unported_handle_made_outside_a_managed_call_loads_nothing_inside_one(
+    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int]
+) -> None:
+    """The node ran for a direct caller and its engine has yet to load. The handle then
+    reaches a call the worker manages, which is where the load would happen."""
+    loader = UNPORTED_LOADERS[module](monkeypatch)
+    load_engine = loader.handle()
+    with invocation_grants() as grants:
+        grants.update(granted)
         with pytest.raises(REFUSAL):
             load_engine()
-    assert opened == [], "an unported loader opened a backend of its own in a managed call"
+    assert loader.opened == []
+
+
+@MANAGED_GRANTS
+@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
+def test_an_unported_engine_already_loaded_does_not_run_in_a_call_the_worker_manages(
+    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int]
+) -> None:
+    """A direct caller loaded the engine and it stays resident. A call the worker manages
+    is refused the resident engine too: nothing would load, and the engine would still
+    run on memory no admission counted. The engine is left as it was for the next
+    direct caller."""
+    loader = UNPORTED_LOADERS[module](monkeypatch)
+    load_engine = loader.handle()
+    engine = load_engine()
+    assert loader.opened == [engine.backend]
+    with invocation_grants() as grants:
+        grants.update(granted)
+        with pytest.raises(REFUSAL):
+            load_engine()
+        # A handle the node makes inside the call is refused the same engine.
+        with pytest.raises(REFUSAL):
+            loader.handle()()
+    assert loader.opened == [engine.backend], "a managed call opened a second backend"
+    assert load_engine() is engine and loader.handle()() is engine
 
 
 @pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
 def test_an_unported_loader_serves_a_direct_caller(
     monkeypatch: pytest.MonkeyPatch, module: str
 ) -> None:
-    load_engine, opened = UNPORTED_LOADERS[module](monkeypatch)
-    engine = load_engine()
-    assert opened == [engine.backend]
+    loader = UNPORTED_LOADERS[module](monkeypatch)
+    engine = loader.handle()()
+    assert loader.opened == [engine.backend]
+    # Later calls share the resident engine.
+    assert loader.handle()() is engine and loader.opened == [engine.backend]
+
+
+def test_the_text_encoder_h3_runs_managed_is_served_in_a_call_that_planned_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MiniMax H3 encodes text with a Qwen3-VL model the runtime runs under managed
+    execution. It is not the unported Qwen3 language model: a call that planned it loads
+    it on the shared pool's backend, within the call's grant, and encodes."""
+    world = _World(monkeypatch)
+    minimax = import_module("dinkster_minimax.native")
+    loaded: list[Any] = []
+
+    class Encoder:
+        mapped_vmm_bytes = 0
+
+        def __init__(self, backend: _Backend, path: object, grant: object = None) -> None:
+            self.backend = backend
+            loaded.append(self)
+
+        def bind(self, grant: object) -> None:
+            pass
+
+        def encode_buffer(self, tokens: list[int]) -> memoryview[float]:
+            return memoryview(bytes(24)).cast("f", (2, 3))
+
+    world.runtime.DinksterQwen3VlEncoder = Encoder
+    world.runtime.host_weight_bytes_by_model = lambda models: [0] * len(models)
+    monkeypatch.setattr(minimax, "import_module", lambda name: world.runtime)
+    monkeypatch.setattr(minimax, "native_pool", world.pool)
+    monkeypatch.setattr(minimax, "obtain_resident", world.obtain_resident)
+    monkeypatch.setattr(minimax, "MIXED_WORKER", False)
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+    clip = minimax.NativeClip(LocalAssetRef("qwen3-vl", "qwen3-vl", 1, "qwen3-vl"), None)
+    invocation = SimpleNamespace(
+        node_type="dinkster.conditioning.clip_text_encode",
+        inputs={"clip": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: clip)},
+    )
+    assert isinstance(invocation, InvocationView)
+    with _invocation(invocation) as requests:
+        assert [request.residency for request in requests] == ["ram", "vram:cuda:0"]
+        assert [item["kind"] for item in world.admitted[-1]["weights"]] == ["qwen3_vl.text"]
+        clip.encode_from_tokens_scheduled([1, 2, 3])
+        (backend,) = world.opened
+        assert [encoder.backend for encoder in loaded] == [backend] and backend.limit == GRANT
