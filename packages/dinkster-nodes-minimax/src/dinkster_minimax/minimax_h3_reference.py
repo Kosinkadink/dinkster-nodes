@@ -295,8 +295,13 @@ class MiniMaxH3ReferenceToVideo(Node):
             positive = reference_prompt(clip, native_vae, prompt, pictures, audio, ratio)
             return cls.outputs(positive=positive, LATENT=latent)
         initialize_inference_process()
-        if ratio and find_spec("dinkster_inference.ldm.minimax.reference_pruning") is None:
-            # An older library would ignore the ratio and sample every reference row.
+        if (
+            ratio
+            and vae is not None
+            and any(m.value is not None for m in ref_videos)
+            and find_spec("dinkster_inference.ldm.minimax.reference_pruning") is None
+        ):
+            # An older library would ignore the ratio and sample every row of the video blocks.
             raise ValueError("The installed dinkster-inference cannot prune MiniMax H3 references")
         items: list[dict[str, Any]] = []
         blocks: list[dict[str, Any]] = []

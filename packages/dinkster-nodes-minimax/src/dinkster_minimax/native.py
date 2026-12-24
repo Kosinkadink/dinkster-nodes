@@ -573,8 +573,11 @@ def reference_prompt(
     audio: EncodedLatentTensor | None,
     prune_ratio: float = 0.0,
 ) -> ConditioningCarrier:
-    # An older runtime fails before any encoding instead of sampling every reference row.
-    if (prune_ratio or any(f.ndim == 4 for f in frames)) and not _runtime_takes_video_references():
+    # Only video references are pruned, so a ratio without one asks nothing of the runtime.
+    if not any(f.ndim == 4 for f in frames):
+        prune_ratio = 0.0
+    elif not _runtime_takes_video_references():
+        # An older runtime fails before any encoding instead of sampling every reference row.
         if prune_ratio:
             raise ValueError("The installed dinkster-runtime cannot prune MiniMax H3 references")
         raise ValueError("The installed dinkster-runtime cannot encode MiniMax H3 video references")
