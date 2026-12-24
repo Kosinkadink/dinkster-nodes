@@ -238,6 +238,117 @@ def _engine_and_base(tmp_path: Path) -> tuple[Path, Path]:
     return engine, bases.parent
 
 
+def test_receipts_keep_independent_success_but_reject_incomplete_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from dinkster_registry import Lockfile
+    from dinkster_supervisor.environment_state import content_digest
+    from dinkster_workers.manifest import PackDependency
+
+    from scripts import check_candidate_receipts as receipts
+    from scripts.check_native_candidates import native_evidence
+    from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
+    from scripts.select_official_packs import CandidateGroups
+
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    root = Path(__file__).resolve().parents[1]
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    other = "dinkster-other"
+    catalog = CandidateGroups(
+        ((CONSUMER,), (other,)),
+        False,
+        dict.fromkeys([CONSUMER, HELPER, other], "0.0.1"),
+        {CONSUMER: [PackDependency(HELPER, ">=0.0.1")], HELPER: [], other: []},
+    )
+    monkeypatch.setattr(receipts, "candidate_groups", lambda *_: catalog)
+    engine, bases = _engine_and_base(tmp_path)
+    variant = "linux-cpu"
+    native = tmp_path / "native"
+    group = native / variant / CONSUMER
+    prepare_fixture(bases, group, engine=engine)
+    source = group / "sources/official-packs.lock"
+    packs = Lockfile.from_record_json(source.read_text()).packs
+    source.write_text(
+        Lockfile.of(
+            [replace(p, source=f"git:Kosinkadink/dinkster-nodes@{head}") for p in packs]
+        ).record_json()
+    )
+    identity = content_digest(engine / "release-manifest.json")
+    locks = tuple((group / "locks").glob("*.pack-lock.json"))
+    (group / "locks/engine.json").write_text(
+        json.dumps(
+            {
+                "packSourceCommit": head,
+                "engineRelease": identity,
+                "engineVersion": "0.0.4.dev123",
+                "engineCommit": "c" * 40,
+                "variant": variant,
+                "baseId": json.loads((bases / variant / "manifest.json").read_bytes())["id"],
+            }
+        )
+    )
+    report = group.parent / "results.json"
+    report.write_text(
+        json.dumps(
+            [
+                {
+                    "directory": other,
+                    "releases": [[other]],
+                    "validation": [other],
+                    "error": "conflict",
+                },
+                {
+                    "directory": CONSUMER,
+                    "releases": [[CONSUMER]],
+                    "validation": [CONSUMER, HELPER],
+                    **native_evidence(variant, source, locks),
+                },
+            ]
+        )
+    )
+    gates = tmp_path / "gates.json"
+    shared = dict.fromkeys(["sources", "contracts", "tests"], "pass")
+    checks = {
+        "validation": [CONSUMER, HELPER],
+        "unpublished": [CONSUMER],
+        "providers": "pass",
+        "scanner": "pass",
+        "preflight": "pass",
+        "installed": "pass",
+    }
+
+    def run() -> dict:
+        gates.write_text(
+            json.dumps(
+                {
+                    "head": head,
+                    "before": "a" * 40,
+                    "engineRelease": identity,
+                    "shared": shared,
+                    "native": {variant: content_digest(report)},
+                    "groups": {CONSUMER: checks},
+                }
+            )
+        )
+        return receipts.check_receipts(root, "a" * 40, group, native, gates)
+
+    result = run()
+    assert result["failed"] and result["groups"][1]["errors"] == {variant: "conflict"}
+    assert result["groups"][0]["eligible"] == [CONSUMER]
+    checks["providers"] = "fail"
+    assert not run()["groups"][0]["eligible"]
+    checks["providers"] = "pass"
+    shared["tests"] = "fail"
+    with pytest.raises(ValueError, match="shared gates"):
+        run()
+    shared["tests"] = "pass"
+    locks[0].write_bytes(locks[0].read_bytes() + b" ")
+    with pytest.raises(ValueError, match="native receipt mismatch"):
+        run()
+
+
 def test_incompatible_publication_control_reaches_publisher_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

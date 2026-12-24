@@ -100,6 +100,20 @@ command nonzero after its independent peers run. Shared changes use one broad
 check; invalid catalog identities or manifests stop routing before any build.
 This command cannot submit releases and does not replace scanner admission.
 
+For an offline policy rehearsal, collect each `scripts.check_native_candidates`
+output under `native/<variant>` for every variant in the verified engine. Run
+`uv run --no-sync python -m scripts.check_candidate_receipts --before "$BASE"
+--inputs verified-inputs --native native --gates gates.json`. The trusted JSON
+input names `head`, `before`, `engineRelease` (manifest digest), `native`
+(variant to `results.json` SHA-256 digest), `shared` (`sources`, `contracts`,
+`tests`) and `groups` (directory name to checks for each native success).
+Each group supplies `validation`, ordered `unpublished` names and `providers`,
+`preflight`, `scanner`, `installed` results. Use `pass` or `fail` for checks.
+Include providers explicitly in installed validation. A failed group leaves
+the exit status nonzero but preserves eligible names in independent groups.
+Failed shared checks or incomplete or inconsistent evidence invalidate the
+whole report. This tool does not authenticate its inputs or authorize releases.
+
 A main push publishes selected versions only after all checks, native dependency locks, selected
 wheel admission and isolated publisher/scanner checks pass. The publisher uses
 the same source wheels and native locks those jobs checked. It compares the

@@ -5,11 +5,25 @@ import json
 from pathlib import Path
 
 from dinkster_registry import Lockfile
+from dinkster_supervisor.environment_state import content_digest
 
 from scripts.build_official_packs import build
 from scripts.build_release_pack_locks import build_locks
 from scripts.check_release_candidates import run_groups
 from scripts.select_official_packs import PublicationPlan
+
+
+def native_evidence(variant: str, source_lock: Path, locks: tuple[Path, ...]) -> dict[str, object]:
+    catalog = Lockfile.from_record_json(source_lock.read_text())
+    expected = {f"{p.pack}-{p.version}-{variant}.pack-lock.json" for p in catalog.packs}
+    if {path.name for path in locks} != expected:
+        raise ValueError("incomplete candidate native lock coverage")
+    return {
+        "variant": variant,
+        "locks": sorted(expected),
+        "lockDigests": {path.name: content_digest(path) for path in locks},
+        "catalogDigest": content_digest(source_lock),
+    }
 
 
 def native_candidates(
@@ -39,10 +53,7 @@ def native_candidates(
             runtime=runtime,
         )
         variant = json.loads(manifest.read_bytes())["variant"]
-        expected = {f"{p.pack}-{p.version}-{variant}.pack-lock.json" for p in catalog.packs}
-        if {path.name for path in locks} != expected:
-            raise ValueError("incomplete candidate native lock coverage")
-        return {"variant": variant, "locks": sorted(expected)}
+        return native_evidence(variant, sources / "official-packs.lock", locks)
 
     return run_groups(root, before, output, resolve, first=first)
 
