@@ -16,11 +16,24 @@ The two graphs differ only in the reference node's choice, the prune ratio, the
 lineage, the title and the save prefix. They were written from the format of the
 pack template `h3-continue-rounds.json` and the engine's rule for stored keys
 (`reference_optimization.prune_ratio`, member `ref_video_0` of `ref_videos`).
-Node types, stored values and link ends were checked against the node
-declarations of dinkster-nodes `346f09c9d3846b2f60756ca81538c2e87dfe0c15`. No
-engine has admitted them yet: `dinkster workflow check` is the first step. If it
-refuses a stored key, rebuild only that part in the editor, save, and report what
-changed.
+Node types, stored values, link ends, and that every required choice is stored
+were checked against the node declarations of dinkster-nodes
+`f899193ce01eaf63d96d8bc80f7d5c4b19e79f84`. The Load Video node stores its
+`frames` choice as `off`; the engine refuses the graph without it.
+
+Admission so far, as reported from the Rust install on X570 (dinkster-nodes
+`f899193ce01eaf63d96d8bc80f7d5c4b19e79f84`, engine `7bc98077`) with another
+diffusion model substituted, and not repeated on SidePC: `dinkster workflow
+check` accepts the reference node as stored here (the choice
+`reference_optimization`, the value `reference_optimization.prune_ratio`, the
+member `ref_video_0` of `ref_videos` and its link end). No engine has admitted
+these two files with the ref2va checkpoint present, so `dinkster workflow check`
+is still the first step. If it refuses a stored key, rebuild only that part in
+the editor, save, and report what changed.
+
+When a model file the graph names is not in the library, the check answers only
+"The engine could not read this file." and names no node. Confirm the five files
+under Inputs are present before reading that answer as a fault in the graph.
 
 ## Graph
 

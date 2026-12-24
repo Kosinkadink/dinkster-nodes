@@ -89,6 +89,11 @@
               "mediaType": "video/mp4",
               "virtualPath": ""
             }
+          },
+          "dynamic": {
+            "frames": {
+              "selected": "off"
+            }
           }
         },
         "reference": {
