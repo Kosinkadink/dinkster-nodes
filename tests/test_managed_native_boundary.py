@@ -230,10 +230,16 @@ class _World:
         self.pool = native_memory.NativePoolConsumer()
         residents: dict[str, object] = {}
 
+        def assign(backend: _Backend, nbytes: int) -> int:
+            backend.resize_budget(nbytes)
+            return nbytes
+
         @contextmanager
-        def admit_host(weights: object, **call: Any) -> Iterator[SimpleNamespace]:
+        def managed_grant(weights: object, **call: Any) -> Iterator[SimpleNamespace]:
             self.admitted.append({"weights": weights, **call})
-            yield SimpleNamespace(required=50, persistent=300, loaded=lambda model: None)
+            yield SimpleNamespace(
+                required=50, persistent=300, loaded=lambda model: None, assign=assign
+            )
 
         def open_backend(budget_gib: float, device_ordinal: int) -> _Backend:
             backend = _Backend(budget_gib, device_ordinal)
@@ -241,7 +247,7 @@ class _World:
             return backend
 
         runtime = SimpleNamespace(
-            admit_host=admit_host,
+            managed_grant=managed_grant,
             cuda_device_capacity=lambda ordinal: CAPACITY,
             DinksterBackend=open_backend,
             DinksterDiffusionSampler=SimpleNamespace(
@@ -338,7 +344,8 @@ def _invocation(invocation: InvocationView) -> Iterator[tuple[Any, ...]]:
 def _managed_backends(world: _World, count: int) -> tuple[tuple[_Backend, ...], bool]:
     """Asks the shared pool for the backends of the running call, and whether the worker
     manages the call."""
-    return world.pool.backends(count)
+    backends, grant = world.pool.backends(count)
+    return backends, grant is not None
 
 
 def _conditioning_told(call: dict[str, Any]) -> list[int] | None:
