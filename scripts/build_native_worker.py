@@ -1,10 +1,11 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["tomli-w==1.2.0"]
+# dependencies = ["packaging>=24", "tomli-w==1.2.0"]
 # ///
-"""Prepare a managed MiniMax or Flux source, or isolated native worker wheels."""
+"""Build the private Rust add-on of an ordinary install, or isolated native worker wheels."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import tomllib
 from pathlib import Path
 
 import tomli_w
+from packaging.utils import parse_wheel_filename
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 RUNTIME = "dinkster-runtime[text]==0.1.7"
@@ -41,51 +43,53 @@ CATALOGS = {
 }
 
 
-# Nodes each managed pack adds to its ordinary catalog, and the loader it installs.
-MANAGED = {
-    "minimax": (("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join"), "load_h3"),
-    "flux": ((), "load_flux"),
-}
+# Routes an add-on can turn on, as the ordinary packs offer them to the helper library.
+ROUTES = ("flux", "minimax-h3")
 
 
-def managed_source(output: Path, pack: str = "minimax") -> None:
-    """Keep all ordinary nodes and pin the runtime in the managed pack lock."""
-    source = PACKAGES / f"dinkster-nodes-{pack}"
-    module = f"dinkster_{pack}"
-    additional, loader = MANAGED[pack]
-    output.mkdir()
-    shutil.copytree(source / "src", output / "src", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copytree(source / "locales", output / "locales")
-    if additional:
-        english = output / "locales/en.json"
-        locale = json.loads(english.read_bytes())
-        extras = json.loads((source / "native-en.json").read_bytes())
-        for name in additional:
-            key = f"dinkster.{pack}.{CATALOGS[pack][name]}"
-            locale["nodes"][key] = extras[key]
-        english.write_text(json.dumps(locale))
-    config = tomllib.loads((source / "pyproject.toml").read_text())
-    config["project"]["dependencies"].append(RUNTIME)
-    config["project"]["classifiers"] = ["Private :: Do Not Upload"]
-    config["tool"].pop("uv", None)
-    (output / "pyproject.toml").write_text(tomli_w.dumps(config))
-    manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())
-    manifest["pack"]["requires"].append(RUNTIME)
-    manifest["pack"]["entry"]["nodes"] = f"{module}.managed_catalog:NODES"
-    # The catalog installs its loader in the models pack's loader nodes.
-    models = tomllib.loads((PACKAGES / "dinkster-nodes-models/dinkster-pack.toml").read_text())
-    manifest["pack"].setdefault("dependencies", {}).setdefault(
-        "dinkster-models", f">={models['pack']['version']}"
-    )
-    (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
-    names = "".join(f", {name}" for name in additional)
-    (output / f"src/{module}/managed_catalog.py").write_text(
-        "from dinkster_models.model_selections import native_loaders\n"
-        f"from . import NODES as STANDARD{names}\n"
-        f"from .native import {loader}\n"
-        f"native_loaders.append({loader})\n"
-        f"NODES = STANDARD + ({names.removeprefix(', ')}{',' if additional else ''})\n"
-    )
+def addon(output: Path, runtime: Path, routes: tuple[str, ...]) -> None:
+    """Build the private wheel that turns Rust routes on for an ordinary install.
+
+    Packs and their catalogs stay as published. The add-on lists the routes and pins the
+    runtime wheel it was built for, so installing, replacing or removing it with the
+    runtime is the whole difference between a Python and a Rust install.
+    """
+    unknown = sorted(set(routes) - set(ROUTES))
+    if unknown or not routes:
+        raise SystemExit(f"choose routes from {', '.join(ROUTES)}; unknown: {unknown}")
+    name, version, _, _ = parse_wheel_filename(runtime.name)
+    if name != "dinkster-runtime":
+        raise SystemExit(f"not a dinkster-runtime wheel: {runtime.name}")
+    listed = tuple(sorted(set(routes)))
+    with tempfile.TemporaryDirectory() as directory:
+        stage = Path(directory)
+        package = stage / "src/dinkster_native_addon"
+        package.mkdir(parents=True)
+        digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
+        (package / "__init__.py").write_text(
+            f"RUNTIME = {str(version)!r}\nRUNTIME_SHA256 = {digest!r}\nROUTES = {listed!r}\n"
+        )
+        # Runtime builds can share a version, so the wheel's bytes name the add-on too.
+        label = ".".join((*(route.replace("-", ".") for route in listed), f"r{digest[:12]}"))
+        project = {
+            "name": "dinkster-native-addon",
+            "version": f"{version}+{label}",
+            "description": "Rust routes of a private Dinkster install",
+            "requires-python": ">=3.12",
+            "dependencies": [f"dinkster-runtime[text]=={version}"],
+            "classifiers": ["Private :: Do Not Upload"],
+        }
+        config = {
+            "project": project,
+            "build-system": {"requires": ["hatchling"], "build-backend": "hatchling.build"},
+            "tool": {
+                "hatch": {
+                    "build": {"targets": {"wheel": {"packages": ["src/dinkster_native_addon"]}}}
+                }
+            },
+        }
+        (stage / "pyproject.toml").write_text(tomli_w.dumps(config))
+        subprocess.run(["uv", "build", "--wheel", "--out-dir", str(output), str(stage)], check=True)
 
 
 def build(output: Path) -> None:
@@ -156,12 +160,12 @@ def build(output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--managed-source", action="store_true", help=managed_source.__doc__)
+    parser.add_argument("--addon", type=Path, metavar="RUNTIME_WHEEL", help=addon.__doc__)
     parser.add_argument(
-        "--pack", choices=tuple(MANAGED), default="minimax", help="The managed source's pack."
+        "--route", action="append", choices=ROUTES, help="A route the add-on turns on."
     )
     args = parser.parse_args()
-    if args.managed_source:
-        managed_source(args.output.resolve(), args.pack)
+    if args.addon is not None:
+        addon(args.output.resolve(), args.addon.resolve(), tuple(args.route or ()))
     else:
         build(args.output.resolve())

@@ -26,8 +26,10 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.conditioning import single_text_conditioning
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, native_pool
+from dinkster_pack_helpers.native_runtime import NativeHandle
 
 type Asset = AssetRef | LocalAssetRef
+ROUTE = "flux"
 
 # ComfyUI gives a Flux.1 dev prompt this guidance when no node sets one.
 _DEFAULT_GUIDANCE = 3.5
@@ -85,7 +87,9 @@ def _prompt(value: object) -> tuple[memoryview[float], memoryview[float], float]
 
 
 @dataclass(frozen=True)
-class NativeFluxClip:
+class NativeFluxClip(NativeHandle):
+    native_route = ROUTE
+
     clip_l: Asset
     t5xxl: Asset
 
@@ -118,7 +122,9 @@ class NativeFluxClip:
 
 
 @dataclass(frozen=True)
-class NativeFluxModel:
+class NativeFluxModel(NativeHandle):
+    native_route = ROUTE
+
     weights: Asset
 
     _dinkster_reservation_plan = "native"
@@ -173,7 +179,9 @@ class NativeFluxModel:
 
 
 @dataclass(frozen=True)
-class NativeFluxVae:
+class NativeFluxVae(NativeHandle):
+    native_route = ROUTE
+
     asset: Asset
 
     def plan_native_decode(

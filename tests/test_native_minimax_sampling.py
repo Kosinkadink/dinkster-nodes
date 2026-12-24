@@ -72,12 +72,13 @@ def _admissions(required=50, persistent=300):
     return asked, admit_host
 
 
-def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
+def test_ordinary_catalog_text_crosses_python_and_native_guides_without_losing_tokens(
+    monkeypatch,
+):
     import torch
 
     rows = np.arange(2 * 5120, dtype="f").reshape(2, 5120)
     encoder = SimpleNamespace(encode_buffer=lambda ids: memoryview(rows))
-    monkeypatch.setattr(native, "MIXED_WORKER", True)
     monkeypatch.setattr(native, "_engine", lambda *_: encoder)
     monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
     clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None)
@@ -570,6 +571,8 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
 def test_native_context_is_request_local_and_rechecks_cached_assets(
     monkeypatch, freenoise, sequential
 ):
+    # The isolated worker's loader node and its Torch-free conditioning.
+    monkeypatch.setattr(native, "NATIVE_WORKER", True)
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     revoked = set()
     calls = []

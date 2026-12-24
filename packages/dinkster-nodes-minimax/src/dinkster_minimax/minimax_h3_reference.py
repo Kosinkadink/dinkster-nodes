@@ -45,7 +45,6 @@ from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image
 
 from .minimax_h3_latent import empty_av_latent
 from .native import (
-    MIXED_WORKER,
     NATIVE_WORKER,
     Asset,
     NativeClip,
@@ -206,7 +205,7 @@ class MiniMaxH3ReferenceToVideo(Node):
                             ),
                         ),
                     )
-                    if NATIVE_WORKER or MIXED_WORKER
+                    if NATIVE_WORKER
                     else ()
                 ),
                 *tuple(

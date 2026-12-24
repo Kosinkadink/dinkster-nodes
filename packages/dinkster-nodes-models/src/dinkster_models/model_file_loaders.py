@@ -53,9 +53,8 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     load_checkpoint_components,
 )
+from dinkster_pack_helpers.native_runtime import load_native
 from dinkster_pack_helpers.operation_logs import loading
-
-from .model_selections import load_native
 
 __all__ = [
     "CheckpointLoaderSimple",

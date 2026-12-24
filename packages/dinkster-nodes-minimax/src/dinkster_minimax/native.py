@@ -57,6 +57,7 @@ from dinkster_pack_helpers.declaration_types import (
 from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, native_pool, planned_device_count
+from dinkster_pack_helpers.native_runtime import NativeHandle
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
@@ -70,14 +71,15 @@ _AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
 
-# The installed catalog, not the presence of a library, owns workflow signatures.
+ROUTE = "minimax-h3"
+# The installed catalog, not the presence of a library, owns workflow signatures. The
+# ordinary catalog is the same with and without the Rust runtime.
 NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
-MIXED_WORKER = find_spec(f"{__package__}.managed_catalog") is not None
 
 
 def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...]:
     if not NATIVE_WORKER:
-        return extra if MIXED_WORKER else ()
+        return ()
     return (
         Input(
             "native_vae",
@@ -451,7 +453,9 @@ def _bundled_tokenizer() -> Any:
 
 
 @dataclass(frozen=True)
-class NativeClip:
+class NativeClip(NativeHandle):
+    native_route = ROUTE
+
     weights: Asset
     tokenizer: Asset | None
 
@@ -501,7 +505,7 @@ class NativeClip:
     def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier | list[Any]:
         with native_pool.use_devices(1):
             encoded = _engine(self.weights, "encoder").encode_buffer(tokens)
-        if MIXED_WORKER:
+        if not NATIVE_WORKER:
             # Ordinary conditioning nodes and Python samplers consume tensor pairs.
             torch = import_module("torch")
             text = torch.frombuffer(bytearray(encoded), dtype=torch.float32)
@@ -653,7 +657,9 @@ class _Control:
 
 
 @dataclass(frozen=True)
-class _Model:
+class _Model(NativeHandle):
+    native_route = ROUTE
+
     weights: Asset
     devices: int
     # A curve-pruned base carries its timestep table instead of projection weights.
@@ -995,7 +1001,9 @@ def _decode_schema(video: bool) -> NodeSchema:
 
 
 @dataclass(frozen=True)
-class NativeVAE:
+class NativeVAE(NativeHandle):
+    native_route = ROUTE
+
     asset: Asset
 
     def plan_native_decode(
