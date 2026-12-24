@@ -16,12 +16,14 @@ from typing import Any, Literal, cast
 from dinkster_api.v1 import (
     AssetRef,
     AssetWidget,
+    Formula,
     Input,
     InvocationView,
     LocalAssetRef,
     MultiStreamLatent,
     Node,
     NodeSchema,
+    Note,
     NumberWidget,
     Output,
     ReservationRequest,
@@ -58,7 +60,12 @@ from dinkster_pack_helpers.declaration_types import (
 from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, native_pool, planned_device_count
-from dinkster_pack_helpers.native_runtime import NativeHandle, route_required, selection
+from dinkster_pack_helpers.native_runtime import (
+    NativeHandle,
+    UnsupportedNativeCapability,
+    route_required,
+    selection,
+)
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
@@ -74,32 +81,76 @@ _FRAME_SPACE = "minimax_h3.video"
 
 ROUTE = "minimax-h3"
 # The installed catalog, not the presence of a library, owns workflow signatures. The
-# ordinary catalog is the same with and without the Rust runtime.
+# ordinary catalog has the same identities with and without the Rust runtime.
 NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
 
 
-def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input, ...]:
-    # Encoded inputs keep their identity in every catalog, so a graph that wires one keeps
-    # its values and links on any install. Only the isolated catalog selects a VAE file here.
-    if not NATIVE_WORKER:
-        return extra
+# What only the Rust route samples, and what a Python graph uses in its place. A node shows
+# the second text on one line of its own width, so it stays short.
+_RUST_ONLY = {
+    "audio_latent": (
+        "An encoded reference sound (audio_latent)",
+        "Connect ref_audios and the audio VAE instead.",
+    ),
+    "guide_latent": (
+        "An encoded frame guide (guide_latent)",
+        "Connect an image and the video VAE instead.",
+    ),
+    "control_latent": (
+        "Apply MiniMax H3 Fun Control Latent",
+        "Use Apply MiniMax H3 Fun ControlNet instead.",
+    ),
+}
+
+
+def route_listed() -> bool:
+    """Whether this install has the Rust route at all, whatever a given worker can run."""
+    chosen = selection()
+    return NATIVE_WORKER or (chosen is not None and ROUTE in chosen.routes)
+
+
+def _unlisted(name: str) -> UnsupportedNativeCapability:
+    capability, instead = _RUST_ONLY[name]
+    return route_required(ROUTE, capability, f"This install does not list that route. {instead}")
+
+
+def route_notes(name: str, visible: bool | Formula = True) -> tuple[Note, Note]:
+    """Why a node or input cannot run on an install without the route, and the Python way."""
     return (
-        Input(
-            "native_vae",
-            ASSET,
-            required=required,
-            widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
-            tooltip="MiniMax video VAE checkpoint for the native encoder.",
-        ),
-        *extra,
+        Note(f"{name}_route", "Needs the Rust runtime, which this install lacks.", visible=visible),
+        Note(f"{name}_instead", _RUST_ONLY[name][1], visible=visible),
     )
 
 
-def rust_only(capability: str, instead: str) -> None:
+def native_vae_inputs(*extra: Input, required: bool = False) -> tuple[Input | Note, ...]:
+    # Encoded inputs keep their identity in every catalog, so a graph that wires one keeps
+    # its values and links on any install. Only the isolated catalog selects a VAE file here.
+    if NATIVE_WORKER:
+        return (
+            Input(
+                "native_vae",
+                ASSET,
+                required=required,
+                widget=AssetWidget(kind="model/vae", accept=(".safetensors",)),
+                tooltip="MiniMax video VAE checkpoint for the native encoder.",
+            ),
+            *extra,
+        )
+    if route_listed():
+        return extra
+    # An install without the route offers no new use: the pin shows only where a graph
+    # already wired it, beside the reason and the Python way. Layout only, not identity.
+    rows: list[Input | Note] = []
+    for item in extra:
+        wired = Formula(f"linked({item.id})")
+        rows += (replace(item, visible=wired), *route_notes(item.id, wired))
+    return tuple(rows)
+
+
+def rust_only(name: str) -> None:
     """Refuse data only the Rust route samples on an install that never runs that route."""
-    chosen = selection()
-    if not NATIVE_WORKER and (chosen is None or ROUTE not in chosen.routes):
-        raise route_required(ROUTE, capability, f"This install does not list that route. {instead}")
+    if not route_listed():
+        raise _unlisted(name)
 
 
 def _grant(asset: Asset) -> tuple[str, str]:
@@ -935,12 +986,17 @@ class _Model(NativeHandle):
 class ApplyMiniMaxH3ControlLatent(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
+        listed = route_listed()
         return NodeSchema(
             node_type="dinkster.minimax.apply_h3_control_latent",
             display_name="Apply MiniMax H3 Fun Control Latent",
             category="model/conditioning/minimax",
             description="Guide with a MiniMax AV latent. Connect both outputs to KSampler.",
+            # An install without the route keeps the node a graph already holds, says why
+            # it cannot run there, and stops offering it for new graphs.
+            search_visibility="normal" if listed else "hidden",
             body=(
+                *(() if listed else route_notes("control_latent")),
                 Input("model", MODEL),
                 Input("positive", CONDITIONING),
                 Input(
@@ -985,12 +1041,8 @@ class ApplyMiniMaxH3ControlLatent(Node):
         from .continuation import av_streams
 
         if not isinstance(model, _Model):
-            raise route_required(
-                ROUTE,
-                "Apply MiniMax H3 Fun Control Latent",
-                "This model was loaded in Python, where Apply MiniMax H3 Fun ControlNet "
-                "takes a control video.",
-            )
+            capability, instead = _RUST_ONLY["control_latent"]
+            raise route_required(ROUTE, capability, f"This model was loaded in Python. {instead}")
         if not (0 <= strength <= 10 and 0 <= start_percent <= end_percent <= 1):
             raise ValueError("Invalid MiniMax control strength or interval")
         if strength == 0:

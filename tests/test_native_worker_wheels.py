@@ -27,7 +27,7 @@ import dinkster_conditioning, dinkster_flux, dinkster_latent
 import dinkster_minimax, dinkster_models, dinkster_sampling
 from dinkster_api.v1 import LocalAssetRef
 from dinkster_pack_helpers.native_runtime import UnsupportedNativeCapability, load_native
-from dinkster_schema.wire import schema_to_wire
+from dinkster_schema.wire import schema_signature, schema_to_wire
 
 packs = (
     dinkster_conditioning, dinkster_flux, dinkster_latent,
@@ -44,6 +44,7 @@ watched = ("dinkster_native_addon", "dinkster_runtime")
 nodes = [c.schema() for p in packs for c in p.NODES]
 print(json.dumps({
     "catalog": {schema.node_type: schema_to_wire(schema) for schema in nodes},
+    "signatures": {schema.node_type: schema_signature(schema) for schema in nodes},
     "count": len(nodes),
     "loaded": loaded,
     "imported": [name for name in watched if name in sys.modules],
@@ -72,7 +73,7 @@ def _runtime_wheel(path: Path, bindings: str) -> Path:
     return path
 
 
-def test_addon_turns_on_only_its_routes_and_leaves_the_ordinary_catalog_unchanged(
+def test_addon_turns_on_only_its_routes_and_keeps_every_identity_of_the_ordinary_catalog(
     tmp_path: Path,
 ) -> None:
     import numpy as np
@@ -126,19 +127,36 @@ def test_addon_turns_on_only_its_routes_and_leaves_the_ordinary_catalog_unchange
     # The other family is not listed, so its file loads in Python.
     assert rust["loaded"] == ["NativeVAE", "NoneType"]
     assert rust["imported"] == ["dinkster_native_addon", "dinkster_runtime"]
-    assert rust["catalog"] == python["catalog"] and rust["count"] == len(rust["catalog"])
-    # One catalog carries every MiniMax H3 identity a saved graph can hold.
-    catalog = python["catalog"]
+    assert rust["count"] == len(rust["catalog"])
+    # One catalog carries every MiniMax H3 identity a saved graph can hold, so a graph keeps
+    # its nodes, values and links on either install.
+    catalog = rust["catalog"]
+    assert rust["signatures"] == python["signatures"]
     for node in ("continue_h3", "join_h3", "apply_h3_control_latent"):
         assert f"dinkster.minimax.{node}" in catalog
-    for node, name in (
-        ("mini_max_h3_add_guide", "guide_latent"),
-        ("mini_max_h3_reference_to_video", "audio_latent"),
-    ):
-        assert f'"id": "{name}"' in json.dumps(catalog[f"dinkster.minimax.{node}"])
     assert not {"dinkster.minimax.load_native_h3", "dinkster.minimax.decode_h3_video"} & set(
         catalog
     )
+    # Only what the Rust route alone samples is laid out differently without it: a wired
+    # pin stays with the reason beside it, an unwired one and the node are not offered.
+    rust_only = {
+        "apply_h3_control_latent": None,
+        "mini_max_h3_add_guide": "guide_latent",
+        "mini_max_h3_reference_to_video": "audio_latent",
+    }
+    assert {t for t in catalog if catalog[t] != python["catalog"][t]} == {
+        f"dinkster.minimax.{node}" for node in rust_only
+    }
+    for node, name in rust_only.items():
+        offered = catalog[f"dinkster.minimax.{node}"]
+        kept = python["catalog"][f"dinkster.minimax.{node}"]
+        shown, reason = json.dumps(offered), json.dumps(kept)
+        assert "which this install lacks" in reason and "which this install lacks" not in shown
+        if name is None:
+            assert kept["searchVisibility"] == "hidden" and "searchVisibility" not in offered
+        else:
+            assert f'"id": "{name}"' in shown and f'"formula": "linked({name})"' not in shown
+            assert reason.count(f'"formula": "linked({name})"') == 3
 
     # A runtime the add-on was not built for, or one the pack is too new for, refuses the
     # route's file by name and still leaves the other family to Python.

@@ -257,10 +257,7 @@ class MiniMaxH3ReferenceToVideo(Node):
         if reference_optimization is not None and reference_optimization.key == "CodecOPSD":
             ratio = float(cast(float, reference_optimization["prune_ratio"]))
         if audio_latent is not None:
-            rust_only(
-                "An encoded reference sound (audio_latent)",
-                "Connect ref_audios and the audio VAE to use sound references in Python.",
-            )
+            rust_only("audio_latent")
         if native_vae is not None or audio_latent is not None or isinstance(clip, NativeClip):
             if (
                 not isinstance(clip, NativeClip)

@@ -110,7 +110,10 @@ a Rust model, CLIP or VAE names the operation the route lacks.
 Inputs and nodes only a Rust route runs stay in the ordinary catalog, so a
 graph that uses them keeps its values and links on a Python install. Running
 one there, or with a model Python loaded, fails with an error that names the
-input or node and the route it needs.
+input or node and the route it needs. An install that does not list the route
+shows the same reason on the node, hides such an input until a graph wires it,
+and leaves such a node out of node search. That is layout: signatures do not
+change.
 
 A Rust model samples whole in its runtime, from noise on a simple schedule.
 K Sampler does that, and so do the Prepare Sampling, guider and Sampler Custom
