@@ -195,8 +195,9 @@ class MiniMaxH3ReferenceToVideo(Node):
                                     default=0.7,
                                     widget=NumberWidget(min=0.0, max=0.95, step=0.01),
                                     tooltip=(
-                                        "Remove redundant video reference tokens. "
-                                        "This can change the result."
+                                        "Higher ratios remove more video reference tokens, "
+                                        "speeding up generation but potentially reproducing "
+                                        "parts of the reference footage."
                                     ),
                                 ),
                             ),
