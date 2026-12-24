@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
@@ -12,11 +12,11 @@ from dinkster_api.v1 import (
     LATENT_TYPE,
     VAE_TYPE,
     WAN_CAMERA_EMBEDDING_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
@@ -25,6 +25,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class WanCameraImageToVideo(Node):
@@ -33,49 +34,49 @@ class WanCameraImageToVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_camera_image_to_video",
             category="model/conditioning/wan/camera",
-            inputs=(
-                InputSpec("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
-                InputSpec("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec(
+            body=(
+                Input("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
+                Input("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input(
                     "width",
                     TypeExpr.concrete(CORE_INT),
                     default=832,
                     widget=NumberWidget(min=16, max=16384, step=16),
                 ),
-                InputSpec(
+                Input(
                     "height",
                     TypeExpr.concrete(CORE_INT),
                     default=480,
                     widget=NumberWidget(min=16, max=16384, step=16),
                 ),
-                InputSpec(
+                Input(
                     "length",
                     TypeExpr.concrete(CORE_INT),
                     default=81,
                     widget=NumberWidget(min=1, max=16384, step=4),
                 ),
-                InputSpec(
+                Input(
                     "batch_size",
                     TypeExpr.concrete(CORE_INT),
                     default=1,
                     widget=NumberWidget(min=1, max=4096),
                 ),
-                InputSpec(
+                Input(
                     "clip_vision_output", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE), required=False
                 ),
-                InputSpec("start_image", TypeExpr.concrete(IMAGE_TYPE), required=False),
-                InputSpec(
+                Input("start_image", TypeExpr.concrete(IMAGE_TYPE), required=False),
+                Input(
                     "camera_conditions",
                     TypeExpr.concrete(WAN_CAMERA_EMBEDDING_TYPE),
                     required=False,
                 ),
+                Output("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
+                Output("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
+                Output("latent", TypeExpr.concrete(LATENT_TYPE)),
             ),
-            outputs=(
-                OutputSpec("positive", TypeExpr.concrete(CONDITIONING_TYPE)),
-                OutputSpec("negative", TypeExpr.concrete(CONDITIONING_TYPE)),
-                OutputSpec("latent", TypeExpr.concrete(LATENT_TYPE)),
-            ),
+            occupies=("gpu",),
+            display_name="Wan Camera Image to Video",
         )
         return with_identity_replacement(schema, "WanCameraImageToVideo")
 
@@ -99,7 +100,8 @@ class WanCameraImageToVideo(Node):
         management = importlib.import_module("dinkster_inference.model_management")
         formats = importlib.import_module("dinkster_inference.latent_formats")
         shape = (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8)
-        latent = torch.zeros(shape, device=management.intermediate_device())
+        result = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, result["samples"])
         concat_latent = formats.Wan21().process_out(
             torch.zeros(shape, device=management.intermediate_device())
         )
@@ -129,4 +131,4 @@ class WanCameraImageToVideo(Node):
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
 
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)

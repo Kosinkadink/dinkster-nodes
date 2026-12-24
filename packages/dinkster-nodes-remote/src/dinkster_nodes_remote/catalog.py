@@ -11,7 +11,6 @@ from typing import cast
 
 import httpx
 from dinkster_api.v1 import (
-    SCHEMA_WIRE_VERSION,
     NodeSchema,
     pack_logger,
     schema_from_wire,
@@ -20,6 +19,7 @@ from dinkster_api.v1 import (
 
 from .http import async_http_client, http_client
 
+_GATEWAY_SCHEMA_WIRE = 2
 _CACHE_FORMAT = "dinkster.remote.catalog-cache/2"
 
 log = pack_logger("dinkster-nodes-remote")
@@ -44,7 +44,7 @@ class CatalogSnapshot:
 
     @classmethod
     def empty(cls) -> CatalogSnapshot:
-        return cls(0, SCHEMA_WIRE_VERSION, (), {})
+        return cls(0, _GATEWAY_SCHEMA_WIRE, (), {})
 
 
 def _mapping(value: object, subject: str) -> Mapping[str, object]:
@@ -98,7 +98,7 @@ def parse_catalog(payload: object) -> CatalogSnapshot:
     if type(epoch) is not int or epoch < 0:
         raise CatalogError("catalogEpoch must be a non-negative integer")
     schema_wire = document.get("schemaWire")
-    if type(schema_wire) is not int or schema_wire != SCHEMA_WIRE_VERSION:
+    if type(schema_wire) is not int or schema_wire != _GATEWAY_SCHEMA_WIRE:
         raise CatalogError(f"catalog selected unsupported schema wire {schema_wire!r}")
     nodes = _mapping(document.get("nodes"), "catalog nodes")
     accepted: list[RemoteSchema] = []
@@ -287,7 +287,7 @@ class CatalogClient:
                         return self._disable(exc)
                 response = client.get(
                     self.nodes_url,
-                    params={"wire": str(SCHEMA_WIRE_VERSION)},
+                    params={"wire": str(_GATEWAY_SCHEMA_WIRE)},
                     headers=self._headers(conditional=True),
                 )
             self._check_session(response)
@@ -319,7 +319,7 @@ class CatalogClient:
                         return self._disable(exc)
                 response = await client.get(
                     self.nodes_url,
-                    params={"wire": str(SCHEMA_WIRE_VERSION)},
+                    params={"wire": str(_GATEWAY_SCHEMA_WIRE)},
                     headers=self._headers(conditional=conditional),
                 )
             self._check_session(response)

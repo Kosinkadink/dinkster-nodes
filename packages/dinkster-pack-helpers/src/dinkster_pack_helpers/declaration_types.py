@@ -1,0 +1,88 @@
+"""Shared immutable type expressions for node declarations, not type registrations."""
+
+from dinkster_api.v1 import (
+    ASSET_TYPE,
+    AUDIO_ENCODER_OUTPUT_TYPE,
+    AUDIO_ENCODER_TYPE,
+    AUDIO_TYPE,
+    CLIP_TYPE,
+    CLIP_VISION_OUTPUT_TYPE,
+    CLIP_VISION_TYPE,
+    COLOR_TYPE,
+    CONDITIONING_TYPE,
+    CONTROL_NET_TYPE,
+    CORE_BOOLEAN,
+    CORE_COMBO,
+    CORE_FLOAT,
+    CORE_INT,
+    CORE_STRING,
+    CURVE_TYPE,
+    GLIGEN_TYPE,
+    GUIDER_TYPE,
+    HOOK_KEYFRAMES_TYPE,
+    HOOKS_TYPE,
+    IMAGE_TYPE,
+    INFERENCE_LATENT_OPERATION_TYPE,
+    LATENT_TYPE,
+    LATENT_UPSCALE_MODEL_TYPE,
+    LAYERS_TYPE,
+    MASK_TYPE,
+    MESH_TYPE,
+    MODEL_PATCH_TYPE,
+    MODEL_TYPE,
+    NOISE_TYPE,
+    POINTS_TYPE,
+    POSE_TYPE,
+    REGION_TYPE,
+    SAMPLER_TYPE,
+    SIGMAS_TYPE,
+    STYLE_MODEL_TYPE,
+    TIMESTEPS_RANGE_TYPE,
+    UPSCALE_MODEL_TYPE,
+    VAE_TYPE,
+    VIDEO_TYPE,
+    VOXEL_TYPE,
+    TypeExpr,
+)
+
+ASSET = TypeExpr.concrete(ASSET_TYPE)
+AUDIO_ENCODER_OUTPUT = TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE)
+AUDIO_ENCODER = TypeExpr.concrete(AUDIO_ENCODER_TYPE)
+AUDIO = TypeExpr.concrete(AUDIO_TYPE)
+CLIP = TypeExpr.concrete(CLIP_TYPE)
+CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
+CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
+COLOR = TypeExpr.concrete(COLOR_TYPE)
+CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+CONTROL_NET = TypeExpr.concrete(CONTROL_NET_TYPE)
+BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
+COMBO = TypeExpr.concrete(CORE_COMBO)
+FLOAT = TypeExpr.concrete(CORE_FLOAT)
+INT = TypeExpr.concrete(CORE_INT)
+STRING = TypeExpr.concrete(CORE_STRING)
+CURVE = TypeExpr.concrete(CURVE_TYPE)
+GLIGEN = TypeExpr.concrete(GLIGEN_TYPE)
+GUIDER = TypeExpr.concrete(GUIDER_TYPE)
+HOOKS = TypeExpr.concrete(HOOKS_TYPE)
+HOOK_KEYFRAMES = TypeExpr.concrete(HOOK_KEYFRAMES_TYPE)
+IMAGE = TypeExpr.concrete(IMAGE_TYPE)
+INFERENCE_LATENT_OPERATION = TypeExpr.concrete(INFERENCE_LATENT_OPERATION_TYPE)
+LATENT = TypeExpr.concrete(LATENT_TYPE)
+LATENT_UPSCALE_MODEL = TypeExpr.concrete(LATENT_UPSCALE_MODEL_TYPE)
+LAYERS = TypeExpr.concrete(LAYERS_TYPE)
+MASK = TypeExpr.concrete(MASK_TYPE)
+MESH = TypeExpr.concrete(MESH_TYPE)
+MODEL_PATCH = TypeExpr.concrete(MODEL_PATCH_TYPE)
+MODEL = TypeExpr.concrete(MODEL_TYPE)
+NOISE = TypeExpr.concrete(NOISE_TYPE)
+POINTS = TypeExpr.concrete(POINTS_TYPE)
+POSE = TypeExpr.concrete(POSE_TYPE)
+REGION = TypeExpr.concrete(REGION_TYPE)
+SAMPLER = TypeExpr.concrete(SAMPLER_TYPE)
+SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
+STYLE_MODEL = TypeExpr.concrete(STYLE_MODEL_TYPE)
+TIMESTEPS_RANGE = TypeExpr.concrete(TIMESTEPS_RANGE_TYPE)
+UPSCALE_MODEL = TypeExpr.concrete(UPSCALE_MODEL_TYPE)
+VAE = TypeExpr.concrete(VAE_TYPE)
+VIDEO = TypeExpr.concrete(VIDEO_TYPE)
+VOXEL = TypeExpr.concrete(VOXEL_TYPE)

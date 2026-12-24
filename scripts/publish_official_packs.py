@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import re
 import tempfile
 import time
 import urllib.error
@@ -36,6 +39,7 @@ from packaging.utils import canonicalize_name
 from dinkster.registries import NamedRegistry, RegistryPublishError, publish_release
 from scripts.base_manifest import read_base_manifest
 from scripts.build_official_packs import library_metadata
+from scripts.select_official_packs import published_versions
 from tools.upstream_node_prerequisites import verify_pack_prerequisites
 
 # Principals the registry records as publishing versions of publisher "dinkster": the
@@ -154,6 +158,8 @@ def publish_official_packs(
     *,
     registry: NamedRegistry | None = None,
     preflight_registry: str | None = None,
+    candidate_releases: frozenset[str] | None = None,
+    write_allowance: str = "",
     activation_timeout: float = 600,
 ) -> list[dict[str, object]]:
     """Validate the entire publication set before exposing maps or making a request.
@@ -239,7 +245,8 @@ def publish_official_packs(
                 name = canonicalize_name(requirement.name)
                 if name in node_names:
                     raise ValueError(f"wheel.requires-pack: {pack.pack} requires node pack {name}")
-                if name in libraries:
+                # A consumer-only release still needs the public helper to be active.
+                if name in libraries or name == "dinkster-pack-helpers":
                     if requirement.url:
                         raise ValueError("official library dependencies must use version ranges")
                     dependencies[pack.pack] += (PackDependency(name, str(requirement.specifier)),)
@@ -281,6 +288,20 @@ def publish_official_packs(
             )
         staged.rename(output)
     selected = {pack.pack: pack for pack in catalog.packs}
+    if candidate_releases is not None:
+        if (
+            registry is not None
+            or not preflight_registry
+            or not candidate_releases <= selected.keys()
+        ):
+            raise ValueError("candidate routing requires read-only preflight of selected sources")
+        required_active = {
+            d.pack for deps in dependencies.values() for d in deps
+        } - candidate_releases
+        if not required_active <= selected.keys():
+            raise ValueError("candidate validation lacks a required provider")
+    else:
+        required_active = set()
     ordered: list[LockedPack] = []
     pending = list(catalog.packs)
     while pending:
@@ -311,6 +332,10 @@ def publish_official_packs(
                     published = json.load(response)
             except urllib.error.HTTPError as exc:
                 if exc.code == 404:
+                    if pack.pack in required_active:
+                        raise RegistryPublishError(
+                            f"{pack.pack}@{pack.version}: required provider is not active"
+                        ) from exc
                     continue
                 raise RegistryPublishError(
                     f"{pack.pack}@{pack.version}: registry lookup failed: {exc}"
@@ -399,6 +424,10 @@ def publish_official_packs(
                     raise RegistryPublishError(
                         f"{pack.pack}@{pack.version}: cannot verify published lock: {exc}"
                     ) from exc
+                if candidate_releases is not None and binding["lock"] != retained:
+                    raise RegistryPublishError(
+                        f"{pack.pack}@{pack.version}: {variant} lock differs; bump the pack version"
+                    )
                 binding["lock"] = retained
             expected = {}
             for variant, binding in bindings.items():
@@ -424,6 +453,26 @@ def publish_official_packs(
                 encoding="ascii",
             )
             public.add(pack.pack)
+
+    if endpoint is not None and candidate_releases is None:
+        # Only the isolated rehearsal and exact snapshot tag authorize a batch.
+        sha = os.environ.get("GITHUB_SHA", "")
+        snapshot = (
+            os.environ.get("GITHUB_REPOSITORY") == "Kosinkadink/dinkster-nodes"
+            and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and re.fullmatch("[0-9a-f]{40}", sha)
+            and os.environ.get("GITHUB_REF") == f"refs/tags/packs-node-declaration-snapshot-{sha}"
+        )
+        if not snapshot and endpoint != "http://registry:8000":
+            _check_write_allowance(
+                endpoint,
+                engine_manifest,
+                selected,
+                public,
+                output,
+                write_allowance,
+                publishing=registry is not None,
+            )
     result: list[dict[str, object]] = []
     candidates: dict[str, str] = {}
     for pack in ordered if registry is not None else catalog.packs:
@@ -434,6 +483,8 @@ def publish_official_packs(
             "artifactDigest": pack.artifact_digest,
             "locks": str(locks),
         }
+        if candidate_releases is not None:
+            row["state"] = "active" if pack.pack in public else "absent"
         result.append(row)
         if registry is not None:
             if pack.pack in public:
@@ -474,34 +525,68 @@ def publish_official_packs(
                 ) from exc
             row.update(state=verdict.state, candidateId=verdict.candidate_id)
             candidates[pack.pack] = verdict.candidate_id
-        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    if registry is not None:
-        deadline = time.monotonic() + activation_timeout
-        failures = []
-        for row in result:
-            pack = selected[str(row["pack"])]
-            if pack.pack not in candidates:
-                continue
+            (output / "result.json").write_text(
+                json.dumps(result, indent=2) + "\n", encoding="utf-8"
+            )
             try:
                 _wait_active(
                     registry,
                     PackDependency(pack.pack, "==" + pack.version),
                     pack.version,
-                    candidates[pack.pack],
-                    deadline,
+                    verdict.candidate_id,
+                    time.monotonic() + activation_timeout,
                     pack.artifact_digest,
                 )
             except RegistryPublishError as exc:
                 row["reason"] = str(exc)
-                failures.append(str(exc))
-            else:
-                row["state"] = "published"
-            (output / "result.json").write_text(
-                json.dumps(result, indent=2) + "\n", encoding="utf-8"
-            )
-        if failures:
-            raise RegistryPublishError("Publication incomplete:\n" + "\n".join(failures))
+                (output / "result.json").write_text(
+                    json.dumps(result, indent=2) + "\n", encoding="utf-8"
+                )
+                raise
+            row["state"] = "published"
+        (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
+
+
+def _check_write_allowance(
+    endpoint: str,
+    engine_manifest: Path,
+    selected: dict[str, LockedPack],
+    public: set[str],
+    output: Path,
+    allowance: str,
+    *,
+    publishing: bool,
+) -> None:
+    missing = selected.keys() - public
+    if not missing and not allowance:
+        return
+    if len(missing) > 1:
+        if publishing or allowance:
+            raise RegistryPublishError("publication requires one exact reviewed write allowance")
+        return
+    indexed = published_versions(endpoint, set(selected))
+    if public != {p.pack for p in selected.values() if (p.pack, p.version) in indexed}:
+        raise RegistryPublishError("API and static versions disagree; reconcile before publishing")
+    # Hash the effective installation after replacing fresh resolutions with
+    # verified immutable registry locks. On replay the same release may be active.
+    bindings = {
+        f"{item.pack}@{item.version}": content_digest(output / f"{item.pack}-{item.version}.json")
+        for item in selected.values()
+    }
+    identity = json.dumps([endpoint, content_digest(engine_manifest), bindings], sort_keys=True)
+    digest = hashlib.sha256(identity.encode("ascii")).hexdigest()
+    if missing:
+        pack = selected[next(iter(missing))]
+        release = f"{pack.pack}@{pack.version}"
+        proposal = f"{release}#sha256:{digest}"
+        (output / "proposed-write.txt").write_text(proposal + "\n", encoding="ascii")
+    else:
+        release = allowance.partition("#")[0]
+    if (publishing or allowance) and (
+        release not in bindings or allowance != f"{release}#sha256:{digest}"
+    ):
+        raise RegistryPublishError("publication requires one exact reviewed write allowance")
 
 
 if __name__ == "__main__":
@@ -513,6 +598,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--check-published", action="store_true")
+    parser.add_argument("--allow-write", default="")
     parser.add_argument("--registry", default="https://registry.dinkster.org")
     args = parser.parse_args()
     try:
@@ -526,6 +612,7 @@ if __name__ == "__main__":
             if args.publish
             else None,
             preflight_registry=args.registry if args.check_published else None,
+            write_allowance=args.allow_write,
         )
     except RegistryPublishError as exc:
         if args.output.exists():

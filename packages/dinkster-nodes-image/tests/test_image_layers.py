@@ -34,7 +34,8 @@ def test_add_layer_appends_without_reordering_or_changing_media() -> None:
     assert result["version"] == 1 and result["canvas"] == (13, 7)
     assert result["layers"][0] is previous_item
     item = result["layers"][1]
-    assert item["image"] is image and item["mask"] is mask
+    np.testing.assert_array_equal(item["image"], image)
+    np.testing.assert_array_equal(item["mask"], np.concatenate((mask, mask)))
     assert {key: value for key, value in item.items() if key not in ("image", "mask")} == {
         "type": "raster",
         "name": "Upper",
@@ -61,5 +62,5 @@ def test_add_layer_omits_invalid_canvas_and_default_fields(canvas: object) -> No
     assert len(result["layers"]) == 1
     item = result["layers"][0]
     assert item.keys() == {"image", "type", "x", "y", "z_index"}
-    assert item["image"] is image
+    np.testing.assert_array_equal(item["image"], image)
     assert (item["x"], item["y"], item["z_index"], item["type"]) == (0, 0, 0, "raster")

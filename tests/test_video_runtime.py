@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-import json
+from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
@@ -11,9 +11,9 @@ from typing import Any, cast
 import av
 import numpy as np
 import pytest
-from dinkster_api.v1 import VIDEO_TYPE
-from dinkster_values import TypeRegistry, effective_video_facts, encode_video, video_from_source
-from dinkster_video.video_edits import VideoCrop, VideoTrim
+from dinkster_api.v1 import VIDEO_TYPE, edit_video, image_input
+from dinkster_schema import elaborate
+from dinkster_values import TypeRegistry, video_from_source
 
 from tests.async_scenarios import run_scenario
 
@@ -46,21 +46,63 @@ def _source(*, depth: int = 8, b_frames: int = 0, container: str = "mp4", offset
     return output.getvalue()
 
 
-@pytest.mark.parametrize(
-    "widget", [{}, {"crop": {}}, {"trim": {}}, {"trim": {"start_time": -0.5, "duration": 0}}]
-)
-def test_video_edit_is_read_only_and_sections_are_independent(
-    widget: dict[str, object], monkeypatch: pytest.MonkeyPatch
+def test_get_video_frames_keeps_its_playable_preview_when_only_fps_is_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    value = video_from_source(_source())
-    snapshot = json.dumps(widget, sort_keys=True)
-    monkeypatch.setattr(av, "open", lambda *a, **kw: pytest.fail("edits/info must not probe"))
-    trimmed = VideoTrim.execute(video=value, trim=widget)["video"]
-    cropped = VideoCrop.execute(video=trimmed, crop=widget)["video"]
-    assert json.dumps(widget, sort_keys=True) == snapshot
-    info = effective_video_facts(cast(dict[str, object], cropped))
-    assert (info["width"], info["height"]) == (64, 32)
-    assert info["duration"] == (0.5 if widget.get("trim") else 2)
+    from dinkster_assets import AssetRef, AssetVault, digest_bytes
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_graph import Graph, GraphNode, Link
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_video import register_types
+    from dinkster_video.video_frames import GetVideoFrames
+    from dinkster_video.video_load import LoadVideo
+    from dinkster_video_runtime import disassemble_video
+    from dinkster_workers import InProcessWorker
+
+    source = _source()
+    digest = digest_bytes(source)
+    vault = AssetVault(tmp_path / "vault")
+    with vault.writer(digest) as writer:
+        writer.write(source)
+        writer.commit()
+    monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(vault.root))
+    asset = AssetRef(digest, "source.mp4", len(source), "video/mp4")
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        nodes = (LoadVideo, GetVideoFrames)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = Graph(
+            nodes={
+                "source": GraphNode(
+                    "dinkster.video.load_video",
+                    {"file": asset.to_wire()},
+                    slot_variants={"frames": "off"},
+                ),
+                "frames": GraphNode(
+                    "dinkster.video.get_video_frames",
+                    {"video": Link("source", "video"), "start_frame": 3, "frame_count": 5},
+                    slot_variants={"pick": "every-frame", "fit_to": "nothing", "load_as": "images"},
+                ),
+            }
+        )
+        result = await engine.run(graph, ["frames"], requested_outputs={"frames": ["fps"]})
+        frames = result.outputs["frames"]
+        assert frames["fps"].resolve() == 10.0
+        pictures = cast(np.ndarray, disassemble_video(frames["video"].resolve())["images"])
+        assert pictures.shape == (5, 32, 64, 3)
+        np.testing.assert_allclose(pictures[:, 0, 0, 0], [30, 40, 50, 60, 70], atol=2)
+
+    run_scenario(scenario())
 
 
 def test_native_video_chain_matches_across_worker_shared_memory() -> None:
@@ -71,44 +113,35 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
     from dinkster_workers import BoundaryDiagnostic, InProcessWorker, IsolatedWorker
 
     source = video_from_source(_source(depth=10))
+    trimmed = edit_video(source, {"trim": {"start_time": 0.5, "duration": 1.0}})
 
     async def scenario() -> None:
         registry = TypeRegistry()
         register_core_types(registry)
         register_types(registry)
 
-        async def run(worker: InProcessWorker | IsolatedWorker) -> tuple[bytes, np.ndarray]:
-            trimmed = await worker.invoke(
-                Invocation(
-                    invocation_id="trim",
-                    node_id="trim",
-                    node_type="dinkster.video.video_slice",
-                    inputs={
-                        "video": registry.wrap(VIDEO_TYPE, source),
-                        "start_time": registry.wrap("FLOAT", 0.5),
-                        "duration": registry.wrap("FLOAT", 1.0),
-                    },
-                    effective_schema=worker.schemas["dinkster.video.video_slice"],
-                )
-            )
-            assert trimmed.error is None
-            assert trimmed.outputs is not None
+        async def run(worker: InProcessWorker | IsolatedWorker) -> np.ndarray:
             frames = await worker.invoke(
                 Invocation(
                     invocation_id="frames",
                     node_id="frames",
-                    node_type="dinkster.video.get_video_components",
-                    inputs={"video": trimmed.outputs["video"]},
-                    effective_schema=worker.schemas["dinkster.video.get_video_components"],
+                    node_type="dinkster.video.get_video_frames",
+                    inputs={"video": registry.wrap(VIDEO_TYPE, trimmed)},
+                    effective_schema=elaborate(
+                        worker.schemas["dinkster.video.get_video_frames"],
+                        (),
+                        slot_variants={
+                            "pick": "every-frame",
+                            "fit_to": "nothing",
+                            "load_as": "images",
+                        },
+                    ),
                 )
             )
             assert frames.error is None
             assert frames.outputs is not None
-            assert frames.outputs["bit_depth"].resolve() == 10
-            return (
-                encode_video(trimmed.outputs["video"].resolve()),
-                cast(np.ndarray, frames.outputs["images"].resolve()),
-            )
+            assert frames.outputs["frame_count"].resolve() == 10
+            return cast(np.ndarray, image_input(frames.outputs["images"].resolve()))
 
         expected = await run(InProcessWorker(build_node_types(NODES), registry))
         diagnostics: list[BoundaryDiagnostic] = []
@@ -121,15 +154,95 @@ def test_native_video_chain_matches_across_worker_shared_memory() -> None:
         await worker.start()
         try:
             actual = await run(worker)
-            assert actual[0] == expected[0]
-            np.testing.assert_array_equal(actual[1], expected[1])
+            np.testing.assert_array_equal(actual, expected)
             assert [
                 crossing.transport
                 for diagnostic in diagnostics
                 for crossing in diagnostic.inputs
                 if crossing.type_id == VIDEO_TYPE
-            ] == ["shm", "shm"]
+            ] == ["shm"]
         finally:
             await worker.close()
+
+    run_scenario(scenario())
+
+
+@pytest.mark.parametrize(
+    "strategy,indices", [(None, list(range(20))), ("head", [0, 1, 2]), ("tail", [17, 18, 19])]
+)
+def test_video_imports_preserve_consecutive_frames(
+    strategy: str | None, indices: list[int]
+) -> None:
+    from dinkster_api.v1 import Node, NodeSchema, Output, TypeExpr
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_utilities import NODES as UTILITY_NODES
+    from dinkster_values import register_core_types
+    from dinkster_video import NODES, register_types
+    from dinkster_video_runtime import disassemble_video
+    from dinkster_workers import InProcessWorker
+
+    source = video_from_source(_source())
+    expected = cast(np.ndarray, image_input(disassemble_video(source)["images"]))[indices]
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                node_type="test.video_source",
+                body=(Output("video", TypeExpr.concrete(VIDEO_TYPE)),),
+            )
+
+        @classmethod
+        def execute(cls) -> Mapping[str, object]:
+            return cls.outputs(video=source)
+
+    async def scenario() -> None:
+        nodes = (*NODES, *UTILITY_NODES, Source)
+        schemas = build_schemas(nodes)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        engine = Engine(
+            schemas=schemas,
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = Graph(
+            {
+                "source": GraphNode("test.video_source", {}),
+                "imported": GraphNode(
+                    "GetVideoComponents" if strategy is None else "VideoFrameSample",
+                    {
+                        "video": Link("source", "video"),
+                        **({"num_frames": 3, "strategy": strategy, "seed": 0} if strategy else {}),
+                    },
+                ),
+                **(
+                    {
+                        "frames": GraphNode(
+                            "dinkster.video.get_video_frames",
+                            {"video": Link("imported", "video")},
+                            slot_variants={
+                                "pick": "every-frame",
+                                "fit_to": "nothing",
+                                "load_as": "images",
+                            },
+                        )
+                    }
+                    if strategy
+                    else {}
+                ),
+            }
+        )
+        graph = migrate_node_replacements(graph, schemas)
+        target = "frames" if strategy else "imported"
+        result = await engine.run(graph, [target])
+        actual = image_input(result.outputs[target]["images"].resolve())
+        np.testing.assert_array_equal(actual, expected)
+        assert result.outputs[target]["fps"].resolve() == 10
 
     run_scenario(scenario())

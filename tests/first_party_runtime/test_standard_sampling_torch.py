@@ -9,7 +9,8 @@ import torch
 from dinkster_api.v1 import MultiStreamLatent, initialize_inference_process
 from dinkster_sampling import custom_sampling
 from dinkster_sampling.noise import DisableNoise
-from dinkster_sampling.standard_sampling import KSampler, KSamplerAdvanced
+from dinkster_sampling.standard_sampling import KSampler, KSamplerAdvanced, PrepareSampling
+from dinkster_schema import use_reporter
 
 # Expected values below are hand-derived from the fixture model x -> x / 4,
 # Euler's one-step update, and the explicitly supplied noise and masks.
@@ -68,6 +69,9 @@ class _TinyModel(torch.nn.Module):
 
     def get_dtype(self) -> torch.dtype:
         return torch.float32
+
+    def get_writable_model(self, *_args: object) -> None:
+        return None
 
     def memory_required(self, *_args: object, **_kwargs: object) -> int:
         return 0
@@ -161,9 +165,33 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
     assert torch.equal(source["samples"], original)
 
 
-@pytest.mark.parametrize("leftover,scale", (("enable", 0.375), ("disable", 0.75)))
+@pytest.mark.parametrize("sampler", ("dpm_2", "dpm_2_ancestral", "uni_pc", "uni_pc_bh2"))
+def test_sampler_schedule_uses_extra_interval_before_advanced_cutoffs(sampler: str) -> None:
+    model, _ = _model()
+
+    def schedule(start: int, leftover: bool) -> Any:
+        return PrepareSampling.execute(
+            model=model,
+            noise_seed=739,
+            steps=4,
+            sampler_name=sampler,
+            scheduler="normal",
+            denoise=1.0,
+            add_noise="disable",
+            start_at_step=start,
+            end_at_step=3,
+            return_with_leftover_noise=leftover,
+        )["sigmas"]
+
+    # The fixture's linear schedule spans five intervals instead of four.
+    torch.testing.assert_close(schedule(1, True), torch.tensor([0.8, 0.6, 0.4]))
+    torch.testing.assert_close(schedule(1, False), torch.tensor([0.8, 0.6, 0.0]))
+    assert schedule(3, True).numel() == 0
+
+
+@pytest.mark.parametrize("leftover,scale", ((True, 0.375), (False, 0.75)))
 def test_advanced_partial_interval_distinguishes_leftover_from_full_denoise(
-    leftover: str, scale: float
+    leftover: bool, scale: float
 ) -> None:
     model, raw = _model()
     source = _latent()
@@ -187,8 +215,8 @@ def test_advanced_partial_interval_distinguishes_leftover_from_full_denoise(
     torch.testing.assert_close(result["samples"], original * (1 - scale * source["noise_mask"]))
     assert torch.equal(source["samples"], original)
     assert result["preserved"] == "metadata"
-    assert "downscale_ratio_spacial" not in result
-    assert "downscale_ratio_temporal" not in result
+    assert result["downscale_ratio_spacial"] == 8
+    assert result["downscale_ratio_temporal"] == 1
 
 
 def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
@@ -209,7 +237,7 @@ def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
         latent_image=source,
         start_at_step=1,
         end_at_step=2,
-        return_with_leftover_noise="enable",
+        return_with_leftover_noise=True,
     )["LATENT"]
 
     assert len(raw.inputs) == 1
@@ -246,13 +274,20 @@ def test_av_streams_execute_real_pinned_cpu_sampler_and_callback(advanced: bool)
                 assert latent["samples"].roles == ("video", "audio")
                 return DisableNoise.execute()["NOISE"].generate_noise(latent)
 
-        result = custom_sampling.SamplerCustomAdvanced.execute(
-            noise=NativeNoise(),
-            guider=guider,
-            sampler=samplers.ksampler("euler"),
-            sigmas=torch.tensor([1.0, 0.0]),
-            latent_image=source,
-        )
+        progress: list[tuple[object, object]] = []
+        with use_reporter(
+            lambda name, data, _: (
+                progress.append((data["step"], data["total"])) if name == "progress" else None
+            )
+        ):
+            result = custom_sampling.SamplerCustomAdvanced.execute(
+                noise=NativeNoise(),
+                guider=guider,
+                sampler=samplers.ksampler("euler"),
+                sigmas=torch.tensor([1.0, 0.0]),
+                latent_image=source,
+            )
+        assert progress == [(1, 1)]
         outputs = (result["output"], result["denoised_output"])
     else:
         outputs = (
@@ -269,7 +304,7 @@ def test_av_streams_execute_real_pinned_cpu_sampler_and_callback(advanced: bool)
                 latent_image=source,
                 start_at_step=0,
                 end_at_step=1,
-                return_with_leftover_noise="disable",
+                return_with_leftover_noise=False,
             )["LATENT"],
         )
     assert len(raw.inputs) == 1

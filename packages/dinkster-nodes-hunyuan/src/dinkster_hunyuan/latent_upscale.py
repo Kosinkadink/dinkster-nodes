@@ -5,36 +5,27 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_COMBO,
-    CORE_INT,
-    LATENT_TYPE,
-    LATENT_UPSCALE_MODEL_TYPE,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_LATENT_UPSCALE_MODEL = TypeExpr.concrete(LATENT_UPSCALE_MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import LATENT_UPSCALE_MODEL as _LATENT_UPSCALE_MODEL
 
 _UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp")
 
 
-def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> InputSpec:
-    return InputSpec(
+def _combo(name: str, options: tuple[str, ...], default: str | None = None) -> Input:
+    return Input(
         name,
         _COMBO,
         default=default,
@@ -47,21 +38,17 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.hunyuan.hunyuan_video15_latent_upscale_with_model",
-            display_name="Hunyuan Video 1.5 Latent Upscale With Model",
+            display_name="Hunyuan Video 1.5 Latent Upscale with Model",
             category="model/latent/hunyuan video",
-            inputs=(
-                InputSpec("model", _LATENT_UPSCALE_MODEL),
-                InputSpec("samples", _LATENT),
+            body=(
+                Input("model", _LATENT_UPSCALE_MODEL),
+                Input("samples", _LATENT),
                 _combo("upscale_method", _UPSCALE_METHODS, "bilinear"),
-                InputSpec(
-                    "width", _INT, default=1280, widget=NumberWidget(min=0, max=16384, step=8)
-                ),
-                InputSpec(
-                    "height", _INT, default=720, widget=NumberWidget(min=0, max=16384, step=8)
-                ),
+                Input("width", _INT, default=1280, widget=NumberWidget(min=0, max=16384, step=8)),
+                Input("height", _INT, default=720, widget=NumberWidget(min=0, max=16384, step=8)),
                 _combo("crop", ("disabled", "center")),
+                Output("LATENT", _LATENT),
             ),
-            outputs=(OutputSpec("LATENT", _LATENT),),
         )
         return with_identity_replacement(schema, "HunyuanVideo15LatentUpscaleWithModel")
 
@@ -91,4 +78,6 @@ class HunyuanVideo15LatentUpscaleWithModel(Node):
         initialize_inference_process()
         utils = importlib.import_module("dinkster_inference.utils")
         upscaled = utils.common_upscale(latent, width // 16, height // 16, upscale_method, crop)
-        return cls.outputs(LATENT={"samples": model.resample_latent(upscaled).cpu().float()})
+        return cls.outputs(
+            LATENT={**source, "samples": model.resample_latent(upscaled).cpu().float()}
+        )

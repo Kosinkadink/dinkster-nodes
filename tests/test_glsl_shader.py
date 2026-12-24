@@ -4,22 +4,14 @@ import importlib.util
 import json
 import os
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import BinaryIO, cast
 
 import numpy as np
 import pytest
-from dinkster_api.v1 import Curve
-from dinkster_image import glsl as glsl_module
-from dinkster_image.glsl import (
-    DEFAULT_FRAGMENT_SHADER,
-    GLSL_NODES,
-    GlslShader,
-)
-from dinkster_image.ported import glsl as native_glsl_module
-from dinkster_image.ported.glsl import NativeGlslShader
-from dinkster_schema import use_reporter
+from dinkster_api.v1 import Item, Members, Record
+from dinkster_image.ported import glsl as glsl_module
+from dinkster_image.ported.glsl import DEFAULT_FRAGMENT_SHADER, NativeGlslShader
 from numpy.lib.format import write_array_header_1_0
 
 
@@ -46,86 +38,12 @@ def _run_angle_renderer_or_skip(
         raise
 
 
-def test_glsl_shader_support_schema_is_fixed_and_bounded() -> None:
-    schema = GlslShader.schema()
-    assert GlslShader in GLSL_NODES
-    assert schema.node_type == "dinkster.image.glsl_shader"
-    assert schema.output_node is True
-    assert schema.emits_previews is True
-    assert schema.idempotent is False
-    assert schema.input("fragment_shader").widget.multiline is True  # type: ignore[union-attr]
-    assert [output.id for output in schema.outputs] == ["image0", "image1", "image2", "image3"]
-    assert [output.preview for output in schema.outputs] == [True, False, False, False]
-    families = {family.id: family for family in schema.input_families}
-    assert families["images"].member_names == tuple(f"u_image{index}" for index in range(5))
-    assert families["floats"].member_names == tuple(f"u_float{index}" for index in range(20))
-    assert families["ints"].member_names == tuple(f"u_int{index}" for index in range(20))
-    assert families["bools"].member_names == tuple(f"u_bool{index}" for index in range(10))
-    assert families["curves"].member_names == tuple(f"u_curve{index}" for index in range(4))
-    assert [option.key for option in schema.combos[0].options] == ["from_input", "custom"]
-
-
-def test_execute_projects_exact_uniforms_previews_and_child_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured_request: dict[str, object] = {}
-
-    def render(
-        request: Path,
-        expected_shape: tuple[int, int, int, int],
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        raw = json.loads(request.read_text(encoding="utf-8"))
-        captured_request.update(cast("dict[str, object]", raw))
-        assert expected_shape == (2, 4, 5, 4)
-        first = np.load(request.parent / "input-0.npy", allow_pickle=False)
-        curve = np.load(request.parent / "curve-0.npy", allow_pickle=False)
-        np.testing.assert_array_equal(first, _image(batch=2))
-        np.testing.assert_allclose(curve, np.linspace(0, 1, 256), rtol=0, atol=1e-7)
-        return cast(
-            "tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]",
-            _outputs(2, 4, 5),
-        )
-
-    monkeypatch.setattr(glsl_module, "_run_isolated_renderer", render)
-    reports: list[tuple[str, Mapping[str, object], bytes | None]] = []
-    with use_reporter(lambda name, data, blob: reports.append((name, data, blob))):
-        result = GlslShader.execute(
-            fragment_shader=DEFAULT_FRAGMENT_SHADER,
-            size_mode="custom",
-            width=5,
-            height=4,
-            images={"u_image1": _image(batch=2)},
-            floats={"u_float0": 0.25},
-            ints={"u_int0": 3},
-            bools={"u_bool0": True},
-            curves={"u_curve0": Curve(((0.0, 0.0), (1.0, 1.0)))},
-        )
-
-    assert list(result) == ["image0", "image1", "image2", "image3"]
-    np.testing.assert_array_equal(result["image3"], _outputs(2, 4, 5)[3])
-    assert captured_request["width"] == 5
-    assert captured_request["height"] == 4
-    assert captured_request["floats"] == {"u_float0": 0.25}
-    assert captured_request["ints"] == {"u_int0": 3}
-    assert captured_request["bools"] == {"u_bool0": True}
-    preview = next(item for item in reports if item[0] == "preview")
-    assert preview[1]["stream"] == "glsl-input-u_image1"
-    assert preview[1]["mime"] == "image/png"
-    assert preview[2] is not None and cast("bytes", preview[2]).startswith(b"\x89PNG")
-    state = next(item[1] for item in reports if item[0] == "dinkster.glsl.state")
-    assert state == {
-        "width": 5,
-        "height": 4,
-        "inputs": [{"name": "u_image1", "stream": "glsl-input-u_image1"}],
-        "floats": {"u_float0": 0.25},
-        "ints": {"u_int0": 3},
-        "bools": {"u_bool0": True},
-        "curves": {"u_curve0": pytest.approx(np.linspace(0, 1, 256).tolist())},
-    }
-
-
-def test_native_execute_accepts_nested_custom_size_keywords(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("size_mode", "width", "height"),
+    ((Record("from_input", {}), 512, 512), (Record("custom", {"width": 5, "height": 4}), 5, 4)),
+)
+def test_native_execute_takes_the_size_choice_and_members_in_position_order(
+    monkeypatch: pytest.MonkeyPatch, size_mode: Record, width: int, height: int
 ) -> None:
     captured: dict[str, object] = {}
 
@@ -133,54 +51,22 @@ def test_native_execute_accepts_nested_custom_size_keywords(
         captured.update(kwargs)
         return {f"image{index}": output for index, output in enumerate(_outputs(1, 4, 5))}
 
-    monkeypatch.setattr(native_glsl_module, "_execute_glsl", execute_glsl)
-    nested_size_values: dict[str, Any] = {"size_mode.width": 5, "size_mode.height": 4}
-
+    monkeypatch.setattr(glsl_module, "_execute_glsl", execute_glsl)
+    first, second = _image(), _image(height=3)
     result = NativeGlslShader.execute(
-        size_mode="custom",
-        images={"image0": _image()},
-        **nested_size_values,
+        size_mode=size_mode,
+        images=Members((Item("image1", first), Item("image0", second))),
+        floats=Members((Item("u_float3", None), Item("u_float0", 2.5))),
     )
 
-    assert captured["width"] == 5
-    assert captured["height"] == 4
+    assert captured["size_mode"] == size_mode.key
+    assert (captured["width"], captured["height"]) == (width, height)
+    images = cast(dict[str, object], captured["images"])
+    assert list(images) == ["u_image0", "u_image1"]
+    assert images["u_image0"] is first and images["u_image1"] is second
+    assert captured["floats"] == {"u_float0": 0.0, "u_float1": 2.5}
+    assert captured["ints"] == {} and captured["curves"] == {}
     assert list(result) == ["IMAGE0", "IMAGE1", "IMAGE2", "IMAGE3"]
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "message"),
-    [
-        ({"images": {}}, "at least one"),
-        ({"images": {"u_image5": _image()}}, "unknown members"),
-        (
-            {"images": {"u_image0": _image(), "u_image1": _image(batch=2)}},
-            "matching batch sizes",
-        ),
-        ({"images": {"u_image0": _image()}, "size_mode": "future"}, "unknown GLSL size mode"),
-        (
-            {"images": {"u_image0": _image()}, "floats": {"u_float0": float("nan")}},
-            "must be finite",
-        ),
-        (
-            {"images": {"u_image0": _image()}, "ints": {"u_int0": 1.5}},
-            "must be an integer",
-        ),
-        (
-            {"images": {"u_image0": _image()}, "bools": {"u_bool0": 1}},
-            "must be a boolean",
-        ),
-    ],
-)
-def test_execute_refuses_malformed_or_unbounded_inputs(
-    kwargs: dict[str, object], message: str
-) -> None:
-    with pytest.raises((TypeError, ValueError), match=message):
-        GlslShader.execute(**kwargs)  # type: ignore[arg-type]
-
-
-def test_execute_refuses_oversized_source_before_starting_child() -> None:
-    with pytest.raises(ValueError, match="65536"):
-        GlslShader.execute(fragment_shader="x" * 65_537, images={"u_image0": _image()})
 
 
 @pytest.mark.parametrize(
@@ -217,7 +103,7 @@ def test_parent_translates_child_refusals(
         (tmp_path / "status.json").write_text(json.dumps(status), encoding="utf-8")
         return subprocess.CompletedProcess([], 2, "", "")
 
-    monkeypatch.setattr("dinkster_image.glsl.subprocess.run", run)
+    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", run)
     with pytest.raises(error_type, match=message):
         glsl_module._run_isolated_renderer(request, (1, 1, 1, 4))
 
@@ -229,7 +115,7 @@ def test_parent_translates_child_timeout(monkeypatch: pytest.MonkeyPatch, tmp_pa
     def timeout(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(["python"], 30)
 
-    monkeypatch.setattr("dinkster_image.glsl.subprocess.run", timeout)
+    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", timeout)
     with pytest.raises(RuntimeError, match="exceeded 30 seconds"):
         glsl_module._run_isolated_renderer(request, (1, 1, 1, 4))
 
@@ -251,7 +137,7 @@ def test_parent_refuses_unbounded_child_output_before_loading(
             file.write(bytes(16))
         return subprocess.CompletedProcess([], 0, "", "")
 
-    monkeypatch.setattr("dinkster_image.glsl.subprocess.run", run)
+    monkeypatch.setattr("dinkster_image.ported.glsl.subprocess.run", run)
     monkeypatch.setattr(
         np,
         "load",
@@ -366,3 +252,25 @@ def test_angle_child_expands_single_channel_images_to_grayscale(tmp_path: Path) 
     expected = np.ones((1, 1, 2, 4), dtype=np.float32)
     expected[..., :3] = grayscale
     np.testing.assert_allclose(image0, expected, rtol=0, atol=1e-6)
+    reference = np.broadcast_to(
+        np.array([0.2, 0.7], dtype=np.float32)[:, None, None, None], (2, 3, 5, 3)
+    ).copy()
+    for policy, levels in (
+        ("repeat the last", [0.2, 0.7, 0.7]),
+        ("cycle", [0.2, 0.7, 0.2]),
+        ("stop at the shorter", [0.2, 0.7]),
+    ):
+        result = NativeGlslShader.execute(
+            size_mode=Record("from_input", {}),
+            images=Members(
+                (
+                    Item("image0", np.zeros((3, 1, 2, 3), dtype=np.float32)),
+                    Item("image1", reference),
+                )
+            ),
+            fragment_shader=DEFAULT_FRAGMENT_SHADER.replace("u_image0", "u_image1"),
+            if_counts_differ=policy,
+        )["IMAGE0"]
+        expected = np.ones((len(levels), 1, 2, 4), dtype=np.float32)
+        expected[..., :3] = np.array(levels)[:, None, None, None]
+        np.testing.assert_allclose(np.asarray(result), expected, rtol=0, atol=1e-6)

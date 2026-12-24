@@ -1,5 +1,6 @@
 from dinkster_api.v1 import (
     ASSET_TYPE,
+    MOUNT_TYPE,
     PHOTOMAKER_TYPE,
     TypeRegistry,
     TypeSpec,
@@ -8,16 +9,15 @@ from dinkster_api.v1 import (
     inference_nodes,
     register_asset_type,
     register_inference_types,
+    register_mount_type,
     register_resident_type,
     resolver_from_env,
 )
 
-from .attention_guidance import SkipLayerGuidanceSD3
 from .checkpoint_save import ImageOnlyCheckpointSave
 from .clip import unCLIPConditioning
 from .clip_sd3 import CLIPTextEncodeSD3
 from .clip_sdxl import CLIPTextEncodeSDXL, CLIPTextEncodeSDXLRefiner
-from .controlnet import ControlNetApplySD3
 from .gligen_conditioning import GLIGENTextBoxApply
 from .latent_model_specific import EmptySD3LatentImage
 from .model_file_loaders import GLIGENLoader, ImageOnlyCheckpointLoader, unCLIPCheckpointLoader
@@ -37,13 +37,11 @@ from .stable_cascade import (
 from .video_conditioning import SVD_img2vid_Conditioning
 
 NODES = (
-    SkipLayerGuidanceSD3,
     ImageOnlyCheckpointSave,
     unCLIPConditioning,
     CLIPTextEncodeSD3,
     CLIPTextEncodeSDXLRefiner,
     CLIPTextEncodeSDXL,
-    ControlNetApplySD3,
     GLIGENTextBoxApply,
     EmptySD3LatentImage,
     unCLIPCheckpointLoader,
@@ -66,6 +64,8 @@ __all__ = ["NODES"]
 
 
 def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
+    if MOUNT_TYPE not in registry:
+        register_mount_type(registry)
     if ASSET_TYPE not in registry:
         register_asset_type(registry, resolver_from_env())
     register_inference_types(registry)

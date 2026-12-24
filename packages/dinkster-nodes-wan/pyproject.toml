@@ -1,10 +1,10 @@
 [project]
 name = "dinkster-wan"
-version = "0.0.11"
+version = "0.0.29"
 description = "Dinkster wan model nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.23.dev1836,!=0.0.23,<0.1",
     "torch",
     "dinkster-inference",
     "numpy",
@@ -12,7 +12,7 @@ dependencies = [
     "einops",
     "dinkster-models>=0.0.1",
     "dinkster-vision-sam3>=0.0.1",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.33,<1",
 ]
 
 [build-system]

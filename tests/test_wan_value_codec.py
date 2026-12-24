@@ -3,7 +3,6 @@
 import pytest
 from dinkster_api.v1 import (
     AUDIO_ENCODER_OUTPUT_TYPE,
-    TRACKS_TYPE,
     WAN_CAMERA_EMBEDDING_TYPE,
     TypeRegistry,
 )
@@ -13,7 +12,6 @@ from dinkster_wan import register_types
 HALF = EncodedLatentTensor("float16", (1, 2), b"\x00\x3c\x00\xc0")
 BFLOAT = EncodedLatentTensor("bfloat16", (2, 1), b"\x80\x3f\x00\xc0")
 EMPTY = EncodedLatentTensor("float32", (2, 0, 3), b"")
-VISIBILITY = EncodedLatentTensor("bool", (1, 2), b"\x01\x00")
 ENCODER = {
     "encoded_audio": HALF,
     "encoded_audio_all_layers": (BFLOAT, EMPTY),
@@ -31,9 +29,7 @@ WANDANCER_ENCODER = {
 @pytest.fixture
 def registry():
     values = TypeRegistry()
-    with values.registering_pack(
-        "dinkster-wan", (WAN_CAMERA_EMBEDDING_TYPE, TRACKS_TYPE), allow_bare=True
-    ):
+    with values.registering_pack("dinkster-wan", (WAN_CAMERA_EMBEDDING_TYPE,), allow_bare=True):
         register_types(values)
         yield values
 
@@ -48,8 +44,6 @@ def registry():
             EncodedLatentTensor("float16", (1, 2), b"\x00\x40\x00\xc0"),
         ),
         (WAN_CAMERA_EMBEDDING_TYPE, EMPTY, HALF),
-        (TRACKS_TYPE, {"track_path": HALF}, {"track_path": HALF, "track_visibility": VISIBILITY}),
-        (TRACKS_TYPE, {"track_path": HALF, "track_visibility": VISIBILITY}, {"track_path": BFLOAT}),
         (AUDIO_ENCODER_OUTPUT_TYPE, ENCODER, {**ENCODER, "audio_samples": 18}),
         (
             AUDIO_ENCODER_OUTPUT_TYPE,

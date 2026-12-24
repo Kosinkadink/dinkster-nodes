@@ -7,17 +7,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    MODEL_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 class _ReferenceAttentionCache:
@@ -59,8 +56,10 @@ class FluxKVCache(Node):
             display_name="Flux KV Cache",
             description="Enables KV Cache optimization for reference images on Flux family models.",
             category="experimental",
-            inputs=(InputSpec("model", _MODEL),),
-            outputs=(OutputSpec("MODEL", _MODEL),),
+            body=(
+                Input("model", _MODEL),
+                Output("MODEL", _MODEL),
+            ),
         )
         return with_identity_replacement(schema, "FluxKVCache")
 
