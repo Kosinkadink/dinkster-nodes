@@ -9,10 +9,11 @@ from dinkster_api.v1 import report_log
 
 from .native_memory import (
     HostPlan,
+    OfferedRanks,
     native_pool,
     native_runtime,
     offered_ranks,
-    planned_device_count,
+    reserved_devices,
 )
 
 _SPLITS = {
@@ -52,16 +53,18 @@ def allowed_devices(current: int, max_gpus: int | None, unlimited: bool) -> int:
 
 def sampling_devices(
     plan: HostPlan, steps: int, cfg: float, shapes: Sequence[Sequence[int]]
-) -> Any:
-    """The runtime's choice of devices, in runner order, and split for a sample of ``plan``.
+) -> OfferedRanks:
+    """The runtime's choice of devices and split for a sample of ``plan``.
 
     A direct call is offered the model's devices whole. A call the worker manages is
     offered the devices it reserved at what each was granted, so a device that was
-    granted too little to help is left out and never opened. The reason covers both
-    the reservation's choice and this one.
+    granted too little to help is left out and never opened, whichever ordinal it has,
+    and the sample runs on the ones that can hold the model. A device that holds bytes
+    the call can reuse is offered at those bytes even when it was granted no growth.
+    The reason covers both the reservation's choice and this one.
     """
+    reserved = reserved_devices()
     whole = offered_ranks(plan, steps, cfg, shapes)
-    reserved = planned_device_count()
     if reserved is None:
         return whole
     capacity = native_runtime().cuda_device_capacity
@@ -70,11 +73,13 @@ def sampling_devices(
         try:
             limit = native_pool.device_budget(ordinal)
         except MemoryError:
-            # The pool refuses a device that was granted nothing.
+            # The pool refuses a device that was granted nothing and holds nothing.
             return 0
         return capacity(ordinal) if limit is None else limit
 
-    budgets = [granted(ordinal) for ordinal in range(reserved)]
+    budgets = {ordinal: granted(ordinal) for ordinal in reserved}
+    if not any(budgets.values()):
+        raise MemoryError("No native memory was granted on a device reserved for this call")
     chosen = offered_ranks(plan, steps, cfg, shapes, budgets)
     return chosen._replace(reason=_reasons(chosen.reason, whole.reason))
 
@@ -85,6 +90,8 @@ def describe_dispatch(offered: int, requested: str, chosen: Any, actual: Any) ->
     reason = _reasons(actual.reason, chosen.reason)
     why = reason
     if requested not in ("auto", actual.split):
-        why = f"requested {requested}: {reason}" if reason else f"requested {requested}"
+        # The sample runs another split than the one asked for, so say it is a fallback.
+        asked = f"fallback for requested {requested}"
+        why = f"{asked}: {reason}" if reason else asked
     text = f"{actual.ranks} of {offered} allowed GPUs, {_SPLITS[actual.split]}"
     return (f"{text} ({why})" if why else text), reason
