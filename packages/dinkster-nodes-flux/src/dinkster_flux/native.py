@@ -59,14 +59,16 @@ def _resident(
     load: Callable[[Any, Any, Any], Any],
     *,
     devices: tuple[int, ...] | None = None,
-) -> tuple[Any, tuple[Any, ...]]:
-    """Return the engine under `key`, loading it once, and the backends it runs on for
-    this invocation: the first device, or those of the ordinals in `devices`.
+) -> tuple[Any, tuple[Any, ...], Any]:
+    """Return the engine under `key`, loading it once, the backends it runs on for this
+    invocation (the first device, or those of the ordinals in `devices`) and the grant
+    this call runs it under.
 
     An engine given `devices` is a sampler: it loads on the first of them, and adds a
     replica on each of them it has no rank on yet. In a worker that manages memory the
-    engine loads under the call's grant, and an engine an earlier call loaded is bound
-    to this call's grant before it runs.
+    engine loads under the call's grant, and every call on it passes that grant: an
+    engine an earlier call loaded runs for this one only under this call's own. A direct
+    caller has none.
     """
     runtime = import_module("dinkster_runtime")
     backends, grant = native_pool.backends(1 if devices is None else devices)
@@ -76,7 +78,7 @@ def _resident(
         engine.ensure_backends(backends, grant)
     native_pool.model_loaded(engine)
     native_pool.label_model(engine, name)
-    return engine, backends
+    return engine, backends, grant
 
 
 def _floats(tensor: Any) -> memoryview[float]:
@@ -148,14 +150,14 @@ class NativeFluxClip:
     def encode_from_tokens_scheduled(self, tokens: str) -> list[list[Any]]:
         clip_l, t5xxl = self.clip_l.local_path(), self.t5xxl.local_path()
         with native_pool.use_devices(1):
-            encoder, _ = _resident(
+            encoder, _, grant = _resident(
                 self.native_host_plan().key,
                 f"Text encoders: {self.clip_l.name}, {self.t5xxl.name}",
                 lambda runtime, backend, grant: runtime.DinksterFluxTextEncoder(
                     backend, clip_l, t5xxl, grant=grant
                 ),
             )
-            text, pooled = encoder.encode(tokens)
+            text, pooled = encoder.encode(tokens, grant=grant)
         return [[_tensor(text)[None], {"pooled_output": _tensor(pooled)[None]}]]
 
 
@@ -211,7 +213,7 @@ class NativeFluxModel:
         plan = self.native_host_plan()
         chosen = sampling_devices(plan, steps, cfg, (shape,))
         with native_pool.use_devices(chosen.devices):
-            engine, backends = _resident(
+            engine, backends, grant = _resident(
                 plan.key,
                 f"Diffusion: {self.weights.name}",
                 lambda runtime, backend, grant: runtime.DinksterFluxSampler(
@@ -248,6 +250,7 @@ class NativeFluxModel:
                 progress=progress,
                 dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,
+                grant=grant,
             )
         return {**source, "samples": _tensor(samples)}
 
@@ -279,12 +282,12 @@ class NativeFluxVae:
             raise ValueError("The native Flux VAE decodes image latents")
         path = self.asset.local_path()
         with native_pool.use_devices(1):
-            vae, _ = _resident(
+            vae, _, grant = _resident(
                 _key("vae", self.asset),
                 f"VAE: {self.asset.name}",
                 lambda runtime, backend, grant: runtime.DinksterFluxVae(backend, path, grant=grant),
             )
-            pixels = _tensor(vae.decode(_floats(latent)))
+            pixels = _tensor(vae.decode(_floats(latent), grant=grant))
         return ((pixels + 1) / 2).clamp_(0, 1).movedim(1, -1)
 
 

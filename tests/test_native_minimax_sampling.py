@@ -98,9 +98,9 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     import torch
 
     rows = np.arange(2 * 5120, dtype="f").reshape(2, 5120)
-    encoder = SimpleNamespace(encode_buffer=lambda ids: memoryview(rows))
+    encoder = SimpleNamespace(encode_buffer=lambda ids, grant: memoryview(rows))
     monkeypatch.setattr(native, "MIXED_WORKER", True)
-    monkeypatch.setattr(native, "_engine", lambda *_: encoder)
+    monkeypatch.setattr(native, "_engine", lambda *_: (encoder, None))
     monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
     clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None)
     # The bundled tokenizer returns ids, not an encoding.
@@ -193,7 +193,7 @@ def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
     def engine(item, role):
         assert item is asset
 
-        def decode_buffer(view):
+        def decode_buffer(view, grant):
             assert view.format == "f"
             if role == "video":
                 assert view.shape == (1, 24, 2, 2, 4)
@@ -201,7 +201,7 @@ def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
             assert role == "audio" and view.shape[:3] == (1, 32, 2)
             return memoryview(stereo.copy())
 
-        return SimpleNamespace(decode_buffer=decode_buffer)
+        return SimpleNamespace(decode_buffer=decode_buffer), None
 
     monkeypatch.setattr(native, "_engine", engine)
     image = native.DecodeMiniMaxH3Video.execute(samples=samples, native_vae=asset)["IMAGE"]
@@ -366,7 +366,7 @@ def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(mon
         assert call["extra"] == 0
         return call["ranks"], call["conditioning"], call["models"], call["factors"]
 
-    text = {"shape": [1, 1, 5120], "dtype": "F32", "tags": 1}
+    text = {"shape": [1, 1, 5120], "dtype": "F32"}
     unguided = {"cfg": 1.0, "positive": text}
     guided = {"cfg": 3.0, "positive": text, "negative": text}
     assert (request(1), request(3)) == ((1, unguided, (), ()), (2, guided, (), ()))
@@ -640,10 +640,10 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert grant is None
             self.backend = backend
 
-        def encode_buffer(self, ids):
+        def encode_buffer(self, ids, *, grant):
             return memoryview(bytes(24)).cast("f", (2, 3))
 
-        def encode_images_buffer(self, ids, tags, images):
+        def encode_images_buffer(self, ids, tags, images, *, grant):
             if len(images) == 3:
                 assert images[-1][:3] == (61, 8, 12)
                 pair = images[-1][3]
@@ -900,7 +900,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert path == Path("video_vae") and backend.device_ordinal == 0
             self.backend = backend
 
-        def encode_buffer(self, pixels):
+        def encode_buffer(self, pixels, *, grant):
             if pixels.ndim == 4:
                 assert pixels.shape == (22, 3, 128, 192)
                 return memoryview(frame.data * 7).cast("f", (1, 24, 7, 8, 12))

@@ -125,20 +125,25 @@ def _engine(
     *,
     devices: tuple[int, ...] = (0,),
     adapters: Adapters = (),
-) -> Any:
+) -> tuple[Any, Any]:
+    """Return the engine for `purpose` and the grant this call runs it under.
+
+    In a worker that manages memory every load carries the call's grant, and so does
+    every call on the engine: a model an earlier call loaded runs for this one only when
+    the call passes its own grant. A direct caller has none.
+    """
     path = asset.local_path()
     files = tuple((item.local_path(), strength) for item, strength in adapters)
     key = _key(purpose, asset, adapters)
     runtime = import_module("dinkster_runtime")
-    # In a worker that manages memory every load carries the call's grant, and a model
-    # an earlier call loaded is bound to this call's grant before it runs.
     backends, grant = native_pool.backends(devices)
 
     def load() -> Any:
+        # The two decoders load with their first decode, under the grant it passes.
         if purpose == "video":
-            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], path, grant=grant)
+            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], path)
         if purpose == "audio":
-            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path, grant=grant)
+            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path)
         if purpose == "frame":
             return runtime.DinksterMiniMaxFrameEncoder(backends[0], path, grant=grant)
         if purpose == "encoder":
@@ -166,7 +171,7 @@ def _engine(
         "audio": "Audio VAE",
     }[purpose]
     native_pool.label_model(engine, f"{role}: {asset.name}")
-    return engine
+    return engine, grant
 
 
 def _text_record(binding: PayloadBinding) -> ConditioningSet:
@@ -195,18 +200,19 @@ def _native_text(value: object) -> ConditioningCarrier:
 
 
 def _text_stream(value: object) -> TextStream:
-    """What the sampler is handed of one prompt: its text, a tag for every row of it, and
-    each frame guide and reference latent the prompt carries, by its number of values.
-    Nothing of the prompt is copied to read them."""
+    """What the sampler is handed of one prompt, exactly: its text, a tag for each row
+    when the prompt has vision spans, and each frame guide and reference latent the
+    prompt carries, by its number of values. The runtime refuses a sample whose prompt
+    is anything else. Nothing of the prompt is copied to read them."""
     value = worker_conditioning(value)
     if not isinstance(value, ConditioningCarrier):
         text, _ = single_text_conditioning(value)
         if text.ndim != 3:
             raise ValueError("Expected MiniMax H3 Qwen3-VL text embeddings")
         # `_native_text` copies a tensor's text into a carrier for the sampler to read.
+        # A tensor has no vision spans, so the sampler is passed no tags with it.
         return TextStream(
-            {"shape": list(text.shape), "dtype": element_type(text), "tags": text.shape[1]},
-            int(text.numel()) * 4,
+            {"shape": list(text.shape), "dtype": element_type(text)}, int(text.numel()) * 4
         )
     if len(value.conditioning.records) != 1:
         raise ValueError("Expected one MiniMax H3 text conditioning")
@@ -228,7 +234,9 @@ def _text_stream(value: object) -> TextStream:
     if text is None or len(text[0]) != 3:
         raise ValueError("Expected one MiniMax H3 text conditioning")
     shape, dtype = text
-    facts: dict[str, object] = {"shape": list(shape), "dtype": dtype, "tags": shape[1]}
+    facts: dict[str, object] = {"shape": list(shape), "dtype": dtype}
+    if metadata.get(_VISION, ()):
+        facts["tags"] = shape[1]
     if latents:
         facts["latents"] = latents
     return TextStream(facts)
@@ -421,7 +429,8 @@ def guide_pixels(pixels: Any, height: int, width: int, *, center: bool) -> Any:
 
 
 def _encode_guide(asset: Asset, frame: Any) -> EncodedLatentTensor:
-    encoded = _engine(asset, "frame").encode_buffer(memoryview(frame))
+    encoder, grant = _engine(asset, "frame")
+    encoded = encoder.encode_buffer(memoryview(frame), grant=grant)
     return EncodedLatentTensor("float32", encoded.shape, encoded.tobytes())
 
 
@@ -552,7 +561,8 @@ class NativeClip:
 
     def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier | list[Any]:
         with native_pool.use_devices(1):
-            encoded = _engine(self.weights, "encoder").encode_buffer(tokens)
+            encoder, grant = _engine(self.weights, "encoder")
+            encoded = encoder.encode_buffer(tokens, grant=grant)
         if MIXED_WORKER:
             # Ordinary conditioning nodes and Python samplers consume tensor pairs.
             torch = import_module("torch")
@@ -679,8 +689,9 @@ def _encode_pictures(
         return _native_text(clip.encode_from_tokens_scheduled(tokens)), []
     assert vae is not None
     with native_pool.use_devices(1):
-        encoded = _engine(clip.weights, "encoder").encode_images_buffer(
-            tokens, list(_tags(len(tokens), tuple(spans))), images
+        encoder, grant = _engine(clip.weights, "encoder")
+        encoded = encoder.encode_images_buffer(
+            tokens, list(_tags(len(tokens), tuple(spans))), images, grant=grant
         )
         images.clear()
         # Keep video references in RGB bytes until each VAE call.
@@ -838,7 +849,7 @@ class _Model:
             )
         chosen = sampling_devices(self.native_host_plan(), steps, cfg, (video.shape, audio.shape))
         with native_pool.use_devices(chosen.devices):
-            engine = _engine(
+            engine, grant = _engine(
                 self.weights,
                 "diffusion",
                 devices=chosen.devices,
@@ -892,6 +903,7 @@ class _Model:
                 progress=progress,
                 dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,
+                grant=grant,
             )
         streams = tuple(
             (role, EncodedLatentTensor("float32", view.shape, view.tobytes()))
@@ -1049,8 +1061,8 @@ class NativeVAE:
             latent = video if role == "video" else audio
             view = memoryview(latent.data).cast("f", latent.shape)
         with native_pool.use_devices(1):
-            engine = _engine(self.asset, role)
-            data = np.asarray(engine.decode_buffer(view))
+            engine, grant = _engine(self.asset, role)
+            data = np.asarray(engine.decode_buffer(view, grant=grant))
         if role == "video":
             return data[0]
         waveform = data.transpose(0, 2, 1)

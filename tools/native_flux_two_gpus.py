@@ -156,6 +156,8 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
             raise AssertionError("Expected the resident Flux sampler")
 
         engine = obtain_resident(two.native_host_plan().key, missing, ram_bytes=lambda _: 0)
+        plan = native_memory._plan()
+        assert plan is not None, "the refusal is asked for inside a planned call"
         try:
             engine.sample(
                 flux._prompt(positive),
@@ -167,6 +169,7 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
                 cfg=3.5,
                 sampler="euler",
                 backends=[native_memory.native_pool._shared[ordinal] for ordinal in (0, 1)],
+                grant=plan.grant,
             )
         except RuntimeError as refused:
             return str(refused)

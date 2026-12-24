@@ -266,7 +266,12 @@ def main() -> int:
         # A second decoder loaded under this call's grant, kept past the call.
         kept = runtime.DinksterFluxVae(backend, args.vae, grant=grant)
         view = memoryview(latent.numpy())
-        reference = bytes(kept.decode(view))
+        reference = bytes(kept.decode(view, grant=grant))
+        # The grant is open and this thread has just decoded under it. A decode that
+        # passes no grant of its own still does not run.
+        report["run_without_its_grant"] = _refused(
+            RuntimeError, "no grant was bound to it", lambda: kept.decode(view)
+        )
         report["decode_first"] = {
             "requested_ram_mib": requested["ram"] >> 20,
             "seconds": round(time.perf_counter() - started, 2),
@@ -275,7 +280,7 @@ def main() -> int:
 
     # Its grant has closed, so the runtime refuses to run it.
     report["stale_grant_run"] = _refused(
-        RuntimeError, "grant bound to it has closed", lambda: kept.decode(view)
+        RuntimeError, "is not live", lambda: kept.decode(view, grant=grant)
     )
     with _call(None, decode_call, device_bytes):
         report["unplanned_decode_when_loaded"] = _refused(
@@ -283,21 +288,21 @@ def main() -> int:
             "planned no native",
             lambda: vae.decode_native({"samples": latent}, "video"),
         )
-    # A text call did not declare the decoder, so its grant cannot be bound to it.
+    # A text call did not declare the decoder, so the decoder does not run under its
+    # grant.
     with _call(native_memory.plan_reservations, text_call, device_bytes):
         (backend,), grant = native_pool.backends(1)
-        report["undeclared_bind"] = _refused(
-            RuntimeError, "did not declare", lambda: kept.bind(grant)
+        report["undeclared_run"] = _refused(
+            RuntimeError, "did not declare", lambda: kept.decode(view, grant=grant)
         )
     with _call(plan_decode, decode_call, device_bytes):
         again = vae.decode_native({"samples": latent}, "video")
         assert torch.equal(again, pixels), "the same latent decoded differently on reuse"
         (backend,), grant = native_pool.backends(1)
-        kept.bind(grant)
-        assert bytes(kept.decode(view)) == reference
+        assert bytes(kept.decode(view, grant=grant)) == reference
         report["decode_reused"] = "ok"
-        # The grant is this caller's. A caller on another thread that bound none does
-        # not run the decoder on it while it is open.
+        # A caller on another thread that passes no grant does not run the decoder
+        # while this call's is open.
         with ThreadPoolExecutor(1) as other:
             report["other_caller_run"] = _refused(
                 RuntimeError,

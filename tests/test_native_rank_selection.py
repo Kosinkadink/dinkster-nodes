@@ -128,13 +128,9 @@ def worker(monkeypatch):
     class Sampler:
         def __init__(self, path, *, backends, grant):
             self.backends = tuple(backends)
-            self.bound = grant
-
-        def bind(self, grant):
-            self.bound = grant
 
         def ensure_backends(self, backends, grant):
-            assert grant is self.bound
+            assert grant is state.grant
             added = tuple(b for b in backends if not any(b is held for held in self.backends))
             self.backends += added
             if added:
@@ -143,8 +139,8 @@ def worker(monkeypatch):
         def mapped_bytes_by_rank(self):
             return [0] * len(self.backends)
 
-        def sample(self, positive, negative, *, height, width, dispatch, backends, **call):
-            assert self.bound is state.grant, "each call binds its own grant before it samples"
+        def sample(self, positive, negative, *, height, width, dispatch, backends, grant, **call):
+            assert grant is state.grant, "each call samples under the grant it passes itself"
             assert all(any(b is held for held in self.backends) for b in backends)
             ordinals = [b.device_ordinal for b in backends]
             state.samples.append((ordinals, call["strategy"], negative is not None))

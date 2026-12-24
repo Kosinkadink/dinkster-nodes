@@ -343,13 +343,13 @@ class NativePoolConsumer:
         *,
         checkpoint: str | None = None,
     ) -> Any:
-        # The runtime binds a handle to one kind of caller for its entire lifetime.
-        # Only the checkpoint backing can be shared across that boundary.
+        # The runtime keeps a handle to one kind of caller for its entire lifetime: one
+        # loaded under a grant runs each call under the grant that call passes, and one
+        # loaded without takes none. Only the checkpoint backing can be shared across
+        # that boundary.
         if grant is None:
             key = f"direct:{key}"
         model = obtain_resident(key, load, ram_bytes=lambda _: 0)
-        if grant is not None:
-            model.bind(grant)
         self.track_model(key, model, checkpoint=checkpoint)
         return model
 
