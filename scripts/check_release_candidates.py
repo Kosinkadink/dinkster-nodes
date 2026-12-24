@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from dinkster_registry import Lockfile
+from dinkster_workers.provision import ProvisionError
 
 from dinkster.registries import RegistryPublishError
 from scripts.prepare_official_publication import prepare_inputs
@@ -49,6 +51,20 @@ def check_group(
 def check_candidates(
     root: Path, before: str, inputs: Path, output: Path, registry: str, *, first: str | None = None
 ) -> list[dict[str, object]]:
+    def preflight(plan: PublicationPlan, directory: Path) -> dict[str, object]:
+        return {"unpublished": check_group(root, plan, inputs, directory, registry)}
+
+    return run_groups(root, before, output, preflight, first=first)
+
+
+def run_groups(
+    root: Path,
+    before: str,
+    output: Path,
+    check: Callable[[PublicationPlan, Path], dict[str, object]],
+    *,
+    first: str | None = None,
+) -> list[dict[str, object]]:
     # Catalog errors are global. Never infer independence from a partial manifest graph.
     catalog = candidate_groups(root, before)
     groups = list(catalog.releases)
@@ -66,8 +82,14 @@ def check_candidates(
         try:
             plan = catalog.plan(None if catalog.shared else key)
             row["validation"] = plan.validation
-            row["unpublished"] = check_group(root, plan, inputs, output / key, registry)
-        except (ValueError, OSError, RegistryPublishError, subprocess.CalledProcessError) as exc:
+            row.update(check(plan, output / key))
+        except (
+            ValueError,
+            OSError,
+            RegistryPublishError,
+            ProvisionError,
+            subprocess.CalledProcessError,
+        ) as exc:
             row["error"] = str(exc)
         results.append(row)
     (output / "results.json").write_text(json.dumps(results, indent=2) + "\n")

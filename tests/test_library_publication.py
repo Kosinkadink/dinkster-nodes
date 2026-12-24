@@ -106,6 +106,21 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
     assert plan.releases == (("broken",), ("image", "video"))
     assert "other" in plan.validation
     assert publication_plan(tmp_path, base, pack="video").releases == (("image", "video"),)
+
+    def resolve(group, directory) -> dict[str, object]:
+        from dinkster_workers.provision import ProvisionError
+
+        if "broken" in group.validation:
+            raise ProvisionError("native dependency conflict")
+        return {"locks": list(group.validation)}
+
+    for name in ("broken", "video"):
+        results = routing.run_groups(
+            tmp_path, base, tmp_path / f"native-{name}", resolve, first=name
+        )
+        groups = {row["directory"]: row for row in results}
+        assert groups["broken"]["error"] == "native dependency conflict"
+        assert groups["image"]["locks"] == ["effect", "image", "other", "video"]
     assert not publication_plan(tmp_path, "0" * 40).releases
 
     # A change without a version bump still reaches immutable preflight. The unchanged
