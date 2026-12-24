@@ -543,16 +543,18 @@ def test_a_call_that_holds_no_lease_is_refused_where_a_grant_of_no_growth_runs(
         refused_before_anything("after its lease was released")
 
 
+@pytest.mark.parametrize("first", ["direct", "managed"])
 def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_given(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
     """Ruled 2026-12-24 on #2374: a caller outside any managed call may use a fresh
     backend no grant was given while no grant is open, and nothing latches the process to
-    managed execution for good. Direct and managed samples alternate here. Each direct
-    one is offered its devices whole and runs; each managed one runs at its own grants;
-    neither is handed a backend the runtime holds to the other. What is not a direct
-    caller stays refused throughout: a call reserved and not granted yet, and a context
-    copied from a managed call that has ended."""
+    managed execution for good. Direct and managed samples alternate here, five in a row
+    starting with either. Each direct one is offered its devices whole and runs; each
+    managed one runs at its own grants; neither is handed a backend the runtime holds to
+    the other, and once each kind has run, a change of caller opens no further backend.
+    What is not a direct caller stays refused throughout: a call reserved and not granted
+    yet, and a context copied from a managed call that has ended."""
     world = _World(monkeypatch)
     grants = {0: 40 * GIB, 1: 40 * GIB}
     stale: list[contextvars.Context] = []
@@ -602,14 +604,23 @@ def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_
             stale[-1].run(world.run, 3.5)
         assert world.sampled == [] and world.opened == [] and world.budgets == []
 
-    direct("before any managed call")
-    managed("after a direct caller")
-    a_stale_context_is_refused()
-    direct("between managed calls")
-    a_stale_context_is_refused()
-    managed("after a direct caller between calls")
-    direct("after the last managed call")
-    a_stale_context_is_refused()
+    for turn in range(5):
+        when = f"as sample {turn + 1} of five, {first} first"
+        if (turn % 2 == 0) == (first == "direct"):
+            direct(when)
+        else:
+            managed(when)
+        if stale:
+            a_stale_context_is_refused()
+        if turn == 1:
+            # One backend of each kind on each of the two devices.
+            assert len(world.every) == 4, [
+                (backend.device_ordinal, backend.claim) for backend in world.every
+            ]
+    assert len(world.every) == 4, (
+        f"a change of caller opened a backend: "
+        f"{[(backend.device_ordinal, backend.claim) for backend in world.every]}"
+    )
 
 
 def test_a_sample_stays_on_the_devices_its_call_reserved(
