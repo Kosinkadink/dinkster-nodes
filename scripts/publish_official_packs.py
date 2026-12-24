@@ -458,6 +458,8 @@ def publish_official_packs(
             "artifactDigest": pack.artifact_digest,
             "locks": str(locks),
         }
+        if candidate_releases is not None:
+            row["state"] = "active" if pack.pack in public else "absent"
         result.append(row)
         if registry is not None:
             if pack.pack in public:

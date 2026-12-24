@@ -95,7 +95,7 @@ native builds. Each group rebuilds its validation wheels, checks input bytes,
 and compares archives and native locks with public records without credentials.
 An unchanged required provider must already be active. `--first <pack>` changes
 the order without excluding any group. `results.json` records each group's
-release names, validation scope and any failure. A failed group leaves the
+release names, validation scope, unpublished subset and any failure. A failed group leaves the
 command nonzero after its independent peers run. Shared changes use one broad
 check; invalid catalog identities or manifests stop routing before any build.
 This command cannot submit releases and does not replace scanner admission.

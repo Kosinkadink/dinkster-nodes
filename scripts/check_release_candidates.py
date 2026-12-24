@@ -17,7 +17,7 @@ from scripts.select_official_packs import PublicationPlan, candidate_groups
 
 def check_group(
     root: Path, plan: PublicationPlan, inputs: Path, output: Path, registry: str
-) -> None:
+) -> list[str]:
     bases = prepare_inputs(root, output, list(plan.validation))
     sources = output / "sources"
     catalog = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
@@ -32,15 +32,18 @@ def check_group(
         for pack in catalog.packs
         for base in bases
     ]
-    publish_official_packs(
+    releases = frozenset(name for group in plan.releases for name in group)
+    rows = publish_official_packs(
         output / "engine",
         sources,
         manifests,
         locks,
         output / "preflight",
         preflight_registry=registry,
-        candidate_releases=frozenset(name for group in plan.releases for name in group),
+        candidate_releases=releases,
     )
+    absent = {row["pack"] for row in rows if row["state"] == "absent"}
+    return [name for group in plan.releases for name in group if name in absent]
 
 
 def check_candidates(
@@ -56,13 +59,14 @@ def check_candidates(
     output.mkdir()
     results: list[dict[str, object]] = []
     # Shared inputs have one broad gate, including when no pack changed.
-    for batch in [catalog.releases] if catalog.shared else [(group,) for group in groups]:
+    batches = [catalog.releases] if catalog.shared else [(group,) for group in groups]
+    for batch in batches:
         key = "shared" if catalog.shared else batch[0][0]
         row: dict[str, object] = {"releases": batch, "directory": key}
         try:
             plan = catalog.plan(None if catalog.shared else key)
             row["validation"] = plan.validation
-            check_group(root, plan, inputs, output / key, registry)
+            row["unpublished"] = check_group(root, plan, inputs, output / key, registry)
         except (ValueError, OSError, RegistryPublishError, subprocess.CalledProcessError) as exc:
             row["error"] = str(exc)
         results.append(row)

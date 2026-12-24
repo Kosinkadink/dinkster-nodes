@@ -72,6 +72,7 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
 
     def check_group(root, plan, inputs, output, registry):
         checked.append(plan.validation)
+        return []
 
     monkeypatch.setattr(routing, "check_group", check_group)
 
@@ -249,7 +250,7 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
     from dinkster_registry import artifact_digest
 
     from dinkster.registries import NamedRegistry, RegistryPublishError
-    from scripts.check_publication_controls import prepare_fixture
+    from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
     from scripts.publish_official_packs import publish_official_packs
     from tests.registry_fixtures import _serve_artifacts
 
@@ -303,25 +304,27 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
             record["publishedBy"] = {"kind": "interactive", "principalId": principal}
         publish_official_packs(*inputs, tmp_path / name, preflight_registry=endpoint)
 
+    def candidate(name: str) -> dict:
+        rows = publish_official_packs(
+            *inputs,
+            tmp_path / name,
+            preflight_registry=endpoint,
+            candidate_releases=frozenset({CONSUMER}),
+        )
+        return {row["pack"]: row["state"] for row in rows}
+
     try:
         preflight("owner", "u_01a192bb-a823-7cc0-9a96-4d49ecfd7d5a")
         preflight("operator", "dinkster")
-        from scripts.check_publication_controls import CONSUMER, HELPER
-
-        def candidate(name: str) -> None:
-            publish_official_packs(
-                *inputs,
-                tmp_path / name,
-                preflight_registry=endpoint,
-                candidate_releases=frozenset({CONSUMER}),
-            )
-
         helper = f"/v1/packs/{HELPER}/versions/0.0.1"
         with monkeypatch.context() as patch:
             patch.delitem(files, helper)
             with pytest.raises(RegistryPublishError, match="required provider is not active"):
                 candidate("missing-provider")
-        candidate("matching")
+        with monkeypatch.context() as patch:
+            patch.delitem(files, f"/v1/packs/{CONSUMER}/versions/0.0.1")
+            assert candidate("new") == {HELPER: "active", CONSUMER: "absent"}
+        assert candidate("matching") == {HELPER: "active", CONSUMER: "active"}
         lock = next((fixture / "locks").glob(f"{CONSUMER}-*.pack-lock.json"))
         original = lock.read_bytes()
         lock.write_bytes(original.replace(b"http://wheels:8000", b"http://other:8000"))
