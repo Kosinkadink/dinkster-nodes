@@ -1,0 +1,534 @@
+"""A native sample runs on the devices chosen for its own call, at that call's grants.
+
+The worker reserves devices for a call, admits it and grants each device some bytes.
+The sample then chooses again from what it was granted. These tests hold that second
+choice to the call: every device it opens is one the call reserved, opened at the bytes
+the call was granted on it; a device the choice leaves out is never opened, whichever
+ordinal it has; and a call with no grants to read, because none were admitted yet or
+because it has ended, is refused instead of being offered whole devices.
+
+Grants are the engine's own (`invocation_grants`): inside a managed call an unrequested
+device is granted nothing, and only a caller outside any managed call gets its default.
+The runtime is a stand-in whose rank selection follows `select_ranks` in dinkster-runtime
+for a model with no sequence split: ranks are a prefix of the offered devices, the first
+is always taken, and a later one is left out when it is granted nothing, or less than
+the first and less than the whole model.
+"""
+
+from __future__ import annotations
+
+import contextvars
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, NamedTuple
+
+import numpy
+import pytest
+import torch
+from dinkster_api.v1 import InvocationView, LocalAssetRef
+from dinkster_flux import native as flux
+from dinkster_memory import resident
+from dinkster_memory.reservations import granted_bytes, invocation_grants, plan_for_invocation
+from dinkster_models.device_routing import apply_model_preferences
+from dinkster_pack_helpers import native_memory, native_ranks
+
+GIB = 1 << 30
+CAPACITY = 48 * GIB
+# Bytes of the whole model, as the stand-in selection knows them.
+WHOLE = 20 * GIB
+# What the door raises when it refuses. A stand-in that lacks an attribute raises
+# something else, and must not count as a refusal.
+REFUSAL = (MemoryError, RuntimeError)
+
+
+class _Ranks(NamedTuple):
+    ranks: int
+    split: str
+    reason: str
+
+
+def _select(budgets: list[int], cfg: float) -> _Ranks:
+    wanted = 1 if cfg == 1 else 2
+    enough = min(budgets[0], WHOLE)
+    roomy = next(
+        (rank for rank in range(1, len(budgets)) if budgets[rank] == 0 or budgets[rank] < enough),
+        len(budgets),
+    )
+    ranks = min(wanted, roomy)
+    reason = "" if ranks == len(budgets) else "fewer ranks than offered"
+    return _Ranks(ranks, "single" if ranks == 1 else "guidance", reason)
+
+
+class _Backend:
+    """A native backend that remembers every budget it was given."""
+
+    _handle = object()
+
+    def __init__(self, world: _World, budget_gib: float, device_ordinal: int) -> None:
+        self.device_ordinal = device_ordinal
+        self.allocated_vmm_bytes = 0
+        self._world = world
+        self.limit = round(budget_gib * GIB)
+        world.opened.append((device_ordinal, self.limit))
+        world.budgets.append((device_ordinal, self.limit))
+
+    def resize_budget(self, limit: int) -> None:
+        self.limit = limit
+        self._world.budgets.append((self.device_ordinal, limit))
+
+    def set_host_reclaimer(self, reclaimer: object) -> None:
+        pass
+
+    def pool_residency(self) -> dict[str, int | str]:
+        return {
+            "revision": 1,
+            "host_pool": 1,
+            "host_bytes": 0,
+            "device_uuid": f"gpu-{self.device_ordinal}",
+            "device_pool": 2,
+            "device_bytes": 0,
+            "shared_context_bytes": 0,
+        }
+
+    @staticmethod
+    def idle_context_bytes(ordinal: int) -> int:
+        return 0
+
+
+class _Grant:
+    """The runtime's grant for one call, open until the call's holds are released. As in
+    the runtime, a grant that has closed assigns no device."""
+
+    required = persistent = GIB
+
+    def __init__(self) -> None:
+        self.open = True
+
+    def loaded(self, model: object) -> None:
+        pass
+
+    def assign(self, backend: _Backend, nbytes: int) -> int:
+        if not self.open:
+            raise RuntimeError("The call's grant has closed")
+        backend.resize_budget(nbytes)
+        return nbytes
+
+
+class _World:
+    """A worker with two 48 GiB devices and a stand-in runtime.
+
+    `opened` is every backend opened, with the budget it was opened at. `budgets` is
+    every budget a backend was given, at opening or later. `asked` is the budgets each
+    rank selection was offered, and `sampled` the device ordinals each sample ran on.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.opened: list[tuple[int, int]] = []
+        self.budgets: list[tuple[int, int]] = []
+        self.asked: list[list[int]] = []
+        self.shapes: list[list[list[int]]] = []
+        self.sampled: list[list[int]] = []
+        self.backends: dict[int, _Backend] = {}
+        world = self
+
+        def open_backend(budget_gib: float, device_ordinal: int) -> _Backend:
+            backend = _Backend(world, budget_gib, device_ordinal)
+            world.backends[device_ordinal] = backend
+            return backend
+
+        class Sampler:
+            """Loads and runs without a grant for a caller outside managed calls. Given
+            one, it runs only while the grant last bound to it is open, as the runtime
+            does."""
+
+            def __init__(
+                self, path: object, *, backends: tuple[_Backend, ...], grant: _Grant | None = None
+            ) -> None:
+                self.backends = backends
+                self.grant = grant
+
+            def bind(self, grant: _Grant) -> None:
+                self.grant = grant
+
+            def ensure_backends(
+                self, backends: tuple[_Backend, ...], grant: _Grant | None = None
+            ) -> None:
+                self.backends = backends
+
+            def mapped_bytes_by_rank(self) -> list[int]:
+                return [0] * len(self.backends)
+
+            def sample(
+                self,
+                positive: object,
+                negative: object,
+                *,
+                height: int,
+                width: int,
+                dispatch: Callable[[_Ranks], None],
+                **call: Any,
+            ) -> memoryview[float]:
+                if self.grant is not None and not self.grant.open:
+                    raise RuntimeError("The grant bound to this model has closed")
+                ran = self.backends[: call["granted_devices"]]
+                world.sampled.append([backend.device_ordinal for backend in ran])
+                dispatch(_select([backend.limit for backend in ran], call["cfg"]))
+                return memoryview(bytearray(4 * 16 * height * width)).cast(
+                    "f", (1, 16, height, width)
+                )
+
+        def sampling_ranks(
+            weights: object,
+            budgets: list[int],
+            steps: int,
+            cfg: float,
+            shapes: list[list[int]],
+            **sampling: object,
+        ) -> _Ranks:
+            world.asked.append(list(budgets))
+            world.shapes.append([list(shape) for shape in shapes])
+            return _select(list(budgets), cfg)
+
+        @contextmanager
+        def admit_host(weights: object, **call: Any) -> Any:
+            yield SimpleNamespace(required=GIB, persistent=GIB, loaded=lambda model: None)
+
+        @contextmanager
+        def managed_grant(weights: object, **call: Any) -> Any:
+            grant = _Grant()
+            try:
+                yield grant
+            finally:
+                grant.open = False
+
+        runtime = SimpleNamespace(
+            cuda_visible_device_count=lambda: 2,
+            cuda_device_capacity=lambda ordinal: CAPACITY,
+            DinksterBackend=open_backend,
+            DinksterFluxSampler=Sampler,
+            sampling_ranks=sampling_ranks,
+            admit_host=admit_host,
+            managed_grant=managed_grant,
+            host_weight_bytes_by_model=lambda models: [0] * len(models),
+        )
+        modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
+        monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
+        monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
+        pool = native_memory.NativePoolConsumer()
+        for module in (native_memory, native_ranks, flux):
+            monkeypatch.setattr(module, "native_pool", pool)
+        monkeypatch.setattr(flux, "import_module", modules.__getitem__)
+        monkeypatch.setattr(native_memory, "import_module", modules.__getitem__)
+        monkeypatch.setattr(flux, "report_log", lambda level, text, data: None)
+        self.model = apply_model_preferences(
+            flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux")), max_gpus=2
+        )
+
+    def forget(self) -> None:
+        """Clears what was recorded, and keeps what is resident."""
+        for record in (self.opened, self.budgets, self.asked, self.shapes, self.sampled):
+            record.clear()
+
+    def invocation(
+        self, cfg: float, *, model: object = None, latent: dict[str, object] | None = None
+    ) -> InvocationView:
+        """A sampling call of this world's model with a 12 by 8 image latent, or of
+        `model` with a latent of metadata `latent`."""
+        model = model or self.model
+        invocation = SimpleNamespace(
+            node_type="dinkster.sampling.k_sampler",
+            inputs={
+                "model": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: model),
+                "cfg": SimpleNamespace(resolve=lambda: cfg),
+                "steps": SimpleNamespace(resolve=lambda: 4),
+                "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
+                "latent_image": SimpleNamespace(meta=latent or {"shape": [1, 16, 8, 12]}),
+                "positive": SimpleNamespace(meta={"storage_bytes": 20}),
+                "negative": SimpleNamespace(meta={"storage_bytes": 20}),
+            },
+        )
+        assert isinstance(invocation, InvocationView)
+        return invocation
+
+    def run(self, cfg: float) -> None:
+        """The node's own work: one sample of the model."""
+        prompt = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
+        sampled = self.model.sample_native(
+            latent={"samples": torch.zeros(1, 16, 8, 12)},
+            positive=prompt,
+            negative=prompt,
+            seed=1,
+            steps=4,
+            cfg=cfg,
+            sampler="euler",
+        )
+        assert tuple(sampled["samples"].shape) == (1, 16, 8, 12)
+
+    def sample(self, cfg: float, grants: Mapping[int, int]) -> list[int]:
+        """One call as the worker runs it: reserved, granted `grants` bytes on each
+        reserved device by ordinal, then sampled. Returns the ordinals it reserved."""
+        self.forget()
+        with ExitStack() as holds:
+            requests = plan_for_invocation(
+                native_memory.plan_reservations, self.invocation(cfg), holds
+            )
+            reserved = sorted(
+                int(request.residency.rsplit(":", 1)[1])
+                for request in requests
+                if request.residency.startswith("vram:")
+            )
+            with invocation_grants() as granted:
+                granted["ram"] = GIB
+                granted.update({f"vram:cuda:{ordinal}": grants[ordinal] for ordinal in reserved})
+                self.run(cfg)
+        return reserved
+
+
+def _bound_to_the_call(world: _World, reserved: list[int], grants: Mapping[int, int]) -> None:
+    """Every device the sample ran on was reserved and had its budget set, by this call,
+    to what the call was granted on it; no other device was opened or resized."""
+    assert len(world.sampled) == 1
+    ran = world.sampled[0]
+    assert ran and set(ran) <= set(reserved)
+    assert {ordinal for ordinal, _ in world.budgets} == set(ran), (
+        f"ran on {ran}, budgets set: {world.budgets}"
+    )
+    for ordinal, budget in world.budgets:
+        assert budget == grants[ordinal], (
+            f"GPU {ordinal} was given {budget}, and the call was granted {grants[ordinal]}"
+        )
+
+
+@pytest.mark.parametrize(
+    ("grants", "ran"),
+    [
+        ({0: 40 * GIB, 1: 40 * GIB}, [0, 1]),
+        # Both hold the model: each runs at its own grant, whichever is larger.
+        ({0: 40 * GIB, 1: 30 * GIB}, [0, 1]),
+        ({0: 30 * GIB, 1: 40 * GIB}, [0, 1]),
+        # The second is granted less than the first and less than the model.
+        ({0: 40 * GIB, 1: 10 * GIB}, [0]),
+    ],
+    ids=["equal", "larger_first", "larger_second", "second_too_small"],
+)
+def test_a_sample_runs_each_chosen_device_at_the_bytes_its_call_was_granted_there(
+    monkeypatch: pytest.MonkeyPatch, grants: dict[int, int], ran: list[int]
+) -> None:
+    world = _World(monkeypatch)
+    reserved = world.sample(3.5, grants)
+    assert reserved == [0, 1]
+    # Offered whole to reserve, then at the grants after admission.
+    assert world.asked[-1] == [grants[0], grants[1]]
+    assert world.sampled == [ran]
+    assert world.opened == [(ordinal, grants[ordinal]) for ordinal in ran]
+    _bound_to_the_call(world, reserved, grants)
+
+    # The next call finds the backends resident and binds its own grants to them.
+    again = {ordinal: grant - GIB for ordinal, grant in grants.items()}
+    assert world.sample(3.5, again) == [0, 1]
+    assert world.sampled == [ran] and not world.opened
+    _bound_to_the_call(world, reserved, again)
+
+
+@pytest.mark.parametrize(
+    ("grants", "ran"),
+    [
+        # Each device is granted at least the model's bytes: both run a copy.
+        ({0: 40 * GIB, 1: 20 * GIB}, [0, 1]),
+        ({0: 20 * GIB, 1: 40 * GIB}, [0, 1]),
+        # One is granted twice the model's bytes and the other half of them.
+        ({0: 40 * GIB, 1: 10 * GIB}, [0]),
+        ({0: 10 * GIB, 1: 40 * GIB}, [1]),
+    ],
+    ids=[
+        "second_just_holds_the_model",
+        "first_just_holds_the_model",
+        "first_alone_holds_the_model",
+        "second_alone_holds_the_model",
+    ],
+)
+def test_a_guided_sample_runs_a_copy_of_the_model_only_on_a_device_granted_all_of_it(
+    monkeypatch: pytest.MonkeyPatch, grants: dict[int, int], ran: list[int]
+) -> None:
+    """Guidance on two devices runs a whole copy of the model on each. A reserved device
+    granted less than the model runs none: the sample runs on the device that holds the
+    model, whichever ordinal it has, and the other is never opened."""
+    world = _World(monkeypatch)
+    reserved = world.sample(3.5, grants)
+    assert reserved == [0, 1]
+    assert world.sampled == [ran], (
+        f"a model of {WHOLE // GIB} GiB ran on GPUs {world.sampled[0]} granted "
+        f"{[grants[ordinal] // GIB for ordinal in world.sampled[0]]} GiB"
+    )
+    assert world.opened == [(ordinal, grants[ordinal]) for ordinal in ran], (
+        "a device too small for the model was opened"
+    )
+    _bound_to_the_call(world, reserved, grants)
+
+
+@pytest.mark.parametrize("usable", [0, 1], ids=["first_usable", "second_usable"])
+@pytest.mark.parametrize("cfg", [3.5, 1.0], ids=["guided", "one_prediction"])
+def test_one_usable_device_of_two_runs_the_sample_and_the_other_is_never_opened(
+    monkeypatch: pytest.MonkeyPatch, usable: int, cfg: float
+) -> None:
+    """Two devices are reserved and another job takes all of one before the grant. The
+    sample runs on the device that was granted memory, whichever ordinal it has."""
+    world = _World(monkeypatch)
+    grants = {usable: 40 * GIB, 1 - usable: 0}
+    reserved: list[int] = []
+    try:
+        reserved = world.sample(cfg, grants)
+    except REFUSAL as refused:
+        if cfg != 1.0 or usable == 0:
+            pytest.fail(f"refused with GPU {usable} granted 40 GiB: {refused}")
+        # One prediction a step reserves the first device alone. When that one is granted
+        # nothing there is no usable device, and the refusal is right.
+        assert world.opened == [] and world.sampled == []
+        return
+    if usable not in reserved:
+        pytest.fail(f"sampled with GPU {usable} not reserved: {reserved}")
+    assert world.sampled == [[usable]]
+    assert world.opened == [(usable, 40 * GIB)], "the rejected device was opened"
+    _bound_to_the_call(world, reserved, grants)
+
+
+@pytest.mark.parametrize("cfg", [3.5, 1.0], ids=["guided", "one_prediction"])
+def test_a_call_granted_nothing_anywhere_with_nothing_resident_is_refused(
+    monkeypatch: pytest.MonkeyPatch, cfg: float
+) -> None:
+    world = _World(monkeypatch)
+    with pytest.raises(REFUSAL):
+        world.sample(cfg, {0: 0, 1: 0})
+    assert world.opened == [] and world.budgets == [] and world.sampled == []
+
+
+def test_no_growth_on_a_device_that_holds_the_model_runs_within_what_it_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A grant of zero is zero growth. On a device whose backend already holds bytes the
+    call can reuse, the sample runs within those bytes. On a device that holds nothing
+    it is a refusal of that device. The two are told apart for each device."""
+    world = _World(monkeypatch)
+    world.sample(3.5, {0: 40 * GIB, 1: 40 * GIB})
+    held = 8 * GIB
+    world.backends[0].allocated_vmm_bytes = held
+
+    reserved = world.sample(3.5, {0: 0, 1: 0})
+    assert reserved == [0, 1]
+    assert world.asked[-1] == [held, 0]
+    assert world.sampled == [[0]] and not world.opened
+    # The first runs within what it holds; the second is not given a budget at all.
+    assert world.budgets == [(0, held)]
+
+    # With nothing held on either, the same grants are a refusal, and nothing is resized.
+    world.backends[0].allocated_vmm_bytes = 0
+    with pytest.raises(REFUSAL):
+        world.sample(3.5, {0: 0, 1: 0})
+    assert world.budgets == [] and world.sampled == []
+
+
+def test_a_sample_stays_on_the_devices_its_call_reserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One prediction a step reserves one device of the two the model may use. The
+    second, though free, is not the call's: it is not offered, opened or sampled on."""
+    world = _World(monkeypatch)
+    reserved = world.sample(1.0, {0: 40 * GIB, 1: 40 * GIB})
+    assert reserved == [0]
+    assert world.asked[-1] == [40 * GIB]
+    assert world.opened == [(0, 40 * GIB)] and world.sampled == [[0]]
+
+
+def test_a_planned_call_with_no_grants_admitted_is_not_offered_whole_devices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Workers reserve a call before they admit it, and keep its plan after its lease
+    ends. In between and afterwards the call has a plan and no grants. That is not a
+    direct caller: it must not be handed the devices at their capacity."""
+    world = _World(monkeypatch)
+    with ExitStack() as holds:
+        requests = plan_for_invocation(
+            native_memory.plan_reservations, world.invocation(3.5), holds
+        )
+        assert [request.residency for request in requests][1:] == ["vram:cuda:0", "vram:cuda:1"]
+        assert granted_bytes("vram:cuda:0", default=None) is None
+        world.forget()
+        with pytest.raises(REFUSAL):
+            world.run(3.5)
+        assert CAPACITY not in world.asked[-1:], "the selection was offered whole devices"
+        assert world.opened == [] and world.sampled == []
+
+        # Admitted, it runs; once the lease has ended it is refused again.
+        with invocation_grants() as granted:
+            granted.update({"ram": GIB, "vram:cuda:0": 40 * GIB, "vram:cuda:1": 40 * GIB})
+            world.run(3.5)
+            assert world.sampled == [[0, 1]]
+        world.forget()
+        with pytest.raises(REFUSAL):
+            world.run(3.5)
+        assert world.budgets == [] and world.sampled == []
+
+
+def test_a_context_copied_from_a_call_that_ended_cannot_sample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A thread or task started by a call keeps a copy of its context. When the call
+    ends the copy sees the call's grants emptied, and must lose its devices with them:
+    it is not sized by what the ended call was granted, nor by what the devices hold."""
+    world = _World(monkeypatch)
+    stale: list[contextvars.Context] = []
+    original = world.run
+
+    def run_and_keep_the_context(cfg: float) -> None:
+        original(cfg)
+        stale.append(contextvars.copy_context())
+
+    monkeypatch.setattr(world, "run", run_and_keep_the_context)
+    world.sample(3.5, {0: 40 * GIB, 1: 40 * GIB})
+    for backend in world.backends.values():
+        backend.allocated_vmm_bytes = 8 * GIB
+    world.forget()
+    assert stale[0].run(lambda: granted_bytes("vram:cuda:0", default=None)) == 0
+    with pytest.raises(REFUSAL):
+        stale[0].run(original, 3.5)
+    assert world.budgets == [] and world.sampled == []
+
+
+def test_the_reservation_reads_the_latent_shapes_in_the_order_the_plan_names_its_streams(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`HostPlan.streams` and `offered_ranks` are how a reservation offers the model's
+    devices whole and tells the runtime the sample's size, for a latent with one stream
+    and for one with several."""
+    world = _World(monkeypatch)
+    weights = ({"kind": "minimax_h3.diffusion", "path": Path("h3.safetensors")},)
+    video, audio = [1, 24, 5, 30, 52], [1, 32, 2, 80]
+
+    def planned(streams: tuple[str, ...], meta: dict[str, object]) -> None:
+        plan = native_memory.HostPlan("sampler", weights, devices=2, streams=streams)
+        model = SimpleNamespace(_dinkster_reservation_plan="native", native_host_plan=lambda: plan)
+        invocation = world.invocation(3.5, model=model, latent=meta)
+        with ExitStack() as holds:
+            plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+
+    # The latent's own order of streams does not matter; the plan's does.
+    planned(("video", "audio"), {"stream_shapes": {"audio": audio, "video": video}})
+    assert world.asked == [[CAPACITY, CAPACITY]] and world.shapes == [[video, audio]]
+    world.forget()
+    planned((), {"shape": [1, 16, 8, 12], "stream_shapes": {"audio": audio}})
+    assert world.shapes == [[[1, 16, 8, 12]]]
+    for streams, meta in [
+        (("video", "audio"), {"stream_shapes": {"video": video}}),
+        (("video", "audio"), {"shape": video}),
+        ((), {"stream_shapes": {"video": video}}),
+    ]:
+        with pytest.raises(ValueError, match="Missing native latent shapes"):
+            planned(streams, meta)
+
+    # Offered with budgets, the runtime is asked with those budgets, in order.
+    plan = native_memory.HostPlan("sampler", weights, devices=2)
+    world.forget()
+    chosen = native_memory.offered_ranks(plan, 4, 3.5, [video], [30 * GIB, 40 * GIB])
+    assert world.asked == [[30 * GIB, 40 * GIB]] and chosen.ranks == 2
