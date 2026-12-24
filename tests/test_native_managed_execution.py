@@ -1,6 +1,7 @@
 """In a worker that manages memory, native models load and run only under the grant of
 a call that planned them."""
 
+import contextvars
 from contextlib import ExitStack, contextmanager
 from importlib import import_module
 from pathlib import Path
@@ -218,6 +219,36 @@ def test_an_unplanned_call_gets_nothing_of_the_memory_a_loaded_backend_already_h
     assert worker.grants == [grant] and worker.backends == [backend]
     assert backend.resized == [] and grant.assigned == [(backend, _GIB)]
     assert worker.models == [model] and model.grants == bound
+
+
+def test_a_context_copied_from_a_call_that_ended_gets_no_backend(worker):
+    """A thread or task a call started keeps a copy of its context. Once the call has
+    ended the copy is refused the backend the call was given, alone and beside a later
+    call that is running on it, and that call is not disturbed."""
+    planner, invocation, run, _ = _flux_decode()
+    with _managed_call(planner, invocation):
+        run()
+        stale = contextvars.copy_context()
+    (grant,) = worker.grants
+    (backend,) = worker.backends
+    (model,) = worker.models
+    bound = list(model.grants)
+
+    def the_stale_copy_asks():
+        with pytest.raises(MemoryError, match="planned no native"):
+            stale.run(run)
+        assert backend.resized == [] and grant.assigned == [(backend, _GIB)]
+        assert worker.backends == [backend] and worker.models == [model]
+
+    the_stale_copy_asks()
+    assert model.grants == bound
+    with _managed_call(planner, invocation):
+        run()
+        live = worker.grants[-1]
+        bound = list(model.grants)
+        the_stale_copy_asks()
+        assert worker.grants[-1] is live and model.grants == bound
+        run()
 
 
 def _stored(nbytes):

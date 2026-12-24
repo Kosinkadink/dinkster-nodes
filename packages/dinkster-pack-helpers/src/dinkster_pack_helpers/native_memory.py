@@ -74,12 +74,14 @@ class ManagedGrant(Protocol):
     def assign(self, backend: Any, nbytes: int) -> int: ...
 
 
-@dataclass(frozen=True)
+@dataclass
 class _NativePlan:
     devices: int
     initial: dict[int, int]
     backends: dict[int, NativeBackend]
     grant: ManagedGrant
+    # False once the call the plan was made for has ended.
+    live: bool = True
 
 
 _layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
@@ -91,12 +93,24 @@ def _device_plan(plan: _NativePlan) -> Generator[None, None, None]:
     try:
         yield
     finally:
+        plan.live = False
         _layout.reset(token)
+
+
+def _plan() -> _NativePlan | None:
+    """The native plan of the call running in this context.
+
+    A thread or task a call started keeps a copy of its context, and with it the plan,
+    after the call has ended. The plan's grant is closed by then and its backends are
+    other calls' to budget, so a plan that has ended is no plan.
+    """
+    plan = _layout.get()
+    return plan if plan is not None and plan.live else None
 
 
 def planned_device_count() -> int | None:
     """Number of devices in runner order reserved for this call, or None for direct calls."""
-    plan = _layout.get()
+    plan = _plan()
     return plan.devices if plan is not None else None
 
 
@@ -260,7 +274,7 @@ class NativePoolConsumer:
         The runtime then stops keeping room for bytes the call has already allocated,
         and can give that room to host copies that save a later read.
         """
-        plan = _layout.get()
+        plan = _plan()
         if plan is not None:
             plan.grant.loaded(model)
 
@@ -305,7 +319,7 @@ class NativePoolConsumer:
             return None
         # Admission can trim idle pages. Snapshot after admission, before any
         # stage spends the grant, so later stages cannot count those bytes again.
-        plan = _layout.get()
+        plan = _plan()
         if plan is None:
             held = self._reusable(ordinal)
         else:
@@ -331,10 +345,10 @@ class NativePoolConsumer:
 
         A managed call that planned no native weights has no grant: it is refused here,
         before a backend is opened or resized, instead of running on device memory the
-        pool happens to hold.
+        pool happens to hold. So is a context copied from a call that has ended.
         """
         runtime = import_module("dinkster_runtime")
-        plan = _layout.get()
+        plan = _plan()
         grant = None
         if granted_bytes("ram", default=None) is not None:
             if plan is None:
