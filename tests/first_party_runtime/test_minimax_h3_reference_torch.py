@@ -105,6 +105,7 @@ def test_reference_optimization_marks_video_blocks_only_when_chosen(
 
     chosen = Record("CodecOPSD", {"prune_ratio": 0.7})
     # A library without the selector would sample every row without saying so.
+    monkeypatch.setattr(reference_module, "find_spec", lambda name: None)
     with pytest.raises(ValueError, match="cannot prune"):
         blocks(chosen, images)
     # Pictures are never pruned, so the choice alone does not need the selector.
