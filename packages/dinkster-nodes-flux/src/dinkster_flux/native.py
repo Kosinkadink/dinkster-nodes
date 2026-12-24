@@ -21,7 +21,6 @@ from dinkster_api.v1 import (
     ReservationRequest,
     current_execution_context,
     materialize_latent,
-    obtain_resident,
     report_log,
 )
 from dinkster_pack_helpers.conditioning import single_text_conditioning
@@ -66,11 +65,7 @@ def _resident(
     """
     runtime = import_module("dinkster_runtime")
     backends, grant = native_pool.backends(1 if devices is None else devices)
-    # The runtime's pools hold the weights. The resident owns only the engine's lifetime.
-    engine = obtain_resident(key, lambda: load(runtime, backends[0], grant), ram_bytes=lambda _: 0)
-    if grant is not None:
-        engine.bind(grant)
-    native_pool.track_model(key, engine)
+    engine = native_pool.obtain_model(key, lambda: load(runtime, backends[0], grant), grant)
     if devices is not None:
         # The primary packs each block once, and replicas copy what it kept on the host.
         engine.ensure_backends(backends, grant)
