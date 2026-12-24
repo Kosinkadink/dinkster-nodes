@@ -1,0 +1,618 @@
+{
+  "format": "dinkster-workflow",
+  "formatVersion": 1,
+  "lineage": "minimax-h3-continue-rounds",
+  "root": "root",
+  "graphs": {
+    "root": {
+      "id": "root",
+      "name": "Continue MiniMax H3 in rounds",
+      "nodes": {
+        "model": {
+          "id": "model",
+          "type": "dinkster.models.unet_loader",
+          "values": {
+            "unet_name": {
+              "digest": "blake3:62765781ea110681a51be859a0b93e4b2fdf26478d67c29ef0ad5883edb9b9a7",
+              "name": "minimax_h3_fl2va_int8_convrot.safetensors",
+              "size": 34038892334,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            },
+            "weight_dtype": "default"
+          }
+        },
+        "preferences": {
+          "id": "preferences",
+          "type": "dinkster.models.execution_preferences",
+          "values": {
+            "backend": "auto"
+          }
+        },
+        "encoder": {
+          "id": "encoder",
+          "type": "dinkster.models.load_clip",
+          "values": {
+            "encoders.1": {
+              "digest": "blake3:8f0310d55387b528c47d03af87ff3084e80b28bfb3a0c6decae4414d81fbeee4",
+              "name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+              "size": 27141342152,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            },
+            "type": "minimax",
+            "device": "default"
+          },
+          "dynamic": {
+            "encoders": {
+              "members": [
+                "1"
+              ],
+              "seq": 2
+            }
+          }
+        },
+        "video_vae": {
+          "id": "video_vae",
+          "type": "dinkster.models.vae_loader",
+          "values": {
+            "vae_name": {
+              "digest": "blake3:2ee6ea136bb5b5be69487d6c3593361e7a4bb26aa49a9b87a315e6888ece93eb",
+              "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+              "size": 3171670912,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            }
+          }
+        },
+        "audio_vae": {
+          "id": "audio_vae",
+          "type": "dinkster.models.vae_loader",
+          "values": {
+            "vae_name": {
+              "digest": "blake3:b39ce3a80299ac3f58297ee773a6d25b97693127dad9bd80de18dc6919816543",
+              "name": "minimax_h3_audio_vae_fp32.safetensors",
+              "size": 605254808,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            }
+          }
+        },
+        "positive": {
+          "id": "positive",
+          "type": "dinkster.conditioning.clip_text_encode",
+          "values": {
+            "text": "A lighthouse on a rocky coast at dusk, waves rolling in, the lamp sweeping slowly across the water. Steady wide shot. Audio: surf, wind and distant gulls."
+          }
+        },
+        "negative": {
+          "id": "negative",
+          "type": "dinkster.conditioning.clip_text_encode",
+          "values": {
+            "text": ""
+          }
+        },
+        "empty": {
+          "id": "empty",
+          "type": "dinkster.minimax.empty_mini_max_h3_latent_av",
+          "values": {
+            "width": 1344,
+            "height": 768,
+            "length": 124
+          }
+        },
+        "first": {
+          "id": "first",
+          "type": "dinkster.sampling.k_sampler",
+          "values": {
+            "seed": 1064,
+            "steps": 20,
+            "cfg": 1,
+            "sampler_name": "res_multistep",
+            "scheduler": "simple",
+            "denoise": 1
+          }
+        },
+        "join": {
+          "id": "join",
+          "type": "dinkster.minimax.join_h3",
+          "values": {}
+        },
+        "decode_video": {
+          "id": "decode_video",
+          "type": "dinkster.latent.vae_decode",
+          "values": {}
+        },
+        "decode_audio": {
+          "id": "decode_audio",
+          "type": "dinkster.latent.vae_decode_audio",
+          "values": {}
+        },
+        "video": {
+          "id": "video",
+          "type": "dinkster.video.create_video",
+          "values": {
+            "fps": 24
+          }
+        },
+        "save": {
+          "id": "save",
+          "type": "dinkster.video.save_video",
+          "values": {
+            "filename_prefix": "minimax-h3-continue-rounds"
+          },
+          "dynamic": {
+            "format": {
+              "selected": "auto"
+            },
+            "video": {
+              "selected": "video"
+            }
+          }
+        },
+        "rounds": {
+          "id": "rounds",
+          "type": "#continueBody",
+          "values": {
+            "$times": 2
+          },
+          "region": {
+            "kind": "repeat",
+            "countPort": "$times",
+            "statePorts": [
+              "previous"
+            ],
+            "outputRoles": {
+              "next": {
+                "kind": "state",
+                "statePort": "previous"
+              }
+            }
+          }
+        }
+      },
+      "links": {
+        "model-to-preferences-model": {
+          "id": "model-to-preferences-model",
+          "from": {
+            "node": "model",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "preferences",
+            "port": "model"
+          }
+        },
+        "encoder-to-positive-clip": {
+          "id": "encoder-to-positive-clip",
+          "from": {
+            "node": "encoder",
+            "port": "CLIP"
+          },
+          "to": {
+            "node": "positive",
+            "port": "clip"
+          }
+        },
+        "encoder-to-negative-clip": {
+          "id": "encoder-to-negative-clip",
+          "from": {
+            "node": "encoder",
+            "port": "CLIP"
+          },
+          "to": {
+            "node": "negative",
+            "port": "clip"
+          }
+        },
+        "preferences-to-first-model": {
+          "id": "preferences-to-first-model",
+          "from": {
+            "node": "preferences",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "first",
+            "port": "model"
+          }
+        },
+        "positive-to-first-positive": {
+          "id": "positive-to-first-positive",
+          "from": {
+            "node": "positive",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "first",
+            "port": "positive"
+          }
+        },
+        "negative-to-first-negative": {
+          "id": "negative-to-first-negative",
+          "from": {
+            "node": "negative",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "first",
+            "port": "negative"
+          }
+        },
+        "empty-to-first-latent_image": {
+          "id": "empty-to-first-latent_image",
+          "from": {
+            "node": "empty",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "first",
+            "port": "latent_image"
+          }
+        },
+        "preferences-to-rounds-model": {
+          "id": "preferences-to-rounds-model",
+          "from": {
+            "node": "preferences",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "rounds",
+            "port": "model"
+          }
+        },
+        "positive-to-rounds-positive": {
+          "id": "positive-to-rounds-positive",
+          "from": {
+            "node": "positive",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "rounds",
+            "port": "positive"
+          }
+        },
+        "negative-to-rounds-negative": {
+          "id": "negative-to-rounds-negative",
+          "from": {
+            "node": "negative",
+            "port": "CONDITIONING"
+          },
+          "to": {
+            "node": "rounds",
+            "port": "negative"
+          }
+        },
+        "first-to-rounds-previous": {
+          "id": "first-to-rounds-previous",
+          "from": {
+            "node": "first",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "rounds",
+            "port": "previous"
+          }
+        },
+        "first-to-join-previous": {
+          "id": "first-to-join-previous",
+          "from": {
+            "node": "first",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "join",
+            "port": "previous"
+          }
+        },
+        "rounds-to-join-continuations": {
+          "id": "rounds-to-join-continuations",
+          "from": {
+            "node": "rounds",
+            "port": "clips"
+          },
+          "to": {
+            "node": "join",
+            "port": "continuations"
+          }
+        },
+        "join-to-decode_video-samples": {
+          "id": "join-to-decode_video-samples",
+          "from": {
+            "node": "join",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "decode_video",
+            "port": "samples"
+          }
+        },
+        "video_vae-to-decode_video-vae": {
+          "id": "video_vae-to-decode_video-vae",
+          "from": {
+            "node": "video_vae",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "decode_video",
+            "port": "vae"
+          }
+        },
+        "join-to-decode_audio-samples": {
+          "id": "join-to-decode_audio-samples",
+          "from": {
+            "node": "join",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "decode_audio",
+            "port": "samples"
+          }
+        },
+        "audio_vae-to-decode_audio-vae": {
+          "id": "audio_vae-to-decode_audio-vae",
+          "from": {
+            "node": "audio_vae",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "decode_audio",
+            "port": "vae"
+          }
+        },
+        "decode_video-to-video-images": {
+          "id": "decode_video-to-video-images",
+          "from": {
+            "node": "decode_video",
+            "port": "IMAGE"
+          },
+          "to": {
+            "node": "video",
+            "port": "images"
+          }
+        },
+        "decode_audio-to-video-audio": {
+          "id": "decode_audio-to-video-audio",
+          "from": {
+            "node": "decode_audio",
+            "port": "AUDIO"
+          },
+          "to": {
+            "node": "video",
+            "port": "audio"
+          }
+        },
+        "video-to-save-video": {
+          "id": "video-to-save-video",
+          "from": {
+            "node": "video",
+            "port": "video"
+          },
+          "to": {
+            "node": "save",
+            "port": "video"
+          }
+        }
+      },
+      "nets": {},
+      "reroutes": {},
+      "nextOrdinal": 1
+    },
+    "continueBody": {
+      "id": "continueBody",
+      "name": "Continue one round",
+      "nodes": {
+        "continue": {
+          "id": "continue",
+          "type": "dinkster.minimax.continue_h3",
+          "values": {
+            "length": 124,
+            "overlap": 39
+          }
+        },
+        "sample": {
+          "id": "sample",
+          "type": "dinkster.sampling.k_sampler",
+          "values": {
+            "seed": 1064,
+            "steps": 20,
+            "cfg": 1,
+            "sampler_name": "res_multistep",
+            "scheduler": "simple",
+            "denoise": 1
+          }
+        }
+      },
+      "links": {
+        "continue-to-sample-latent_image": {
+          "id": "continue-to-sample-latent_image",
+          "from": {
+            "node": "continue",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "sample",
+            "port": "latent_image"
+          }
+        }
+      },
+      "nets": {},
+      "reroutes": {},
+      "boundary": {
+        "body": [
+          {
+            "kind": "input",
+            "id": "previous",
+            "binds": {
+              "kind": "port",
+              "node": "continue",
+              "port": "previous"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "model",
+            "binds": {
+              "kind": "port",
+              "node": "sample",
+              "port": "model"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "positive",
+            "binds": {
+              "kind": "port",
+              "node": "sample",
+              "port": "positive"
+            }
+          },
+          {
+            "kind": "input",
+            "id": "negative",
+            "binds": {
+              "kind": "port",
+              "node": "sample",
+              "port": "negative"
+            }
+          },
+          {
+            "kind": "output",
+            "id": "clips",
+            "binds": {
+              "kind": "port",
+              "node": "sample",
+              "port": "LATENT"
+            }
+          },
+          {
+            "kind": "output",
+            "id": "next",
+            "binds": {
+              "kind": "port",
+              "node": "sample",
+              "port": "LATENT"
+            }
+          }
+        ]
+      },
+      "nextOrdinal": 1
+    }
+  },
+  "view": {
+    "graphs": {
+      "root": {
+        "nodes": {
+          "model": {
+            "position": {
+              "x": 80,
+              "y": 80
+            }
+          },
+          "encoder": {
+            "position": {
+              "x": 80,
+              "y": 300
+            }
+          },
+          "video_vae": {
+            "position": {
+              "x": 80,
+              "y": 520
+            }
+          },
+          "audio_vae": {
+            "position": {
+              "x": 80,
+              "y": 740
+            }
+          },
+          "preferences": {
+            "position": {
+              "x": 480,
+              "y": 80
+            }
+          },
+          "positive": {
+            "position": {
+              "x": 480,
+              "y": 300
+            }
+          },
+          "negative": {
+            "position": {
+              "x": 480,
+              "y": 520
+            }
+          },
+          "empty": {
+            "position": {
+              "x": 480,
+              "y": 740
+            }
+          },
+          "first": {
+            "position": {
+              "x": 900,
+              "y": 80
+            }
+          },
+          "rounds": {
+            "position": {
+              "x": 1320,
+              "y": 80
+            }
+          },
+          "join": {
+            "position": {
+              "x": 1740,
+              "y": 80
+            }
+          },
+          "decode_video": {
+            "position": {
+              "x": 2140,
+              "y": 80
+            }
+          },
+          "decode_audio": {
+            "position": {
+              "x": 2140,
+              "y": 300
+            }
+          },
+          "video": {
+            "position": {
+              "x": 2540,
+              "y": 80
+            }
+          },
+          "save": {
+            "position": {
+              "x": 2940,
+              "y": 80
+            }
+          }
+        }
+      },
+      "continueBody": {
+        "nodes": {
+          "continue": {
+            "position": {
+              "x": 80,
+              "y": 80
+            }
+          },
+          "sample": {
+            "position": {
+              "x": 480,
+              "y": 80
+            }
+          }
+        }
+      }
+    }
+  },
+  "meta": {
+    "title": "Continue MiniMax H3 in rounds"
+  }
+}

@@ -140,6 +140,11 @@ def build(output: Path) -> None:
                 requirements.extend(manifest["requires"])
                 if name == "minimax":
                     requirements.append(versions["models"])
+                    # Its template uses nodes outside the restricted native interface.
+                    del manifest["templates"]
+                    del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][
+                        "templates"
+                    ]
                 if name == "conditioning":
                     # Only the Torch reference-conditioning nodes use the latent pack.
                     del manifest["dependencies"]

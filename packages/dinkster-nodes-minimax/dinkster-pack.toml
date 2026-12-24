@@ -21,3 +21,17 @@ nodes = "dinkster_minimax:NODES"
 types = "dinkster_minimax:register_types"
 consumers = "dinkster_minimax:consumers"
 reservations = "dinkster_minimax.native:plan_reservations"
+
+[[pack.templates]]
+id = "h3-continue-rounds"
+name = "Continue MiniMax H3 in rounds"
+description = "Start a clip with KSampler, then extend it in a Repeat region and join every round into one video with audio. Each round continues from the end of the previous clip. Raise the round count to make the video longer."
+family = "minimax_h3"
+tags = ["video", "continuation", "repeat"]
+models = [
+    "minimax_h3_fl2va_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+]
+file = "templates/h3-continue-rounds.json"

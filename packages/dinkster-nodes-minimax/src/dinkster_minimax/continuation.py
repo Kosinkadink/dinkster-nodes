@@ -81,7 +81,10 @@ def _endpoint(clip: Mapping[str, object], frames: int) -> int:
 def _source(video: Any, audio: Any) -> str:
     """Name the frames and ticks a continuation locks.
 
-    A sampler may return them one rounding step away, so sampled values cannot name them.
+    The Torch sampler returns a locked prefix about one float32 rounding step away from the
+    values it was given; the native sampler returns it bit for bit. Sampled values therefore
+    cannot name the prefix, and Join takes the overlap from the previous clip, never from
+    the sampler's copy of it.
     """
     import numpy as np
 
