@@ -10,7 +10,7 @@ from dinkster_api.v1 import (
     AssetRef,
     digest_file,
 )
-from dinkster_audio.audio_io import LoadAudio, PreviewAudio, RecordAudio
+from dinkster_audio.audio_io import LoadAudio
 
 
 class _Resolver:
@@ -21,7 +21,7 @@ class _Resolver:
         return self.path
 
 
-@pytest.mark.parametrize("node", (LoadAudio, RecordAudio))
+@pytest.mark.parametrize("node", (LoadAudio,))
 @pytest.mark.parametrize("bits", (16, 32))
 def test_load_stereo_pcm_and_preview_without_writes(
     tmp_path: Path, node: type[LoadAudio], bits: int
@@ -44,7 +44,7 @@ def test_load_stereo_pcm_and_preview_without_writes(
     np.testing.assert_array_equal(
         audio["waveform"], samples.T[None].astype(np.float32) / (2 ** (bits - 1))
     )
-    assert PreviewAudio.execute(audio=audio)["audio"] is audio
+    assert node.execute(audio=audio)["AUDIO"] is audio
     assert path.read_bytes() == original
     assert list(tmp_path.iterdir()) == [path]
     path.write_bytes(original + b"changed")
@@ -52,11 +52,36 @@ def test_load_stereo_pcm_and_preview_without_writes(
         node.execute(audio=ref)
 
 
-@pytest.mark.parametrize("node", (LoadAudio, RecordAudio))
-def test_file_input_rejects_host_path_and_preview_rejects_missing_audio(
+@pytest.mark.parametrize("file_input", (False, True))
+@pytest.mark.parametrize(
+    ("start", "duration", "first", "last"),
+    ((0.1001875, 0, 801, 16001), (0, 0.0014375, 0, 11), (0.125, 0.25, 1000, 3000)),
+)
+def test_audio_part_preserves_ffmpeg_sample_boundaries(
+    tmp_path: Path, file_input: bool, start: float, duration: float, first: int, last: int
+) -> None:
+    indices = np.arange(16001, dtype=np.int64)
+    samples = np.stack(
+        ((indices * 97 + 19) % 60001 - 30000, (indices * 157 + 811) % 59003 - 29501), axis=-1
+    ).astype("<i2")
+    waveform = samples.T[None].astype(np.float32) / 32768
+    audio = {"waveform": waveform, "sample_rate": 8000}
+    path = tmp_path / "stereo.wav"
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(2)
+        output.setsampwidth(2)
+        output.setframerate(8000)
+        output.writeframes(samples.tobytes())
+    ref = AssetRef(digest_file(path), path.name, path.stat().st_size, resolver=_Resolver(path))
+    result = LoadAudio.execute(audio=ref if file_input else audio, start=start, duration=duration)
+    np.testing.assert_array_equal(result["AUDIO"]["waveform"], waveform[..., first:last])
+    assert result["AUDIO"]["sample_rate"] == 8000
+    assert result["duration"] == (last - first) / 8000
+
+
+@pytest.mark.parametrize("node", (LoadAudio,))
+def test_file_input_rejects_host_path(
     node: type[LoadAudio],
 ) -> None:
     with pytest.raises(TypeError, match="AssetRef or LocalAssetRef"):
         node.execute(audio="unbound.wav")
-    with pytest.raises(ValueError, match="input audio is None"):
-        PreviewAudio.execute(audio=None)

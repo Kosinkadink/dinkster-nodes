@@ -3,30 +3,41 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
-from typing import cast
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 import numpy as np
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    MASK_TYPE,
+    REGION_TYPE,
+    Choice,
     ColorWidget,
-    DynamicComboOption,
-    DynamicComboSpec,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
-    OutputSpec,
+    NumberChain,
+    Option,
+    Output,
+    RegionItem,
+    Regions,
+    ReplacementCase,
+    ReplacementLink,
+    ReplacementNode,
+    ReplacementRule,
+    Section,
     StringWidget,
     TypeExpr,
+    Use,
     image_math,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
+from dinkster_pack_helpers.declaration_types import FLOAT as FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as IMAGE
+from dinkster_pack_helpers.declaration_types import INT as INT
+from dinkster_pack_helpers.declaration_types import MASK as MASK
+from dinkster_pack_helpers.declaration_types import STRING as STRING
+from scipy import ndimage
 
-from .migration import with_v1_migration
 from .support import (
     MAX_DIMENSION,
     materialized_inputs,
@@ -58,28 +69,21 @@ from .support import (
 from .support import (
     validate_canvas as _validate_canvas,
 )
-from .types import REGION_TYPE, Region
 
 overlay_rgba = image_math.overlay_rgba
 text_coverage = image_math.text_coverage
 
-IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-MASK = TypeExpr.concrete(MASK_TYPE)
-REGION = TypeExpr.concrete(REGION_TYPE)
-BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-INT = TypeExpr.concrete(CORE_INT)
-FLOAT = TypeExpr.concrete(CORE_FLOAT)
-STRING = TypeExpr.concrete(CORE_STRING)
 
-
-def _color_input(id: str, default: str, *, advanced: bool = False) -> InputSpec:
-    return InputSpec(
+def _color_input(
+    id: str,
+    default: str,
+) -> Input:
+    return Input(
         id,
         STRING,
         required=False,
         default=default,
-        widget=ColorWidget(),
-        advanced=advanced,
+        widget=ColorWidget(alpha=True),
     )
 
 
@@ -143,58 +147,61 @@ class MakeImage(Node):
             _number("tile_size", INT, 32, minimum=1, maximum=MAX_DIMENSION, step=1),
         )
         by_id = {item.id: item for item in specs}
-        return with_v1_migration(
-            NodeSchema(
-                node_type="dinkster.image.generate",
-                version=2,
-                display_name="Create Image",
-                category="image/create",
-                inputs=(
-                    _number("width", INT, 512, minimum=1, maximum=MAX_DIMENSION, step=1),
-                    _number("height", INT, 512, minimum=1, maximum=MAX_DIMENSION, step=1),
-                    _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
-                    _combo("channels", ("rgb", "rgba"), "rgb"),
+        return NodeSchema(
+            node_type="dinkster.image.generate",
+            version=2,
+            display_name="Create Image",
+            category="image/create",
+            body=(
+                *(
+                    _number(
+                        side,
+                        INT,
+                        512,
+                        minimum=1,
+                        maximum=MAX_DIMENSION,
+                        step=1,
+                        chain=NumberChain(("width", "height"), "keep_ratio"),
+                    )
+                    for side in ("width", "height")
                 ),
-                combos=(
-                    DynamicComboSpec(
-                        "color_source",
-                        (
-                            DynamicComboOption("hex", (by_id["color_a"],)),
-                            DynamicComboOption("integer", (by_id["color_value"],)),
-                        ),
-                        default="hex",
+                _number("batch_size", INT, 1, minimum=1, maximum=4096, step=1),
+                _combo("channels", ("rgb", "rgba"), "rgb"),
+                Choice(
+                    "color_source",
+                    options=(
+                        Option("hex", rows=(by_id["color_a"],)),
+                        Option("integer", rows=(by_id["color_value"],)),
                     ),
-                    DynamicComboSpec(
-                        "operation",
-                        (
-                            DynamicComboOption("solid"),
-                            DynamicComboOption(
-                                "linear_gradient", (by_id["color_b"], by_id["angle"])
-                            ),
-                            DynamicComboOption(
-                                "radial_gradient",
-                                (
-                                    by_id["color_b"],
-                                    by_id["center_x"],
-                                    by_id["center_y"],
-                                    by_id["radius"],
-                                ),
-                            ),
-                            DynamicComboOption(
-                                "checkerboard", (by_id["color_b"], by_id["tile_size"])
+                    default="hex",
+                ),
+                Choice(
+                    "operation",
+                    options=(
+                        Option("solid"),
+                        Option("linear_gradient", rows=(Use("color_b"), by_id["angle"])),
+                        Option(
+                            "radial_gradient",
+                            rows=(
+                                Use("color_b"),
+                                by_id["center_x"],
+                                by_id["center_y"],
+                                by_id["radius"],
                             ),
                         ),
-                        default="solid",
+                        Option("checkerboard", rows=(Use("color_b"), by_id["tile_size"])),
                     ),
+                    shared=(by_id["color_b"],),
+                    default="solid",
                 ),
-                outputs=(OutputSpec("image", IMAGE, preview=True),),
-                search_terms=(
-                    "EmptyImage",
-                    "Image Blank",
-                    "Image Generate Gradient",
-                    "solid color image",
-                ),
-            )
+                Output("image", IMAGE, preview=True),
+            ),
+            search_terms=(
+                "EmptyImage",
+                "Image Blank",
+                "Image Generate Gradient",
+                "solid color image",
+            ),
         )
 
     @classmethod
@@ -257,17 +264,31 @@ class DrawText(Node):
             node_type="dinkster.image.draw_text",
             display_name="Draw Text on Image",
             category="image/draw",
-            inputs=(
-                InputSpec("image", IMAGE),
-                InputSpec("text", STRING, widget=StringWidget(multiline=True)),
+            body=(
+                Input("image", IMAGE),
+                Input("text", STRING, widget=StringWidget(multiline=True)),
                 _number("x", INT, 0, step=1),
                 _number("y", INT, 0, step=1),
                 _number("font_size", INT, 32, minimum=1, maximum=1024, step=1),
                 _color_input("color", "#ffffff"),
                 _number("opacity", FLOAT, 1.0, minimum=0.0, maximum=1.0, step=0.01),
-                _number("line_spacing", INT, 4, minimum=0, maximum=1024, step=1, advanced=True),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        _number(
+                            "line_spacing",
+                            INT,
+                            4,
+                            minimum=0,
+                            maximum=1024,
+                            step=1,
+                        ),
+                    ),
+                ),
+                Output("image", IMAGE, preview=True),
             ),
-            outputs=(OutputSpec("image", IMAGE, preview=True),),
             search_terms=("DrawText+", "text overlay", "AddText"),
         )
 
@@ -291,143 +312,166 @@ class DrawText(Node):
         return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
 
 
-def _region_coverage(
-    width: int,
-    height: int,
-    region: Region,
-    shape: str,
-    mode: str,
-    line_width: int,
+REGION_COLORS = (
+    "#1f78b5",
+    "#ff800d",
+    "#2ba12b",
+    "#d62629",
+    "#9466bd",
+    "#8c574a",
+    "#e378c2",
+    "#808080",
+    "#bdbd21",
+    "#17bfcf",
+    "#f0c20f",
+    "#6badd6",
+)
+
+
+def region_color(item: RegionItem, position: int) -> str:
+    """A region's colour: by its track id when it has one, else its place in the frame."""
+    identity = item.track_id
+    index = identity if isinstance(identity, int) else position
+    if isinstance(identity, str):
+        index = sum(identity.encode("utf-8"))
+    return REGION_COLORS[index % len(REGION_COLORS)]
+
+
+def region_caption(item: RegionItem) -> str:
+    parts = [str(item.track_id)] if item.track_id is not None else []
+    if item.label:
+        parts.append(item.label)
+    if item.score is not None:
+        parts.append(f"{item.score:.2f}")
+    return " ".join(parts)
+
+
+def _overlay_caption(
+    frame: np.ndarray, text: str, x: int, y: int, size: int, opacity: float
 ) -> np.ndarray:
-    if line_width < 1:
-        raise ValueError("line_width must be positive")
-    rows, columns = np.ogrid[:height, :width]
+    """White text with a black edge whose top-left corner is at x, y."""
+    height, width = int(frame.shape[1]), int(frame.shape[2])
+    coverage = text_coverage(
+        width,
+        height,
+        text,
+        max(0, min(width - 1, x)),
+        max(0, min(height - 1, y)),
+        size,
+        0,
+    )
+    frame = _overlay_color(
+        frame, ndimage.maximum_filter(coverage, size=(1, 3, 3)), "#000000", opacity
+    )
+    return _overlay_color(frame, coverage, "#ffffff", opacity)
 
-    def inside(inset: float) -> np.ndarray:
-        left, top = region.x + inset, region.y + inset
-        region_width, region_height = region.width - inset * 2, region.height - inset * 2
-        if region_width <= 0 or region_height <= 0:
-            return np.zeros((height, width), dtype=np.bool_)
-        if shape == "rectangle":
-            return (
-                (columns + 0.5 >= left)
-                & (columns + 0.5 < left + region_width)
-                & (rows + 0.5 >= top)
-                & (rows + 0.5 < top + region_height)
+
+def draw_region_masks(
+    frames: Sequence[Sequence[tuple[RegionItem, np.ndarray]]], width: int, height: int
+) -> np.ndarray:
+    """Every region of each frame on black, told apart where they overlap.
+
+    Each region gets Draw Regions' tint, an outline in the same colour and, at its
+    top-left corner, its caption or else its number in the frame. Outlines and
+    numbers go over every tint so an overlap shows both regions. The text scales
+    with the picture so it still reads when the picture is shrunk to fit a node.
+    """
+    rendered = np.zeros((len(frames), height, width, 3), dtype=np.float32)
+    thickness = max(1, round(min(width, height) / 240))
+    text_size = max(12, round(min(width, height) / 20))
+    for index, frame in enumerate(frames):
+        view = rendered[index : index + 1]
+        shown = [
+            (position, item, pixels)
+            for position, (item, pixels) in enumerate(frame)
+            if np.any(pixels > 0)
+        ]
+        for position, item, pixels in shown:
+            view = _overlay_color(view, pixels[None], region_color(item, position), 0.5)
+        for position, item, pixels in shown:
+            inside = pixels > 0
+            edge = inside & ~ndimage.binary_erosion(inside, iterations=thickness, border_value=0)
+            view = _overlay_color(
+                view, edge[None].astype(np.float32), region_color(item, position), 1.0
             )
-        if shape == "ellipse":
-            center_x, center_y = left + region_width / 2, top + region_height / 2
-            return (
-                np.square((columns + 0.5 - center_x) / (region_width / 2))
-                + np.square((rows + 0.5 - center_y) / (region_height / 2))
-                <= 1.0
+        for position, item, pixels in shown:
+            rows = np.flatnonzero(np.any(pixels > 0, axis=1))
+            columns = np.flatnonzero(np.any(pixels > 0, axis=0))
+            view = _overlay_caption(
+                view,
+                region_caption(item) or str(position + 1),
+                int(columns[0]) + thickness + 1,
+                int(rows[0]) + thickness + 1,
+                text_size,
+                1.0,
             )
-        raise ValueError(f"unknown region shape: {shape}")
-
-    outer = inside(0)
-    if mode == "fill":
-        return outer.astype(np.float32)
-    if mode == "outline":
-        return np.logical_and(outer, np.logical_not(inside(line_width))).astype(np.float32)
-    raise ValueError(f"unknown region draw mode: {mode}")
+        rendered[index : index + 1] = view
+    return rendered
 
 
-def _region_number(value: object) -> float:
-    if type(value) not in (int, float):
-        raise TypeError("legacy region coordinates must be numbers")
-    return float(cast("int | float", value))
+class DrawRegions(Node):
+    COLORS = REGION_COLORS
 
-
-def _draw_regions(value: object, coordinate_format: str) -> tuple[Region, ...]:
-    if coordinate_format not in ("xywh", "xyxy"):
-        raise ValueError(f"unknown region coordinate format: {coordinate_format}")
-    if isinstance(value, Region):
-        return (value,)
-    if isinstance(value, np.ndarray):
-        value = cast("object", value.tolist())
-    elif callable(to_list := getattr(value, "tolist", None)):
-        value = to_list()
-    if isinstance(value, Mapping):
-        record = cast("Mapping[str, object]", value)
-        if not all(name in record for name in ("x", "y", "width", "height")):
-            raise ValueError("legacy region records require x, y, width, and height")
-        return (
-            Region(
-                x=_region_number(record["x"]),
-                y=_region_number(record["y"]),
-                width=_region_number(record["width"]),
-                height=_region_number(record["height"]),
-            ),
-        )
-    if isinstance(value, (list, tuple)):
-        items = cast("list[object] | tuple[object, ...]", value)
-        coordinates = items[:4]
-        if len(coordinates) == 4 and all(type(item) in (int, float) for item in coordinates):
-            x, y, third, fourth = (_region_number(item) for item in coordinates)
-            width = third - x if coordinate_format == "xyxy" else third
-            height = fourth - y if coordinate_format == "xyxy" else fourth
-            return (Region(x=x, y=y, width=width, height=height),)
-        regions = tuple(
-            region for item in items for region in _draw_regions(item, coordinate_format)
-        )
-        if regions:
-            return regions
-    raise TypeError("region must be a Region or legacy bounding-box value")
-
-
-class DrawRegion(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_v1_migration(
-            NodeSchema(
-                node_type="dinkster.image.draw_region",
-                version=2,
-                display_name="Draw Region on Image",
-                category="image/draw",
-                inputs=(
-                    InputSpec("image", IMAGE),
-                    InputSpec("region", REGION),
-                    _combo("shape", ("rectangle", "ellipse"), "rectangle"),
-                    _color_input("color", "#ff0000"),
-                    _number("opacity", FLOAT, 1.0, minimum=0.0, maximum=1.0, step=0.01),
-                    _combo("coordinate_format", ("xywh", "xyxy"), "xywh", hidden=True),
-                    _combo(
-                        "batch_policy",
-                        ("broadcast", "pairwise_truncate"),
-                        "broadcast",
-                        advanced=True,
+        schema = NodeSchema(
+            node_type="dinkster.image.draw_regions",
+            display_name="Draw Regions",
+            category="image/draw",
+            search_terms=("box", "bbox", "bounding box", "detection", "region", "segs"),
+            body=(
+                Input("image", IMAGE, required=False),
+                Input("regions", TypeExpr.concrete(REGION_TYPE)),
+                _number("opacity", FLOAT, 0.5, minimum=0.0, maximum=1.0, step=0.05),
+                Output("image", IMAGE, preview=True),
+            ),
+        )
+        return replace(
+            schema,
+            replacements=(
+                ReplacementRule(
+                    from_type="DrawBBoxes",
+                    source_body=(
+                        Input("image", IMAGE, required=False),
+                        Input("bboxes", TypeExpr.concrete(REGION_TYPE)),
+                        Output("out_image", IMAGE),
                     ),
-                ),
-                combos=(
-                    DynamicComboSpec(
-                        "mode",
-                        (
-                            DynamicComboOption("fill"),
-                            DynamicComboOption(
-                                "outline",
-                                (
-                                    _number(
-                                        "line_width",
-                                        INT,
-                                        1,
-                                        minimum=1,
-                                        maximum=MAX_DIMENSION,
-                                        step=1,
-                                    ),
-                                ),
-                            ),
+                    cases=(
+                        ReplacementCase.build(
+                            schema.node_type,
+                            inputs={
+                                "image": MappingSource.copy("image"),
+                                "regions": MappingSource.copy("bboxes"),
+                            },
+                            outputs={"image": "out_image"},
                         ),
-                        default="outline",
                     ),
                 ),
-                outputs=(OutputSpec("image", IMAGE, preview=True),),
-                search_terms=(
-                    "BboxVisualize",
-                    "draw bounding box",
-                    "rectangle overlay",
-                    "ellipse overlay",
+                ReplacementRule(
+                    from_type="SAM3_TrackPreview",
+                    source_body=(
+                        Input("track_data", TypeExpr.concrete(REGION_TYPE)),
+                        Output("track_data", TypeExpr.concrete(REGION_TYPE)),
+                        Input("images", IMAGE, required=False),
+                        Output("images", IMAGE, optional=True),
+                        _number("opacity", FLOAT, 0.5, minimum=0.0, maximum=1.0, step=0.05),
+                        _number("fps", FLOAT, 24.0, minimum=1.0, maximum=120.0, step=1.0),
+                    ),
+                    cases=(
+                        ReplacementCase.build(
+                            "dinkster.image.region.filter",
+                            nodes={"draw": ReplacementNode(schema.node_type)},
+                            inputs={
+                                "regions": MappingSource.copy("track_data"),
+                                "draw:image": MappingSource.copy("images"),
+                                "draw:opacity": MappingSource.copy("opacity"),
+                            },
+                            links=(ReplacementLink("regions", "draw:regions"),),
+                            outputs={"regions": "track_data", "draw:image": "images"},
+                        ),
+                    ),
                 ),
-            )
+            ),
         )
 
     @classmethod
@@ -435,48 +479,42 @@ class DrawRegion(Node):
     def execute(
         cls,
         *,
-        image: object,
-        region: object,
-        shape: str = "rectangle",
-        mode: str = "outline",
-        line_width: int = 1,
-        color: str = "#ff0000",
-        opacity: float = 1.0,
-        coordinate_format: str = "xywh",
-        batch_policy: str = "broadcast",
+        regions: Regions,
+        image: object = None,
+        opacity: float = 0.5,
     ) -> Mapping[str, object]:
-        source = _image_array(image)
-        regions = _draw_regions(region, coordinate_format)
-        if batch_policy == "broadcast":
-            if len(regions) != 1:
-                raise ValueError("broadcast region drawing requires exactly one region")
-            coverage = _region_coverage(
-                int(source.shape[2]),
-                int(source.shape[1]),
-                regions[0],
-                shape,
-                mode,
-                line_width,
-            )[None, :, :]
-        elif batch_policy == "pairwise_truncate":
-            count = min(int(source.shape[0]), len(regions))
-            source = source[:count]
-            coverage = np.stack(
-                [
-                    _region_coverage(
-                        int(source.shape[2]),
-                        int(source.shape[1]),
-                        regions[index],
-                        shape,
-                        mode,
-                        line_width,
-                    )
-                    for index in range(count)
-                ]
-            )
+        if not math.isfinite(opacity) or not 0.0 <= opacity <= 1.0:
+            raise ValueError("opacity must be finite and between zero and one")
+        frames = regions.frames or ((),)
+        if image is None:
+            height, width = regions.image_size or (512, 512)
+            _validate_canvas(width, height, len(frames), 3)
+            source = np.zeros((len(frames), height, width, 3), dtype=np.float32)
         else:
-            raise ValueError(f"unknown region drawing batch policy: {batch_policy}")
-        return cls.outputs(image=_overlay_color(source, coverage, color, opacity))
+            source = _image_array(image)
+        count = max(len(frames), len(source))
+        if len(frames) not in (1, count) or len(source) not in (1, count):
+            raise ValueError("images and regions must have matching frame counts or one frame")
+        _validate_canvas(int(source.shape[2]), int(source.shape[1]), count, int(source.shape[3]))
+        rendered = np.broadcast_to(source, (count, *source.shape[1:])).copy()
+        height, width = int(source.shape[1]), int(source.shape[2])
+        for index in range(count):
+            for position, item in enumerate(frames[index % len(frames)]):
+                pixels = item.to_mask(width, height)
+                rendered[index : index + 1] = _overlay_color(
+                    rendered[index : index + 1], pixels[None], region_color(item, position), opacity
+                )
+                caption = region_caption(item)
+                if caption and np.any(pixels > 0):
+                    rendered[index : index + 1] = _overlay_caption(
+                        rendered[index : index + 1],
+                        caption,
+                        round(item.box.x),
+                        round(item.box.y),
+                        max(12, height // 40),
+                        opacity,
+                    )
+        return cls.outputs(image=rendered)
 
 
 class DrawMask(Node):
@@ -486,24 +524,38 @@ class DrawMask(Node):
             node_type="dinkster.image.draw_mask",
             display_name="Draw Mask on Image",
             category="image/draw",
-            inputs=(
-                InputSpec("image", IMAGE),
-                InputSpec("mask", MASK),
+            body=(
+                Input("image", IMAGE),
+                Input("mask", MASK),
                 _number("x", INT, 0, step=1),
                 _number("y", INT, 0, step=1),
                 _color_input("color", "#ff0000"),
                 _number("opacity", FLOAT, 0.5, minimum=0.0, maximum=1.0, step=0.01),
-                InputSpec("invert", BOOLEAN, required=False, default=False),
-                _combo("mask_size", ("preserve", "resize_to_image"), "preserve", advanced=True),
-                _combo(
-                    "batch_policy",
-                    ("singleton_broadcast", "cyclic_repeat"),
-                    "singleton_broadcast",
-                    advanced=True,
+                Input("invert", BOOLEAN, required=False, default=False),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        _combo(
+                            "mask_size",
+                            ("preserve", "resize_to_image"),
+                            "preserve",
+                        ),
+                        _combo(
+                            "batch_policy",
+                            ("singleton_broadcast", "cyclic_repeat"),
+                            "singleton_broadcast",
+                        ),
+                        _combo(
+                            "alpha_mode",
+                            ("source_over", "max"),
+                            "source_over",
+                        ),
+                    ),
                 ),
-                _combo("alpha_mode", ("source_over", "max"), "source_over", advanced=True),
+                Output("image", IMAGE, preview=True),
             ),
-            outputs=(OutputSpec("image", IMAGE, preview=True),),
             search_terms=("DrawMaskOnImage", "mask color overlay", "Mix Color By Mask"),
         )
 
@@ -567,7 +619,7 @@ class DrawMask(Node):
         )
 
 
-DRAWING_NODES: tuple[type[Node], ...] = (MakeImage, DrawText, DrawRegion, DrawMask)
+DRAWING_NODES: tuple[type[Node], ...] = (MakeImage, DrawText, DrawRegions, DrawMask)
 
 
-__all__ = ["DRAWING_NODES", "DrawMask", "DrawRegion", "DrawText", "MakeImage"]
+__all__ = ["DRAWING_NODES", "DrawMask", "DrawRegions", "DrawText", "MakeImage"]

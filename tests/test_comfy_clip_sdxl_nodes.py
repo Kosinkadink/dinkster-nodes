@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,10 @@ from dinkster_api.v1 import (
     CLIP_TYPE,
     CONDITIONING_TYPE,
     CORE_STRING,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
 )
 from dinkster_graph import Graph, GraphNode, Link
@@ -90,7 +91,7 @@ class SDXLSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="sdxl-fixture.source",
-            outputs=(OutputSpec("CLIP", TypeExpr.concrete(CLIP_TYPE)),),
+            body=(Output("CLIP", TypeExpr.concrete(CLIP_TYPE)),),
         )
 
     @classmethod
@@ -103,8 +104,10 @@ class SDXLInspect(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="sdxl-fixture.inspect",
-            inputs=(InputSpec("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),),
-            outputs=(OutputSpec("text", TypeExpr.concrete(CORE_STRING)),),
+            body=(
+                Input("conditioning", TypeExpr.concrete(CONDITIONING_TYPE)),
+                Output("text", TypeExpr.concrete(CORE_STRING)),
+            ),
         )
 
     @classmethod
@@ -141,13 +144,16 @@ def test_manifest_preserves_sdxl_prompt_streams_and_refiner_metadata(
                 encoding="ascii",
             )
             for dependency in ("latent", "conditioning", "sampling"):
+                dependency_manifest = (
+                    manifest.parent.parent / f"dinkster-nodes-{dependency}/dinkster-pack.toml"
+                )
+                release = tomllib.loads(dependency_manifest.read_text(encoding="ascii"))["pack"]
                 await composer.add_pack(
                     PackSpec(
-                        manifest=manifest.parent.parent
-                        / f"dinkster-nodes-{dependency}/dinkster-pack.toml",
+                        manifest=dependency_manifest,
                         in_process=in_process,
                         trust_reserved=True,
-                        packs={f"dinkster-{dependency}": PackInfo(dependency, version="0.0.1")},
+                        packs={release["name"]: PackInfo(dependency, version=release["version"])},
                     )
                 )
             await composer.add_pack(

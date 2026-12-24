@@ -4,27 +4,20 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_INT,
-    MODEL_TYPE,
+    BooleanWidget,
     ComboWidget,
-    InputSpec,
+    Input,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
+    Section,
     with_identity_replacement,
 )
 from dinkster_models.context_windows import ContextWindowsManual
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _SCHEDULES = ("standard_static", "standard_uniform", "looped_uniform", "batched")
 
@@ -39,33 +32,56 @@ class LTXVContextWindows(ContextWindowsManual):
             display_name="LTXV Context Windows",
             category="model/patch/ltxv",
             description="Set context windows for LTXV-like models.",
-            inputs=(
-                InputSpec("model", _MODEL),
-                InputSpec(
+            body=(
+                Input("model", _MODEL),
+                Input(
                     "context_length",
                     _INT,
                     default=145,
                     widget=NumberWidget(min=1, max=16384, step=8),
                 ),
-                InputSpec("context_overlap", _INT, default=40, widget=NumberWidget(min=0, step=8)),
-                InputSpec(
+                Input("context_overlap", _INT, default=40, widget=NumberWidget(min=0, step=8)),
+                Input(
                     "context_schedule",
                     _COMBO,
                     default="standard_uniform",
                     widget=ComboWidget(_SCHEDULES),
                 ),
-                InputSpec(
-                    "context_stride", _INT, default=1, advanced=True, widget=NumberWidget(min=1)
+                Input("fuse_method", _COMBO, default="pyramid", widget=ComboWidget(_FUSE_METHODS)),
+                Input(
+                    "retain_first_frame",
+                    _BOOLEAN,
+                    default=False,
+                    widget=BooleanWidget(label_on="on", label_off="off"),
                 ),
-                InputSpec("closed_loop", _BOOLEAN, default=False, advanced=True),
-                InputSpec(
-                    "fuse_method", _COMBO, default="pyramid", widget=ComboWidget(_FUSE_METHODS)
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input("context_stride", _INT, default=1, widget=NumberWidget(min=1)),
+                        Input(
+                            "closed_loop",
+                            _BOOLEAN,
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "freenoise",
+                            _BOOLEAN,
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                        Input(
+                            "split_conds_to_windows",
+                            _BOOLEAN,
+                            default=False,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
                 ),
-                InputSpec("freenoise", _BOOLEAN, default=True, advanced=True),
-                InputSpec("retain_first_frame", _BOOLEAN, default=False),
-                InputSpec("split_conds_to_windows", _BOOLEAN, default=False, advanced=True),
+                Output("MODEL", _MODEL),
             ),
-            outputs=(OutputSpec("MODEL", _MODEL),),
         )
         return with_identity_replacement(schema, "LTXVContextWindows")
 

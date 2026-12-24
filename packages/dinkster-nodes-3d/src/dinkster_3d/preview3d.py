@@ -7,7 +7,6 @@ from typing import ClassVar, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
-    CORE_STRING,
     FILE_3D_FBX_TYPE,
     FILE_3D_GLB_TYPE,
     FILE_3D_GLTF_TYPE,
@@ -21,78 +20,21 @@ from dinkster_api.v1 import (
     FILE_3D_STL_TYPE,
     FILE_3D_TYPE,
     FILE_3D_USDZ_TYPE,
-    IMAGE_TYPE,
+    JSON_TYPE,
     LOAD3D_CAMERA_TYPE,
     LOAD3D_MODEL_INFO_TYPE,
-    LOAD_3D_TYPE,
-    AbsentOutput,
     CustomWidgetDescriptor,
-    Deprecation,
-    InputSpec,
+    Editor,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Section,
+    State,
     TypeExpr,
     with_identity_replacement,
 )
-
-
-class Preview3D(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.3d.preview3_d",
-            display_name="Preview 3D & Animation (DEPRECATED)",
-            category="3d",
-            description=(
-                "Preview a 3D model file without saving it to the ComfyUI output directory."
-            ),
-            output_node=True,
-            deprecation=Deprecation(
-                "Use Preview 3D (Advanced) instead.", replacement="Preview3DAdvanced"
-            ),
-            search_visibility="deprecated",
-            inputs=(
-                InputSpec(
-                    "model_file",
-                    TypeExpr.union(
-                        CORE_STRING,
-                        FILE_3D_GLB_TYPE,
-                        FILE_3D_GLTF_TYPE,
-                        FILE_3D_FBX_TYPE,
-                        FILE_3D_OBJ_TYPE,
-                        FILE_3D_STL_TYPE,
-                        FILE_3D_USDZ_TYPE,
-                        FILE_3D_TYPE,
-                    ),
-                    default="",
-                ),
-                InputSpec(
-                    "camera_info",
-                    TypeExpr.concrete(LOAD3D_CAMERA_TYPE),
-                    required=False,
-                    advanced=True,
-                ),
-                InputSpec("bg_image", TypeExpr.concrete(IMAGE_TYPE), required=False, advanced=True),
-            ),
-            outputs=(
-                OutputSpec("model_3d", TypeExpr.concrete(FILE_3D_TYPE), preview=True),
-                OutputSpec("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE), optional=True),
-                OutputSpec("bg_image", TypeExpr.concrete(IMAGE_TYPE), optional=True),
-            ),
-        )
-        return with_identity_replacement(schema, "Preview3D")
-
-    @classmethod
-    def execute(
-        cls, *, model_file: object, camera_info: object = None, bg_image: object = None
-    ) -> Mapping[str, object]:
-        return cls.outputs(
-            model_3d=model_file,
-            camera_info=camera_info if camera_info is not None else AbsentOutput("no camera"),
-            bg_image=bg_image if bg_image is not None else AbsentOutput("no background"),
-        )
 
 
 class _Preview3D(Node):
@@ -109,31 +51,31 @@ class _Preview3D(Node):
         schema = NodeSchema(
             node_type=cls.node_type,
             display_name=cls.label,
+            preview_section=False,
             search_terms=cls.aliases,
             category="3d",
             description=cls.description,
             output_node=True,
-            inputs=(
-                InputSpec("model_3d", model_type),
-                InputSpec(
-                    "model_3d_info",
-                    TypeExpr.concrete(LOAD3D_MODEL_INFO_TYPE),
-                    required=False,
-                    advanced=True,
-                ),
-                InputSpec(
-                    "viewport_state",
-                    TypeExpr.concrete(LOAD_3D_TYPE),
-                    widget=CustomWidgetDescriptor("LOAD_3D"),
-                ),
-                InputSpec(
-                    "camera_info",
-                    TypeExpr.concrete(LOAD3D_CAMERA_TYPE),
-                    required=False,
-                    advanced=True,
+            body=(
+                Input("model_3d", model_type),
+                Output("model_3d", model_type, preview=True),
+                State("viewport_state", TypeExpr.concrete(JSON_TYPE)),
+                Editor(
+                    "viewport",
+                    CustomWidgetDescriptor(
+                        "LOAD_3D",
+                        writes={"state": "viewport_state"},
+                        reads={
+                            "model_3d": "model_3d",
+                            "width": "width",
+                            "height": "height",
+                            "model_3d_info": "model_3d_info",
+                            "camera_info": "camera_info",
+                        },
+                    ),
                 ),
                 *(
-                    InputSpec(
+                    Input(
                         axis,
                         TypeExpr.concrete(CORE_INT),
                         default=1024,
@@ -141,13 +83,32 @@ class _Preview3D(Node):
                     )
                     for axis in ("width", "height")
                 ),
-            ),
-            outputs=(
-                OutputSpec("model_3d", model_type, preview=True),
-                OutputSpec("model_3d_info", TypeExpr.concrete(LOAD3D_MODEL_INFO_TYPE)),
-                OutputSpec("camera_info", TypeExpr.concrete(LOAD3D_CAMERA_TYPE)),
-                OutputSpec("width", TypeExpr.concrete(CORE_INT)),
-                OutputSpec("height", TypeExpr.concrete(CORE_INT)),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "model_3d_info",
+                            TypeExpr.concrete(LOAD3D_MODEL_INFO_TYPE),
+                            required=False,
+                        ),
+                        Input(
+                            "camera_info",
+                            TypeExpr.concrete(LOAD3D_CAMERA_TYPE),
+                            required=False,
+                        ),
+                    ),
+                ),
+                *tuple(
+                    Output(name, TypeExpr.concrete(type_id))
+                    for name, type_id in (
+                        ("model_3d_info", LOAD3D_MODEL_INFO_TYPE),
+                        ("camera_info", LOAD3D_CAMERA_TYPE),
+                        ("width", CORE_INT),
+                        ("height", CORE_INT),
+                    )
+                ),
             ),
         )
         return with_identity_replacement(schema, cls.source_type)

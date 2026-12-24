@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 from dinkster_3d.mesh_bake import BakeAmbientOcclusion, BakeNormalMapFromMesh
+from dinkster_3d.mesh_view_bake import BakeTextureFromViews
 from dinkster_api.v1 import TriangleMeshBatch
 
 
@@ -30,6 +31,40 @@ def bake(low: TriangleMeshBatch, high: TriangleMeshBatch, **overrides: object) -
     parameters.update(overrides)
     torch.manual_seed(749)
     return BakeAmbientOcclusion.execute(low_poly=low, high_poly=high, **parameters)["IMAGE"]
+
+
+def test_view_bake_preserves_unedited_base_and_blends_ordered_views() -> None:
+    mesh = plane()
+    mesh.texture = torch.tensor([0.7, 0.1, 0.2]).expand(1, 32, 32, 3).clone()
+    original = mesh.texture.clone()
+    images = torch.stack(
+        [
+            torch.tensor([0.0, 0.8, 0.2]).expand(64, 80, 3),
+            torch.tensor([0.2, 0.0, 0.6]).expand(64, 80, 3),
+        ]
+    )
+    camera = dict(
+        position=dict(x=0.0, y=0.0, z=3.0),
+        target=dict(x=0.0, y=0.0, z=0.0),
+        cameraType="orthographic",
+        frustum=dict(top=1.2, bottom=-1.2),
+    )
+    mask = torch.zeros(1, 64, 80)
+    mask[:, :, 40:] = 1
+    result = BakeTextureFromViews.execute(
+        mesh=mesh,
+        images=images,
+        resolution=0,
+        blend_exponent=4.0,
+        camera_info=[camera, camera],
+        mask=mask,
+    )
+    torch.testing.assert_close(result["IMAGE"][0, 8:24, 4:12], original[0, 8:24, 4:12])
+    expected = torch.tensor([0.1, 0.4, 0.4]).expand(16, 8, 3)
+    torch.testing.assert_close(result["IMAGE"][0, 8:24, 20:28], expected)
+    assert torch.count_nonzero(result["MASK"][0, 8:24, 4:12]) == 0
+    assert result["MASK"][0, 8:24, 20:28].min() > 0
+    torch.testing.assert_close(mesh.texture, original, rtol=0, atol=0)
 
 
 def test_ambient_occlusion_distance_strength_and_gutters() -> None:

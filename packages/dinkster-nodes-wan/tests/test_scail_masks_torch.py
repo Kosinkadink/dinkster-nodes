@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import torch
+from dinkster_api.v1 import PackedRegionMask, RegionItem, Regions
 from dinkster_wan.scail_masks import SCAIL2ColoredMask
 
 
@@ -11,13 +12,20 @@ def _pack(masks: torch.Tensor) -> torch.Tensor:
     return (masks.to(torch.uint8).view(*masks.shape[:-1], -1, 8) * (1 << shifts)).sum(-1).byte()
 
 
-def _tracks(masks: torch.Tensor, *, frames: int | None = None) -> dict[str, object]:
-    return {
-        "packed_masks": _pack(masks),
-        "orig_size": masks.shape[-2:],
-        "n_frames": masks.shape[0] if frames is None else frames,
-        "scores": list(range(masks.shape[1])),
-    }
+def _tracks(masks: torch.Tensor) -> Regions:
+    height, width = masks.shape[-2:]
+    return Regions(
+        tuple(
+            tuple(
+                RegionItem.from_mask(
+                    PackedRegionMask(_pack(mask).numpy().tobytes(), height, width), track_id=index
+                )
+                for index, mask in enumerate(frame)
+            )
+            for frame in masks
+        ),
+        (height, width),
+    )
 
 
 def test_sorting_filtering_overlap_palette_wrap_and_track_storage_are_asymmetric() -> None:
@@ -30,7 +38,7 @@ def test_sorting_filtering_overlap_palette_wrap_and_track_storage_are_asymmetric
     masks[1, 5, 1, 4] = True
     masks[1, 6, 1, 4] = True
     driving = _tracks(masks)
-    packed_before = driving["packed_masks"].clone()
+    packed_before = tuple(tuple(item.mask for item in frame) for frame in driving.frames)
     result = SCAIL2ColoredMask.execute(
         driving_track_data=driving,
         object_indices="0, 1, 2, ignored",
@@ -51,7 +59,7 @@ def test_sorting_filtering_overlap_palette_wrap_and_track_storage_are_asymmetric
     )["pose_video_mask"]
     assert torch.equal(all_objects[1, 1, 4], torch.tensor([0.0, 1.0, 1.0]))
     assert torch.equal(all_objects[1, 0, 6], torch.tensor([0.0, 0.0, 1.0]))
-    assert torch.equal(driving["packed_masks"], packed_before)
+    assert tuple(tuple(item.mask for item in frame) for frame in driving.frames) == packed_before
 
 
 def test_reference_absence_track_and_plain_mask_use_opposite_backgrounds() -> None:
@@ -97,13 +105,7 @@ def test_reference_absence_track_and_plain_mask_use_opposite_backgrounds() -> No
 
 
 def test_empty_packed_tracks_render_declared_frame_count_without_source_mutation() -> None:
-    source = {
-        "packed_masks": torch.empty((3, 0, 2, 1), dtype=torch.uint8),
-        "orig_size": (2, 8),
-        "n_frames": 99,
-        "scores": [],
-    }
-    packed_before = source["packed_masks"].clone()
+    source = Regions(((), (), ()), (2, 8))
     result = SCAIL2ColoredMask.execute(
         driving_track_data=source,
         object_indices="",
@@ -112,4 +114,4 @@ def test_empty_packed_tracks_render_declared_frame_count_without_source_mutation
     )["pose_video_mask"]
     assert result.shape == (3, 2, 8, 3)
     assert not result.count_nonzero()
-    assert torch.equal(source["packed_masks"], packed_before)
+    assert source.frames == ((), (), ())

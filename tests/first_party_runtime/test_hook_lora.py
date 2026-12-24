@@ -13,11 +13,11 @@ from dinkster_api.v1 import (
     CORE_STRING,
     HOOKS_TYPE,
     AssetRef,
-    InputSpec,
+    Input,
     LocalAssetRef,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
 )
@@ -139,8 +139,7 @@ class LoraHookSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="lora-hooks-fixture.source",
-            inputs=(),
-            outputs=(OutputSpec("hooks", TypeExpr.concrete(HOOKS_TYPE)),),
+            body=(Output("hooks", TypeExpr.concrete(HOOKS_TYPE)),),
         )
 
     @classmethod
@@ -157,12 +156,12 @@ class LoraHookInspect(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="lora-hooks-fixture.inspect",
-            inputs=(
-                InputSpec("source", TypeExpr.concrete(HOOKS_TYPE)),
-                InputSpec("full", TypeExpr.concrete(HOOKS_TYPE)),
-                InputSpec("model_only", TypeExpr.concrete(HOOKS_TYPE)),
+            body=(
+                Input("source", TypeExpr.concrete(HOOKS_TYPE)),
+                Input("full", TypeExpr.concrete(HOOKS_TYPE)),
+                Input("model_only", TypeExpr.concrete(HOOKS_TYPE)),
+                Output("summary", TypeExpr.concrete(CORE_STRING)),
             ),
-            outputs=(OutputSpec("summary", TypeExpr.concrete(CORE_STRING)),),
         )
 
     @classmethod
@@ -197,11 +196,15 @@ def test_lora_hooks_execute_through_fixture_pack_on_both_hosts(
 ) -> None:
     from dinkster_server import PackInfo
 
-    checkpoint = tmp_path / "tiny.safetensors"
+    # The index lives outside the mount: a mount granted only read never
+    # holds the library's index.
+    loras = tmp_path / "loras"
+    loras.mkdir()
+    checkpoint = loras / "tiny.safetensors"
     _write_lora(checkpoint)
     snapshot = tmp_path / "mounts.json"
     table = MountTable(snapshot, index_root=tmp_path / "index")
-    table.add(MountDef(id="loras", path=tmp_path), kind="model/lora")
+    table.add(MountDef(id="loras", path=loras), kind="model/lora")
     if verified:
         table.scan("loras")
     asset = table.bind_name(checkpoint.name, "model/lora")

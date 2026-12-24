@@ -11,51 +11,19 @@ import torch
 from dinkster_api.v1 import (
     CORE_INT,
     LATENT_TYPE,
-    InputSpec,
+    Input,
     MultiStreamLatent,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     materialize_latent,
 )
-from dinkster_audio_models.audio_latent import (
-    EmptyAceStep15LatentAudio,
-    EmptyAceStepLatentAudio,
-    EmptyYuE2LatentAudio,
-)
 from dinkster_engine import ExecutionError
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_latent.audio_latent import EmptyLatentAudio, GetAudioLatentSize
+from dinkster_latent.audio_latent import GetAudioLatentSize
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
-
-
-@pytest.mark.parametrize(
-    ("node", "seconds", "shape", "ratio"),
-    (
-        (EmptyLatentAudio, 1.068, (2, 64, 22), 2048),
-        (EmptyLatentAudio, 1.07, (2, 64, 24), 2048),
-        (EmptyAceStepLatentAudio, 1.02, (2, 8, 16, 10), None),
-        (EmptyAceStepLatentAudio, 1.03, (2, 8, 16, 11), None),
-        (EmptyAceStep15LatentAudio, 1.02, (2, 64, 26), 1764),
-        (EmptyAceStep15LatentAudio, 1.06, (2, 64, 26), 1764),
-        (EmptyYuE2LatentAudio, 1.02, (2, 64, 26), 1920),
-        (EmptyYuE2LatentAudio, 1.06, (2, 64, 26), 1920),
-        (EmptyYuE2LatentAudio, 0.0, (2, 64, 1), 1920),
-    ),
-)
-def test_audio_duration_rounding_and_metadata(node, seconds, shape, ratio) -> None:
-    latent = node.execute(seconds=seconds, batch_size=2)["LATENT"]
-    samples = latent["samples"]
-    assert samples.shape == shape
-    assert samples.device.type == "cpu"
-    assert samples.dtype == torch.float32
-    assert not samples.count_nonzero()
-    expected = {"type": "audio"}
-    if ratio is not None:
-        expected["downscale_ratio_temporal"] = ratio
-    assert {key: value for key, value in latent.items() if key != "samples"} == expected
 
 
 @pytest.mark.parametrize("in_process", (True,))
@@ -101,6 +69,49 @@ def test_ordinary_manifest_creates_audio_latents_twice(in_process: bool) -> None
             await composer.close()
 
     asyncio.run(scenario())
+
+
+def test_audio_encoder_describes_the_decoded_waveform_timeline() -> None:
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference.ldm.audio.autoencoder import AudioOobleckVAE
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_inference.sd import VAE
+    from dinkster_latent.audio_vae import VAEDecodeAudio, VAEEncodeAudio
+
+    model = AudioOobleckVAE(
+        channels=4, latent_dim=3, c_mults=[1, 2], strides=[2, 4], sample_latent=False
+    ).eval()
+    for parameter in model.parameters():
+        torch.nn.init.constant_(parameter, 0.03)
+    vae = VAE(sd={})
+    vae.first_stage_model = model
+    vae.latent_dim, vae.latent_channels, vae.output_channels = 1, 3, 2
+    vae.upscale_ratio = vae.downscale_ratio = 8
+    vae.audio_sample_rate = 48000
+    vae.device = vae.output_device = torch.device("cpu")
+    vae.vae_dtype = torch.float32
+    vae.process_input = vae.process_output = lambda audio: audio
+    vae.memory_used_encode = vae.memory_used_decode = lambda shape, dtype: 1
+    vae.disable_offload = True
+    vae.patcher = ModelPatcher(model, load_device=vae.device, offload_device=vae.device)
+    waveform = torch.linspace(-0.4, 0.7, 2 * 2 * 35).reshape(2, 2, 35)
+    source = waveform.clone()
+    with torch.inference_mode():
+        latent = VAEEncodeAudio.execute(
+            audio={"waveform": waveform, "sample_rate": 48000}, vae=vae
+        )["LATENT"]
+        decoded = VAEDecodeAudio.execute(samples=latent, vae=vae)["AUDIO"]
+    assert torch.isfinite(latent["samples"]).all()
+    assert torch.isfinite(decoded["waveform"]).all()
+    description = latent["description"]
+    assert description["kind"] == "audio"
+    assert description["sample_rate"] == decoded["sample_rate"] == 48000
+    assert description["temporal"] == {"axis": 2, "first": 8, "stride": 8}
+    assert decoded["waveform"].shape[-1] == 32
+    assert latent["samples"].shape[2] * 8 == 32
+    assert torch.equal(waveform, source)
 
 
 @pytest.mark.parametrize(
@@ -154,9 +165,11 @@ class SizeSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "audio-size-fixture.source",
-            outputs=tuple(
-                OutputSpec(name, TypeExpr.concrete(LATENT_TYPE))
-                for name in ("plain", "channel", "joint", "reverse")
+            body=(
+                *tuple(
+                    Output(name, TypeExpr.concrete(LATENT_TYPE))
+                    for name in ("plain", "channel", "joint", "reverse")
+                ),
             ),
         )
 
@@ -177,11 +190,13 @@ class SizeInspect(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             "audio-size-fixture.inspect",
-            inputs=tuple(
-                InputSpec(name, TypeExpr.concrete(CORE_INT))
-                for name in ("length", "audio_channels", "batch_size")
+            body=(
+                *tuple(
+                    Input(name, TypeExpr.concrete(CORE_INT))
+                    for name in ("length", "audio_channels", "batch_size")
+                ),
+                Output("length", TypeExpr.concrete(CORE_INT)),
             ),
-            outputs=(OutputSpec("length", TypeExpr.concrete(CORE_INT)),),
         )
 
     @classmethod

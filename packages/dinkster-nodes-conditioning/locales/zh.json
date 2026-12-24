@@ -1,0 +1,5 @@
+{
+  "removed": {
+    "ControlNetApply": "已移除。请使用 Apply ControlNet 并连接正向和负向条件；无法保留旧版对负向条件的处理方式。"
+  }
+}

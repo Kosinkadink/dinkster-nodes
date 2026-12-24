@@ -7,42 +7,26 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputFamilySpec,
-    InputSpec,
+    Group,
+    Input,
+    Item,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _integer(name: str, default: int, minimum: int, maximum: int, step: int | None) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 
 def _resize_long_edge(image: object, max_size: int) -> Any:
@@ -69,52 +53,35 @@ class BerniniConditioning(Node):
                 "for t2v, v2v, rv2v, r2v, and ads2v. Reference images are encoded at their own "
                 "native aspect ratio."
             ),
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 8192, 16),
                 _integer("height", 480, 16, 8192, 16),
                 _integer("length", 81, 1, 8192, 4),
                 _integer("batch_size", 1, 1, 4096, None),
-                InputSpec("source_video", _IMAGE, required=False),
-                InputSpec("reference_video", _IMAGE, required=False),
-                InputSpec(
+                Input("source_video", _IMAGE, required=False),
+                Input("reference_video", _IMAGE, required=False),
+                Group(
+                    "reference_images",
+                    value=Input("reference_image", _IMAGE, required=False),
+                    min_members=0,
+                    max_members=8,
+                    keys=Numbered("reference_image_", start=0),
+                ),
+                Input(
                     "ref_max_size",
                     _INT,
                     default=848,
                     required=False,
                     widget=NumberWidget(min=16, max=8192, step=16),
                 ),
+                Output("positive", _CONDITIONING),
+                Output("negative", _CONDITIONING),
+                Output("latent", _LATENT),
             ),
-            input_families=(
-                InputFamilySpec(
-                    "reference_images",
-                    (InputSpec("reference_image", _IMAGE, required=False),),
-                    min_members=0,
-                    max_members=8,
-                    required=False,
-                    member_prefix="reference_image_",
-                ),
-            ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING),
-                OutputSpec("negative", _CONDITIONING),
-                OutputSpec("latent", _LATENT),
-            ),
-            input_order=(
-                "positive",
-                "negative",
-                "vae",
-                "width",
-                "height",
-                "length",
-                "batch_size",
-                "source_video",
-                "reference_video",
-                "reference_images",
-                "ref_max_size",
-            ),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "BerniniConditioning")
 
@@ -131,7 +98,7 @@ class BerniniConditioning(Node):
         batch_size: int,
         source_video: object | None = None,
         reference_video: object | None = None,
-        reference_images: Mapping[str, object] | None = None,
+        reference_images: Members[Item] = Members[Item](),
         ref_max_size: int = 848,
     ) -> Mapping[str, object]:
         initialize_inference_process()
@@ -155,8 +122,8 @@ class BerniniConditioning(Node):
                     _resize_long_edge(materialize_image(reference_video)[:length], ref_max_size)
                 )
             )
-        for name in sorted(reference_images or {}):
-            images = (reference_images or {})[name]
+        for member in reference_images:
+            images = member.value
             if images is None:
                 continue
             pixels = materialize_image(images)

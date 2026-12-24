@@ -1,11 +1,11 @@
 [pack]
 name = "dinkster-video"
-version = "0.0.8"
-engine = ">=0.0.3,<0.1"
+version = "0.0.29"
+engine = ">=0.0.23.dev1857,!=0.0.23,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.video"]
 type-namespaces = ["INTERP_MODEL", "OPTICAL_FLOW"]
-requires = ["av>=14", "numpy>=1.26", "torch", "torchvision", "dinkster-inference"]
+requires = ["dinkster-pack-helpers>=0.0.18,<1", "av>=14", "numpy>=1.26", "torch", "torchvision", "dinkster-inference"]
 
 [pack.sandbox]
 gpu = true
@@ -13,6 +13,10 @@ gpu = true
 [pack.contracts]
 host = "dinkster-pack-host/1"
 api = "dinkster-api/v1"
+
+[pack.dependencies]
+dinkster-image = ">=0.0.1,<1"
+dinkster-utilities = ">=0.0.27,<1"
 
 [pack.entry]
 nodes = "dinkster_video:NODES"

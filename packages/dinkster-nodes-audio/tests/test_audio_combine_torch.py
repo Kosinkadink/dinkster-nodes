@@ -9,7 +9,6 @@ from dinkster_api.v1 import (
     TypeExpr,
 )
 from dinkster_audio.audio_combine import (
-    AudioConcat,
     AudioMerge,
     JoinAudioChannels,
 )
@@ -24,7 +23,6 @@ def _audio(values: list[list[list[float]]], rate: int = 8_000) -> dict[str, obje
 def test_null_audio_returns_the_original_object_without_materializing() -> None:
     opaque = object()
     assert JoinAudioChannels.execute(audio_left=opaque, audio_right=None)["audio"] is opaque
-    assert AudioConcat.execute(audio1=None, audio2=opaque, direction="after")["AUDIO"] is opaque
     assert AudioMerge.execute(audio1=opaque, audio2=None, merge_method="add")["AUDIO"] is opaque
 
 
@@ -35,19 +33,6 @@ def test_join_rejects_non_mono_and_trims_with_left_right_order() -> None:
     assert torch.equal(joined["waveform"], torch.tensor([[[1, 2], [5, 6]]], dtype=torch.float32))
     with pytest.raises(ValueError, match="Both input audios must be mono"):
         JoinAudioChannels.execute(audio_left=_audio([[[1], [2]]]), audio_right=right)
-
-
-def test_concat_duplicates_mono_and_preserves_direction() -> None:
-    first = _audio([[[1, 2]]])
-    second = _audio([[[3]]])
-    after = AudioConcat.execute(audio1=first, audio2=second, direction="after")["AUDIO"]
-    before = AudioConcat.execute(audio1=first, audio2=second, direction="before")["AUDIO"]
-    assert torch.equal(
-        after["waveform"], torch.tensor([[[1, 2, 3], [1, 2, 3]]], dtype=torch.float32)
-    )
-    assert torch.equal(
-        before["waveform"], torch.tensor([[[3, 1, 2], [3, 1, 2]]], dtype=torch.float32)
-    )
 
 
 @pytest.mark.parametrize(
@@ -128,12 +113,10 @@ def test_combine_preserves_float64_inputs_and_metadata() -> None:
     first_before, second_before = first["waveform"].clone(), second["waveform"].clone()
     results = (
         JoinAudioChannels.execute(audio_left=first, audio_right=second)["audio"],
-        AudioConcat.execute(audio1=first, audio2=second, direction="before")["AUDIO"],
         AudioMerge.execute(audio1=first, audio2=second, merge_method="subtract")["AUDIO"],
     )
     expected = (
         [[[0.5, -0.25], [0.125, 0.5]]],
-        [[[0.125, 0.5, 0.5, -0.25, 0.75], [0.125, 0.5, 0.5, -0.25, 0.75]]],
         [[[0.375, -0.75, 0.75]]],
     )
     for result, values in zip(results, expected, strict=True):

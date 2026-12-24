@@ -1,0 +1,28 @@
+{
+  "nodes": {
+    "dinkster.models.model_attention_backend": {
+      "displayName": "模型注意力方法",
+      "description": "选择模型的稠密注意力实现。与块稀疏注意力配合使用时，当稀疏注意力未启用或不受支持时使用此方法。",
+      "inputs": {
+        "attention": {
+          "displayName": "注意力方法",
+          "doc": "稠密注意力方法。Comfy Kitchen 注意力使用量化 INT8 注意力，仅适用于 Nvidia 和 AMD GPU。"
+        }
+      }
+    },
+    "dinkster.models.block_sparse_attention": {
+      "description": "对符合条件的层应用块稀疏注意力。在调度范围外、处理稠密块时以及低于 min_tokens 时使用模型的稠密注意力方法。"
+    },
+    "dinkster.models.torch_compile_model": {
+      "inputs": {
+        "backend": {
+          "displayName": "编译方法"
+        }
+      }
+    }
+  },
+  "removed": {
+    "CheckpointLoader": "已移除。请使用 Load Checkpoint 加载包含配置信息的模型；无法保留独立配置。",
+    "DiffusersLoader": "已移除。Load Diffusers Model 的模型文件夹没有替代节点。请使用 Load Checkpoint 加载模型文件。"
+  }
+}

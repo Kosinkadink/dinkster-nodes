@@ -9,28 +9,25 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CORE_FLOAT,
-    MODEL_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Section,
     TypeExpr,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _CATEGORY = "model/patch/unet"
 
 
-def _float(name: str, default: float) -> InputSpec:
-    return InputSpec(
+def _float(name: str, default: float) -> Input:
+    return Input(
         name,
         TypeExpr.concrete(CORE_FLOAT),
         default=default,
-        advanced=True,
         widget=NumberWidget(min=0.0, max=10.0, step=0.01),
     )
 
@@ -66,6 +63,7 @@ def _filter_skip(skip: Any, scale: float, cpu_devices: set[Any]) -> Any:
 class _FreeU(Node):
     node_type: str
     source_type: str
+    display_name = "FreeU"
     defaults: tuple[float, float, float, float]
     normalized = False
 
@@ -74,17 +72,25 @@ class _FreeU(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type=cls.node_type,
+                display_name=cls.display_name,
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    *(
-                        _float(name, default)
-                        for name, default in zip(
-                            ("b1", "b2", "s1", "s2"), cls.defaults, strict=True
-                        )
+                body=(
+                    Input("model", _MODEL),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            *(
+                                _float(name, default)
+                                for name, default in zip(
+                                    ("b1", "b2", "s1", "s2"), cls.defaults, strict=True
+                                )
+                            ),
+                        ),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             cls.source_type,
         )
@@ -129,5 +135,6 @@ class FreeU(_FreeU):
 class FreeU_V2(_FreeU):
     node_type = "dinkster.models.free_u_v2"
     source_type = "FreeU_V2"
+    display_name = "FreeU V2"
     defaults = (1.3, 1.4, 0.9, 0.2)
     normalized = True

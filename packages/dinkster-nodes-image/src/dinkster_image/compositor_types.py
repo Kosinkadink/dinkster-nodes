@@ -1,11 +1,9 @@
-"""Runtime layer values and the durable compositor recipe codec."""
+"""Runtime layer values and stable source fingerprints for document migration."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import math
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -13,44 +11,13 @@ import numpy as np
 from dinkster_api.v1 import (
     BLEND_MODES,
     COMPOSITOR_TYPE,
-    COST_META_KEY,
     MAX_COMPOSITOR_DIMENSION,
     MAX_COMPOSITOR_LAYERS,
-    CompositorLayer,
-    CompositorRecipe,
-    CompositorTransform,
-    array_storage_meta,
-    coerce_compositor_recipe,
-    decode_image_array,
-    encode_image_array,
 )
 from dinkster_api.v1 import IMAGE_DOCUMENT_TYPE as LAYERS_TYPE
+from dinkster_pack_helpers.input_values import finite_number
 
 from .support import check_output_size
-
-_LAYERS_MAGIC = b"DINKSTER-LAYERS\x00\x01"
-_LAYERS_HEADER_LIMIT = 256 * 1024
-
-
-def _finite_number(value: object, subject: str) -> float:
-    if type(value) not in (int, float):
-        raise TypeError(f"{subject} must be a number")
-    try:
-        result = float(cast("int | float", value))
-    except OverflowError as exc:
-        raise ValueError(f"{subject} must be finite") from exc
-    if not math.isfinite(result):
-        raise ValueError(f"{subject} must be finite")
-    return result
-
-
-def _strict_record(obj: object, fields: set[str], subject: str) -> Mapping[str, object]:
-    if not isinstance(obj, Mapping):
-        raise TypeError(f"{subject} must be an object")
-    record = cast("Mapping[str, object]", obj)
-    if set(record) != fields:
-        raise ValueError(f"{subject} requires exactly {', '.join(sorted(fields))}")
-    return record
 
 
 def _validate_name(value: object, subject: str) -> None:
@@ -113,7 +80,7 @@ class CompositorSourceLayer:
             "layer rotation": self.rotation,
             "layer opacity": self.opacity,
         }
-        normalized = {name: _finite_number(value, name) for name, value in values.items()}
+        normalized = {name: finite_number(value, name) for name, value in values.items()}
         if not 1.0 <= normalized["layer width"] <= MAX_COMPOSITOR_DIMENSION:
             raise ValueError(f"layer width must be between 1 and {MAX_COMPOSITOR_DIMENSION}")
         if not 1.0 <= normalized["layer height"] <= MAX_COMPOSITOR_DIMENSION:
@@ -188,38 +155,6 @@ class LayerStack:
         )
 
 
-def coerce_layer_stack(obj: object) -> LayerStack:
-    if not isinstance(obj, LayerStack):
-        raise TypeError(f"{LAYERS_TYPE} expects a LayerStack")
-    return obj
-
-
-def encode_compositor_recipe(obj: object) -> bytes:
-    return json.dumps(
-        coerce_compositor_recipe(obj).to_record(),
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("ascii")
-
-
-def decode_compositor_recipe(data: bytes) -> object:
-    try:
-        record = json.loads(data)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise ValueError(f"invalid {COMPOSITOR_TYPE} payload") from exc
-    return coerce_compositor_recipe(record)
-
-
-def compositor_recipe_meta(obj: object) -> Mapping[str, object]:
-    recipe = coerce_compositor_recipe(obj)
-    return {
-        "version": recipe.version,
-        "inputs": len(recipe.input_fingerprints),
-        "canvas": (recipe.canvas_width, recipe.canvas_height),
-    }
-
-
 def _source_layer_record(
     layer: CompositorSourceLayer,
     image_size: int,
@@ -239,144 +174,6 @@ def _source_layer_record(
         "visible": layer.visible,
         "flipHorizontal": layer.flip_horizontal,
         "flipVertical": layer.flip_vertical,
-    }
-
-
-def encode_layer_stack(obj: object) -> bytes:
-    stack = coerce_layer_stack(obj)
-    chunks: list[bytes] = []
-    records: list[dict[str, object]] = []
-    for layer in stack.layers:
-        image_bytes = encode_image_array(layer.image)
-        mask_bytes = b"" if layer.mask is None else encode_image_array(layer.mask)
-        chunks.extend((image_bytes, mask_bytes))
-        records.append(_source_layer_record(layer, len(image_bytes), len(mask_bytes)))
-    header = json.dumps(
-        {
-            "canvasWidth": stack.canvas_width,
-            "canvasHeight": stack.canvas_height,
-            "layers": records,
-        },
-        allow_nan=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("ascii")
-    if len(header) > _LAYERS_HEADER_LIMIT:
-        raise ValueError(f"{LAYERS_TYPE} header exceeds {_LAYERS_HEADER_LIMIT} bytes")
-    return b"".join((_LAYERS_MAGIC, len(header).to_bytes(4, "little"), header, *chunks))
-
-
-def decode_layer_stack(data: bytes) -> object:
-    prefix = len(_LAYERS_MAGIC) + 4
-    if len(data) < prefix or data[: len(_LAYERS_MAGIC)] != _LAYERS_MAGIC:
-        raise ValueError(f"invalid {LAYERS_TYPE} payload")
-    header_size = int.from_bytes(data[len(_LAYERS_MAGIC) : prefix], "little")
-    header_end = prefix + header_size
-    if header_size > _LAYERS_HEADER_LIMIT or header_end > len(data):
-        raise ValueError(f"invalid {LAYERS_TYPE} header")
-    try:
-        header = json.loads(data[prefix:header_end])
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise ValueError(f"invalid {LAYERS_TYPE} header") from exc
-    record = _strict_record(
-        header,
-        {"canvasWidth", "canvasHeight", "layers"},
-        LAYERS_TYPE,
-    )
-    raw_layers = record["layers"]
-    if not isinstance(raw_layers, list):
-        raise ValueError(f"{LAYERS_TYPE} layers must be an array")
-    layer_records = cast("list[object]", raw_layers)
-    if not 1 <= len(layer_records) <= MAX_COMPOSITOR_LAYERS:
-        raise ValueError(f"{LAYERS_TYPE} layers must contain 1 to {MAX_COMPOSITOR_LAYERS} entries")
-    cursor = header_end
-    layers: list[CompositorSourceLayer] = []
-    fields = {
-        "imageBytes",
-        "maskBytes",
-        "name",
-        "x",
-        "y",
-        "width",
-        "height",
-        "rotation",
-        "opacity",
-        "blendMode",
-        "visible",
-        "flipHorizontal",
-        "flipVertical",
-    }
-    for index, raw_layer in enumerate(layer_records):
-        layer_record = _strict_record(raw_layer, fields, f"{LAYERS_TYPE} layer {index}")
-        image_size = layer_record["imageBytes"]
-        mask_size = layer_record["maskBytes"]
-        if (
-            type(image_size) is not int
-            or image_size < 1
-            or type(mask_size) is not int
-            or mask_size < 0
-        ):
-            raise ValueError(f"{LAYERS_TYPE} layer {index} has invalid payload sizes")
-        image_end = cursor + image_size
-        mask_end = image_end + mask_size
-        if mask_end > len(data):
-            raise ValueError(f"{LAYERS_TYPE} layer {index} payload is truncated")
-        try:
-            image = decode_image_array(data[cursor:image_end])
-            mask = None if mask_size == 0 else decode_image_array(data[image_end:mask_end])
-        except Exception as exc:
-            raise ValueError(f"invalid {LAYERS_TYPE} layer {index} array payload") from exc
-        layers.append(
-            CompositorSourceLayer(
-                image=cast("np.ndarray", image),
-                mask=cast("np.ndarray | None", mask),
-                name=cast("str", layer_record["name"]),
-                x=cast("float", layer_record["x"]),
-                y=cast("float", layer_record["y"]),
-                width=cast("float", layer_record["width"]),
-                height=cast("float", layer_record["height"]),
-                rotation=cast("float", layer_record["rotation"]),
-                opacity=cast("float", layer_record["opacity"]),
-                blend_mode=cast("str", layer_record["blendMode"]),
-                visible=cast("bool", layer_record["visible"]),
-                flip_horizontal=cast("bool", layer_record["flipHorizontal"]),
-                flip_vertical=cast("bool", layer_record["flipVertical"]),
-            )
-        )
-        cursor = mask_end
-    if cursor != len(data):
-        raise ValueError(f"invalid {LAYERS_TYPE} payload trailing bytes")
-    return LayerStack(
-        tuple(layers),
-        canvas_width=cast("int | None", record["canvasWidth"]),
-        canvas_height=cast("int | None", record["canvasHeight"]),
-    )
-
-
-def layer_stack_meta(obj: object) -> Mapping[str, object]:
-    stack = coerce_layer_stack(obj)
-    rasters = {
-        id(array): array
-        for layer in stack.layers
-        for array in (layer.image, layer.mask)
-        if array is not None
-    }
-    costs: dict[str, int] = {}
-    dtypes: set[str] = set()
-    for array in rasters.values():
-        storage = array_storage_meta(array)
-        dtypes.add(cast(str, storage["storage_dtype"]))
-        for device, size in cast(Mapping[str, int], storage[COST_META_KEY]).items():
-            costs[device] = costs.get(device, 0) + size
-    return {
-        "layers": sum(layer.frame_count for layer in stack.layers),
-        "storage_dtype": sorted(dtypes),
-        COST_META_KEY: costs,
-        "canvas": (
-            None
-            if stack.canvas_width is None
-            else (stack.canvas_width, cast("int", stack.canvas_height))
-        ),
     }
 
 
@@ -415,18 +212,7 @@ __all__ = [
     "LAYERS_TYPE",
     "MAX_COMPOSITOR_DIMENSION",
     "MAX_COMPOSITOR_LAYERS",
-    "CompositorLayer",
-    "CompositorRecipe",
     "CompositorSourceLayer",
-    "CompositorTransform",
     "LayerStack",
-    "coerce_compositor_recipe",
-    "coerce_layer_stack",
-    "compositor_recipe_meta",
-    "decode_compositor_recipe",
-    "decode_layer_stack",
-    "encode_compositor_recipe",
-    "encode_layer_stack",
-    "layer_stack_meta",
     "source_layer_fingerprint",
 ]
