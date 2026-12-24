@@ -376,8 +376,13 @@ def test_a_call_that_reserved_devices_and_holds_no_grant_is_not_a_direct_caller(
             with invocation_grants() as granted:
                 granted.update({"ram": GIB, "vram:cuda:0": 40 * GIB, "vram:cuda:1": 40 * GIB})
                 _run(model, 3.5)
-            assert worker.samples == [([0, 1], "auto", True)]
-            _forget(worker)
+                assert worker.samples == [([0, 1], "auto", True)]
+                _forget(worker)
+                # Suspension clears the grant without closing the worker context.
+                granted.clear()
+                with pytest.raises(MemoryError, match="holds no grant"):
+                    _run(model, 3.5)
+                assert not (worker.asked or worker.opened or worker.assigned or worker.samples)
 
 
 def test_a_call_with_no_reservation_is_a_direct_caller_offered_the_devices_whole(worker, model):
