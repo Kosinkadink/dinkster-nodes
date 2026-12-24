@@ -24,6 +24,7 @@ packages = ["src/dinkster_minimax"]
 [tool.hatch.build.targets.wheel.force-include]
 "dinkster-pack.toml" = "dinkster_minimax/dinkster-pack.toml"
 "locales" = "dinkster_minimax/locales"
+"templates" = "dinkster_minimax/templates"
 
 [tool.uv.sources]
 dinkster-models = { workspace = true }

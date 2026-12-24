@@ -240,9 +240,9 @@ def test_first_party_replacement_rules_fit_wire_size_limit() -> None:
 
 
 @pytest.mark.parametrize(
-    "document_path", sorted(Path("packages").glob("dinkster-nodes-*/examples/*.json"))
+    "document_path", sorted(Path("packages").glob("dinkster-nodes-*/templates/*.json"))
 )
-def test_example_workflows_use_offered_node_types(document_path: Path) -> None:
+def test_template_workflows_use_offered_node_types(document_path: Path) -> None:
     offered = set()
     for path in Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"):
         nodes = resolve_entry(load_manifest(path).nodes_entry)
