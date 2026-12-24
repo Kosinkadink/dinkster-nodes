@@ -655,6 +655,40 @@ def test_scanner_runtime_stages_unpublished_locked_candidate(
         server.server_close()
 
 
+def test_probe_index_checks_direct_wheel_bytes_before_serving(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from io import BytesIO
+
+    from dinkster_registry import Lockfile
+
+    from scripts import stage_publication_probe_index as probe
+
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "official-packs.lock").write_text(Lockfile.of(()).record_json())
+    output = tmp_path / "index"
+    name = "direct-1-py3-none-any.whl"
+    digest = hashlib.sha256(b"wheel").hexdigest()
+
+    def resolve(*args, **kwargs):
+        (output / "pylock.toml").write_text(
+            '[[packages]]\nname = "direct"\n[packages.archive]\n'
+            f'url = "https://example.org/{name}"\nhashes = {{ sha256 = "{digest}" }}\n'
+        )
+
+    monkeypatch.setattr(probe.subprocess, "run", resolve)
+    monkeypatch.setattr(probe, "urlopen", lambda request, timeout: BytesIO(b"corrupt"))
+    page = output / "simple/direct/index.html"
+    with pytest.raises(ValueError, match="probe dependency digest mismatch"):
+        probe.stage_index(sources, output)
+    assert not page.exists()
+    monkeypatch.setattr(probe, "urlopen", lambda request, timeout: BytesIO(b"wheel"))
+    probe.stage_index(sources, output)
+    assert f"../../{name}#sha256={digest}" in page.read_text()
+    assert (output / name).read_bytes() == b"wheel"
+
+
 def test_probe_index_refuses_local_dependency_outside_selected_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
