@@ -45,7 +45,9 @@ class _Grant:
 
 
 class _Model:
-    """A runtime model that records the grant it loaded with and each grant bound later."""
+    """A runtime model that records the grant it loaded with and the grant each call on
+    it passed. Like the runtime's, it runs a call only under an open grant the call
+    passes itself."""
 
     mapped_vmm_bytes = 0
 
@@ -55,19 +57,17 @@ class _Model:
         self.paths = paths
         self.grants = [grant]
 
-    def bind(self, grant):
-        assert grant.open
+    def _run(self, grant):
+        assert grant is not None, "ran with no grant of its own"
+        assert grant.open, "ran under a grant that has closed"
         self.grants.append(grant)
 
-    def _run(self):
-        assert self.grants[-1].open, "ran under a grant that has closed"
-
-    def decode(self, latent):
-        self._run()
+    def decode(self, latent, *, grant=None):
+        self._run(grant)
         return memoryview(bytearray(4 * 3 * 16 * 16)).cast("f", (1, 3, 16, 16))
 
-    def encode_buffer(self, ids):
-        self._run()
+    def encode_buffer(self, ids, *, grant=None):
+        self._run(grant)
         return memoryview(bytes(24)).cast("f", (2, 3))
 
 
@@ -190,7 +190,7 @@ def test_a_native_model_loads_and_runs_only_under_the_grant_of_a_call_that_plann
         assert model.grants[0] is first
     assert not first.open
 
-    # The next call finds the model loaded and binds its own grant before running it.
+    # The next call finds the model loaded and runs it under its own grant.
     with _managed_call(planner, invocation):
         run()
         second = worker.grants[-1]
@@ -201,6 +201,35 @@ def test_a_native_model_loads_and_runs_only_under_the_grant_of_a_call_that_plann
     with _managed_call(None, invocation), pytest.raises(MemoryError, match="planned no native"):
         run()
     assert len(worker.grants) == 2
+
+
+def test_calls_that_share_a_model_on_one_thread_each_run_it_under_their_own_grant(worker):
+    """Two calls are open at once on one thread, each in a context of its own as two
+    tasks are, and share a loaded model. Each run of the model passes the grant of the
+    call that makes it, whichever call ran before it, and a call that goes on after the
+    other has ended still runs under its own."""
+    planner, invocation, run, _ = _flux_decode()
+
+    def opened():
+        call = ExitStack()
+        call.enter_context(_managed_call(planner, invocation))
+        return call
+
+    first, second = contextvars.copy_context(), contextvars.copy_context()
+    ending_first, ending_second = first.run(opened), second.run(opened)
+    first.run(run)
+    (model,) = worker.models
+    mine, theirs = worker.grants
+    assert model.grants == [mine, mine]
+    turns = [(second, theirs), (second, theirs), (first, mine), (second, theirs), (first, mine)]
+    for context, grant in turns:
+        context.run(run)
+        assert model.grants[-1] is grant
+    second.run(ending_second.close)
+    assert not theirs.open and mine.open
+    first.run(run)
+    assert model.grants[-1] is mine and worker.models == [model]
+    first.run(ending_first.close)
 
 
 def test_an_unplanned_call_gets_nothing_of_the_memory_a_loaded_backend_already_holds(worker):
@@ -302,9 +331,10 @@ def _flux_prompt(rows, dtype=torch.float32, **metadata):
     return [[text, {"pooled_output": torch.zeros(1, 768), **metadata}]]
 
 
-def _h3_carrier(rows, guides=(), references=()):
-    """A MiniMax H3 prompt as the native encoder stores it: the text, and frame guides
-    and reference latents of the given shapes."""
+def _h3_carrier(rows, guides=(), references=(), spans=()):
+    """A MiniMax H3 prompt as the native encoder stores it: the text, frame guides and
+    reference latents of the given shapes, and the rows of the text that are vision
+    tokens."""
     text = PayloadBinding("text", (1, rows, 5120), "F32", minimax._SPACE, bytes(rows * 20480))
     passed = [
         PayloadBinding(
@@ -317,6 +347,7 @@ def _h3_carrier(rows, guides=(), references=()):
     metadata = (
         (minimax._GUIDES, tuple((0, ref) for ref in refs[: len(guides)])),
         (minimax._REFERENCES, tuple(refs[len(guides) :])),
+        *(((minimax._VISION, spans),) if spans else ()),
     )
     record = replace(record, extension_metadata=metadata)
     return make_conditioning_carrier(ConditioningSet((record,)), (text, *passed))
@@ -344,7 +375,7 @@ def _sampling(cfg, positive, negative, latent=_IMAGE, streams=(), text=flux._tex
 
 
 _FLUX_TEXT = {"shape": [1, 2, 4096], "dtype": "F32"}
-_H3_TEXT = {"shape": [1, 2, 5120], "dtype": "F32", "tags": 2}
+_H3_TEXT = {"shape": [1, 2, 5120], "dtype": "F32"}
 _GUIDE, _PICTURE = (1, 24, 1, 2, 2), (1, 24, 3, 2, 2)
 
 
@@ -372,20 +403,24 @@ _GUIDE, _PICTURE = (1, 24, 1, 2, 2), (1, 24, 3, 2, 2)
         ),
         # A serialized prompt is read from its text, not from the bytes the whole of it
         # is stored in, and the guides and references it carries are named one by one.
+        # The sampler is passed a tag for each row only of a prompt with vision tokens.
         (
             minimax._text_stream,
             1.0,
-            _h3_carrier(2, guides=[_GUIDE], references=[_PICTURE, _GUIDE]),
+            _h3_carrier(2, guides=[_GUIDE], references=[_PICTURE, _GUIDE], spans=((0, 1),)),
             None,
-            {"positive": {**_H3_TEXT, "latents": [96, 288, 96]}},
+            {"positive": {**_H3_TEXT, "tags": 2, "latents": [96, 288, 96]}},
             0,
         ),
         (
             minimax._text_stream,
             3.0,
-            _h3_carrier(2),
+            _h3_carrier(2, guides=[_GUIDE]),
             _value(_h3_carrier(5)),
-            {"positive": _H3_TEXT, "negative": {"shape": [1, 5, 5120], "dtype": "F32", "tags": 5}},
+            {
+                "positive": {**_H3_TEXT, "latents": [96]},
+                "negative": {"shape": [1, 5, 5120], "dtype": "F32"},
+            },
             0,
         ),
         # The same text as a tensor still in the worker is the same stream to the
