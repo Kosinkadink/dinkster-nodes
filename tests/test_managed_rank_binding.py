@@ -13,6 +13,10 @@ The runtime is a stand-in whose selection follows `select_ranks` in dinkster-run
 a model with no sequence split: the devices chosen are those granted the whole model, or,
 when none is, as much as the one granted the most, whatever order they are offered in; a
 device granted nothing is never chosen; and it names them by their places in the offer.
+It holds a backend to one kind of caller, as the runtime does (`open_managed_grant` and
+`claim_ungranted` in dinkster-hal): a backend given to a grant loads nothing without one,
+a backend that loaded without a grant is given to no grant, a model loaded without a grant
+takes none, and nothing loads or starts without a grant while a managed call is open.
 """
 
 from __future__ import annotations
@@ -70,6 +74,8 @@ class _Backend:
     def __init__(self, world: _World, budget_gib: float, device_ordinal: int) -> None:
         self.device_ordinal = device_ordinal
         self.allocated_vmm_bytes = 0
+        # "managed" from its first grant, "ungranted" from its first load without one.
+        self.claim: str | None = None
         self._world = world
         self.limit = round(budget_gib * GIB)
         world.opened.append((device_ordinal, self.limit))
@@ -113,6 +119,12 @@ class _Grant:
     def assign(self, backend: _Backend, nbytes: int) -> int:
         if not self.open:
             raise RuntimeError("The call's grant has closed")
+        if backend.claim == "ungranted":
+            raise RuntimeError(
+                f"GPU {backend.device_ordinal}: a backend that loaded a model without a grant "
+                "is given to no grant"
+            )
+        backend.claim = "managed"
         backend.resize_budget(nbytes)
         return nbytes
 
@@ -132,11 +144,31 @@ class _World:
         self.shapes: list[list[list[int]]] = []
         self.sampled: list[list[int]] = []
         self.backends: dict[int, _Backend] = {}
+        # Every backend opened, where `backends` keeps the last opened on each device.
+        self.every: list[_Backend] = []
+        # Managed calls open in the process: each holds its grant from plan to release.
+        self.calls_open = 0
         world = self
+
+        def without_a_grant(backends: tuple[_Backend, ...]) -> None:
+            """A load or a call that carries no grant claims its backends, or is refused."""
+            if world.calls_open:
+                raise RuntimeError(
+                    "This process is under managed execution while a managed call is open: "
+                    "this call carries no grant"
+                )
+            for backend in backends:
+                if backend.claim == "managed":
+                    raise RuntimeError(
+                        f"GPU {backend.device_ordinal} is under managed execution: "
+                        "the load carries no grant"
+                    )
+                backend.claim = "ungranted"
 
         def open_backend(budget_gib: float, device_ordinal: int) -> _Backend:
             backend = _Backend(world, budget_gib, device_ordinal)
             world.backends[device_ordinal] = backend
+            world.every.append(backend)
             return backend
 
         class Sampler:
@@ -149,13 +181,20 @@ class _World:
             ) -> None:
                 self.backends = backends
                 self.grant = grant
+                self.managed = grant is not None
+                if grant is None:
+                    without_a_grant(backends)
 
             def bind(self, grant: _Grant) -> None:
+                if not self.managed:
+                    raise RuntimeError("A model loaded without a grant takes no grant")
                 self.grant = grant
 
             def ensure_backends(
                 self, backends: tuple[_Backend, ...], grant: _Grant | None = None
             ) -> None:
+                if not self.managed:
+                    without_a_grant(backends)
                 self.backends = backends
 
             def mapped_bytes_by_rank(self) -> list[int]:
@@ -174,6 +213,8 @@ class _World:
                 if self.grant is not None and not self.grant.open:
                     raise RuntimeError("The grant bound to this model has closed")
                 ran = call["backends"]
+                if not self.managed:
+                    without_a_grant(ran)
                 world.sampled.append([backend.device_ordinal for backend in ran])
                 dispatch(_select([backend.limit for backend in ran], call["cfg"]))
                 return memoryview(bytearray(4 * 16 * height * width)).cast(
@@ -201,10 +242,12 @@ class _World:
         @contextmanager
         def managed_grant(weights: object, **call: Any) -> Any:
             grant = _Grant()
+            world.calls_open += 1
             try:
                 yield grant
             finally:
                 grant.open = False
+                world.calls_open -= 1
 
         runtime = SimpleNamespace(
             cuda_visible_device_count=lambda: 2,
@@ -481,6 +524,75 @@ def test_a_call_that_holds_no_lease_is_refused_where_a_grant_of_no_growth_runs(
 
         granted.clear()
         refused_with_nothing_offered()
+
+
+def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ruled 2026-12-24 on #2374: a caller outside any managed call may use a fresh
+    backend no grant was given while no grant is open, and nothing latches the process to
+    managed execution for good. Direct and managed samples alternate here. Each direct
+    one is offered its devices whole and runs; each managed one runs at its own grants;
+    neither is handed a backend the runtime holds to the other. What is not a direct
+    caller stays refused throughout: a call reserved and not granted yet, and a context
+    copied from a managed call that has ended."""
+    world = _World(monkeypatch)
+    grants = {0: 40 * GIB, 1: 40 * GIB}
+    stale: list[contextvars.Context] = []
+
+    def direct(when: str) -> None:
+        world.forget()
+        assert granted_bytes("ram", default=None) is None
+        managed_budgets = [
+            (backend, backend.limit) for backend in world.every if backend.claim == "managed"
+        ]
+        try:
+            world.run(3.5)
+        except REFUSAL as refused:
+            pytest.fail(f"a direct caller {when} was refused: {refused}")
+        assert world.asked[-1] == [CAPACITY, CAPACITY] and world.sampled == [[0, 1]]
+        resized = [
+            (backend.device_ordinal, budget, backend.limit)
+            for backend, budget in managed_budgets
+            if backend.limit != budget
+        ]
+        assert not resized, f"a direct caller {when} resized a managed call's backend: {resized}"
+
+    def managed(when: str) -> None:
+        with ExitStack() as holds:
+            plan_for_invocation(native_memory.plan_reservations, world.invocation(3.5), holds)
+            world.forget()
+            # Reserved and not granted yet: not a direct caller.
+            with pytest.raises(REFUSAL):
+                world.run(3.5)
+            assert CAPACITY not in [budget for offer in world.asked for budget in offer]
+            assert world.sampled == [] and world.opened == []
+            with invocation_grants() as granted:
+                granted["ram"] = GIB
+                granted.update(
+                    {f"vram:cuda:{ordinal}": nbytes for ordinal, nbytes in grants.items()}
+                )
+                try:
+                    world.run(3.5)
+                except REFUSAL as refused:
+                    pytest.fail(f"a managed call {when} was refused: {refused}")
+                stale.append(contextvars.copy_context())
+        _bound_to_the_call(world, [0, 1], grants)
+
+    def a_stale_context_is_refused() -> None:
+        world.forget()
+        with pytest.raises(REFUSAL):
+            stale[-1].run(world.run, 3.5)
+        assert world.sampled == [] and world.opened == [] and world.budgets == []
+
+    direct("before any managed call")
+    managed("after a direct caller")
+    a_stale_context_is_refused()
+    direct("between managed calls")
+    a_stale_context_is_refused()
+    managed("after a direct caller between calls")
+    direct("after the last managed call")
+    a_stale_context_is_refused()
 
 
 def test_a_sample_stays_on_the_devices_its_call_reserved(
