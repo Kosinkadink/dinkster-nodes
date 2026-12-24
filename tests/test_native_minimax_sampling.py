@@ -266,13 +266,18 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
     assert joined["samples"].streams[0][1].shape == (1, 24, 37, 2, 4)
     assert joined["samples"].streams[1][1].shape == (1, 32, 2, 207)
     assert MiniMaxH3Join.execute(previous=source, continuations=[])["LATENT"] == source
-    for data in (v, a):
-        data.flat[0] += 1
-        with pytest.raises(ValueError, match="prefix differs"):
-            MiniMaxH3Join.execute(
-                previous=source, continuation={**target, "samples": streams(v, a)}
-            )
-        data.flat[0] -= 1
+    # A sampler may return the locked values one rounding step away.
+    v[:, :, :2] = np.nextafter(v[:, :, :2], np.float32(np.inf))
+    a[..., :8] = np.nextafter(a[..., :8], np.float32(np.inf))
+    rounded = MiniMaxH3Join.execute(
+        previous=source, continuation={**target, "samples": streams(v, a)}
+    )["LATENT"]
+    assert rounded == result
+    for data in (video, audio):
+        data.flat[-1] += 1
+        with pytest.raises(ValueError, match="does not start from the previous clip"):
+            MiniMaxH3Join.execute(previous={"samples": streams(video, audio)}, continuation=target)
+        data.flat[-1] -= 1
 
 
 def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(monkeypatch):

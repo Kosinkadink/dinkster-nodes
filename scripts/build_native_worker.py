@@ -43,7 +43,7 @@ CATALOGS = {
 
 # Nodes each managed pack adds to its ordinary catalog, and the loader it installs.
 MANAGED = {
-    "minimax": (("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join"), "load_h3"),
+    "minimax": (("ApplyMiniMaxH3ControlLatent",), "load_h3"),
     "flux": ((), "load_flux"),
 }
 
