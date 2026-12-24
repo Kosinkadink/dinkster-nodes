@@ -11,10 +11,11 @@ one-device one.
 
 With `--managed` every stage is a call that is planned, granted and executed the way a
 worker that manages memory runs it. The same handle then samples on two devices, one,
-two, one (the second device granted nothing) and two again, each call under its own
-grant, and a call that was granted one device is refused the other. A process is one
-or the other: a model loaded without a grant cannot run under one. Both modes print
-the digest of each sample, so one run can be compared with the other.
+two, the first alone (the second taken by another job), two, the second alone (the
+first taken), two again and once more with no growth granted on either, each call
+under its own grant, and a call that was left one device is refused the other. A
+process is one or the other: a model loaded without a grant cannot run under one. Both
+modes print the digest of each sample, so one run can be compared with the other.
 """
 
 from __future__ import annotations
@@ -64,27 +65,43 @@ def digest(samples: torch.Tensor) -> str:
     return hashlib.sha256(samples.contiguous().numpy().tobytes()).hexdigest()[:16]
 
 
+def taken_by_another_job(ordinal: int) -> int:
+    """Reclaim what the pool holds on device `ordinal`, as a worker does before it
+    gives the device to another job, and return the bytes the pool still holds there."""
+    backend = native_memory.native_pool._shared.get(ordinal)
+    if backend is None:
+        return 0
+    backend.reclaim_vram(backend.allocated_vmm_bytes)
+    return int(backend.allocated_vmm_bytes)
+
+
 @contextmanager
-def worker_call(invocation: object, withheld: tuple[str, ...] = ()) -> Iterator[list[str]]:
+def worker_call(
+    invocation: object, taken: tuple[str, ...] = (), *, grow: bool = True
+) -> Iterator[dict[str, int]]:
     """One call as a worker that manages memory runs it: the handle plans it, each
-    device it reserved is granted whole except the `withheld` ones, which are granted
-    nothing, and the call runs inside. Yields the devices the call reserved."""
+    device it reserved is granted its free room, and the call runs inside. A `taken`
+    device is first emptied for another job and granted nothing. Without `grow` no
+    device is granted room beyond what the pool holds on it. Yields the bytes the pool
+    held on each device the call reserved when it was granted."""
     capacity = import_module("dinkster_runtime").cuda_device_capacity
+    for device in taken:
+        taken_by_another_job(int(device.rsplit(":", 1)[1]))
     with ExitStack() as holds, invocation_grants() as granted:
         requests = plan_for_invocation(
             native_memory.plan_reservations, cast(InvocationView, invocation), holds
         )
-        devices = []
+        held = {}
         for request in requests:
             if request.residency == "ram":
                 granted[request.residency] = request.nbytes
                 continue
-            devices.append(request.residency)
+            held[request.residency] = request.reusable_bytes or 0
             # The device grant is room to grow: the device less what the pool holds.
             ordinal = int(request.residency.rsplit(":", 1)[1])
-            room = max(0, capacity(ordinal) - (request.reusable_bytes or 0))
-            granted[request.residency] = 0 if request.residency in withheld else room
-        yield sorted(devices)
+            room = max(0, capacity(ordinal) - held[request.residency])
+            granted[request.residency] = room if grow and request.residency not in taken else 0
+        yield dict(sorted(held.items()))
 
 
 def planned(handle: object) -> SimpleNamespace:
@@ -132,8 +149,8 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
         )["samples"]
 
     def unassigned_device() -> str:
-        """Sample on two devices with the resident sampler inside a call that was
-        granted one, and return the runtime's refusal."""
+        """Sample on both devices with the resident sampler inside a call that was
+        left one, and return the runtime's refusal."""
 
         def missing() -> Any:
             raise AssertionError("Expected the resident Flux sampler")
@@ -149,41 +166,46 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
                 steps=1,
                 cfg=3.5,
                 sampler="euler",
-                granted_devices=2,
+                backends=[native_memory.native_pool._shared[ordinal] for ordinal in (0, 1)],
             )
         except RuntimeError as refused:
             return str(refused)
         raise SystemExit("A call that was granted one device sampled on two")
 
-    second = "vram:cuda:1"
-    calls: tuple[tuple[str, Any, float, tuple[str, ...], int], ...] = (
-        ("two devices, CFG 3.5", two, 3.5, (), 2),
-        ("two devices, CFG 1", two, 1.0, (), 1),
-        ("two devices again, CFG 3.5", two, 3.5, (), 2),
-        ("second device granted nothing, CFG 3.5", two, 3.5, (second,), 1),
-        ("two devices a third time, CFG 3.5", two, 3.5, (), 2),
-        (FALLBACK, ring, 3.5, (), 2),
-        ("one device, CFG 3.5", one, 3.5, (), 1),
+    first, second = "vram:cuda:0", "vram:cuda:1"
+    no_growth = "no growth on either device, CFG 3.5"
+    calls: tuple[tuple[str, Any, float, tuple[str, ...], list[int]], ...] = (
+        ("two devices, CFG 3.5", two, 3.5, (), [0, 1]),
+        ("two devices, CFG 1", two, 1.0, (), [0]),
+        ("two devices again, CFG 3.5", two, 3.5, (), [0, 1]),
+        ("second device taken by another job, CFG 3.5", two, 3.5, (second,), [0]),
+        ("two devices a third time, CFG 3.5", two, 3.5, (), [0, 1]),
+        ("first device taken by another job, CFG 3.5", two, 3.5, (first,), [1]),
+        ("two devices a fourth time, CFG 3.5", two, 3.5, (), [0, 1]),
+        # Each device runs within the replica it holds.
+        (no_growth, two, 3.5, (), [0, 1]),
+        (FALLBACK, ring, 3.5, (), [0, 1]),
+        ("one device, CFG 3.5", one, 3.5, (), [0]),
     )
     outputs: dict[str, torch.Tensor] = {}
     for label, model, cfg, withheld, expected in calls:
-        with worker_call(sample_call(model, cfg), withheld) as reserved:
+        with worker_call(sample_call(model, cfg), withheld, grow=label != no_growth) as held:
             outputs[label] = sample(model, cfg, args.steps)
             message, data = logs[-1]
             record = {
                 "case": label,
-                "reserved": reserved,
+                "held_when_granted": held,
                 "ran_on": data["deviceOrdinals"],
                 "split": data["actualSplit"],
                 "sha256": digest(outputs[label]),
                 "log": message,
             }
             if withheld:
-                record["second_device"] = unassigned_device()
+                record["both_devices"] = unassigned_device()
             print(json.dumps(record), flush=True)
-        if len(data["deviceOrdinals"]) != expected:
-            raise SystemExit(f"Expected {expected} devices for: {label}")
-        if withheld and "not assigned" not in record["second_device"]:
+        if sorted(data["deviceOrdinals"]) != expected:
+            raise SystemExit(f"Expected devices {expected} for: {label}")
+        if withheld and "not assigned" not in record["both_devices"]:
             raise SystemExit("Expected the refusal to name the unassigned device")
     single = outputs["one device, CFG 3.5"]
     same = {

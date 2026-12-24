@@ -1,4 +1,11 @@
-"""A native sample runs on the devices the runtime chooses from what the worker grants."""
+"""A native sample runs on the devices the runtime chooses from what the worker grants.
+
+Each call is reserved, granted and sampled as a worker that manages memory runs it, with
+the engine's own grants (`invocation_grants`). The runtime is a stand-in whose choice
+follows `select_ranks` in dinkster-runtime for a model without a sequence split: the
+devices granted enough for the whole model run the sample, or, when none is, those
+granted as much as the one granted the most, whatever order they are offered in.
+"""
 
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -11,56 +18,90 @@ import torch
 from dinkster_api.v1 import InvocationView, LocalAssetRef
 from dinkster_flux import native as flux
 from dinkster_memory import resident
-from dinkster_memory.reservations import plan_for_invocation
+from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_models.device_routing import apply_model_preferences
 from dinkster_pack_helpers import native_memory, native_ranks
 
 GIB = 1 << 30
-SMALL = "GPU 1's memory grant keeps too little of the model on it"
+# Bytes of the whole model, as the stand-in selection knows them.
+WHOLE = 20 * GIB
 ONE = "each step needs one prediction"
+NO_SPLIT = "this model has no sequence split"
+
+
+def _small(ordinal):
+    return f"GPU {ordinal}'s memory grant keeps too little of the model on it"
 
 
 class _Ranks(NamedTuple):
     ranks: int
     split: str
     reason: str
+    devices: tuple[int, ...]
 
 
-def _choose(budgets, cfg):
-    """The runtime's rule for a model without a sequence split, as far as these calls go."""
-    if cfg == 1:
-        return _Ranks(1, "single", ONE if len(budgets) > 1 else "")
-    if len(budgets) > 1 and budgets[1] < GIB:
-        return _Ranks(1, "single", SMALL)
-    return _Ranks(min(len(budgets), 2), "guidance" if len(budgets) > 1 else "single", "")
+def _choose(budgets, cfg, strategy="auto", ordinals=None):
+    """The runtime's choice among devices granted `budgets`, by their places."""
+    ordinals = ordinals or list(range(len(budgets)))
+    if not any(budgets):
+        raise RuntimeError("No offered device was granted memory for the model")
+    enough = min(max(budgets), WHOLE)
+    roomy = [place for place, granted in enumerate(budgets) if granted >= enough]
+    wanted = 1 if cfg == 1 else 2
+    devices = tuple(roomy[:wanted])
+    small = next((place for place in range(len(budgets)) if place not in roomy), None)
+    reasons = [] if strategy == "auto" else [NO_SPLIT]
+    if len(devices) < len(budgets):
+        if small is not None and (small < devices[-1] or wanted > len(roomy)):
+            reasons.append(_small(ordinals[small]))
+        else:
+            reasons.append(ONE)
+    split = "single" if len(devices) == 1 else "guidance"
+    return _Ranks(len(devices), split, "; ".join(reasons), devices)
 
 
 @pytest.fixture
 def worker(monkeypatch):
-    """A worker with two 48 GiB cards whose grants the test sets."""
+    """A worker with two 48 GiB cards."""
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     pool = native_memory.NativePoolConsumer()
     for module in (native_memory, native_ranks, flux):
         monkeypatch.setattr(module, "native_pool", pool)
+    # `asked` is the budgets each selection was offered in GiB, `opened` every backend
+    # opened and `assigned` every device a call's grant was given, with its GiB,
+    # `ranks` the sampler's devices after each replica it added, `samples` the devices,
+    # split and negative prompt of each sample, and `logs` each dispatch line and its data.
     state = SimpleNamespace(
-        grants={}, asked=[], opened=[], assigned=[], replicas=[], samples=[], logs=[]
+        asked=[],
+        opened=[],
+        assigned=[],
+        ranks=[],
+        samples=[],
+        logs=[],
+        loaded=[],
+        backends={},
+        grant=None,
     )
     monkeypatch.setattr(
-        native_memory, "granted_bytes", lambda device, default: state.grants.get(device, default)
+        flux, "report_log", lambda level, text, data: state.logs.append((text, data))
     )
-    monkeypatch.setattr(flux, "report_log", lambda level, text, data: state.logs.append(text))
 
     class Backend:
         _handle = object()
-        allocated_vmm_bytes = 0
 
         def __init__(self, budget_gib, device_ordinal):
             self.device_ordinal = device_ordinal
+            self.allocated_vmm_bytes = 0
+            state.backends[device_ordinal] = self
             state.opened.append((device_ordinal, round(budget_gib)))
 
         def set_host_reclaimer(self, reclaim):
             pass
+
+        @staticmethod
+        def idle_context_bytes(ordinal):
+            return 0
 
         def pool_residency(self):
             return dict(
@@ -79,14 +120,14 @@ def worker(monkeypatch):
         required = persistent = 0
 
         def loaded(self, model):
-            pass
+            state.loaded.append(model)
 
         def assign(self, backend, limit):
             state.assigned.append((backend.device_ordinal, limit // GIB))
 
     class Sampler:
         def __init__(self, path, *, backends, grant):
-            self.backends = backends
+            self.backends = tuple(backends)
             self.bound = grant
 
         def bind(self, grant):
@@ -94,24 +135,29 @@ def worker(monkeypatch):
 
         def ensure_backends(self, backends, grant):
             assert grant is self.bound
-            state.replicas.append([b.device_ordinal for b in backends])
-            self.backends = backends
+            added = tuple(b for b in backends if not any(b is held for held in self.backends))
+            self.backends += added
+            if added:
+                state.ranks.append([b.device_ordinal for b in self.backends])
 
         def mapped_bytes_by_rank(self):
             return [0] * len(self.backends)
 
-        def sample(self, positive, negative, *, height, width, dispatch, **call):
+        def sample(self, positive, negative, *, height, width, dispatch, backends, **call):
             assert self.bound is state.grant, "each call binds its own grant before it samples"
-            state.samples.append((call["granted_devices"], call["strategy"], negative is not None))
-            # The sampler chooses again from the devices it was granted.
-            dispatch(_choose([48 * GIB] * call["granted_devices"], call["cfg"]))
+            assert all(any(b is held for held in self.backends) for b in backends)
+            ordinals = [b.device_ordinal for b in backends]
+            state.samples.append((ordinals, call["strategy"], negative is not None))
+            # The sampler takes the first of the devices it is granted that its split uses.
+            taken = _choose([48 * GIB] * len(backends), call["cfg"], call["strategy"])
+            dispatch(taken)
             return memoryview(bytearray(4 * 16 * height * width)).cast("f", (1, 16, height, width))
 
-    def sampling_ranks(weights, budgets, steps, cfg, shapes, *, strategy):
+    def sampling_ranks(weights, budgets, steps, cfg, shapes, *, strategy, ordinals):
         assert [w["kind"] for w in weights] == ["flux1.diffusion"] and steps == 4
         assert [list(shape) for shape in shapes] == [[1, 16, 8, 12]]
         state.asked.append([budget // GIB for budget in budgets])
-        return _choose(budgets, cfg)
+        return _choose(budgets, cfg, strategy, ordinals)
 
     @contextmanager
     def managed_grant(weights, **call):
@@ -133,10 +179,7 @@ def worker(monkeypatch):
     return state
 
 
-def _sample(worker, model, cfg, grants):
-    """Plan, grant and sample as the worker does; return the devices that were reserved."""
-    latent = {"samples": torch.zeros(1, 16, 8, 12)}
-    prompt = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
+def _invocation(model, cfg):
     invocation = SimpleNamespace(
         node_type="dinkster.sampling.k_sampler",
         inputs={
@@ -150,74 +193,196 @@ def _sample(worker, model, cfg, grants):
         },
     )
     assert isinstance(invocation, InvocationView)
+    return invocation
+
+
+def _run(model, cfg):
+    """The node's own work: one sample of the model."""
+    prompt = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
+    sampled = model.sample_native(
+        latent={"samples": torch.zeros(1, 16, 8, 12)},
+        positive=prompt,
+        negative=prompt,
+        seed=1,
+        steps=4,
+        cfg=cfg,
+        sampler="euler",
+    )
+    assert tuple(sampled["samples"].shape) == (1, 16, 8, 12)
+
+
+def _forget(worker):
+    """Clears what was recorded, and keeps what is resident."""
     for record in (
         worker.asked,
         worker.opened,
         worker.assigned,
-        worker.replicas,
+        worker.ranks,
         worker.samples,
         worker.logs,
+        worker.loaded,
     ):
         record.clear()
-    worker.grants.clear()
+
+
+def _sample(worker, model, cfg, grants):
+    """One call as the worker runs it: reserved, granted `grants` GiB on each reserved
+    device by ordinal, then sampled. Returns the ordinals it reserved."""
+    _forget(worker)
     with ExitStack() as holds:
-        requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
-        reserved = sorted(r.residency for r in requests if r.residency.startswith("vram:"))
-        worker.grants.update({"ram": GIB, **{device: grants[device] for device in reserved}})
-        sampled = model.sample_native(
-            latent=latent,
-            positive=prompt,
-            negative=prompt,
-            seed=1,
-            steps=4,
-            cfg=cfg,
-            sampler="euler",
+        requests = plan_for_invocation(
+            native_memory.plan_reservations, _invocation(model, cfg), holds
         )
-    assert tuple(sampled["samples"].shape) == (1, 16, 8, 12)
+        reserved = sorted(
+            int(request.residency.rsplit(":", 1)[1])
+            for request in requests
+            if request.residency.startswith("vram:")
+        )
+        with invocation_grants() as granted:
+            granted["ram"] = GIB
+            granted.update({f"vram:cuda:{ordinal}": grants[ordinal] * GIB for ordinal in reserved})
+            _run(model, cfg)
     return reserved
 
 
-def test_flux_splits_cfg_across_the_devices_it_is_granted(worker):
-    grants = {"vram:cuda:0": 40 * GIB, "vram:cuda:1": 30 * GIB}
+@pytest.fixture
+def model():
     single = flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux"))
-    model = apply_model_preferences(single, max_gpus=2)
+    return apply_model_preferences(single, max_gpus=2)
+
+
+def test_flux_splits_cfg_across_the_devices_it_is_granted(worker, model):
+    grants = {0: 40, 1: 30}
     assert model.native_host_plan().devices == 2
 
-    assert _sample(worker, model, 3.5, grants) == ["vram:cuda:0", "vram:cuda:1"]
+    assert _sample(worker, model, 3.5, grants) == [0, 1]
     # Offered whole to plan the reservation and to explain it, then at the grants.
     assert worker.asked == [[48, 48], [48, 48], [40, 30]]
-    assert worker.opened == [(0, 40), (1, 30)] and worker.replicas == [[0, 1]]
+    assert worker.opened == [(0, 40), (1, 30)] and worker.ranks == [[0, 1]]
     assert worker.assigned == [(0, 40), (1, 30)]
-    assert worker.samples == [(2, "auto", True)]
-    assert worker.logs == ["Rust Flux: euler, 2 of 2 allowed GPUs, split CFG, CFG 3.5."]
+    assert worker.samples == [([0, 1], "auto", True)]
+    assert worker.logs[0][0] == "Rust Flux: euler, 2 of 2 allowed GPUs, split CFG, CFG 3.5."
+    assert worker.logs[0][1]["deviceOrdinals"] == [0, 1]
+    # The call tells its admission what it loaded.
+    assert [type(loaded).__name__ for loaded in worker.loaded] == ["Sampler"]
 
     # One prediction a step reserves one device, and says so.
-    assert _sample(worker, model, 1.0, grants) == ["vram:cuda:0"]
-    assert worker.samples == [(1, "auto", False)] and not worker.replicas
+    assert _sample(worker, model, 1.0, grants) == [0]
+    assert worker.samples == [([0], "auto", False)] and not worker.ranks
     assert worker.assigned == [(0, 40)], "the call's grant is given only the device it uses"
-    assert worker.logs == [f"Rust Flux: euler, 1 of 2 allowed GPUs, single GPU ({ONE}), CFG 1."]
+    assert worker.logs[0][0] == (
+        f"Rust Flux: euler, 1 of 2 allowed GPUs, single GPU ({ONE}), CFG 1."
+    )
 
     # The loaded replica is used again when the next sample splits.
-    assert _sample(worker, model, 3.5, grants) == ["vram:cuda:0", "vram:cuda:1"]
-    assert worker.samples == [(2, "auto", True)] and not worker.opened
+    assert _sample(worker, model, 3.5, grants) == [0, 1]
+    assert worker.samples == [([0, 1], "auto", True)] and not worker.opened
     assert worker.assigned == [(0, 40), (1, 30)]
 
-    assert _sample(worker, single, 3.5, grants) == ["vram:cuda:0"]
-    assert worker.samples == [(1, "auto", True)]
-    assert worker.logs == ["Rust Flux: euler, 1 of 1 allowed GPUs, single GPU, CFG 3.5."]
+    single = flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux"))
+    assert _sample(worker, single, 3.5, grants) == [0]
+    assert worker.samples == [([0], "auto", True)]
+    assert worker.logs[0][0] == "Rust Flux: euler, 1 of 1 allowed GPUs, single GPU, CFG 3.5."
 
 
-def test_a_device_that_is_granted_too_little_is_left_out_and_never_opened(worker):
-    model = apply_model_preferences(
-        flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux")), max_gpus=2, strategy="ring"
+@pytest.mark.parametrize("less", [10, 0], ids=["too_small", "nothing"])
+@pytest.mark.parametrize("usable", [0, 1], ids=["first_usable", "second_usable"])
+def test_the_device_that_holds_the_model_runs_the_sample_whichever_ordinal_it_has(
+    worker, model, usable, less
+):
+    """Both devices are reserved, and another job leaves one of them less than the model
+    needs. The sample runs on the other alone, and the one left out is never opened or
+    given to the call."""
+    other = 1 - usable
+    assert _sample(worker, model, 3.5, {usable: 40, other: less}) == [0, 1]
+    assert worker.asked[-1] == [40, less] if usable == 0 else [less, 40]
+    assert worker.opened == [(usable, 40)] and worker.assigned == [(usable, 40)]
+    assert worker.samples == [([usable], "auto", True)] and not worker.ranks
+    text, data = worker.logs[0]
+    assert text == f"Rust Flux: euler, 1 of 2 allowed GPUs, single GPU ({_small(other)}), CFG 3.5."
+    assert data["deviceOrdinals"] == [usable] and data["actualSplit"] == "single"
+
+    # With both granted whole again, the sampler adds the other device and splits.
+    assert _sample(worker, model, 3.5, {0: 40, 1: 40}) == [0, 1]
+    assert worker.opened == [(other, 40)] and worker.assigned == [(0, 40), (1, 40)]
+    assert worker.ranks == [[usable, other]]
+    assert worker.samples == [([0, 1], "auto", True)]
+    assert worker.logs[0][1]["deviceOrdinals"] == [0, 1]
+
+    # And it goes back to the one device that holds the model, in either place.
+    assert _sample(worker, model, 3.5, {usable: less, other: 40}) == [0, 1]
+    assert worker.samples == [([other], "auto", True)]
+    assert not worker.opened and worker.assigned == [(other, 40)]
+
+
+def test_a_ring_request_runs_split_cfg_as_its_fallback_and_says_so(worker, model):
+    ring = apply_model_preferences(model, strategy="ring")
+    assert _sample(worker, ring, 3.5, {0: 40, 1: 40}) == [0, 1]
+    assert worker.samples == [([0, 1], "ring", True)]
+    text, data = worker.logs[0]
+    assert text == (
+        "Rust Flux: euler, 2 of 2 allowed GPUs, split CFG "
+        f"(fallback for requested ring: {NO_SPLIT}), CFG 3.5."
     )
-    # The second card was reserved, and another job took all of it before the grant.
-    reserved = _sample(worker, model, 3.5, {"vram:cuda:0": 40 * GIB, "vram:cuda:1": 0})
-    assert reserved == ["vram:cuda:0", "vram:cuda:1"]
-    assert worker.asked[-1] == [40, 0]
-    assert worker.opened == [(0, 40)] and not worker.replicas
-    assert worker.assigned == [(0, 40)]
-    assert worker.samples == [(1, "ring", True)]
-    assert worker.logs == [
-        f"Rust Flux: euler, 1 of 2 allowed GPUs, single GPU (requested ring: {SMALL}), CFG 3.5."
-    ]
+    assert (data["preferredSplit"], data["actualSplit"]) == ("ring", "guidance")
+
+    assert _sample(worker, ring, 3.5, {0: 40, 1: 0}) == [0, 1]
+    assert worker.samples == [([0], "ring", True)]
+    assert worker.logs[0][0] == (
+        "Rust Flux: euler, 1 of 2 allowed GPUs, single GPU "
+        f"(fallback for requested ring: {NO_SPLIT}; {_small(1)}), CFG 3.5."
+    )
+
+
+@pytest.mark.parametrize("cfg", [3.5, 1.0], ids=["guided", "one_prediction"])
+def test_a_call_granted_nothing_with_nothing_resident_is_refused(worker, model, cfg):
+    with pytest.raises(MemoryError, match="No native memory was granted"):
+        _sample(worker, model, cfg, {0: 0, 1: 0})
+    assert not (worker.opened or worker.assigned or worker.samples)
+
+
+def test_no_growth_on_a_device_that_holds_reusable_bytes_runs_within_them(worker, model):
+    """A grant of zero is zero growth. A device whose backend holds bytes the call can
+    reuse is offered at those bytes, and one that holds nothing is left out."""
+    _sample(worker, model, 3.5, {0: 40, 1: 40})
+    worker.backends[1].allocated_vmm_bytes = 8 * GIB
+    assert _sample(worker, model, 3.5, {0: 0, 1: 0}) == [0, 1]
+    assert worker.asked[-1] == [0, 8]
+    assert worker.samples == [([1], "auto", True)]
+    assert worker.assigned == [(1, 8)] and not worker.opened
+
+    # Held alike on both, they split within what they hold.
+    worker.backends[0].allocated_vmm_bytes = 8 * GIB
+    assert _sample(worker, model, 3.5, {0: 0, 1: 0}) == [0, 1]
+    assert worker.samples == [([0, 1], "auto", True)]
+    assert worker.assigned == [(0, 8), (1, 8)]
+
+    for backend in worker.backends.values():
+        backend.allocated_vmm_bytes = 0
+    with pytest.raises(MemoryError):
+        _sample(worker, model, 3.5, {0: 0, 1: 0})
+    assert not (worker.assigned or worker.samples)
+
+
+def test_a_call_that_reserved_devices_and_holds_no_grant_is_not_a_direct_caller(worker, model):
+    """A worker reserves a call before it admits it, and keeps its plan after its lease
+    ends. In between and afterwards the call is refused, not offered whole devices."""
+    with ExitStack() as holds:
+        plan_for_invocation(native_memory.plan_reservations, _invocation(model, 3.5), holds)
+        _forget(worker)
+        for _ in range(2):
+            with pytest.raises(MemoryError, match="holds no grant"):
+                _run(model, 3.5)
+            assert not (worker.asked or worker.opened or worker.assigned or worker.samples)
+            # Admitted, it runs. Once the lease has ended it is refused again.
+            with invocation_grants() as granted:
+                granted.update({"ram": GIB, "vram:cuda:0": 40 * GIB, "vram:cuda:1": 40 * GIB})
+                _run(model, 3.5)
+            assert worker.samples == [([0, 1], "auto", True)]
+            _forget(worker)
+
+
+def test_a_call_with_no_reservation_is_a_direct_caller_offered_the_devices_whole(worker, model):
+    _run(model, 3.5)
+    assert worker.asked == [[48, 48]] and worker.samples == [([0, 1], "auto", True)]
+    assert worker.opened == [(0, 48), (1, 48)] and not worker.assigned
