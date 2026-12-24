@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from dinkster_api.v1 import (
     FullReleaseResult,
@@ -53,6 +53,9 @@ class HostPlan:
     checkpoint: str | None = None
     # Options the runtime uses to choose how many of the devices sample.
     sampling: Mapping[str, object] | None = None
+    # Roles of the sampled latent's streams in the model's order, for a latent with
+    # several. The runtime reads the sample's size from their shapes.
+    streams: tuple[str, ...] = ()
     # A resident the call loads beside the weights unless it is already there.
     companion: tuple[str, int] | None = None
 
@@ -74,9 +77,18 @@ class ManagedGrant(Protocol):
     def assign(self, backend: Any, nbytes: int) -> int: ...
 
 
+# Devices in runner order: a count names the first of them, a sequence their ordinals.
+type Devices = int | Sequence[int]
+
+
+def _ordinals(devices: Devices) -> tuple[int, ...]:
+    return tuple(range(devices)) if isinstance(devices, int) else tuple(devices)
+
+
 @dataclass
 class _NativePlan:
-    devices: int
+    # Ordinals of the devices reserved for the call.
+    devices: tuple[int, ...]
     initial: dict[int, int]
     backends: dict[int, NativeBackend]
     grant: ManagedGrant
@@ -108,9 +120,34 @@ def _plan() -> _NativePlan | None:
     return plan if plan is not None and plan.live else None
 
 
-def planned_device_count() -> int | None:
-    """Number of devices in runner order reserved for this call, or None for direct calls."""
-    plan = _plan()
+def _call_plan() -> _NativePlan | None:
+    """The plan of the call a worker that manages memory is running, or None for a
+    direct caller.
+
+    A managed call has both a plan and grants. One without the other is refused before
+    a backend is opened or resized: a call that planned no native weights must not run
+    on device memory the pool happens to hold, and a call that reserved devices and was
+    not admitted yet, or whose lease has ended, must not be handed them whole as a
+    direct caller is.
+    """
+    plan = _layout.get()
+    managed = granted_bytes("ram", default=None) is not None
+    if (managed and plan is None) or (plan is not None and not plan.live):
+        raise MemoryError(
+            "This worker manages memory and the call planned no native weights, "
+            "so no native model can be loaded or run for it"
+        )
+    if plan is not None and not managed:
+        raise MemoryError(
+            "This call reserved native memory and holds no grant for it, "
+            "so no native model can be loaded or run for it"
+        )
+    return plan
+
+
+def reserved_devices() -> tuple[int, ...] | None:
+    """Ordinals of the devices reserved for this call, or None for a direct caller."""
+    plan = _call_plan()
     return plan.devices if plan is not None else None
 
 
@@ -191,10 +228,10 @@ class NativePoolConsumer:
         return reclaim
 
     @contextmanager
-    def use_devices(self, count: int) -> Generator[None, None, None]:
+    def use_devices(self, using: Devices) -> Generator[None, None, None]:
         # A node can refill its entire budget between kernels. A competing
         # worker cannot take those pages until this node stops using its grant.
-        devices = tuple(f"vram:cuda:{i}" for i in range(count))
+        devices = tuple(f"vram:cuda:{i}" for i in _ordinals(using))
         with self._reclaim_lock, self._lock:
             self._active.update(devices)
             peer = device_reclaimer()
@@ -327,6 +364,16 @@ class NativePoolConsumer:
         return context[1].idle_context_bytes(ordinal) if context else 0
 
     def device_budget(self, ordinal: int) -> int | None:
+        """The bytes this call may map on device ``ordinal``, or None for a direct
+        caller. A device the call can map nothing on is refused."""
+        limit = self.device_limit(ordinal)
+        if limit == 0:
+            raise MemoryError(f"No native memory available on vram:cuda:{ordinal}")
+        return limit
+
+    def device_limit(self, ordinal: int) -> int | None:
+        """``device_budget`` for a caller that chooses among its devices: zero for a
+        device that was granted no growth and holds nothing the call can reuse."""
         device = f"vram:cuda:{ordinal}"
         grant = granted_bytes(device, default=None)
         if grant is None:
@@ -337,18 +384,16 @@ class NativePoolConsumer:
         if plan is None:
             held = self._reusable(ordinal)
         else:
-            if not 0 <= ordinal < plan.devices:
+            if ordinal not in plan.devices:
                 raise MemoryError(f"Device outside the native allocation plan: {device}")
             if ordinal not in plan.initial:
                 plan.initial[ordinal] = self._reusable(ordinal)
             held = plan.initial[ordinal]
-        limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
-        if not limit:
-            raise MemoryError(f"No native memory available on {device}")
-        return limit
+        return min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
 
-    def backends(self, count: int) -> tuple[tuple[Any, ...], ManagedGrant | None]:
-        """Apply this invocation's grants even when the model is already resident.
+    def backends(self, devices: Devices) -> tuple[tuple[Any, ...], ManagedGrant | None]:
+        """Open ``devices`` in the order given and apply this invocation's grants to
+        them, even when the model is already resident.
 
         Also returns the call's grant when the worker manages the call, and None for a
         direct caller. A managed call loads and binds every model with the grant, and
@@ -357,20 +402,12 @@ class NativePoolConsumer:
         checkpoint a block at a time, and the runtime keeps a host copy of a block while
         the host has memory for it.
 
-        A managed call that planned no native weights has no grant: it is refused here,
-        before a backend is opened or resized, instead of running on device memory the
-        pool happens to hold. So is a context copied from a call that has ended.
+        A managed call needs both its plan and its grants (``_call_plan``): without
+        either it is refused here, before a backend is opened or resized.
         """
         runtime = import_module("dinkster_runtime")
-        plan = _plan()
-        grant = None
-        if granted_bytes("ram", default=None) is not None:
-            if plan is None:
-                raise MemoryError(
-                    "This worker manages memory and the call planned no native weights, "
-                    "so no native model can be loaded or run for it"
-                )
-            grant = plan.grant
+        plan = _call_plan()
+        grant = plan.grant if plan is not None else None
 
         def acquire(ordinal: int) -> Any:
             # Text and frame encoders in a reference node spend one grant.
@@ -401,14 +438,14 @@ class NativePoolConsumer:
             self.track(backend, shared=True)
             return backend
 
-        return tuple(acquire(i) for i in range(count)), grant
+        return tuple(acquire(ordinal) for ordinal in _ordinals(devices)), grant
 
     def requests(
         self,
         key: str,
         weights: Weights,
         *,
-        devices: int = 1,
+        devices: Devices = 1,
         extra_ram: int = 0,
         schedule: tuple[int, str] | None = None,
         checkpoint: str | None = None,
@@ -434,13 +471,14 @@ class NativePoolConsumer:
             model = self._pin_sibling(key, checkpoint)
         encoder = self._pin_weights(vision_key) if vision_key is not None else None
         runtime = import_module("dinkster_runtime")
+        ordinals = _ordinals(devices)
         # The grant is the call's host admission and names the weights it may load.
         grant: ManagedGrant = hold_for_invocation(
             runtime.managed_grant(
                 [dict(item) for item in weights],
                 models=tuple(m for m in (model, encoder) if m is not None),
                 factors=factors,
-                ranks=devices,
+                ranks=len(ordinals),
                 extra=extra_ram,
                 schedule=schedule,
                 vision=encoder is not None,
@@ -448,13 +486,13 @@ class NativePoolConsumer:
                 latent=latent,
             )
         )
-        hold_for_invocation(_device_plan(_NativePlan(devices, {}, {}, grant)))
+        hold_for_invocation(_device_plan(_NativePlan(ordinals, {}, {}, grant)))
         working_set = grant.persistent
         # The call must be able to allocate this much. Host copies beyond it belong to
         # the runtime, which keeps them while the host has memory and sheds them here.
         requests = [ReservationRequest("ram", grant.required)]
         capacity = runtime.cuda_device_capacity
-        for ordinal in range(devices):
+        for ordinal in ordinals:
             device = f"vram:cuda:{ordinal}"
             held = self._reusable(ordinal)
             total = capacity(ordinal)
@@ -586,6 +624,57 @@ class NativePoolConsumer:
 native_pool = NativePoolConsumer()
 
 
+def native_runtime() -> Any:
+    """The runtime module, imported on first use so that packs load without it."""
+    return import_module("dinkster_runtime")
+
+
+class OfferedRanks(NamedTuple):
+    """The devices a sample runs on, by ordinal in rank order, its split, and why the
+    requested split or some offered devices are not used."""
+
+    devices: tuple[int, ...]
+    split: str
+    reason: str
+
+    @property
+    def ranks(self) -> int:
+        return len(self.devices)
+
+
+def offered_ranks(
+    plan: HostPlan,
+    steps: int,
+    cfg: float,
+    shapes: Sequence[Sequence[int]],
+    budgets: Mapping[int, int] | None = None,
+) -> OfferedRanks:
+    """The runtime's choice of devices and split for a sample of ``plan``.
+
+    ``budgets`` are the bytes each offered device may map, by ordinal. Without them
+    each of the model's devices is offered whole, as before any is reserved. The same
+    devices are chosen whatever order they are offered in.
+    """
+    runtime = native_runtime()
+    if budgets is None:
+        budgets = {
+            ordinal: runtime.cuda_device_capacity(ordinal) for ordinal in range(plan.devices)
+        }
+    ordinals = sorted(budgets)
+    chosen = runtime.sampling_ranks(
+        [dict(item) for item in plan.weights],
+        [budgets[ordinal] for ordinal in ordinals],
+        steps,
+        cfg,
+        shapes,
+        ordinals=ordinals,
+        **(plan.sampling or {}),
+    )
+    # Places among the offered devices, in rank order.
+    places: Sequence[int] = chosen.devices
+    return OfferedRanks(tuple(ordinals[place] for place in places), chosen.split, chosen.reason)
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     name = {
         "dinkster.conditioning.clip_text_encode": "clip",
@@ -608,23 +697,24 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     if not isinstance(cfg, (float, int)) or type(steps) is not int or not isinstance(sampler, str):
         raise ValueError("Invalid native sampling plan")
     # The call samples from this latent and no other: the runtime holds it to the shape
-    # of each stream, or of the one tensor of a latent that has no streams.
-    described = invocation.inputs["latent_image"].meta
-    streams = described.get("stream_shapes")
-    latent: object = streams or described.get("shape")
-    if not latent:
-        raise ValueError("Missing native latent shape")
-    devices = plan.devices
-    if devices > 1:
-        if not isinstance(streams, Mapping) or not streams:
-            raise ValueError("Missing native latent stream shapes")
-        runtime = import_module("dinkster_runtime")
-        devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-            devices, steps, cfg, **(plan.sampling or {}), **streams
+    # of each of the model's streams by role, or of the one tensor of a latent that has
+    # no streams.
+    meta = invocation.inputs["latent_image"].meta
+    latent: object = meta.get("shape")
+    shapes: list[object] = [latent]
+    if plan.streams:
+        found = meta.get("stream_shapes")
+        streams: Mapping[str, object] = (
+            cast("Mapping[str, object]", found) if isinstance(found, Mapping) else {}
         )
-    # The native sampler copies the text it runs into the host pool, and the runtime
-    # works out what the copies come to from what each stream is here. At a CFG of one
-    # the sampler is handed no negative, which may then be anything and is not described.
+        by_role = {role: streams.get(role) for role in plan.streams}
+        latent, shapes = by_role, list(by_role.values())
+    if not all(isinstance(shape, list) for shape in shapes):
+        raise ValueError("Missing native latent shapes")
+    devices: tuple[int, ...] = (0,)
+    if plan.devices > 1:
+        devices = offered_ranks(plan, steps, cfg, cast("list[list[int]]", shapes)).devices
+    # At CFG one the sampler receives no negative stream.
     conditioning: dict[str, object] = {
         "cfg": float(cfg),
         "positive": _conditioning_stream(invocation.inputs["positive"]),
