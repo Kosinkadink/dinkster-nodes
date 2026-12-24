@@ -19,8 +19,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib import import_module
+from importlib.metadata import version
 from typing import Any, NamedTuple, Protocol, cast
 
+from dinkster_api import v1 as engine_api
 from dinkster_api.v1 import (
     FullReleaseResult,
     InvocationView,
@@ -134,6 +136,26 @@ def _plan() -> _NativePlan | None:
     return plan if plan is not None and plan.live else None
 
 
+def _grant_report() -> Callable[[], bool]:
+    """The engine's report of whether the call running here holds a grant.
+
+    Only a call the worker manages asks for it. An engine build without the report
+    cannot tell a call that reserved devices and was not admitted from an admitted one,
+    and nothing here stands in for it: such an install is refused by name, first when a
+    call is planned, before anything is admitted, opened or sampled.
+    """
+    report = getattr(engine_api, "has_grant", None)
+    if report is None:
+        raise RuntimeError(
+            f"The installed Dinkster engine (dinkster-api {version('dinkster-api')}) "
+            "does not report whether a call holds a memory grant "
+            "(dinkster_api.v1.has_grant), so a worker that manages memory cannot plan "
+            "or run native models with it. Install the engine build these packs are "
+            "paired with"
+        )
+    return cast("Callable[[], bool]", report)
+
+
 def _call_plan() -> _NativePlan | None:
     """The plan of the call a worker that manages memory is running, or None for a
     direct caller.
@@ -152,10 +174,7 @@ def _call_plan() -> _NativePlan | None:
             "This worker manages memory and the call planned no native weights, "
             "so no native model can be loaded or run for it"
         )
-    # Only managed native calls require the grant-presence API.
-    from dinkster_api.v1 import has_grant
-
-    if not has_grant():
+    if not _grant_report()():
         raise MemoryError(
             "This call reserved native memory and holds no grant for it, "
             "so no native model can be loaded or run for it"
@@ -501,7 +520,11 @@ class NativePoolConsumer:
         part of ``extra_ram``. ``latent`` is the shape of the latent a sampling call
         starts from, or of each of its streams by role. The runtime refuses the call a
         sample of another schedule or from another latent.
+
+        An engine that cannot report a call's grant is refused here (``_grant_report``),
+        before the runtime opens a grant for the call.
         """
+        _grant_report()
         model = self._pin_weights(key, checkpoint)
         # Only this handle's ranks hold its adapter factors.
         factors = () if model is None else (model,)

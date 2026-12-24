@@ -44,14 +44,41 @@ uv run --script scripts/build_native_worker.py /tmp/native-packs
 UV_PROJECT_ENVIRONMENT=.venv-native uv sync --locked --only-group native-worker --python 3.12
 uv pip install --python .venv-native/bin/python "$RUNTIME_WHEEL" /tmp/native-packs/*.whl
 uv pip check --python .venv-native/bin/python
-.venv-native/bin/python -I -c 'from dinkster_api.v1 import device_reclaimer; import dinkster_minimax, dinkster_runtime, tokenizers'
+.venv-native/bin/python -I -c 'from dinkster_api.v1 import device_reclaimer, has_grant; import dinkster_minimax, dinkster_runtime, tokenizers'
 ```
 
-Keep the engine and API at the locked revision. Two development builds report
-0.0.21, but only the paired build provides `device_reclaimer`. Dependency
-resolution accepts both. The import check rejects the incompatible build
-before worker startup. Verify the hook in the first eligible release before
-using a published version in place of the lock.
+The engine and API must be the build these packs are paired with. A worker
+that manages memory asks the engine whether a call holds a grant
+(`dinkster_api.v1.has_grant`, first in Kosinkadink/Dinkster 8dc14032). The
+import check rejects a build without it before worker startup, and a worker
+started anyway refuses each native call by name when it plans it, before
+anything is admitted or sampled. Direct callers, who plan nothing, are not
+affected.
+
+When the locked release lacks an API the import check names, build the
+engine's own development wheels from the paired commit and install them over
+the locked ones before the two checks. In a clean checkout of the engine at
+that commit, with new output paths:
+
+```sh
+uv run --no-project --python 3.12 scripts/download_frontend.py --output /tmp/engine-frontend.zip
+uv run --no-project --python 3.12 --with packaging==26.2 -m scripts.build_release --frontend-artifact /tmp/engine-frontend.zip --output /tmp/engine-wheels
+```
+
+Then, here:
+
+```sh
+(cd /tmp/engine-wheels && sha256sum -c SHA256SUMS)
+uv pip install --python .venv-native/bin/python /tmp/engine-wheels/*.whl
+```
+
+`release-manifest.json` beside the wheels names the commit they were built
+from. Never publish these wheels or lock them. Dependency resolution cannot
+tell paired builds apart: two development builds have reported one version
+while only one of them provided `device_reclaimer`, and a build numbered like
+a paired one can lack `has_grant`. Only the import check tells. Verify it in
+the first eligible release before using a published version in place of the
+lock.
 
 Prepare the four installed pack catalogs and serve them in one isolated
 worker group with `require_catalog=True`. This keeps model and encoder handles
