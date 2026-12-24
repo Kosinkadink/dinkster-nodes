@@ -133,14 +133,15 @@ def main() -> int:
 
     model = NativeFluxModel(_asset(args.diffusion)) if args.diffusion is not None else None
 
-    def sample_call(text: Any) -> SimpleNamespace:
+    def sample_call(text: Any, pooled: Any) -> SimpleNamespace:
+        prompt = [[text, {"pooled_output": pooled}]]
         return SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
                 "model": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: model),
                 "steps": SimpleNamespace(resolve=lambda: args.steps),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
-                "positive": SimpleNamespace(meta={"storage_bytes": text.numel() * 4}),
+                "positive": SimpleNamespace(meta={}, resolve=lambda: prompt),
                 "latent_image": SimpleNamespace(meta={"shape": [1, 16, 64, 64]}),
             },
         )
@@ -229,7 +230,7 @@ def main() -> int:
 
     sampled = None
     if model is not None:
-        call = sample_call(first)
+        call = sample_call(first, first_pooled)
         with _call(None, call, device_bytes):
             report["unplanned_sample"] = _refused(
                 MemoryError, "planned no native", lambda: sample(first, first_pooled)

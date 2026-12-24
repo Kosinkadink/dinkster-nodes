@@ -1,5 +1,6 @@
 """Native conditioning and AV latents cross the standard sampling nodes."""
 
+import math
 import os
 import subprocess
 import sys
@@ -7,7 +8,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 import numpy as np
 import pytest
@@ -76,7 +77,7 @@ def _copied(call):
     copy of each text stream it was told the sampler runs."""
     told = call.get("conditioning") or {}
     streams = [stream for name, stream in told.items() if name != "cfg"]
-    return call["extra"] + sum(stream["storage_bytes"] for stream in streams)
+    return call["extra"] + sum(4 * math.prod(stream["shape"]) for stream in streams)
 
 
 def _admissions(required=50, persistent=300):
@@ -328,6 +329,9 @@ def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(mon
     models = (base, first, apply(base, "first", 1.0), stack, reverse)
     assert len({m.native_host_plan().key for m in models}) == len(models)
 
+    stored = native.PayloadBinding("text", (1, 1, 5120), "F32", native._SPACE, bytes(20480))
+    prompt = native.make_conditioning_carrier(native._text_record(stored), (stored,))
+
     def request(cfg):
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
@@ -337,8 +341,8 @@ def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(mon
                 "steps": SimpleNamespace(resolve=lambda: 4),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
                 "latent_image": SimpleNamespace(meta={"stream_shapes": {"video": [], "audio": []}}),
-                "positive": SimpleNamespace(meta={"storage_bytes": 20}),
-                "negative": SimpleNamespace(meta={"storage_bytes": 20}),
+                "positive": SimpleNamespace(meta={}, resolve=lambda: prompt),
+                "negative": SimpleNamespace(meta={}, resolve=lambda: prompt),
             },
         )
         assert isinstance(invocation, InvocationView)
@@ -362,7 +366,7 @@ def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(mon
         assert call["extra"] == 0
         return call["ranks"], call["conditioning"], call["models"], call["factors"]
 
-    text = {"storage_bytes": 20}
+    text = {"shape": [1, 1, 5120], "dtype": "F32", "tags": 1}
     unguided = {"cfg": 1.0, "positive": text}
     guided = {"cfg": 3.0, "positive": text, "negative": text}
     assert (request(1), request(3)) == ((1, unguided, (), ()), (2, guided, (), ()))
@@ -519,7 +523,11 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     handle = SimpleNamespace(
         _dinkster_reservation_plan="native",
         native_host_plan=lambda: native_memory.HostPlan(
-            "sampler", weights, devices=2, sampling={"windows": {}}
+            "sampler",
+            weights,
+            devices=2,
+            sampling={"windows": {}},
+            text=lambda value: native_memory.TextStream({"shape": value}),
         ),
     )
 
@@ -532,7 +540,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
                 "latent_image": SimpleNamespace(meta={"shape": [1, 16, 8, 12]}),
                 "cfg": SimpleNamespace(resolve=lambda: 1.0),
-                "positive": SimpleNamespace(meta={"storage_bytes": 20}),
+                "positive": SimpleNamespace(meta={}, resolve=lambda: [1, 5]),
             },
         )
         assert isinstance(invocation, InvocationView)
@@ -808,8 +816,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                 "steps": SimpleNamespace(resolve=lambda: 2),
                 "sampler_name": SimpleNamespace(resolve=lambda: "res_multistep"),
                 "latent_image": SimpleNamespace(meta=latent_storage_meta(latent)),
-                "positive": SimpleNamespace(meta={"storage_bytes": 24}),
-                "negative": SimpleNamespace(meta={"storage_bytes": 36}),
+                "positive": SimpleNamespace(meta={}, resolve=lambda: positive),
+                "negative": SimpleNamespace(meta={}, resolve=lambda: negative),
             },
         )
         if negative is None:
@@ -822,7 +830,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                 or (cfg == 3 and negative is not None)
                 or model.strategy == "sequence"
             )
-            expected = (0 if loads else 120) + (24 if cfg == 1 or negative is None else 60)
+            # One copy of the text of each stream the sampler runs, whatever else the
+            # prompt is stored with.
+            run = (positive,) if cfg == 1 or negative is None else (positive, negative)
+            texts = [native._text_stream(prompt).facts["shape"] for prompt in run]
+            copied = sum(4 * math.prod(cast("list[int]", shape)) for shape in texts)
+            expected = (0 if loads else 120) + copied
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
         # A direct caller samples with no reservation, and is offered the model's devices.
         offered.clear()

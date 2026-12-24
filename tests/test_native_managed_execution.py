@@ -3,14 +3,22 @@ a call that planned them."""
 
 import contextvars
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from importlib import import_module
+from math import prod
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
-from dinkster_api.v1 import InvocationView, LocalAssetRef
+from dinkster_api.v1 import InvocationView, LocalAssetRef, obtain_resident
 from dinkster_flux import native as flux
+from dinkster_inference_wire.conditioning import ConditioningSet, PayloadReference
+from dinkster_inference_wire.conditioning_wire import (
+    PayloadBinding,
+    ResidentConditioningCarrier,
+    make_conditioning_carrier,
+)
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
@@ -280,22 +288,47 @@ def test_a_call_that_reserved_native_memory_gets_no_model_that_runs_under_no_gra
     ask()
 
 
-def _stored(nbytes):
-    """Conditioning that arrives with the size it was stored at."""
-    return SimpleNamespace(meta={"storage_bytes": nbytes})
+def _value(value):
+    """A conditioning input as the planner sees it."""
+    return SimpleNamespace(meta={}, resolve=lambda: value)
 
 
-def _resident(tensor):
-    """Conditioning that is still a tensor in the worker and carries no stored size."""
-    return SimpleNamespace(meta={}, resolve=lambda: [[tensor, {}]])
+# An input the planner must not read.
+_UNREAD = SimpleNamespace(meta={"storage_bytes": 12})
+
+
+def _flux_prompt(rows, dtype=torch.float32, **metadata):
+    text = torch.zeros(1, rows, 4096, dtype=dtype)
+    return [[text, {"pooled_output": torch.zeros(1, 768), **metadata}]]
+
+
+def _h3_carrier(rows, guides=(), references=()):
+    """A MiniMax H3 prompt as the native encoder stores it: the text, and frame guides
+    and reference latents of the given shapes."""
+    text = PayloadBinding("text", (1, rows, 5120), "F32", minimax._SPACE, bytes(rows * 20480))
+    passed = [
+        PayloadBinding(
+            f"latent-{index}", shape, "F32", minimax._FRAME_SPACE, bytes(4 * prod(shape))
+        )
+        for index, shape in enumerate((*guides, *references))
+    ]
+    refs = [PayloadReference(binding.reference_id) for binding in passed]
+    (record,) = minimax._text_record(text).records
+    metadata = (
+        (minimax._GUIDES, tuple((0, ref) for ref in refs[: len(guides)])),
+        (minimax._REFERENCES, tuple(refs[len(guides) :])),
+    )
+    record = replace(record, extension_metadata=metadata)
+    return make_conditioning_carrier(ConditioningSet((record,)), (text, *passed))
 
 
 _IMAGE = {"shape": [1, 16, 96, 128], "storage_bytes": 786432}
+_FLUX = _value(_flux_prompt(2))
 
 
-def _sampling(cfg, positive, negative, latent=_IMAGE, streams=()):
+def _sampling(cfg, positive, negative, latent=_IMAGE, streams=(), text=flux._text_stream):
     weights = ({"kind": "flux1.diffusion", "path": Path("flux")},)
-    plan = native_memory.HostPlan("sampler", weights, streams=streams)
+    plan = native_memory.HostPlan("sampler", weights, streams=streams, text=text)
     model = SimpleNamespace(native_host_plan=lambda: plan)
     inputs = {
         "model": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: model),
@@ -310,61 +343,123 @@ def _sampling(cfg, positive, negative, latent=_IMAGE, streams=()):
     return SimpleNamespace(node_type="dinkster.sampling.k_sampler", inputs=inputs)
 
 
-_HALF = torch.zeros(1, 2, 3, dtype=torch.float16)
+_FLUX_TEXT = {"shape": [1, 2, 4096], "dtype": "F32"}
+_H3_TEXT = {"shape": [1, 2, 5120], "dtype": "F32", "tags": 2}
+_GUIDE, _PICTURE = (1, 24, 1, 2, 2), (1, 24, 3, 2, 2)
 
 
 @pytest.mark.parametrize(
-    ("cfg", "positive", "negative", "told"),
+    ("text", "cfg", "positive", "negative", "told", "python_bytes"),
     [
-        (1.0, _stored(20), None, {"cfg": 1.0, "positive": {"storage_bytes": 20}}),
-        # At a CFG of one the node hands the sampler no negative, whatever is wired.
-        (1.0, _stored(20), _stored(0), {"cfg": 1.0, "positive": {"storage_bytes": 20}}),
+        # A guidance value is no CFG: at a CFG of one the sampler is handed no negative,
+        # whatever is wired, and the negative is not read.
         (
-            7.0,
-            _stored(20),
-            _stored(12),
-            {"cfg": 7.0, "positive": {"storage_bytes": 20}, "negative": {"storage_bytes": 12}},
+            flux._text_stream,
+            1.0,
+            _flux_prompt(2, guidance=3.5),
+            _UNREAD,
+            {"positive": _FLUX_TEXT},
+            0,
         ),
-        # A tensor still in the worker has no stored size: the runtime is told its shape.
+        # Python copies a text it holds in half precision to float32 for the runtime.
         (
+            flux._text_stream,
             7.0,
-            _resident(_HALF),
-            _stored(12),
-            {"cfg": 7.0, "positive": {"shape": [1, 2, 3]}, "negative": {"storage_bytes": 12}},
+            _flux_prompt(2),
+            _value(_flux_prompt(3, torch.float16)),
+            {"positive": _FLUX_TEXT, "negative": {"shape": [1, 3, 4096], "dtype": "F16"}},
+            3 * 4096 * 4,
+        ),
+        # A serialized prompt is read from its text, not from the bytes the whole of it
+        # is stored in, and the guides and references it carries are named one by one.
+        (
+            minimax._text_stream,
+            1.0,
+            _h3_carrier(2, guides=[_GUIDE], references=[_PICTURE, _GUIDE]),
+            None,
+            {"positive": {**_H3_TEXT, "latents": [96, 288, 96]}},
+            0,
         ),
         (
-            7.0,
-            _stored(20),
-            _resident(_HALF),
-            {"cfg": 7.0, "positive": {"storage_bytes": 20}, "negative": {"shape": [1, 2, 3]}},
+            minimax._text_stream,
+            3.0,
+            _h3_carrier(2),
+            _value(_h3_carrier(5)),
+            {"positive": _H3_TEXT, "negative": {"shape": [1, 5, 5120], "dtype": "F32", "tags": 5}},
+            0,
+        ),
+        # The same text as a tensor still in the worker is the same stream to the
+        # runtime. Python copies it into the form the sampler reads.
+        (
+            minimax._text_stream,
+            1.0,
+            [[torch.zeros(1, 2, 5120), {"pooled_output": None}]],
+            None,
+            {"positive": _H3_TEXT},
+            2 * 5120 * 4,
+        ),
+        (
+            minimax._text_stream,
+            1.0,
+            ResidentConditioningCarrier([[torch.zeros(1, 2, 5120), {"pooled_output": None}]]),
+            None,
+            {"positive": _H3_TEXT},
+            2 * 5120 * 4,
         ),
     ],
-    ids=["unguided", "unguided_negative_wired", "guided", "resident_positive", "resident_negative"],
+    ids=["flux_guidance", "flux_cfg", "h3_stored", "h3_stored_cfg", "h3_tensor", "h3_resident"],
 )
-def test_a_sampling_call_tells_the_runtime_what_each_text_stream_is_and_adds_none_up(
-    worker, cfg, positive, negative, told
+def test_a_sampling_call_tells_the_runtime_the_exact_text_of_each_stream_it_runs(
+    worker, text, cfg, positive, negative, told, python_bytes
 ):
-    with _managed_call(native_memory.plan_reservations, _sampling(cfg, positive, negative)):
+    call = _sampling(cfg, _value(positive), negative, text=text)
+    with _managed_call(native_memory.plan_reservations, call):
         (grant,) = worker.grants
-        assert grant.call["conditioning"] == told
-        # What the sampler's copies come to is the runtime's to work out.
-        assert grant.call["extra"] == 0
+        assert grant.call["conditioning"] == {"cfg": cfg, **told}
+        # What the sampler's copies come to is the runtime's to work out. The caller's
+        # own bytes are only the copies Python makes.
+        assert grant.call["extra"] == python_bytes
 
 
 @pytest.mark.parametrize(
-    ("cfg", "positive", "negative"),
-    [(1.0, _stored(0), None), (7.0, _stored(20), _stored(0)), (7.0, _stored(True), _stored(12))],
-    ids=["positive", "negative", "not_a_size"],
+    ("text", "cfg", "positive", "negative", "refusal"),
+    [
+        (None, 1.0, _flux_prompt(2), None, "Missing native conditioning description"),
+        (flux._text_stream, 1.0, _flux_prompt(2, torch.int64), None, "cannot be held as"),
+        (flux._text_stream, 7.0, _flux_prompt(2), _flux_prompt(2, mask=1), "one plain text prompt"),
+        (minimax._text_stream, 1.0, [[torch.zeros(2, 5120), {}]], None, "Qwen3-VL text"),
+        (minimax._text_stream, 3.0, _h3_carrier(2), object(), "Expected one text conditioning"),
+    ],
+    ids=["no_description", "integers", "masked_negative", "h3_rows_only", "h3_not_conditioning"],
 )
 def test_a_text_stream_the_sampler_runs_that_cannot_be_described_is_refused_before_admission(
-    worker, cfg, positive, negative
+    worker, text, cfg, positive, negative, refusal
 ):
+    negative = None if negative is None else _value(negative)
     with (
-        pytest.raises(ValueError, match="Missing native conditioning size"),
-        _managed_call(native_memory.plan_reservations, _sampling(cfg, positive, negative)),
+        pytest.raises(ValueError, match=refusal),
+        _managed_call(
+            native_memory.plan_reservations, _sampling(cfg, _value(positive), negative, text=text)
+        ),
     ):
         pass
     assert not worker.grants
+
+
+def test_a_tokenizer_python_holds_is_charged_to_the_call_that_loads_it_and_to_no_other(worker):
+    """The MiniMax H3 encoder's tokenizer is a Python object. The call that has to load
+    it counts its bytes as the caller's own; a call that finds it resident pins it and
+    counts nothing. Neither call names it among the weights the runtime holds."""
+    planner, invocation, _, declared = _minimax_encode()
+    clip = invocation.inputs["clip"].resolve()
+    assert clip.tokenizer_size > 0
+    with _managed_call(planner, invocation):
+        (missed,) = worker.grants
+        assert (missed.weights, missed.call["extra"]) == ([declared], clip.tokenizer_size)
+        obtain_resident(clip.tokenizer_key, object, ram_bytes=lambda _: clip.tokenizer_size)
+    with _managed_call(planner, invocation):
+        hit = worker.grants[-1]
+        assert (hit.weights, hit.call["extra"]) == ([declared], 0)
 
 
 _AV = ("video", "audio")
@@ -385,7 +480,7 @@ _STREAMS = {"video": [1, 24, 7, 30, 52], "audio": [1, 32, 2, 11]}
 def test_a_sampling_call_names_the_schedule_and_latent_the_runtime_holds_it_to(
     worker, streams, latent, told
 ):
-    call = _sampling(1.0, _stored(20), None, latent, streams)
+    call = _sampling(1.0, _FLUX, None, latent, streams)
     with _managed_call(native_memory.plan_reservations, call):
         (grant,) = worker.grants
         assert grant.call["latent"] == told
@@ -406,7 +501,7 @@ def test_a_sampling_call_names_the_schedule_and_latent_the_runtime_holds_it_to(
 def test_a_sampling_call_whose_latent_has_no_shape_is_refused_before_admission(
     worker, streams, latent
 ):
-    call = _sampling(1.0, _stored(20), None, latent, streams)
+    call = _sampling(1.0, _FLUX, None, latent, streams)
     with (
         pytest.raises(ValueError, match="Missing native latent shapes"),
         _managed_call(native_memory.plan_reservations, call),

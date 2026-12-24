@@ -43,7 +43,11 @@ from dinkster_inference_wire.conditioning_wire import (
     make_conditioning_carrier,
 )
 from dinkster_models.device_routing import apply_model_preferences
-from dinkster_pack_helpers.conditioning import single_text_conditioning
+from dinkster_pack_helpers.conditioning import (
+    element_type,
+    single_text_conditioning,
+    worker_conditioning,
+)
 from dinkster_pack_helpers.declaration_types import (
     ASSET,
     AUDIO,
@@ -56,7 +60,7 @@ from dinkster_pack_helpers.declaration_types import (
 )
 from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
-from dinkster_pack_helpers.native_memory import HostPlan, native_pool
+from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
@@ -188,6 +192,46 @@ def _native_text(value: object) -> ConditioningCarrier:
     data = text.detach().cpu().float().numpy().tobytes()
     binding = PayloadBinding("text", tuple(text.shape), "F32", _SPACE, data)
     return make_conditioning_carrier(_text_record(binding), (binding,))
+
+
+def _text_stream(value: object) -> TextStream:
+    """What the sampler is handed of one prompt: its text, a tag for every row of it, and
+    each frame guide and reference latent the prompt carries, by its number of values.
+    Nothing of the prompt is copied to read them."""
+    value = worker_conditioning(value)
+    if not isinstance(value, ConditioningCarrier):
+        text, _ = single_text_conditioning(value)
+        if text.ndim != 3:
+            raise ValueError("Expected MiniMax H3 Qwen3-VL text embeddings")
+        # `_native_text` copies a tensor's text into a carrier for the sampler to read.
+        return TextStream(
+            {"shape": list(text.shape), "dtype": element_type(text), "tags": text.shape[1]},
+            int(text.numel()) * 4,
+        )
+    if len(value.conditioning.records) != 1:
+        raise ValueError("Expected one MiniMax H3 text conditioning")
+    record = value.conditioning.records[0]
+    shapes = {b.reference_id: (b.shape, b.dtype) for b in value.bindings}
+    metadata = dict(record.extension_metadata)
+    guides = metadata.get(_GUIDES, ())
+    references = metadata.get(_REFERENCES, ())
+    if not isinstance(guides, tuple) or not isinstance(references, tuple):
+        raise ValueError("Unsupported MiniMax H3 conditioning metadata")
+    passed = [*(guide[-1] if isinstance(guide, tuple) and guide else None for guide in guides)]
+    latents: list[int] = []
+    for reference in (*passed, *references):
+        found = shapes.get(reference.id) if isinstance(reference, PayloadReference) else None
+        if found is None:
+            raise ValueError("Invalid MiniMax H3 conditioning reference")
+        latents.append(math.prod(found[0]))
+    text = shapes.get(record.channels[0][1].reference.id)
+    if text is None or len(text[0]) != 3:
+        raise ValueError("Expected one MiniMax H3 text conditioning")
+    shape, dtype = text
+    facts: dict[str, object] = {"shape": list(shape), "dtype": dtype, "tags": shape[1]}
+    if latents:
+        facts["latents"] = latents
+    return TextStream(facts)
 
 
 def _tags(rows: int, spans: tuple[Any, ...]) -> bytes:
@@ -718,6 +762,7 @@ class _Model:
             checkpoint=_checkpoint(self.weights),
             sampling={"windows": self.windows, "strategy": self.strategy},
             streams=("video", "audio"),
+            text=_text_stream,
         )
 
     def with_native_context(

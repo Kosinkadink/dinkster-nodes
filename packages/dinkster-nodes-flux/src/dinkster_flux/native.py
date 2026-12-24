@@ -23,9 +23,14 @@ from dinkster_api.v1 import (
     materialize_latent,
     report_log,
 )
-from dinkster_pack_helpers.conditioning import single_text_conditioning
+from dinkster_pack_helpers.conditioning import (
+    element_type,
+    float32_copy_bytes,
+    single_text_conditioning,
+    worker_conditioning,
+)
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
-from dinkster_pack_helpers.native_memory import HostPlan, native_pool
+from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
@@ -83,7 +88,8 @@ def _tensor(view: memoryview[float]) -> Any:
     return import_module("torch").from_numpy(import_module("numpy").asarray(view))
 
 
-def _prompt(value: object) -> tuple[memoryview[float], memoryview[float], float]:
+def _prompt_tensors(value: object) -> tuple[Any, Any, float]:
+    """The text and pooled tensors of one plain prompt, and its guidance."""
     text, metadata = single_text_conditioning(value)
     pooled = metadata.get("pooled_output")
     guidance = metadata.get("guidance", _DEFAULT_GUIDANCE)
@@ -100,7 +106,22 @@ def _prompt(value: object) -> tuple[memoryview[float], memoryview[float], float]
             "Native Flux sampling requires one plain text prompt with a guidance value, "
             "without masks, schedules, references or controls"
         )
-    return _floats(text[0]), _floats(pooled[0]), float(guidance)
+    return text, pooled, float(guidance)
+
+
+def _prompt(value: object) -> tuple[memoryview[float], memoryview[float], float]:
+    text, pooled, guidance = _prompt_tensors(value)
+    return _floats(text[0]), _floats(pooled[0]), guidance
+
+
+def _text_stream(value: object) -> TextStream:
+    """What the sampler is handed of one prompt. The runtime counts its copy of the
+    pooled vector with the text; the copies `_floats` makes of either are Python's."""
+    text, pooled, _ = _prompt_tensors(worker_conditioning(value))
+    return TextStream(
+        {"shape": list(text.shape), "dtype": element_type(text)},
+        float32_copy_bytes(text) + float32_copy_bytes(pooled),
+    )
 
 
 @dataclass(frozen=True)
@@ -163,6 +184,7 @@ class NativeFluxModel:
             ({"kind": "flux1.diffusion", "path": self.weights.local_path()},),
             devices=self.devices,
             sampling={"strategy": self.strategy},
+            text=_text_stream,
         )
 
     def sample_native(
