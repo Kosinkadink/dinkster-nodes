@@ -785,10 +785,9 @@ def test_the_text_encoder_h3_runs_managed_is_served_in_a_call_that_planned_it(
             self.backend = backend
             loaded.append(self)
 
-        def bind(self, grant: object) -> None:
-            pass
-
-        def encode_buffer(self, tokens: list[int]) -> memoryview[float]:
+        def encode_buffer(self, tokens: list[int], grant: object = None) -> memoryview[float]:
+            # The call passes the grant it runs under.
+            assert grant is not None
             return memoryview(bytes(24)).cast("f", (2, 3))
 
     world.runtime.DinksterQwen3VlEncoder = Encoder

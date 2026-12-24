@@ -174,23 +174,18 @@ class _World:
             return backend
 
         class Sampler:
-            """Loads and runs without a grant for a caller outside managed calls. Given
-            one, it runs only while the grant last bound to it is open, as the runtime
-            does."""
+            """Loads and runs without a grant for a caller outside managed calls. Loaded
+            under one, it runs each call only under the open grant that call passes, as
+            the runtime does: a load binds none, and a grant passed for one call starts
+            no later one."""
 
             def __init__(
                 self, path: object, *, backends: tuple[_Backend, ...], grant: _Grant | None = None
             ) -> None:
                 self.backends = backends
-                self.grant = grant
                 self.managed = grant is not None
                 if grant is None:
                     without_a_grant(backends)
-
-            def bind(self, grant: _Grant) -> None:
-                if not self.managed:
-                    raise RuntimeError("A model loaded without a grant takes no grant")
-                self.grant = grant
 
             def ensure_backends(
                 self, backends: tuple[_Backend, ...], grant: _Grant | None = None
@@ -210,13 +205,21 @@ class _World:
                 height: int,
                 width: int,
                 dispatch: Callable[[_Ranks], None],
+                grant: _Grant | None = None,
                 **call: Any,
             ) -> memoryview[float]:
-                if self.grant is not None and not self.grant.open:
-                    raise RuntimeError("The grant bound to this model has closed")
                 ran = call["backends"]
                 if not self.managed:
+                    if grant is not None:
+                        raise RuntimeError("A model loaded without a grant takes no grant")
                     without_a_grant(ran)
+                elif grant is None:
+                    raise RuntimeError(
+                        "This model runs under managed execution: no grant was bound to it "
+                        "for a call on this thread"
+                    )
+                elif not grant.open:
+                    raise RuntimeError("The grant bound to this model has closed")
                 world.sampled.append([backend.device_ordinal for backend in ran])
                 dispatch(_select([backend.limit for backend in ran], call["cfg"]))
                 return memoryview(bytearray(4 * 16 * height * width)).cast(
