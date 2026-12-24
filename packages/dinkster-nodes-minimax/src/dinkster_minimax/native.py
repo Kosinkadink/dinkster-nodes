@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
 from importlib.util import find_spec
+from inspect import signature
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -65,6 +66,7 @@ _SPACE = "minimax_h3.qwen3_vl"
 _GUIDES = "dinkster-minimax/keyframes"
 _CONTROLS = "dinkster-minimax/control-hints"
 _REFERENCES = "dinkster-minimax/references"
+_PRUNE = "dinkster-minimax/video-prune-ratio"
 _AUDIO_SPACE = "minimax_h3.audio"
 _VISION = "dinkster-minimax/vision-spans"
 _FRAME_SPACE = "minimax_h3.video"
@@ -107,6 +109,13 @@ def _key(purpose: str, asset: Asset, adapters: Adapters = ()) -> str:
 def _checkpoint(asset: Asset) -> str | None:
     # A digest can resolve to another path, which does not share packed weights.
     return _key("diffusion", asset) if isinstance(asset, LocalAssetRef) else None
+
+
+def _runtime_takes_video_references() -> bool:
+    # The runtime gained video reference latents and their pruning together, so the
+    # sampler's pruning argument marks both.
+    sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+    return "positive_prune_ratio" in signature(sampler.sample_av).parameters
 
 
 def _engine(
@@ -203,6 +212,7 @@ def _conditioning(
     bytes,
     tuple[memoryview[float], ...],
     tuple[memoryview[float], ...],
+    float,
 ]:
     if not isinstance(value, ConditioningCarrier) or len(value.conditioning.records) != 1:
         raise ValueError("Expected one MiniMax H3 text conditioning")
@@ -223,7 +233,7 @@ def _conditioning(
     references = metadata.get(_REFERENCES, ())
     spans = metadata.get(_VISION, ())
     if (
-        metadata.keys() - {_GUIDES, _VISION, _REFERENCES, _CONTROLS}
+        metadata.keys() - {_GUIDES, _VISION, _REFERENCES, _CONTROLS, _PRUNE}
         or not isinstance(references, tuple)
         or not isinstance(guides, tuple)
         or not isinstance(spans, tuple)
@@ -255,20 +265,25 @@ def _conditioning(
         if (
             item.space == _FRAME_SPACE
             and len(item.shape) == 5
-            and item.shape[:3] == (1, 24, 1)
+            and item.shape[:2] == (1, 24)
+            and item.shape[2] > 0
             and not audio
         ):
             images.append(memoryview(item.data).cast("f", item.shape))
         elif item.space == _AUDIO_SPACE and len(item.shape) == 4 and item.shape[:3] == (1, 32, 2):
             audio.append(memoryview(item.data).cast("f", item.shape))
         else:
-            raise ValueError("Expected MiniMax H3 image references followed by stereo audio")
+            raise ValueError("Expected MiniMax H3 visual references followed by stereo audio")
+    prune = metadata.get(_PRUNE, 0.0)
+    if not isinstance(prune, float) or not 0 <= prune <= 0.95:
+        raise ValueError("Invalid MiniMax H3 video prune ratio")
     return (
         memoryview(binding.data).cast("f", binding.shape[1:]),
         tuple(frames),
         _tags(binding.shape[1], spans),
         tuple(images),
         tuple(audio),
+        prune,
     )
 
 
@@ -303,7 +318,9 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     runtime = import_module("dinkster_runtime")
     frame_plan = None
     if not image_prompt or any(
-        name.startswith("ref_images.") if reference else name in ("first_frame", "last_frame")
+        name.startswith(("ref_images.", "ref_videos."))
+        if reference
+        else name in ("first_frame", "last_frame")
         for name in invocation.inputs
     ):
         if asset is None:
@@ -349,7 +366,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     )
 
 
-def guide_pixels(pixels: Any, height: int, width: int, *, center: bool) -> Any:
+def resized_rgb(pixels: Any, height: int, width: int, *, center: bool) -> Any:
     import numpy as np
     from PIL import Image
 
@@ -363,12 +380,21 @@ def guide_pixels(pixels: Any, height: int, width: int, *, center: bool) -> Any:
     y = max(0, round((h - h * ((w / h) / (width / height))) / 2))
     crop = pixels[0, y : h - y, x : w - x, :3] if center else pixels[0, :, :, :3]
     rgb = Image.fromarray(np.clip(crop * 255.0, 0, 255).astype(np.uint8))
-    resized = rgb.resize((width, height), Image.Resampling.LANCZOS)
-    frame = np.ascontiguousarray(np.asarray(resized, dtype=np.float32).transpose(2, 0, 1))
+    return np.asarray(rgb.resize((width, height), Image.Resampling.LANCZOS))
+
+
+def _guide_values(rgb: Any) -> Any:
+    import numpy as np
+
+    frame = np.ascontiguousarray(np.moveaxis(rgb, -1, -3), dtype=np.float32)
     frame /= 255.0
     frame *= 2.0
     frame -= 1.0
     return frame
+
+
+def guide_pixels(pixels: Any, height: int, width: int, *, center: bool) -> Any:
+    return _guide_values(resized_rgb(pixels, height, width, center=center))
 
 
 def _encode_guide(asset: Asset, frame: Any) -> EncodedLatentTensor:
@@ -492,7 +518,7 @@ def _vision_patches(frame: Any) -> tuple[int, int, memoryview[float]]:
 
     # Qwen merges 2x2 groups of 16-pixel patches. Resize with half-pixel
     # bilinear coordinates, without the antialias filter used by Pillow.
-    _, h, w = frame.shape
+    h, w = frame.shape[-2:]
     height, width = round(h / 32) * 32, round(w / 32) * 32
     if height * width > 12845056:
         scale = math.sqrt(h * w / 12845056)
@@ -500,21 +526,22 @@ def _vision_patches(frame: Any) -> tuple[int, int, memoryview[float]]:
     elif height * width < 3136:
         scale = math.sqrt(3136 / (h * w))
         height, width = (math.ceil(n * scale / 32) * 32 for n in (h, w))
-    for axis, src, dst in ((2, w, width), (1, h, height)):
+    for axis, src, dst in ((-1, w, width), (-2, h, height)):
         if src == dst:
             continue
         pos = np.maximum((np.arange(dst, dtype=np.float32) + 0.5) * (src / dst) - 0.5, 0)
         lo = pos.astype(np.intp)
-        frac = (pos - lo.astype(np.float32)).reshape((1, dst, 1) if axis == 1 else (1, 1, dst))
+        frac = (pos - lo.astype(np.float32)).reshape((1, dst, 1) if axis == -2 else (1, 1, dst))
         frame = (
             np.take(frame, lo, axis=axis) * (1 - frac)
             + np.take(frame, np.minimum(lo + 1, src - 1), axis=axis) * frac
         )
-    patches = frame.reshape(3, height // 32, 2, 16, width // 32, 2, 16).transpose(
-        1, 4, 2, 5, 0, 3, 6
+    paired = (
+        np.broadcast_to(frame, (2, 3, height, width))
+        .reshape(2, 3, height // 32, 2, 16, width // 32, 2, 16)
+        .transpose(2, 5, 3, 6, 1, 0, 4, 7)
     )
-    paired = np.repeat(patches[..., None, :, :], 2, axis=-3)
-    return height // 16, width // 16, memoryview(paired.reshape(-1, 1536))
+    return height // 16, width // 16, memoryview(np.ascontiguousarray(paired.reshape(-1, 1536)))
 
 
 def image_prompt(
@@ -544,7 +571,13 @@ def reference_prompt(
     prompt: str,
     frames: list[Any],
     audio: EncodedLatentTensor | None,
+    prune_ratio: float = 0.0,
 ) -> ConditioningCarrier:
+    # An older runtime fails before any encoding instead of sampling every reference row.
+    if (prune_ratio or any(f.ndim == 4 for f in frames)) and not _runtime_takes_video_references():
+        if prune_ratio:
+            raise ValueError("The installed dinkster-runtime cannot prune MiniMax H3 references")
+        raise ValueError("The installed dinkster-runtime cannot encode MiniMax H3 video references")
     positive, guides = _encode_pictures(clip, vae, prompt, frames, audio is not None)
     if not guides and audio is None:
         return positive
@@ -556,7 +589,10 @@ def reference_prompt(
         bindings += (PayloadBinding("audio", audio.shape, "F32", _AUDIO_SPACE, audio.data),)
     refs = tuple(PayloadReference(b.reference_id) for b in bindings)
     (record,) = positive.conditioning.records
-    updated = replace(record, extension_metadata=(*record.extension_metadata, (_REFERENCES, refs)))
+    metadata = (*record.extension_metadata, (_REFERENCES, refs))
+    if prune_ratio:
+        metadata = (*metadata, (_PRUNE, prune_ratio))
+    updated = replace(record, extension_metadata=metadata)
     return make_conditioning_carrier(ConditioningSet((updated,)), (*positive.bindings, *bindings))
 
 
@@ -568,14 +604,29 @@ def _encode_pictures(
     tokens: list[int] = []
     images: list[tuple[int, int, int, memoryview[float]]] = []
     spans: list[tuple[int, int]] = []
-    for number, frame in enumerate(frames, 1):
+
+    def vision(frame: Any) -> None:
         h, w, patches = _vision_patches(frame)
-        tokens.extend(clip.tokenize(f"<Picture {number}>: "))
         start = len(tokens)
         images.append((start + 1, h, w, patches))
         tokens.extend([151652, *([151643] * (h * w // 4)), 151653])
         # The DiT treats both vision delimiters as part of the picture.
         spans.append((start, len(tokens)))
+
+    videos = 0
+    for number, frame in enumerate(frames, 1):
+        if frame.ndim == 3:
+            tokens.extend(clip.tokenize(f"<Picture {number}>: "))
+            vision(frame)
+            continue
+        videos += 1
+        tokens.extend(clip.tokenize(f"<Video {videos}>: "))
+        # Qwen pairs samples at 2 fps from H3's 24 fps timeline.
+        samples = frame[::12]
+        for i in range(0, len(samples), 2):
+            j = min(i + 1, len(samples) - 1)
+            tokens.extend(clip.tokenize(f"<{(i + j) / 4:.1f} seconds>"))
+            vision(_guide_values(samples[[i, j]]))
     if has_audio:
         tokens.extend(clip.tokenize("<Audio 1>: "))
     if prompt or not tokens:
@@ -588,7 +639,8 @@ def _encode_pictures(
             tokens, list(_tags(len(tokens), tuple(spans))), images
         )
         images.clear()
-        guides = [_encode_guide(vae, frame) for frame in frames]
+        # Keep video references in RGB bytes until each VAE call.
+        guides = [_encode_guide(vae, _guide_values(f) if f.ndim == 4 else f) for f in frames]
     binding = PayloadBinding("text", (1, *encoded.shape), "F32", _SPACE, encoded.tobytes())
     record = replace(
         _text_record(binding).records[0], extension_metadata=((_VISION, tuple(spans)),)
@@ -723,19 +775,29 @@ class _Model:
         elif any(x.data.count(0) != len(x.data) for x in (video, audio)):
             raise ValueError("Native MiniMax H3 sampling requires empty latents or a masked prefix")
         positive = _native_text(positive)
-        pos, guides, pos_tags, pos_images, pos_audio = _conditioning(
+        pos, guides, pos_tags, pos_images, pos_audio, pos_prune = _conditioning(
             positive, video.shape, self.controls
         )
         if negative is None:
             if cfg != 1:
                 raise ValueError("MiniMax H3 requires negative conditioning for CFG")
-            neg, neg_tags, neg_images, neg_audio = None, b"", (), ()
+            neg, neg_tags, neg_images, neg_audio, neg_prune = None, b"", (), (), 0.0
         else:
-            neg, negative_guides, neg_tags, neg_images, neg_audio = _conditioning(
+            neg, negative_guides, neg_tags, neg_images, neg_audio, neg_prune = _conditioning(
                 _native_text(negative), video.shape
             )
             if negative_guides:
                 raise ValueError("MiniMax H3 frame guides require positive conditioning")
+        if cfg == 1:
+            neg_prune = 0.0
+        # Unpruned requests omit the ratios, which keeps them valid on an older runtime.
+        prune: dict[str, float] = {}
+        if pos_prune or neg_prune:
+            if not _runtime_takes_video_references():
+                raise ValueError(
+                    "The installed dinkster-runtime cannot prune MiniMax H3 references"
+                )
+            prune = {"positive_prune_ratio": pos_prune, "negative_prune_ratio": neg_prune}
         hints = {b.reference_id: b for b in positive.bindings if isinstance(b, PayloadBinding)}
         controls: list[tuple[Path, memoryview[float], float, float, float]] = []
         for control in self.controls:
@@ -830,6 +892,7 @@ class _Model:
                 negative_tags=neg_tags if cfg != 1 else b"",
                 positive_images=pos_images,
                 negative_images=neg_images if cfg != 1 else (),
+                **prune,
                 positive_audio=pos_audio,
                 negative_audio=neg_audio if cfg != 1 else (),
                 progress=progress,

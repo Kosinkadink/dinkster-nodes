@@ -13,6 +13,8 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     Members,
     MultiStreamLatent,
+    Record,
+    assemble_video,
 )
 from dinkster_conditioning.clip import CLIPTextEncode
 from dinkster_inference_wire.conditioning_wire import (
@@ -528,6 +530,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             return memoryview(bytes(24)).cast("f", (2, 3))
 
         def encode_images_buffer(self, ids, tags, images):
+            if len(images) == 3:
+                assert images[-1][:3] == (61, 8, 12)
+                pair = images[-1][3]
+                assert (pair[0, 0], pair[0, 256]) == (-1, 1)
+                assert tags == ([1, 1] + [0] * 26) * 2 + [1] * 4 + [0] * 26 + [1, 1]
+                return memoryview(bytes(len(ids) * 3 * 4)).cast("f", (len(ids), 3))
             assert ids == [1, 2, 151652, *([151643] * 24), 151653] * len(images) + audio_label + [
                 1,
                 2,
@@ -544,6 +552,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     loads = []
     sampled_guides = []
     sampled_images = []
+    sampled_ratios = []
     sampled_audio = []
     sampled_tags = []
     policies = []
@@ -579,7 +588,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         def mapped_bytes_by_rank(self):
             return [45, 32][: len(self.backends)]
 
-        def sample_av(self, pos, neg, **kw):
+        def sample_av(
+            self, pos, neg, *, positive_prune_ratio=None, negative_prune_ratio=None, **kw
+        ):
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
@@ -598,6 +609,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             calls.append(kw["windows"])
             sampled_guides.append([(index, view.tobytes()) for index, view in kw["keyframes"]])
             sampled_images.append([view.tobytes() for view in kw["positive_images"]])
+            sampled_ratios.append((positive_prune_ratio, negative_prune_ratio))
             sampled_audio.append([view.tobytes() for view in kw["positive_audio"]])
             return (
                 memoryview(bytes(4 * 24 * 12 * 8 * 12)).cast("f", (1, 24, 12, 8, 12)),
@@ -751,6 +763,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             self.backend = backend
 
         def encode_buffer(self, pixels):
+            if pixels.ndim == 4:
+                assert pixels.shape == (22, 3, 128, 192)
+                return memoryview(frame.data * 7).cast("f", (1, 24, 7, 8, 12))
             if pixels.shape == (3, 192, 128):
                 return memoryview(portrait.data).cast("f", portrait.shape)
             assert pixels.shape == (3, 128, 192)
@@ -796,11 +811,12 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_tags[-1] == b"\x01\x01" + bytes(26) + b"\x01\x01"
     assert sampled_images[-1] == []
 
-    def reference(videos=(), audio=None):
+    def reference(videos=(), audio=None, optimization=None):
         value = MiniMaxH3ReferenceToVideo.execute(
             clip=clip,
             vae=vae,
             audio_latent=audio,
+            reference_optimization=optimization,
             prompt="clouds",
             width=192,
             height=128,
@@ -827,6 +843,39 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_images[-1] == [frame.data, portrait.data]
     assert sampled_guides[-1] == [(17, frame.data)]
     assert sampled_audio[-1] == []
+    pixels = np.zeros((23, 128, 192, 3), dtype=np.uint8)
+    pixels[12] = 255
+    codec_opsd = Record("CodecOPSD", {"prune_ratio": 0.7})
+    # An unpruned request sends no ratios, so it stays valid on a runtime without them.
+    for source, option, ratios in (
+        (pixels, None, (None, None)),
+        (assemble_video(pixels), codec_opsd, (0.7, 0.0)),
+    ):
+        video_ref = decode_conditioning_carrier(
+            encode_conditioning_carrier(
+                reference((Item("ref_video_0", source),), optimization=option)
+            )
+        )
+        sample(windowed, positive=video_ref)
+        assert sampled_images[-1] == [frame.data, portrait.data, frame.data * 7]
+        assert sampled_audio[-1] == []
+        assert sampled_ratios[-1] == ratios
+
+    class OlderSampler(Sampler):
+        def sample_av(self, pos, neg, **kw):
+            return super().sample_av(pos, neg, **kw)
+
+    with monkeypatch.context() as older:
+        older.setattr(modules["dinkster_runtime"], "DinksterDiffusionSampler", OlderSampler)
+        sample(windowed, positive=ref)
+        assert sampled_images[-1] == [frame.data, portrait.data]
+        assert sampled_ratios[-1] == (None, None)
+        with pytest.raises(ValueError, match="dinkster-runtime cannot prune"):
+            sample(windowed, positive=video_ref)
+        with pytest.raises(ValueError, match="dinkster-runtime cannot prune"):
+            reference(optimization=codec_opsd)
+        with pytest.raises(ValueError, match="dinkster-runtime cannot encode MiniMax H3 video"):
+            reference((Item("ref_video_0", pixels),))
     stereo = EncodedLatentTensor("float32", (1, 32, 2, 7), bytes(range(256)) * 7)
     audio_label.append(3)
     mixed = reference(audio={"samples": stereo})
@@ -835,7 +884,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_audio[-1] == [stereo.data]
     with pytest.raises(ValueError, match="stereo audio"):
         reference(audio={"samples": frame})
-    with pytest.raises(ValueError, match="images and encoded audio"):
+    with pytest.raises(ValueError, match="at least 5 frames"):
         reference((Item("ref_video_0", image),))
     with pytest.raises(ValueError, match="outside"):
         add(text, 39)
