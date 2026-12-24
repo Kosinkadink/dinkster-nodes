@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import threading
 import weakref
@@ -525,6 +526,17 @@ class NativePoolConsumer:
 native_pool = NativePoolConsumer()
 
 
+def _resident_text_bytes(value: object) -> int:
+    """Host bytes of conditioning that reaches the planner without a serialized size."""
+    bindings = getattr(value, "bindings", None)
+    if bindings is not None:
+        # A carrier's payloads are float32: its text and any encoded references.
+        return sum(math.prod(binding.shape) * 4 for binding in bindings)
+    # The sampler imports Torch text as float32 regardless of the encoder dtype.
+    tensor, _ = single_text_conditioning(value)
+    return tensor.numel() * 4
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     name = {
         "dinkster.conditioning.clip_text_encode": "clip",
@@ -570,11 +582,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         source = invocation.inputs.get(stream)
         nbytes = source.meta.get("storage_bytes") if source is not None else None
         if nbytes is None:
-            # Resident Torch conditioning has no serialized size. The sampler
-            # imports its text as float32 regardless of the encoder dtype.
-            value = source.resolve() if source is not None else texts[stream]
-            tensor, _ = single_text_conditioning(value)
-            nbytes = tensor.numel() * 4
+            nbytes = _resident_text_bytes(source.resolve() if source is not None else texts[stream])
         if type(nbytes) is not int or nbytes <= 0:
             raise ValueError("Missing native conditioning size")
         text += nbytes

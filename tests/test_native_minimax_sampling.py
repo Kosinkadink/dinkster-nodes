@@ -163,7 +163,10 @@ def test_the_editor_form_of_k_sampler_samples_and_reserves_like_the_node(monkeyp
         native_memory.native_pool, "requests", lambda *a, **k: planned.append((a, k)) or ()
     )
     model, latent = Model(), {"samples": "empty"}
-    text, other = [[torch.zeros(1, 3, 8), {}]], [[torch.zeros(1, 5, 8), {}]]
+    words, other = [[torch.zeros(1, 3, 8), {}]], [[torch.zeros(1, 5, 8), {}]]
+    # A Rust reference prompt reaches the guider as a carrier of float32 payloads.
+    encoded = native.PayloadBinding("text", (1, 4, 8), "F32", "minimax_h3.qwen3_vl", bytes(128))
+    carrier = native.make_conditioning_carrier(native._text_record(encoded), (encoded,))
     request: dict[str, Any] = dict(steps=4, sampler_name="euler", scheduler="simple", denoise=1.0)
 
     def value(item):
@@ -174,7 +177,7 @@ def test_the_editor_form_of_k_sampler_samples_and_reserves_like_the_node(monkeyp
         assert isinstance(invocation, InvocationView)
         native_memory.plan_reservations(invocation)
 
-    def node(negative):
+    def node(text, negative):
         inputs = {"model": _planned(model), "latent_image": value(latent), "positive": value(text)}
         inputs |= {"cfg": value(3.0), "steps": value(4), "sampler_name": value("euler")}
         plan("dinkster.sampling.k_sampler", inputs | negative)
@@ -183,7 +186,7 @@ def test_the_editor_form_of_k_sampler_samples_and_reserves_like_the_node(monkeyp
             model=model, seed=7, cfg=3.0, positive=text, latent_image=latent, **request, **guidance
         )["LATENT"]
 
-    def editor(negative, **changed):
+    def editor(text, negative, **changed):
         # The three nodes the editor puts in place of K Sampler, wired as its blueprint.
         prepared = PrepareSampling.execute(
             model=model,
@@ -203,15 +206,17 @@ def test_the_editor_form_of_k_sampler_samples_and_reserves_like_the_node(monkeyp
         wires = {name: prepared[name] for name in ("noise", "sampler", "sigmas")} | changed
         return SamplerCustomAdvanced.execute(guider=guider, latent_image=latent, **wires)["output"]
 
-    for negative in ({}, {"negative": value(other)}):
-        assert node(negative) == editor(negative) == {"samples": "sampled"}
-        assert calls[-2] == calls[-1] and calls[-1]["cfg"] == (3.0 if negative else 1.0)
-        assert planned[-2] == planned[-1]
+    for text, size in ((words, 96), (carrier, 128)):
+        for negative in ({}, {"negative": value(other)}):
+            assert node(text, negative) == editor(text, negative) == {"samples": "sampled"}
+            assert calls[-2] == calls[-1] and calls[-1]["cfg"] == (3.0 if negative else 1.0)
+            assert planned[-2] == planned[-1]
+            assert planned[-1][1]["extra_ram"] == size + (160 if negative else 0)
     # The runtime makes its own noise and schedule, so a value changed on the way is refused.
     sampled = len(calls)
     for changed in ({"sigmas": torch.linspace(1, 0, 5)}, {"noise": seeded_noise(8, True)}):
         with pytest.raises(UnsupportedNativeCapability, match="unchanged"):
-            editor({}, **changed)
+            editor(words, {}, **changed)
     with pytest.raises(UnsupportedNativeCapability, match="simple schedule"):
         PrepareSampling.execute(
             model=model,
