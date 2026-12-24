@@ -1,10 +1,11 @@
 [project]
 name = "dinkster-llm"
-version = "0.0.7"
+version = "0.0.14"
 description = "Dinkster llm nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-pack-helpers>=0.0.26,<1",
+    "dinkster-api>=0.0.23.dev1854,!=0.0.23,<0.1",
     "torch",
 ]
 
@@ -19,3 +20,6 @@ packages = ["src/dinkster_llm"]
 [tool.hatch.build.targets.wheel.force-include]
 "dinkster-pack.toml" = "dinkster_llm/dinkster-pack.toml"
 "locales" = "dinkster_llm/locales"
+
+[tool.uv.sources]
+dinkster-pack-helpers = { workspace = true }

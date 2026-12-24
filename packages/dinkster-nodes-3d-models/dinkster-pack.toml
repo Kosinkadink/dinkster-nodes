@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-3d-models"
-version = "0.0.7"
-engine = ">=0.0.3,<0.1"
+version = "0.0.11"
+engine = ">=0.0.23.dev1865,!=0.0.23,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.3d.models"]
-requires = ["torch", "dinkster-inference", "pillow>=10"]
+requires = ["dinkster-pack-helpers>=0.0.18,<1", "torch", "dinkster-inference", "pillow>=10"]
 
 [pack.sandbox]
 gpu = true

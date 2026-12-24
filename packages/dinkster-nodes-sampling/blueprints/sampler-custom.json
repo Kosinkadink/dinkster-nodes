@@ -1,0 +1,60 @@
+{
+  "format": "dinkster-workflow",
+  "formatVersion": 1,
+  "lineage": "dinkster.sampling.sampler_custom",
+  "root": "g0",
+  "graphs": {
+    "g0": {
+      "id": "g0",
+      "name": "Sampler Custom",
+      "nextOrdinal": 6,
+      "nodes": {
+        "n1": { "id": "n1", "type": "dinkster.sampling.random_noise", "values": { "noise_seed": 0, "add_noise": true } },
+        "n2": { "id": "n2", "type": "dinkster.sampling.cfg_guider", "values": { "cfg": 8 } },
+        "n3": { "id": "n3", "type": "dinkster.sampling.sampler_custom_advanced", "values": {} }
+      },
+      "links": {
+        "l4": { "id": "l4", "from": { "node": "n1", "port": "NOISE" }, "to": { "node": "n3", "port": "noise" } },
+        "l5": { "id": "l5", "from": { "node": "n2", "port": "GUIDER" }, "to": { "node": "n3", "port": "guider" } }
+      },
+      "nets": {},
+      "reroutes": {},
+      "boundary": {
+        "body": [
+          { "kind": "input", "id": "model", "binds": { "kind": "port", "node": "n2", "port": "model" } },
+          {
+            "kind": "input",
+            "id": "noise_seed",
+            "promoted": true,
+            "binds": { "kind": "port", "node": "n1", "port": "noise_seed" }
+          },
+          { "kind": "input", "id": "cfg", "promoted": true, "binds": { "kind": "port", "node": "n2", "port": "cfg" } },
+          { "kind": "input", "id": "positive", "binds": { "kind": "port", "node": "n2", "port": "positive" } },
+          { "kind": "input", "id": "negative", "binds": { "kind": "port", "node": "n2", "port": "negative" } },
+          { "kind": "input", "id": "sampler", "binds": { "kind": "port", "node": "n3", "port": "sampler" } },
+          { "kind": "input", "id": "sigmas", "binds": { "kind": "port", "node": "n3", "port": "sigmas" } },
+          { "kind": "input", "id": "latent_image", "binds": { "kind": "port", "node": "n3", "port": "latent_image" } },
+          {
+            "kind": "input",
+            "id": "add_noise",
+            "promoted": true,
+            "binds": { "kind": "port", "node": "n1", "port": "add_noise" }
+          },
+          { "kind": "output", "id": "output", "binds": { "kind": "port", "node": "n3", "port": "output" } },
+          { "kind": "output", "id": "denoised_output", "binds": { "kind": "port", "node": "n3", "port": "denoised_output" } }
+        ]
+      }
+    }
+  },
+  "view": {
+    "graphs": {
+      "g0": {
+        "nodes": {
+          "n1": { "position": { "x": 0, "y": 0 } },
+          "n2": { "position": { "x": 0, "y": 280 } },
+          "n3": { "position": { "x": 380, "y": 80 } }
+        }
+      }
+    }
+  }
+}

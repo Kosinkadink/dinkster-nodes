@@ -6,24 +6,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    LATENT_TYPE,
-    LATENT_UPSCALE_MODEL_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_LATENT_UPSCALE_MODEL = TypeExpr.concrete(LATENT_UPSCALE_MODEL_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import LATENT_UPSCALE_MODEL as _LATENT_UPSCALE_MODEL
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
 class LTXVLatentUpsampler(Node):
@@ -32,12 +25,14 @@ class LTXVLatentUpsampler(Node):
         schema = NodeSchema(
             node_type="dinkster.ltx.ltxv_latent_upsampler",
             category="model/latent/ltxv",
-            inputs=(
-                InputSpec("samples", _LATENT),
-                InputSpec("upscale_model", _LATENT_UPSCALE_MODEL),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("samples", _LATENT),
+                Input("upscale_model", _LATENT_UPSCALE_MODEL),
+                Input("vae", _VAE),
+                Output("LATENT", _LATENT),
             ),
-            outputs=(OutputSpec("LATENT", _LATENT),),
+            occupies=("gpu",),
+            display_name="LTXV Latent Upsampler",
         )
         return with_identity_replacement(schema, "LTXVLatentUpsampler")
 

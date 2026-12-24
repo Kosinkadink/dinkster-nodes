@@ -13,10 +13,10 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     GUIDER_TYPE,
     MODEL_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
 )
@@ -24,6 +24,7 @@ from dinkster_sampling.cfg_guiders import (
     CFGOverride,
     DualCFGGuider,
     DualModelGuider,
+    OptionalCFGGuider,
 )
 
 _CONDITIONING_TYPE = TypeExpr.concrete(CONDITIONING_TYPE)
@@ -65,6 +66,22 @@ def _conditioning(value: float, tag: str) -> list[list[object]]:
     return [[torch.tensor([value]), {"tag": tag}]]
 
 
+def test_optional_guidance_only_uses_cfg_with_a_negative() -> None:
+    model = _patcher()
+    positive = _conditioning(2, "positive")
+    single = OptionalCFGGuider.execute(model=model, positive=positive, cfg=8)["GUIDER"]
+    assert set(single.original_conds) == {"positive"}
+    assert single.cfg == 1
+    model.model_options["disable_cfg1_optimization"] = True
+    with pytest.raises(ValueError, match="Connect negative"):
+        OptionalCFGGuider.execute(model=model, positive=positive, cfg=1)
+    guided = OptionalCFGGuider.execute(
+        model=model, positive=positive, negative=_conditioning(-3, "negative"), cfg=8
+    )["GUIDER"]
+    assert set(guided.original_conds) == {"positive", "negative"}
+    assert guided.cfg == 8
+
+
 class GuiderSource(Node):
     positive = [[torch.tensor([[10.0, -6.0]]), {"tag": "positive"}]]
     middle = [[torch.tensor([[4.0, 3.0]]), {"tag": "middle"}]]
@@ -74,12 +91,12 @@ class GuiderSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="cfg-guiders-fixture.source",
-            outputs=(
-                OutputSpec("model", _MODEL_TYPE),
-                OutputSpec("negative_model", _MODEL_TYPE),
-                OutputSpec("positive", _CONDITIONING_TYPE),
-                OutputSpec("middle", _CONDITIONING_TYPE),
-                OutputSpec("negative", _CONDITIONING_TYPE),
+            body=(
+                Output("model", _MODEL_TYPE),
+                Output("negative_model", _MODEL_TYPE),
+                Output("positive", _CONDITIONING_TYPE),
+                Output("middle", _CONDITIONING_TYPE),
+                Output("negative", _CONDITIONING_TYPE),
             ),
         )
 
@@ -102,15 +119,15 @@ class GuiderConsumer(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="cfg-guiders-fixture.consumer",
-            inputs=(
-                InputSpec("basic", _GUIDER_TYPE),
-                InputSpec("cfg", _GUIDER_TYPE),
-                InputSpec("dual_regular", _GUIDER_TYPE),
-                InputSpec("dual_nested", _GUIDER_TYPE),
-                InputSpec("dual_model", _GUIDER_TYPE),
-                InputSpec("dual_fallback", _GUIDER_TYPE),
+            body=(
+                Input("basic", _GUIDER_TYPE),
+                Input("cfg", _GUIDER_TYPE),
+                Input("dual_regular", _GUIDER_TYPE),
+                Input("dual_nested", _GUIDER_TYPE),
+                Input("dual_model", _GUIDER_TYPE),
+                Input("dual_fallback", _GUIDER_TYPE),
+                Output("summary", _FLOAT_TYPE),
             ),
-            outputs=(OutputSpec("summary", _FLOAT_TYPE),),
         )
 
     @classmethod

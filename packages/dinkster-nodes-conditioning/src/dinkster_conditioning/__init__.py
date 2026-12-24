@@ -1,6 +1,8 @@
 """First-party conditioning nodes."""
 
 from dinkster_api.v1 import inference_nodes
+from dinkster_pack_helpers.native_memory import consumers as consumers
+from dinkster_pack_helpers.native_memory import plan_reservations as plan_reservations
 
 from .audio_encoder import (
     AudioEncoderEncode,
@@ -33,7 +35,6 @@ from .conditioning_files import (
     SaveConditioning,
 )
 from .controlnet import (
-    ControlNetApply,
     ControlNetApplyAdvanced,
     ControlNetInpaintingAliMamaApply,
     SetUnionControlNetType,
@@ -76,7 +77,6 @@ NODES = (
     ReferenceLatent,
     ReferenceMultiLatent,
     InpaintModelConditioning,
-    ControlNetApply,
     ControlNetApplyAdvanced,
     SetUnionControlNetType,
     ControlNetInpaintingAliMamaApply,

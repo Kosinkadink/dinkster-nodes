@@ -8,46 +8,38 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    FLOATS_TYPE,
-    HOOK_KEYFRAMES_TYPE,
-    HOOKS_TYPE,
+    CURVE_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Curve,
+    CurveWidget,
+    Group,
+    Input,
+    InputFamilyMapping,
+    InputFamilyMember,
+    Item,
+    MappingSource,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementMigration,
+    ReplacementRule,
+    Section,
     TypeExpr,
     initialize_inference_process,
-    materialize_latent,
     with_identity_replacement,
 )
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_FLOATS = TypeExpr.concrete(FLOATS_TYPE)
-
-
-_HOOK_KEYFRAMES = TypeExpr.concrete(HOOK_KEYFRAMES_TYPE)
-
-
-_HOOKS = TypeExpr.concrete(HOOKS_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import HOOK_KEYFRAMES as _HOOK_KEYFRAMES
+from dinkster_pack_helpers.declaration_types import HOOKS as _HOOKS
+from dinkster_pack_helpers.declaration_types import INT as _INT
 
 _CATEGORY = "advanced/hooks/scheduling"
 
@@ -96,18 +88,11 @@ def _append_keyframes(
 ) -> Any:
     hooks = _hooks()
     result = _keyframes(previous)
-    if type(strengths) in (int, float):
-        values: Any = (float(strengths),)
-    else:
-        values = materialize_latent(strengths)
-    try:
-        count = len(values)
-    except TypeError as exc:
-        raise TypeError("floats_strength must be a scalar or sized sequence") from exc
+    values = (float(strengths),) if type(strengths) in (int, float) else tuple(strengths)
     percents = hooks.InterpolationMethod.get_weights(
         num_from=start_percent,
         num_to=end_percent,
-        length=count,
+        length=len(values),
         method=hooks.InterpolationMethod.LINEAR,
     )
     for index, (percent, strength) in enumerate(zip(percents, values, strict=True)):
@@ -123,6 +108,40 @@ def _append_keyframes(
     return result
 
 
+class HookKeyframesFromCurve(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            node_type="dinkster.models.hook_keyframes_from_curve",
+            display_name="Hook Keyframes from Curve",
+            category=_CATEGORY,
+            body=(
+                Input(
+                    "curve",
+                    TypeExpr.concrete(CURVE_TYPE),
+                    default={"points": [[0.0, 1.0], [1.0, 1.0]], "interpolation": "step"},
+                    widget=CurveWidget(interpolations=("step",)),
+                ),
+                Input("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                Output("HOOK_KF", _HOOK_KEYFRAMES),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, curve: Curve, prev_hook_kf: Any | None = None) -> Mapping[str, object]:
+        hooks = _hooks()
+        result = _keyframes(prev_hook_kf)
+        for index, (position, strength) in enumerate(curve.points):
+            result.add(
+                hooks.HookKeyframe(
+                    strength=strength,
+                    start_percent=position,
+                    guarantee_steps=1 if index == 0 else 0,
+                )
+            )
+        return cls.outputs(HOOK_KF=result)
+
+
 class SetHookKeyframes(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -131,11 +150,11 @@ class SetHookKeyframes(Node):
                 node_type="dinkster.models.set_hook_keyframes",
                 display_name="Set Hook Keyframes",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("hooks", _HOOKS),
-                    InputSpec("hook_kf", _HOOK_KEYFRAMES, required=False),
+                body=(
+                    Input("hooks", _HOOKS),
+                    Input("hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Output("HOOKS", _HOOKS),
                 ),
-                outputs=(OutputSpec("HOOKS", _HOOKS),),
             ),
             "SetHookKeyframes",
         )
@@ -158,22 +177,22 @@ class CreateHookKeyframe(Node):
                 display_name="Create Hook Keyframe",
                 category=_CATEGORY,
                 search_terms=("hook scheduling", "strength animation", "timed hook"),
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "strength_mult",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=-20.0, max=20.0, step=0.01),
                     ),
-                    InputSpec(
+                    Input(
                         "start_percent",
                         _FLOAT,
                         default=0.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     ),
-                    InputSpec("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Input("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Output("HOOK_KF", _HOOK_KEYFRAMES),
                 ),
-                outputs=(OutputSpec("HOOK_KF", _HOOK_KEYFRAMES),),
             ),
             "CreateHookKeyframe",
         )
@@ -194,53 +213,68 @@ class CreateHookKeyframesInterpolated(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.create_hook_keyframes_interpolated",
-                display_name="Create Hook Keyframes Interp.",
+                display_name="Create Hook Keyframes Interpolated",
                 category=_CATEGORY,
                 search_terms=(
-                    "ease hook strength",
-                    "smooth hook transition",
-                    "interpolate keyframes",
+                    *(
+                        "ease hook strength",
+                        "smooth hook transition",
+                        "interpolate keyframes",
+                    ),
+                    "Create Hook Keyframes Interp.",
                 ),
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "strength_start",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=10.0, step=0.001),
                     ),
-                    InputSpec(
+                    Input(
                         "strength_end",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=10.0, step=0.001),
                     ),
-                    InputSpec(
+                    Input(
                         "interpolation",
                         _COMBO,
                         widget=ComboWidget(tuple(ComboOption(value) for value in interpolation)),
                     ),
-                    InputSpec(
+                    Input(
                         "start_percent",
                         _FLOAT,
                         default=0.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     ),
-                    InputSpec(
+                    Input(
                         "end_percent",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     ),
-                    InputSpec(
+                    Input(
                         "keyframes_count",
                         _INT,
                         default=5,
                         widget=NumberWidget(min=2, max=100, step=1),
                     ),
-                    InputSpec("print_keyframes", _BOOLEAN, default=False, advanced=True),
-                    InputSpec("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Input("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "print_keyframes",
+                                _BOOLEAN,
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            ),
+                        ),
+                    ),
+                    Output("HOOK_KF", _HOOK_KEYFRAMES),
                 ),
-                outputs=(OutputSpec("HOOK_KF", _HOOK_KEYFRAMES),),
             ),
             "CreateHookKeyframesInterpolated",
         )
@@ -285,33 +319,46 @@ class CreateHookKeyframesFromFloats(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.create_hook_keyframes_from_floats",
-                display_name="Create Hook Keyframes From Floats",
+                display_name="Create Hook Keyframes from Floats",
                 category=_CATEGORY,
                 search_terms=("batch keyframes", "strength list to keyframes"),
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "floats_strength",
-                        _FLOATS,
+                        _FLOAT,
                         default=-1,
-                        force_input=True,
+                        pin_first=True,
+                        accepts_list=True,
                         widget=NumberWidget(min=-1, step=0.001),
                     ),
-                    InputSpec(
+                    Input(
                         "start_percent",
                         _FLOAT,
                         default=0.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     ),
-                    InputSpec(
+                    Input(
                         "end_percent",
                         _FLOAT,
                         default=1.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
                     ),
-                    InputSpec("print_keyframes", _BOOLEAN, default=False, advanced=True),
-                    InputSpec("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Input("prev_hook_kf", _HOOK_KEYFRAMES, required=False),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "print_keyframes",
+                                _BOOLEAN,
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            ),
+                        ),
+                    ),
+                    Output("HOOK_KF", _HOOK_KEYFRAMES),
                 ),
-                outputs=(OutputSpec("HOOK_KF", _HOOK_KEYFRAMES),),
             ),
             "CreateHookKeyframesFromFloats",
         )
@@ -336,58 +383,68 @@ class CreateHookKeyframesFromFloats(Node):
         return cls.outputs(HOOK_KF=result)
 
 
-def _combine_schema(node_type: str, count: int) -> NodeSchema:
-    return NodeSchema(
-        node_type=node_type,
-        display_name=f"Combine Hooks [{count}]",
-        category="advanced/hooks/combine",
-        search_terms=("merge hooks",) if count == 2 else (),
-        inputs=tuple(
-            InputSpec(f"hooks_{letter}", _HOOKS, required=False) for letter in "ABCDEFGH"[:count]
-        ),
-        outputs=(OutputSpec("HOOKS", _HOOKS),),
-    )
-
-
-class CombineHooks2(Node):
+class CombineHooks(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _combine_schema("dinkster.models.combine_hooks2", 2), "CombineHooks2"
+        node_type = "dinkster.models.combine_hooks"
+        rules: list[ReplacementRule] = []
+        for count in (2, 4, 8):
+            names = tuple(f"hooks_{letter}" for letter in "ABCDEFGH"[:count])
+            source_body = (
+                *(Input(name, _HOOKS, required=False) for name in names),
+                Output("HOOKS", _HOOKS),
+            )
+            case = ReplacementCase.build(
+                node_type,
+                input_families={
+                    "hooks": InputFamilyMapping.from_members(
+                        *(
+                            InputFamilyMember.build(
+                                str(index), inputs={"hook": MappingSource.copy(name)}
+                            )
+                            for index, name in enumerate(names, start=1)
+                        )
+                    )
+                },
+                outputs={"HOOKS": "HOOKS"},
+            )
+            for source in (f"CombineHooks{count}", f"dinkster.models.combine_hooks{count}"):
+                rules.append(
+                    ReplacementRule(
+                        source,
+                        migration=ReplacementMigration(names),
+                        source_body=source_body,
+                        cases=(case,),
+                        preset_name=f"Combine Hooks [{count}]"
+                        if source.startswith("dinkster.")
+                        else "",
+                        preset_category="advanced/hooks/combine",
+                        preset_search_terms=(f"CombineHooks{count}",),
+                    )
+                )
+        return NodeSchema(
+            node_type=node_type,
+            display_name="Combine Hooks",
+            category="advanced/hooks/combine",
+            search_terms=("merge hooks",),
+            body=(
+                Output("HOOKS", _HOOKS, own_row=True),
+                Group(
+                    "hooks",
+                    value=Input("hook", _HOOKS, required=False),
+                    keys=Numbered("", start=1),
+                    grows="button",
+                    min_members=2,
+                    reorderable=True,
+                    add_label="Add hook",
+                    open_name=False,
+                ),
+            ),
+            replacements=tuple(rules),
         )
 
     @classmethod
-    def execute(
-        cls, *, hooks_A: Any | None = None, hooks_B: Any | None = None
-    ) -> Mapping[str, object]:
-        candidates = [hooks_A, hooks_B]
-        result = _hooks().HookGroup.combine_all_hooks(candidates)
-        return cls.outputs(HOOKS=retain_hook_weights(result, *candidates))
-
-
-class CombineHooks4(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _combine_schema("dinkster.models.combine_hooks4", 4), "CombineHooks4"
-        )
-
-    @classmethod
-    def execute(cls, **inputs: Any) -> Mapping[str, object]:
-        candidates = [inputs.get(f"hooks_{letter}") for letter in "ABCD"]
-        result = _hooks().HookGroup.combine_all_hooks(candidates)
-        return cls.outputs(HOOKS=retain_hook_weights(result, *candidates))
-
-
-class CombineHooks8(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
-            _combine_schema("dinkster.models.combine_hooks8", 8), "CombineHooks8"
-        )
-
-    @classmethod
-    def execute(cls, **inputs: Any) -> Mapping[str, object]:
-        candidates = [inputs.get(f"hooks_{letter}") for letter in "ABCDEFGH"]
+    def execute(cls, *, hooks: Members[Item]) -> Mapping[str, object]:
+        candidates = [member.value for member in hooks]
         result = _hooks().HookGroup.combine_all_hooks(candidates)
         return cls.outputs(HOOKS=retain_hook_weights(result, *candidates))

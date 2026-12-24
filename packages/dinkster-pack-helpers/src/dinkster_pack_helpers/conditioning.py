@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
+
+
+def single_text_conditioning(value: object) -> tuple[Any, Mapping[str, Any]]:
+    entries = cast(list[list[Any]], value)
+    if isinstance(value, list) and len(entries) == 1:
+        text, metadata = entries[0]
+        if hasattr(text, "numel") and isinstance(metadata, dict):
+            return text, cast(Mapping[str, Any], metadata)
+    raise ValueError("Expected one text conditioning tensor and its metadata")
 
 
 def conditioning_set_values(

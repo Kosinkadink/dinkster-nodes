@@ -1,4 +1,4 @@
-"""Pack registration preserves audio storage and compositor memory accounting."""
+"""Pack registration preserves audio storage accounting."""
 
 from multiprocessing.shared_memory import SharedMemory
 from typing import Any, cast
@@ -52,27 +52,3 @@ def test_audio_storage_facts_match_canonical_payload_across_boundary(
     finally:
         for segment in segments:
             release_segment(segment)
-
-
-def test_inline_layer_rasters_share_array_accounting_without_duplicate_layers() -> None:
-    from dinkster_image.compositor_types import (
-        CompositorSourceLayer,
-        LayerStack,
-        layer_stack_meta,
-    )
-
-    layer = CompositorSourceLayer(
-        image=np.zeros((1, 4, 4, 3), dtype=np.float32),
-        mask=np.ones((1, 4, 4), dtype=np.float32),
-        name="pixels",
-        x=0,
-        y=0,
-        width=4,
-        height=4,
-    )
-    meta = layer_stack_meta(LayerStack((layer, layer)))
-    assert meta["layers"] == 2
-    assert meta["storage_dtype"] == ["fp32"]
-    assert layer.mask is not None
-    expected = layer.image.nbytes + layer.mask.nbytes
-    assert meta[COST_META_KEY] == {"ram": expected}

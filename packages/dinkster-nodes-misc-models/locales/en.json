@@ -1,7 +1,7 @@
 {
   "nodes": {
     "dinkster.misc.models.ar_video_i2_v": {
-      "displayName": "dinkster.misc.models.ar_video_i2_v"
+      "displayName": "AR Video I2V"
     },
     "dinkster.misc.models.anima_ll_lite_apply": {
       "displayName": "Apply Anima LLLite"
@@ -22,31 +22,31 @@
       "displayName": "CLIP Text Encode (PixArt Alpha)"
     },
     "dinkster.misc.models.chroma_radiance_options": {
-      "displayName": "dinkster.misc.models.chroma_radiance_options"
+      "displayName": "Chroma Radiance Options"
     },
     "dinkster.misc.models.empty_ar_video_latent": {
-      "displayName": "dinkster.misc.models.empty_ar_video_latent"
+      "displayName": "Empty AR Video Latent"
     },
     "dinkster.misc.models.empty_chroma_radiance_latent_image": {
-      "displayName": "EmptyChromaRadianceLatentImage"
+      "displayName": "Empty Chroma Radiance Latent Image"
     },
     "dinkster.misc.models.empty_mochi_latent_video": {
-      "displayName": "dinkster.misc.models.empty_mochi_latent_video"
+      "displayName": "Empty Mochi Latent Video"
     },
     "dinkster.misc.models.ideogram4_scheduler": {
       "displayName": "Ideogram 4 Scheduler"
     },
     "dinkster.misc.models.instruct_pix_to_pix_conditioning": {
-      "displayName": "dinkster.misc.models.instruct_pix_to_pix_conditioning"
+      "displayName": "InstructPix2Pix Conditioning"
     },
     "dinkster.misc.models.kandinsky5_image_to_video": {
-      "displayName": "dinkster.misc.models.kandinsky5_image_to_video"
+      "displayName": "Kandinsky 5 Image to Video"
     },
     "dinkster.misc.models.lotus_conditioning": {
-      "displayName": "dinkster.misc.models.lotus_conditioning"
+      "displayName": "Lotus Conditioning"
     },
     "dinkster.misc.models.moss_image_control": {
-      "displayName": "MOSS-Image Color/Depth Control"
+      "displayName": "MOSS-Image Color or Depth Control"
     },
     "dinkster.misc.models.moss_image_layout_prompt": {
       "displayName": "MOSS-Image Layout Prompt"
@@ -61,25 +61,25 @@
       "displayName": "SenseNova Sampling Options"
     },
     "dinkster.misc.models.text_encode_boogu_edit": {
-      "displayName": "dinkster.misc.models.text_encode_boogu_edit"
+      "displayName": "Text Encode Boogu Edit"
     },
     "dinkster.misc.models.text_encode_fibo2": {
-      "displayName": "dinkster.misc.models.text_encode_fibo2"
+      "displayName": "Text Encode Fibo2"
     },
     "dinkster.misc.models.text_encode_joy_image_edit": {
-      "displayName": "dinkster.misc.models.text_encode_joy_image_edit"
+      "displayName": "Text Encode JoyImage Edit"
     },
     "dinkster.misc.models.text_encode_moss_image_edit": {
       "displayName": "Text Encode MOSS-Image Edit"
     },
     "dinkster.misc.models.text_encode_mage_flow_edit": {
-      "displayName": "dinkster.misc.models.text_encode_mage_flow_edit"
+      "displayName": "Text Encode MageFlow Edit"
     },
     "dinkster.misc.models.text_encode_ming_image_edit": {
       "displayName": "Text Encode Ming Image Edit"
     },
     "dinkster.misc.models.text_encode_z_image_omni": {
-      "displayName": "dinkster.misc.models.text_encode_z_image_omni"
+      "displayName": "Text Encode Z-Image Omni"
     },
     "dinkster.misc.models.z_image_fun_controlnet": {
       "displayName": "Apply Fun ControlNet"

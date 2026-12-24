@@ -11,23 +11,26 @@ from dinkster_3d_models.triposplat import (
 
 @pytest.mark.parametrize("erode_radius", (0, 2))
 @pytest.mark.parametrize("mask_size", ((64, 96), (32, 48)))
+@pytest.mark.parametrize("mask_count", (1, 2, 4))
 def test_primary_colors_repeat_resize_masks_and_preserve_inputs(
-    erode_radius: int, mask_size: tuple[int, int]
+    erode_radius: int, mask_size: tuple[int, int], mask_count: int
 ) -> None:
     # Hand-derived: RGB values 2/-1 clamp to primary colors at the center;
     # a centered rectangular alpha region leaves black corners after square padding.
     # The declared stride rounds size 271 down to 256, independently of input size.
     colors = torch.eye(3)
     image = (colors * 3 - 1)[:, None, None, :].expand(3, 64, 96, 3).clone()
-    mask = torch.zeros(1, *mask_size)
+    mask = torch.zeros(mask_count, *mask_size)
     height, width = mask_size
     mask[:, height // 4 : 3 * height // 4, width // 4 : 3 * width // 4] = 1
+    mask[1:] *= 128 / 255
     original_image, original_mask = image.clone(), mask.clone()
     result = TripoSplatPreprocessImage.execute(
         image=image.numpy(), mask=mask.numpy(), erode_radius=erode_radius, size=271
     )["image"]
     assert result.shape == (3, 256, 256, 3) and result.dtype == torch.float32
-    torch.testing.assert_close(result[:, 128, 128], colors, rtol=0, atol=0)
+    expected = colors if mask_count == 1 else colors * torch.tensor([1, 128 / 255, 128 / 255])
+    torch.testing.assert_close(result[:, 128, 128], expected, rtol=0, atol=0)
     assert torch.count_nonzero(result[:, 0, 0]) == 0
     assert torch.all((result >= 0) & (result <= 1))
     torch.testing.assert_close(image, original_image, rtol=0, atol=0)

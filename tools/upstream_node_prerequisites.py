@@ -229,7 +229,7 @@ def verify_pack_prerequisites(root: Path, requirements: tuple[str, ...]) -> None
 def published_api(root: Path) -> dict:
     """Use the existing engine pin, not a guessed newer engine or planning-host version."""
     project = tomllib.loads((root / "pyproject.toml").read_text())
-    pin = unquote(project["tool"]["uv"]["sources"]["dinkster-api"]["url"])
+    pin = unquote(project["tool"]["dinkster"]["published"]["dinkster-api"]["url"])
     match = re.fullmatch(
         r"https://github.com/Kosinkadink/Dinkster/releases/download/([^/]+)/"
         r"dinkster_api-([^/]+)-py3-none-any.whl",

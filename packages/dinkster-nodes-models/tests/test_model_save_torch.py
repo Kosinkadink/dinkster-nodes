@@ -6,8 +6,9 @@ import pytest
 import torch
 from dinkster_api.v1 import initialize_inference_process
 from dinkster_assets import MountDef, MountTable
-from dinkster_models.model_file_savers import ModelSave
+from dinkster_models.model_file_savers import CLIPSave, ModelSave
 from dinkster_schema.reporting import capture_saved_artifacts
+from safetensors import safe_open
 from safetensors.torch import load_file
 
 
@@ -61,3 +62,40 @@ def test_save_model_returns_original_storage_and_still_writes_each_time(
         assert saved.keys() == before.keys()
         for name, expected in before.items():
             torch.testing.assert_close(saved[name], expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("disable_metadata", [False, True])
+def test_encoder_export_retains_tokenizer_data_when_optional_metadata_is_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disable_metadata: bool
+) -> None:
+    initialize_inference_process()
+    from dinkster_inference import cli_args
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_inference.sd import CLIP
+
+    clip = CLIP(no_init=True)
+    clip.cond_stage_model = torch.nn.Linear(2, 3, bias=False)
+    weights = torch.arange(6, dtype=torch.float32).reshape(3, 2) / 7
+    with torch.no_grad():
+        clip.cond_stage_model.weight.copy_(weights)
+    clip.patcher = ModelPatcher(
+        clip.cond_stage_model, load_device=torch.device("cpu"), offload_device=torch.device("cpu")
+    )
+    clip.patcher.is_clip = True
+    clip.tokenizer = torch.nn.Module()
+    clip.tokenizer_metadata = {"qwen_tokenizer_json": '{"tokens":["first","second"]}'}
+    output = tmp_path / "output"
+    output.mkdir()
+    snapshot = tmp_path / "mounts.json"
+    mounts = MountTable(snapshot, index_root=tmp_path / "index")
+    mounts.add(MountDef("output", output, mode="readwrite"))
+    mounts.scan("output")
+    mounts.select_output_mount("output")
+    monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
+    monkeypatch.setattr(cli_args.args, "disable_metadata", disable_metadata)
+
+    with capture_saved_artifacts():
+        CLIPSave.execute(clip=clip, filename_prefix="encoder")
+    with safe_open(output / "encoder_00001_.safetensors", framework="pt") as saved:
+        assert saved.metadata()["qwen_tokenizer_json"] == '{"tokens":["first","second"]}'
+        torch.testing.assert_close(saved.get_tensor("weight"), weights, rtol=0, atol=0)

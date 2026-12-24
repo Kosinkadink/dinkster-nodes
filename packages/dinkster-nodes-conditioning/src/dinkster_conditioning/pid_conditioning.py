@@ -7,33 +7,21 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CONDITIONING_TYPE,
-    CORE_COMBO,
-    CORE_FLOAT,
-    LATENT_TYPE,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 class PiDConditioning(Node):
@@ -48,33 +36,34 @@ class PiDConditioning(Node):
                     "Attaches a latent and a degrade_sigma scalar to a CONDITIONING for PiD "
                     "decoding/upscaling"
                 ),
-                inputs=(
-                    InputSpec("positive", _CONDITIONING),
-                    InputSpec(
+                body=(
+                    Input("positive", _CONDITIONING),
+                    Input(
                         "latent",
                         _LATENT,
-                        doc="latent (from VAEEncode or a KSampler).",
+                        tooltip="latent (from VAEEncode or a KSampler).",
                     ),
-                    InputSpec(
+                    Input(
                         "latent_format",
                         _COMBO,
                         default="flux",
                         widget=ComboWidget(("flux", "sd3", "sdxl", "qwenimage")),
-                        doc=(
+                        tooltip=(
                             "Flux1 (16-ch) and Flux2 (128-ch) latents are auto-detected from "
                             "channel dim under 'flux'. For SD3 (16-ch), SDXL (4-ch), or QwenImage "
                             "(16-ch), select manually."
                         ),
                     ),
-                    InputSpec(
+                    Input(
                         "degrade_sigma",
                         _FLOAT,
                         default=0.0,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
-                        doc="0 = clean latent. Increase to denoise corrupted latent outputs.",
+                        tooltip="0 = clean latent. Increase to denoise corrupted latent outputs.",
                     ),
+                    Output("CONDITIONING", _CONDITIONING),
                 ),
-                outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
+                occupies=("gpu",),
             ),
             "PiDConditioning",
         )

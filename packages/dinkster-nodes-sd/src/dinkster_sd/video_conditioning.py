@@ -7,55 +7,23 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_VISION_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
+    Section,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
-
-def _integer(
-    name: str,
-    default: int,
-    minimum: int,
-    maximum: int,
-    *,
-    step: int | None = None,
-    advanced: bool = False,
-) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-        advanced=advanced,
-    )
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
 
 
 class SVD_img2vid_Conditioning(Node):
@@ -64,28 +32,39 @@ class SVD_img2vid_Conditioning(Node):
         schema = NodeSchema(
             node_type="dinkster.sd.svd_img2vid_conditioning",
             category="model/conditioning/stable video",
-            inputs=(
-                InputSpec("clip_vision", _CLIP_VISION),
-                InputSpec("init_image", _IMAGE),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("clip_vision", _CLIP_VISION),
+                Input("init_image", _IMAGE),
+                Input("vae", _VAE),
                 _integer("width", 1024, 16, 16384, step=8),
                 _integer("height", 576, 16, 16384, step=8),
                 _integer("video_frames", 14, 1, 4096),
-                _integer("motion_bucket_id", 127, 1, 1023, advanced=True),
                 _integer("fps", 6, 1, 1024),
-                InputSpec(
-                    "augmentation_level",
-                    _FLOAT,
-                    default=0.0,
-                    widget=NumberWidget(min=0.0, max=10.0, step=0.01),
-                    advanced=True,
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        _integer(
+                            "motion_bucket_id",
+                            127,
+                            1,
+                            1023,
+                        ),
+                        Input(
+                            "augmentation_level",
+                            _FLOAT,
+                            default=0.0,
+                            widget=NumberWidget(min=0.0, max=10.0, step=0.01),
+                        ),
+                    ),
                 ),
+                Output("positive", _CONDITIONING),
+                Output("negative", _CONDITIONING),
+                Output("latent", _LATENT),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING),
-                OutputSpec("negative", _CONDITIONING),
-                OutputSpec("latent", _LATENT),
-            ),
+            occupies=("gpu",),
+            display_name="SVD Image to Video Conditioning",
         )
         return with_identity_replacement(schema, "SVD_img2vid_Conditioning")
 

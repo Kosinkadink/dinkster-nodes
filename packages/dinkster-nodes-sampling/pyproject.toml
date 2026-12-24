@@ -1,15 +1,15 @@
 [project]
 name = "dinkster-sampling"
-version = "0.0.11"
+version = "0.0.33"
 description = "First-party Dinkster sampling nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.23.dev1837,!=0.0.23,<0.1",
     "torch",
     "numpy",
     "tqdm",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.34,<1",
 ]
 
 [build-system]
@@ -23,6 +23,7 @@ packages = ["src/dinkster_sampling"]
 [tool.hatch.build.targets.wheel.force-include]
 "dinkster-pack.toml" = "dinkster_sampling/dinkster-pack.toml"
 "locales" = "dinkster_sampling/locales"
+"blueprints" = "dinkster_sampling/blueprints"
 
 [tool.uv.sources]
 dinkster-pack-helpers = { workspace = true }

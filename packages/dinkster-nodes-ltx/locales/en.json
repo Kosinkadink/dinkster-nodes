@@ -13,7 +13,7 @@
       "displayName": "LTXV Add Generated Keyframes"
     },
     "dinkster.ltx.ltxv_add_guide": {
-      "displayName": "LTXVAddGuide"
+      "displayName": "LTXV Add Guide"
     },
     "dinkster.ltx.ltxv_add_latent_guide": {
       "displayName": "LTXV Add Latent Guide"
@@ -28,16 +28,16 @@
       "displayName": "Load LTXV Audio VAE"
     },
     "dinkster.ltx.ltxv_concat_av_latent": {
-      "displayName": "Concat AV Latent"
+      "displayName": "Concatenate AV Latent"
     },
     "dinkster.ltx.ltxv_conditioning": {
-      "displayName": "LTXVConditioning"
+      "displayName": "LTXV Conditioning"
     },
     "dinkster.ltx.ltxv_context_windows": {
       "displayName": "LTXV Context Windows"
     },
     "dinkster.ltx.ltxv_crop_guides": {
-      "displayName": "LTXVCropGuides"
+      "displayName": "LTXV Crop Guides"
     },
     "dinkster.ltx.ltxv_dual_cfg_guider": {
       "displayName": "LTXV Dual CFG Guider"
@@ -55,16 +55,16 @@
       "displayName": "LTXV Generated Keyframes to Guides"
     },
     "dinkster.ltx.ltxv_img_to_video": {
-      "displayName": "LTXVImgToVideo"
+      "displayName": "LTXV Image to Video"
     },
     "dinkster.ltx.ltxv_img_to_video_inplace": {
-      "displayName": "LTXVImgToVideoInplace"
+      "displayName": "LTXV Image to Video in Place"
     },
     "dinkster.ltx.ltxv_latent_upsampler": {
-      "displayName": "LTXVLatentUpsampler"
+      "displayName": "LTXV Latent Upsampler"
     },
     "dinkster.ltx.ltxv_modality_guidance": {
-      "displayName": "LTXV Modality Guidance (A/V coupling)"
+      "displayName": "LTXV Modality Guidance (A/V Coupling)"
     },
     "dinkster.ltx.ltxv_preprocess": {
       "displayName": "LTXV Preprocess"
@@ -73,7 +73,7 @@
       "displayName": "LTXV Reference Audio (ID-LoRA)"
     },
     "dinkster.ltx.ltxv_scheduler": {
-      "displayName": "LTXVScheduler"
+      "displayName": "LTXV Scheduler"
     },
     "dinkster.ltx.ltxv_separate_av_latent": {
       "displayName": "Separate AV Latent"
@@ -85,7 +85,7 @@
       "displayName": "LTXV Spatio-Temporal Guidance (STG)"
     },
     "dinkster.ltx.model_sampling_ltxv": {
-      "displayName": "ModelSamplingLTXV"
+      "displayName": "Model Sampling LTXV"
     },
     "dinkster.ltx.text_generate_ltx2_prompt": {
       "displayName": "Generate LTX2 Prompt"

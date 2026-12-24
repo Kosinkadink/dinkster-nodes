@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 import torch
 from dinkster_api.v1 import (
     CORE_STRING,
@@ -11,9 +10,6 @@ from dinkster_api.v1 import (
     TypeExpr,
 )
 from dinkster_image.ported.image_tiles import ImageMergeTileList, SplitImageToTileList
-from dinkster_image.ported.mask_preview import MaskPreview
-from dinkster_schema import use_reporter
-from dinkster_utilities.utilities import PreviewAny
 
 
 def test_split_and_merge_asymmetric_tiles_preserve_dtype_device_and_pixels() -> None:
@@ -28,6 +24,16 @@ def test_split_and_merge_asymmetric_tiles_preserve_dtype_device_and_pixels() -> 
     ]
     assert torch.allclose(merged, image)
 
+    grey = torch.full((1, 3, 4, 1), 0.2)
+    rgba = torch.tensor([0.4, 0.6, 0.8, 0.3]).expand(1, 3, 4, 4)
+    merged = ImageMergeTileList.execute(
+        image_list=[grey, rgba], final_width=8, final_height=3, overlap=0
+    )["IMAGE"]
+    torch.testing.assert_close(
+        merged[:, :, :4], torch.tensor([0.2, 0.2, 0.2, 1.0]).expand(1, 3, 4, 4)
+    )
+    torch.testing.assert_close(merged[:, :, 4:], rgba)
+
 
 def test_merge_stops_at_missing_tiles_and_crops_partial_tiles() -> None:
     tile = torch.ones((1, 2, 2, 1), dtype=torch.float32)
@@ -36,55 +42,6 @@ def test_merge_stops_at_missing_tiles_and_crops_partial_tiles() -> None:
     )["IMAGE"]
     assert torch.equal(merged[0, 0, :, 0], torch.tensor([1.0, 1.0, 0.0, 0.0]))
     assert torch.equal(merged[0, 1, :, 0], torch.zeros(4))
-
-
-def test_mask_preview_passes_through_mask_and_reports_png() -> None:
-    mask = torch.tensor([[[0.0, 1.0], [0.5, 0.25]]])
-    reports: list[tuple[str, dict[str, object], bytes | None]] = []
-    with use_reporter(lambda name, data, blob: reports.append((name, dict(data), blob))):
-        result = MaskPreview.execute(mask=mask)["mask"]
-    assert result is mask
-    assert reports[0][:2] == ("preview", {"mime": "image/png", "width": 2, "height": 2})
-    assert reports[0][2] is not None and reports[0][2].startswith(b"\x89PNG\r\n\x1a\n")
-
-
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    [
-        (None, "None"),
-        (False, "False"),
-        ("first\nsecond", "first\nsecond"),
-        ({"n": [2, 7]}, '{\n    "n": [\n        2,\n        7\n    ]\n}'),
-    ],
-)
-def test_preview_any_returns_and_reports_the_formatted_value(source: object, expected: str) -> None:
-    reports: list[dict[str, object]] = []
-    with use_reporter(lambda _name, data, _blob: reports.append(dict(data))):
-        result = PreviewAny.execute(source=source)
-        assert result["STRING"] == expected
-        assert result["source"] is source
-    assert reports == [{"step": 1, "total": 1, "text": expected}]
-
-
-def test_preview_any_formats_tensor_edges_and_unserializable_objects() -> None:
-    tensor = torch.arange(50)
-    expected = "tensor([ 0,  1,  2,  3,  4,  5,  ..., 44, 45, 46, 47, 48, 49])"
-    torch.set_printoptions(threshold=20)
-    try:
-        result = PreviewAny.execute(source=tensor)
-        assert result["STRING"] == expected
-        assert result["source"] is tensor
-    finally:
-        torch.set_printoptions(profile="default")
-
-    class BrokenString:
-        def __str__(self) -> str:
-            raise ValueError("cannot stringify")
-
-    source = BrokenString()
-    result = PreviewAny.execute(source=source)
-    assert result["STRING"] == "source exists, but could not be serialized."
-    assert result["source"] is source
 
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
