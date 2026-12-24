@@ -81,7 +81,7 @@ def test_reference_optimization_marks_video_blocks_only_when_chosen(
     frames[2] = 255
     frames[3, :16] = 128
 
-    def blocks(optimization: Record | None, video: object) -> list[dict[str, Any]]:
+    def blocks(optimization: Record | None, video: object | None) -> list[dict[str, Any]]:
         result: Any = MiniMaxH3ReferenceToVideo.execute(
             clip=_Clip(),
             vae=Vae(),
@@ -91,7 +91,7 @@ def test_reference_optimization_marks_video_blocks_only_when_chosen(
             length=5,
             reference_optimization=optimization,
             ref_images=Members((Item("ref_image_0", torch.rand(1, 32, 32, 3)),)),
-            ref_videos=Members((Item("ref_video_0", video),)),
+            ref_videos=Members(() if video is None else (Item("ref_video_0", video),)),
             ref_video_audios=Members(()),
             ref_audios=Members(()),
         )
@@ -107,6 +107,8 @@ def test_reference_optimization_marks_video_blocks_only_when_chosen(
     # A library without the selector would sample every row without saying so.
     with pytest.raises(ValueError, match="cannot prune"):
         blocks(chosen, images)
+    # Pictures are never pruned, so the choice alone does not need the selector.
+    assert [b["kind"] for b in blocks(chosen, None)] == ["image"]
     monkeypatch.setattr(reference_module, "find_spec", lambda name: object())
     encoded.clear()
     from_images = blocks(chosen, images)

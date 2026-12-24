@@ -1086,10 +1086,17 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         sample(windowed, positive=ref)
         assert sampled_images[-1] == [frame.data, portrait.data]
         assert sampled_ratios[-1] == (None, None)
+        # Pictures are never pruned, so the choice alone asks nothing of the runtime.
+        pictures = decode_conditioning_carrier(
+            encode_conditioning_carrier(reference(optimization=codec_opsd))
+        )
+        sample(windowed, positive=pictures)
+        assert sampled_images[-1] == [frame.data, portrait.data]
+        assert sampled_ratios[-1] == (None, None)
         with pytest.raises(ValueError, match="dinkster-runtime cannot prune"):
             sample(windowed, positive=video_ref)
         with pytest.raises(ValueError, match="dinkster-runtime cannot prune"):
-            reference(optimization=codec_opsd)
+            reference((Item("ref_video_0", pixels),), optimization=codec_opsd)
         with pytest.raises(ValueError, match="dinkster-runtime cannot encode MiniMax H3 video"):
             reference((Item("ref_video_0", pixels),))
     stereo = EncodedLatentTensor("float32", (1, 32, 2, 7), bytes(range(256)) * 7)
