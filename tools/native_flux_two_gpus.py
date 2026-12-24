@@ -163,7 +163,7 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
                 height=shape[2],
                 width=shape[3],
                 seed=42,
-                steps=1,
+                steps=args.steps,
                 cfg=3.5,
                 sampler="euler",
                 backends=[native_memory.native_pool._shared[ordinal] for ordinal in (0, 1)],
