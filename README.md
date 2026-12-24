@@ -83,6 +83,23 @@ or dependency changes require broad validation. Matching project and editable
 lock version bumps alone do not. The snapshot workflow still selects all 36
 defaults and the helper independently of this push plan.
 
+For read-only candidate checks, use a clean checkout and a new output directory:
+
+```sh
+uv run --no-sync python -m scripts.check_release_candidates --before "$BASE" \
+  --inputs verified-inputs --output candidate-results --registry "$REGISTRY"
+```
+
+Supply verified `engine`, `bases`, `sources` and `locks` directories from the
+native builds. Each group rebuilds its validation wheels, checks input bytes,
+and compares archives and native locks with public records without credentials.
+An unchanged required provider must already be active. `--first <pack>` changes
+the order without excluding any group. `results.json` records each group's
+release names, validation scope and any failure. A failed group leaves the
+command nonzero after its independent peers run. Shared changes use one broad
+check; invalid catalog identities or manifests stop routing before any build.
+This command cannot submit releases and does not replace scanner admission.
+
 A main push publishes selected versions only after all checks, native dependency locks, selected
 wheel admission and isolated publisher/scanner checks pass. The publisher uses
 the same source wheels and native locks those jobs checked. It compares the

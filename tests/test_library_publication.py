@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 
 
-def test_release_roots_are_distinct_from_installed_validation_inputs(tmp_path: Path) -> None:
+def test_release_roots_are_distinct_from_installed_validation_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_workers.manifest import ManifestError
+
+    from scripts import check_release_candidates as routing
     from scripts.select_official_packs import publication_plan, publication_selection
 
     def git(*args: str) -> str:
@@ -62,10 +67,32 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(tmp_path: P
     assert publication_plan(tmp_path, base, pack="video").releases == (("video",),)
     with pytest.raises(ValueError, match="broken requires missing"):
         publication_plan(tmp_path, base, pack="broken")
+
+    checked = []
+
+    def check_group(root, plan, inputs, output, registry):
+        checked.append(plan.validation)
+
+    monkeypatch.setattr(routing, "check_group", check_group)
+
+    def route(label: str, first: str | None = None):
+        return routing.check_candidates(
+            tmp_path, base, tmp_path, tmp_path / label, "http://localhost", first=first
+        )
+
+    for first in ("broken", "video"):
+        rows = route(first, first)
+        assert rows[0]["directory"] == first
+        by_name = {row["directory"]: row for row in rows}
+        assert "broken requires missing" in str(by_name["broken"]["error"])
+        assert "error" not in by_name["video"]
+        assert checked.pop() == ("effect", "image", "video")
     video("1.1", revision=2)
     snapshot()
     with pytest.raises(ValueError, match="broken requires missing"):
         publication_plan(tmp_path, base, pack="video")
+    (shared,) = route("global")
+    assert "broken requires missing" in str(shared["error"]) and not checked
     video("1.1")
     pack("image", "2.0")
     snapshot()
@@ -79,6 +106,25 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(tmp_path: P
     assert "other" in plan.validation
     assert publication_plan(tmp_path, base, pack="video").releases == (("image", "video"),)
     assert not publication_plan(tmp_path, "0" * 40).releases
+
+    # A change without a version bump still reaches immutable preflight. The unchanged
+    # video intermediary must not split the image provider from its changed consumer.
+    previous = snapshot()
+    for name in ("effect", "image"):
+        (tmp_path / "packages" / f"dinkster-nodes-{name}" / "nodes.py").write_text("VALUE = 2")
+    snapshot()
+    assert publication_plan(tmp_path, previous).releases == (("image", "effect"),)
+    manifest = tmp_path / "packages/dinkster-nodes-broken/dinkster-pack.toml"
+    original = manifest.read_text()
+    manifest.write_text("[pack")
+    snapshot()
+    with pytest.raises(ManifestError, match="invalid TOML"):
+        route("malformed")
+    manifest.write_text(original.replace('name = "broken"', 'name = "ambiguous"'))
+    snapshot()
+    with pytest.raises(ValueError, match="identities differ"):
+        route("ambiguous")
+    assert not checked
 
 
 @pytest.mark.parametrize("version", ["0.0.7.dev1053", "0.0.7", "0.0.7.dev4+g" + "a" * 40])
@@ -260,6 +306,28 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
     try:
         preflight("owner", "u_01a192bb-a823-7cc0-9a96-4d49ecfd7d5a")
         preflight("operator", "dinkster")
+        from scripts.check_publication_controls import CONSUMER, HELPER
+
+        def candidate(name: str) -> None:
+            publish_official_packs(
+                *inputs,
+                tmp_path / name,
+                preflight_registry=endpoint,
+                candidate_releases=frozenset({CONSUMER}),
+            )
+
+        helper = f"/v1/packs/{HELPER}/versions/0.0.1"
+        with monkeypatch.context() as patch:
+            patch.delitem(files, helper)
+            with pytest.raises(RegistryPublishError, match="required provider is not active"):
+                candidate("missing-provider")
+        candidate("matching")
+        lock = next((fixture / "locks").glob(f"{CONSUMER}-*.pack-lock.json"))
+        original = lock.read_bytes()
+        lock.write_bytes(original.replace(b"http://wheels:8000", b"http://other:8000"))
+        with pytest.raises(RegistryPublishError, match="lock differs; bump the pack version"):
+            candidate("lock-drift")
+        lock.write_bytes(original)
         replay = publish_official_packs(
             *inputs, tmp_path / "replayed", registry=NamedRegistry("test", endpoint)
         )
