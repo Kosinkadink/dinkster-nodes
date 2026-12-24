@@ -19,7 +19,7 @@ from dinkster_api.v1 import (
     obtain_resident,
 )
 from dinkster_pack_helpers.declaration_types import ASSET, CLIP
-from dinkster_pack_helpers.native_memory import native_pool
+from dinkster_pack_helpers.native_memory import native_pool, refuse_unported
 
 
 def _device() -> str:
@@ -80,6 +80,12 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     return (host, ReservationRequest(f"vram:{device}", sum(estimate["devices"][device].values())))
 
 
+def _direct_only() -> None:
+    # The decoder opens its own backend and no grant bounds what it loads or generates
+    # with, so only a direct caller gets it, whether it loads now or loaded earlier.
+    refuse_unported("The Qwen3 text model")
+
+
 class LoadQwen3(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -108,11 +114,14 @@ class LoadQwen3(Node):
         config: AssetRef | LocalAssetRef,
         tokenizer: AssetRef | LocalAssetRef,
     ) -> Mapping[str, object]:
+        _direct_only()
         key, decoder_key = _load_keys(_device(), weights, config, tokenizer)
         runtime = import_module("dinkster_runtime.patcher")
         encoder = import_module("dinkster_runtime.qwen3").Qwen3TextEncoder
 
         def get_engine() -> object:
+            _direct_only()
+
             def load_engine() -> object:
                 engine = runtime.DinksterLlmEngine(runtime.DinksterBackend(), weights.local_path())
                 native_pool.track(engine.backend)
@@ -129,7 +138,11 @@ class LoadQwen3(Node):
         clip = obtain_resident(
             key,
             lambda: encoder(
-                weights=weights, config=config, tokenizer=tokenizer, get_engine=get_engine
+                weights=weights,
+                config=config,
+                tokenizer=tokenizer,
+                get_engine=get_engine,
+                authorize=_direct_only,
             ),
             # The tokenizer's serialized size estimates its in-memory tables.
             ram_bytes=lambda _: tokenizer.size,
