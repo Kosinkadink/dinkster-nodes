@@ -316,7 +316,10 @@ def _sampling(
         "cfg": SimpleNamespace(resolve=lambda: cfg),
         "steps": SimpleNamespace(resolve=lambda: 4),
         "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
-        "latent_image": SimpleNamespace(meta={"stream_shapes": {"video": [], "audio": []}}),
+        # A latent with one tensor, whose shape the planner names to the runtime.
+        "latent_image": SimpleNamespace(
+            meta={"shape": [1, 16, 8, 12], "stream_shapes": {"video": [], "audio": []}}
+        ),
         "positive": _stored(20) if positive is None else positive,
     }
     if negative is not None:
