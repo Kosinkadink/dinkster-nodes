@@ -328,7 +328,7 @@ def test_loader_reuses_decoder_preserves_gates_and_does_not_retain_it(monkeypatc
             self.backend = backend
 
     class Encoder:
-        def __init__(self, *, weights, config, tokenizer, get_engine):
+        def __init__(self, *, weights, config, tokenizer, get_engine, authorize):
             self.engine = get_engine()
             self._dinkster_resident_refs = (self.engine,)
 
@@ -388,3 +388,64 @@ def test_loader_reuses_decoder_preserves_gates_and_does_not_retain_it(monkeypatc
     assert backend_ref() is None
     assert consumer.footprint_devices() == ()
     assert consumer.footprint("ram") == 0
+
+
+def test_a_call_the_worker_manages_gets_no_qwen3_model_and_a_direct_caller_does(monkeypatch):
+    monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
+    monkeypatch.setattr(qwen3, "native_pool", NativePoolConsumer())
+    monkeypatch.setenv("DK_BACKEND", "cpu")
+    resolved = []
+    monkeypatch.setattr(
+        LocalAssetRef, "local_path", lambda asset: resolved.append(asset) or Path(asset.name)
+    )
+    opened = []
+
+    class Engine:
+        def __init__(self, backend, path):
+            self.backend = backend
+
+    class Encoder:
+        def __init__(self, *, weights, config, tokenizer, get_engine, authorize):
+            self.get_engine = get_engine
+            self.authorize = authorize
+            self.engine = get_engine()
+            self._dinkster_resident_refs = (self.engine,)
+
+    def open_backend():
+        opened.append(Backend())
+        return opened[-1]
+
+    modules = {
+        "dinkster_runtime.patcher": SimpleNamespace(
+            DinksterBackend=open_backend, DinksterLlmEngine=Engine
+        ),
+        "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=Encoder),
+    }
+    monkeypatch.setattr(qwen3, "import_module", modules.__getitem__)
+    assets = {
+        name: LocalAssetRef(name, f"{name}.bin", 10, name)
+        for name in ("weights", "config", "tokenizer")
+    }
+
+    def load():
+        return qwen3.LoadQwen3.execute(**assets)["CLIP"]
+
+    refusal = pytest.raises(MemoryError, match="does not run under a memory grant")
+    # A warm plan is an empty grant; a grant of any size is no more of a plan for it.
+    for granted in ({}, {"ram": 1 << 40, "vram:cuda:0": 1 << 40}):
+        with invocation_grants() as grants, refusal:
+            grants.update(granted)
+            load()
+    assert opened == [] and resolved == []
+
+    clip = load()
+    assert len(opened) == 1
+    clip.authorize()
+    assert clip.get_engine() is clip.engine
+
+    # The model a direct caller loaded is no more a managed call's than a new one.
+    for use in (load, clip.get_engine, clip.authorize):
+        with invocation_grants(), refusal:
+            use()
+    assert len(opened) == 1
+    assert load() is clip

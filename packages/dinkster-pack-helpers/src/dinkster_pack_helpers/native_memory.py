@@ -114,6 +114,20 @@ def planned_device_count() -> int | None:
     return plan.devices if plan is not None else None
 
 
+def refuse_unported(what: str) -> None:
+    """Refuse a native model that runs under no grant in a call the worker manages.
+
+    Such a model opens a backend of its own, and the runtime holds none of its loads or
+    runs to a grant, so a managed call would run it on memory nothing planned. A direct
+    caller is not refused.
+    """
+    if granted_bytes("ram", default=None) is not None:
+        raise MemoryError(
+            f"{what} does not run under a memory grant, so a call the worker manages "
+            "cannot load or run it"
+        )
+
+
 class NativeBackend(Protocol):
     device_ordinal: int
 
