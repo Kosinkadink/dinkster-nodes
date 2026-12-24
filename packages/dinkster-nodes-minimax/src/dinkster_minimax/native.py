@@ -148,12 +148,8 @@ def _engine(
             grant=grant,
         )
 
-    # The physical pools charge weights. The resident owns only their lifetime.
-    engine = obtain_resident(key, load, ram_bytes=lambda _: 0)
-    if grant is not None:
-        engine.bind(grant)
-    native_pool.track_model(
-        key, engine, checkpoint=_checkpoint(asset) if purpose == "diffusion" else None
+    engine = native_pool.obtain_model(
+        key, load, grant, checkpoint=_checkpoint(asset) if purpose == "diffusion" else None
     )
     if purpose == "diffusion":
         engine.ensure_backends(backends, grant)

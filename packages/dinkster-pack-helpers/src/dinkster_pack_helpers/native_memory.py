@@ -321,6 +321,24 @@ class NativePoolConsumer:
         with self._lock:
             self._models[key, checkpoint] = model
 
+    def obtain_model(
+        self,
+        key: str,
+        load: Callable[[], Any],
+        grant: ManagedGrant | None,
+        *,
+        checkpoint: str | None = None,
+    ) -> Any:
+        # The runtime binds a handle to one kind of caller for its entire lifetime.
+        # Only the checkpoint backing can be shared across that boundary.
+        if grant is None:
+            key = f"direct:{key}"
+        model = obtain_resident(key, load, ram_bytes=lambda _: 0)
+        if grant is not None:
+            model.bind(grant)
+        self.track_model(key, model, checkpoint=checkpoint)
+        return model
+
     def model_loaded(self, model: object) -> None:
         """Tell this call's admission what ``model`` holds on the host now.
 
@@ -426,7 +444,7 @@ class NativePoolConsumer:
                 return backend
 
             backend = obtain_resident(
-                json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
+                json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal, grant is not None]),
                 create,
                 ram_bytes=lambda _: 0,
             )
@@ -437,7 +455,7 @@ class NativePoolConsumer:
                     grant.assign(backend, limit)
                 if plan is not None:
                     plan.backends[ordinal] = backend
-            self.track(backend, shared=True)
+            self.track(backend, shared=grant is not None)
             return backend
 
         return tuple(acquire(ordinal) for ordinal in _ordinals(devices)), grant
