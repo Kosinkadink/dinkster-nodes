@@ -74,12 +74,14 @@ class ManagedGrant(Protocol):
     def assign(self, backend: Any, nbytes: int) -> int: ...
 
 
-@dataclass(frozen=True)
+@dataclass
 class _NativePlan:
     devices: int
     initial: dict[int, int]
     backends: dict[int, NativeBackend]
     grant: ManagedGrant
+    # False once the call the plan was made for has ended.
+    live: bool = True
 
 
 _layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
@@ -91,12 +93,24 @@ def _device_plan(plan: _NativePlan) -> Generator[None, None, None]:
     try:
         yield
     finally:
+        plan.live = False
         _layout.reset(token)
+
+
+def _plan() -> _NativePlan | None:
+    """The native plan of the call running in this context.
+
+    A thread or task a call started keeps a copy of its context, and with it the plan,
+    after the call has ended. The plan's grant is closed by then and its backends are
+    other calls' to budget, so a plan that has ended is no plan.
+    """
+    plan = _layout.get()
+    return plan if plan is not None and plan.live else None
 
 
 def planned_device_count() -> int | None:
     """Number of devices in runner order reserved for this call, or None for direct calls."""
-    plan = _layout.get()
+    plan = _plan()
     return plan.devices if plan is not None else None
 
 
@@ -260,7 +274,7 @@ class NativePoolConsumer:
         The runtime then stops keeping room for bytes the call has already allocated,
         and can give that room to host copies that save a later read.
         """
-        plan = _layout.get()
+        plan = _plan()
         if plan is not None:
             plan.grant.loaded(model)
 
@@ -305,7 +319,7 @@ class NativePoolConsumer:
             return None
         # Admission can trim idle pages. Snapshot after admission, before any
         # stage spends the grant, so later stages cannot count those bytes again.
-        plan = _layout.get()
+        plan = _plan()
         if plan is None:
             held = self._reusable(ordinal)
         else:
@@ -331,10 +345,10 @@ class NativePoolConsumer:
 
         A managed call that planned no native weights has no grant: it is refused here,
         before a backend is opened or resized, instead of running on device memory the
-        pool happens to hold.
+        pool happens to hold. So is a context copied from a call that has ended.
         """
         runtime = import_module("dinkster_runtime")
-        plan = _layout.get()
+        plan = _plan()
         grant = None
         if granted_bytes("ram", default=None) is not None:
             if plan is None:
@@ -385,12 +399,16 @@ class NativePoolConsumer:
         schedule: tuple[int, str] | None = None,
         checkpoint: str | None = None,
         vision_key: str | None = None,
+        conditioning: Mapping[str, object] | None = None,
     ) -> tuple[ReservationRequest, ...]:
         """Reserve what running ``weights`` on ``devices`` requires.
 
         The runtime works out the host bytes from the checkpoints and from the copies
         the host already has. ``extra_ram`` is the caller's own data that the call
         copies to the host, and ``schedule`` the sampler's steps and name.
+        ``conditioning`` describes what a sampling call is given, stream by stream. The
+        runtime works out the copies its sampler makes of them, so their bytes are no
+        part of ``extra_ram``.
         """
         model = self._pin_weights(key, checkpoint)
         # Only this handle's ranks hold its adapter factors.
@@ -409,6 +427,7 @@ class NativePoolConsumer:
                 extra=extra_ram,
                 schedule=schedule,
                 vision=encoder is not None,
+                conditioning=conditioning,
             )
         )
         hold_for_invocation(_device_plan(_NativePlan(devices, {}, {}, grant)))
@@ -579,27 +598,35 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         devices = runtime.DinksterDiffusionSampler.sampling_ranks(
             devices, steps, cfg, **(plan.sampling or {}), **shapes
         )
-    # The native sampler copies each active text stream into the host pool.
-    text = 0
-    for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
-        source = invocation.inputs[stream]
-        nbytes = source.meta.get("storage_bytes")
-        if nbytes is None:
-            # Resident Torch conditioning has no serialized size. The sampler
-            # imports its text as float32 regardless of the encoder dtype.
-            tensor, _ = single_text_conditioning(source.resolve())
-            nbytes = tensor.numel() * 4
-        if type(nbytes) is not int or nbytes <= 0:
-            raise ValueError("Missing native conditioning size")
-        text += nbytes
+    # The native sampler copies the text it runs into the host pool, and the runtime
+    # works out what the copies come to from what each stream is here. At a CFG of one
+    # the sampler is handed no negative, which may then be anything and is not described.
+    conditioning: dict[str, object] = {
+        "cfg": float(cfg),
+        "positive": _conditioning_stream(invocation.inputs["positive"]),
+    }
+    if cfg != 1:
+        conditioning["negative"] = _conditioning_stream(invocation.inputs["negative"])
     return native_pool.requests(
         plan.key,
         plan.weights,
         devices=devices,
-        extra_ram=text,
         schedule=(steps, sampler),
         checkpoint=plan.checkpoint,
+        conditioning=conditioning,
     )
+
+
+def _conditioning_stream(source: Any) -> dict[str, object]:
+    """What the planner knows of one conditioning input: the bytes it is stored in, or
+    the shape of its tensor when it is resident and has no stored size."""
+    nbytes = source.meta.get("storage_bytes")
+    if nbytes is None:
+        tensor, _ = single_text_conditioning(source.resolve())
+        return {"shape": list(tensor.shape)}
+    if type(nbytes) is not int or nbytes <= 0:
+        raise ValueError("Missing native conditioning size")
+    return {"storage_bytes": nbytes}
 
 
 def consumers() -> Mapping[str, Shedder]:

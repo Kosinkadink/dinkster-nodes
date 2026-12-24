@@ -1,6 +1,7 @@
 """In a worker that manages memory, native models load and run only under the grant of
 a call that planned them."""
 
+import contextvars
 from contextlib import ExitStack, contextmanager
 from importlib import import_module
 from pathlib import Path
@@ -21,8 +22,9 @@ _GIB = 1 << 30
 class _Grant:
     """The runtime's grant for one call, open until its planner's holds are released."""
 
-    def __init__(self, weights):
+    def __init__(self, weights, call):
         self.weights = weights
+        self.call = call
         self.required, self.persistent = 50, 300
         self.open = True
         self.assigned = []
@@ -69,7 +71,7 @@ def worker(monkeypatch):
 
     @contextmanager
     def managed_grant(weights, **call):
-        grant = _Grant(weights)
+        grant = _Grant(weights, call)
         grants.append(grant)
         try:
             yield grant
@@ -79,7 +81,11 @@ def worker(monkeypatch):
     class Backend:
         def __init__(self, budget_gib, device_ordinal):
             self.device_ordinal = device_ordinal
+            self.resized = []
             backends.append(self)
+
+        def resize_budget(self, limit):
+            self.resized.append(limit)
 
         def set_host_reclaimer(self, callback):
             pass
@@ -187,3 +193,141 @@ def test_a_native_model_loads_and_runs_only_under_the_grant_of_a_call_that_plann
     with _managed_call(None, invocation), pytest.raises(MemoryError, match="planned no native"):
         run()
     assert len(worker.grants) == 2
+
+
+def test_an_unplanned_call_gets_nothing_of_the_memory_a_loaded_backend_already_holds(worker):
+    """A backend that stays loaded holds device memory the pool counts as reusable. A
+    call the worker manages and granted nothing, because it planned nothing, is not
+    handed those bytes: it is refused with the backend, its budget and its model as the
+    planned call left them."""
+    planner, invocation, run, _ = _flux_decode()
+    with _managed_call(planner, invocation):
+        run()
+    (grant,) = worker.grants
+    (backend,) = worker.backends
+    (model,) = worker.models
+    bound = list(model.grants)
+    backend._handle = object()
+    backend.allocated_vmm_bytes = 64 << 20
+
+    with invocation_grants() as granted:
+        assert not granted
+        # The pool would open the backend at what it holds for a call that got this far.
+        assert native_memory.native_pool.device_budget(0) == 64 << 20
+        with pytest.raises(MemoryError, match="planned no native"):
+            run()
+    assert worker.grants == [grant] and worker.backends == [backend]
+    assert backend.resized == [] and grant.assigned == [(backend, _GIB)]
+    assert worker.models == [model] and model.grants == bound
+
+
+def test_a_context_copied_from_a_call_that_ended_gets_no_backend(worker):
+    """A thread or task a call started keeps a copy of its context. Once the call has
+    ended the copy is refused the backend the call was given, alone and beside a later
+    call that is running on it, and that call is not disturbed."""
+    planner, invocation, run, _ = _flux_decode()
+    with _managed_call(planner, invocation):
+        run()
+        stale = contextvars.copy_context()
+    (grant,) = worker.grants
+    (backend,) = worker.backends
+    (model,) = worker.models
+    bound = list(model.grants)
+
+    def the_stale_copy_asks():
+        with pytest.raises(MemoryError, match="planned no native"):
+            stale.run(run)
+        assert backend.resized == [] and grant.assigned == [(backend, _GIB)]
+        assert worker.backends == [backend] and worker.models == [model]
+
+    the_stale_copy_asks()
+    assert model.grants == bound
+    with _managed_call(planner, invocation):
+        run()
+        live = worker.grants[-1]
+        bound = list(model.grants)
+        the_stale_copy_asks()
+        assert worker.grants[-1] is live and model.grants == bound
+        run()
+
+
+def _stored(nbytes):
+    """Conditioning that arrives with the size it was stored at."""
+    return SimpleNamespace(meta={"storage_bytes": nbytes})
+
+
+def _resident(tensor):
+    """Conditioning that is still a tensor in the worker and carries no stored size."""
+    return SimpleNamespace(meta={}, resolve=lambda: [[tensor, {}]])
+
+
+def _sampling(cfg, positive, negative):
+    weights = ({"kind": "flux1.diffusion", "path": Path("flux")},)
+    model = SimpleNamespace(native_host_plan=lambda: native_memory.HostPlan("sampler", weights))
+    inputs = {
+        "model": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: model),
+        "cfg": SimpleNamespace(resolve=lambda: cfg),
+        "steps": SimpleNamespace(resolve=lambda: 4),
+        "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
+        "positive": positive,
+    }
+    if negative is not None:
+        inputs["negative"] = negative
+    return SimpleNamespace(node_type="dinkster.sampling.k_sampler", inputs=inputs)
+
+
+_HALF = torch.zeros(1, 2, 3, dtype=torch.float16)
+
+
+@pytest.mark.parametrize(
+    ("cfg", "positive", "negative", "told"),
+    [
+        (1.0, _stored(20), None, {"cfg": 1.0, "positive": {"storage_bytes": 20}}),
+        # At a CFG of one the node hands the sampler no negative, whatever is wired.
+        (1.0, _stored(20), _stored(0), {"cfg": 1.0, "positive": {"storage_bytes": 20}}),
+        (
+            7.0,
+            _stored(20),
+            _stored(12),
+            {"cfg": 7.0, "positive": {"storage_bytes": 20}, "negative": {"storage_bytes": 12}},
+        ),
+        # A tensor still in the worker has no stored size: the runtime is told its shape.
+        (
+            7.0,
+            _resident(_HALF),
+            _stored(12),
+            {"cfg": 7.0, "positive": {"shape": [1, 2, 3]}, "negative": {"storage_bytes": 12}},
+        ),
+        (
+            7.0,
+            _stored(20),
+            _resident(_HALF),
+            {"cfg": 7.0, "positive": {"storage_bytes": 20}, "negative": {"shape": [1, 2, 3]}},
+        ),
+    ],
+    ids=["unguided", "unguided_negative_wired", "guided", "resident_positive", "resident_negative"],
+)
+def test_a_sampling_call_tells_the_runtime_what_each_text_stream_is_and_adds_none_up(
+    worker, cfg, positive, negative, told
+):
+    with _managed_call(native_memory.plan_reservations, _sampling(cfg, positive, negative)):
+        (grant,) = worker.grants
+        assert grant.call["conditioning"] == told
+        # What the sampler's copies come to is the runtime's to work out.
+        assert grant.call["extra"] == 0
+
+
+@pytest.mark.parametrize(
+    ("cfg", "positive", "negative"),
+    [(1.0, _stored(0), None), (7.0, _stored(20), _stored(0)), (7.0, _stored(True), _stored(12))],
+    ids=["positive", "negative", "not_a_size"],
+)
+def test_a_text_stream_the_sampler_runs_that_cannot_be_described_is_refused_before_admission(
+    worker, cfg, positive, negative
+):
+    with (
+        pytest.raises(ValueError, match="Missing native conditioning size"),
+        _managed_call(native_memory.plan_reservations, _sampling(cfg, positive, negative)),
+    ):
+        pass
+    assert not worker.grants

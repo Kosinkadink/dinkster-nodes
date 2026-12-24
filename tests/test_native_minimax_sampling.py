@@ -58,6 +58,14 @@ def _planned(handle):
     )
 
 
+def _copied(call):
+    """What the runtime counts for the caller's data in a call: its own bytes and one
+    copy of each text stream it was told the sampler runs."""
+    told = call.get("conditioning") or {}
+    streams = [stream for name, stream in told.items() if name != "cfg"]
+    return call["extra"] + sum(stream["storage_bytes"] for stream in streams)
+
+
 def _admissions(required=50, persistent=300):
     """A runtime grant that records what it was asked and requires a fixed size."""
     asked = []
@@ -66,7 +74,7 @@ def _admissions(required=50, persistent=300):
     def managed_grant(weights, **call):
         asked.append((weights, call))
         yield SimpleNamespace(
-            required=required + call["extra"], persistent=persistent, loaded=lambda model: None
+            required=required + _copied(call), persistent=persistent, loaded=lambda model: None
         )
 
     return asked, managed_grant
@@ -333,24 +341,30 @@ def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(mon
             "windowed": False,
         }
         # The runtime's figure is the whole request: nothing optional rides on it.
-        assert (ram.nbytes, ram.required, ram.reusable_bytes) == (50 + call["extra"],) * 2 + (None,)
+        assert (ram.nbytes, ram.required, ram.reusable_bytes) == (50 + _copied(call),) * 2 + (None,)
         assert len(devices) == call["ranks"] and all(r.working_set == 300 for r in devices)
         assert call["schedule"] == (4, "euler")
-        return call["ranks"], call["extra"], call["models"], call["factors"]
+        # The text is the runtime's to count, stream by stream: none of it is added up
+        # into the caller's own bytes.
+        assert call["extra"] == 0
+        return call["ranks"], call["conditioning"], call["models"], call["factors"]
 
-    assert (request(1), request(3)) == ((1, 20, (), ()), (2, 40, (), ()))
+    text = {"storage_bytes": 20}
+    unguided = {"cfg": 1.0, "positive": text}
+    guided = {"cfg": 3.0, "positive": text, "negative": text}
+    assert (request(1), request(3)) == ((1, unguided, (), ()), (2, guided, (), ()))
     plan = first.native_host_plan()
     pool = native_memory.native_pool
     pool.track_model(plan.key, first, checkpoint=plan.checkpoint)
     assert request(1)[2:] == ((), ())  # An unpinned peer can disappear during admission.
     residents.obtain(plan.key, lambda: first, ram_bytes=lambda _: 0)
     # A sibling shares the checkpoint's copies, never its private adapter factors.
-    assert request(3) == (2, 40, (first,), ())
+    assert request(3) == (2, guided, (first,), ())
 
     stack_key = stack.native_host_plan().key
     residents.obtain(stack_key, lambda: stack, ram_bytes=lambda _: 0)
     pool.track_model(stack_key, stack, checkpoint=plan.checkpoint)
-    assert request(3) == (2, 40, (stack,), (stack,))
+    assert request(3) == (2, guided, (stack,), (stack,))
 
 
 def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches(monkeypatch):
@@ -437,7 +451,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         protected.update(models)
         try:
             yield SimpleNamespace(
-                required=(45 if models else 120) + call["extra"],
+                required=(45 if models else 120) + _copied(call),
                 persistent=100,
                 loaded=lambda model: None,
                 assign=lambda backend, limit: assigned.append((backend, limit)),
@@ -704,7 +718,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     def managed_grant(weights, *, models, **call):
         # The runtime requires the weights' bytes only while nothing holds them.
         yield SimpleNamespace(
-            required=(0 if models else 120) + call["extra"],
+            required=(0 if models else 120) + _copied(call),
             persistent=120,
             loaded=reported.append,
         )
