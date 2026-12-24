@@ -20,6 +20,7 @@ import contextvars
 import re
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,7 +28,7 @@ from typing import Any
 import pytest
 from dinkster_api.v1 import InvocationView
 from dinkster_memory import resident
-from dinkster_memory.reservations import plan_for_invocation
+from dinkster_memory.reservations import granted_bytes, invocation_grants, plan_for_invocation
 from dinkster_pack_helpers import native_memory
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
@@ -41,6 +42,11 @@ MANAGED_ENGINE_MODULES = (
     "dinkster-nodes-minimax/src/dinkster_minimax/native.py",
     "dinkster-nodes-flux/src/dinkster_flux/native.py",
 )
+
+# Modules that load a native model outside managed execution and are not ported to it.
+# They are not asked to go through the shared pool. They are held to something else: a
+# call the worker manages must not get a backend from them (see the loaders below).
+UNPORTED_ENGINE_MODULES = ("dinkster-nodes-llm/src/dinkster_llm/qwen3.py",)
 
 _ENGINE_CLASS = re.compile(r"^Dinkster[A-Z]\w*$")
 _BACKEND_CLASS = "DinksterBackend"
@@ -121,14 +127,31 @@ def test_the_census_reads_the_packs_that_run_managed_today() -> None:
     assert modules[SHARED_POOL_MODULE].backends_opened
 
 
-def test_only_the_shared_pool_opens_a_native_backend() -> None:
-    findings = _backends_opened_outside_the_shared_pool(_census(PACKAGES))
-    assert not findings, "\n".join(findings)
+def _outside_the_shared_pool() -> dict[str, list[str]]:
+    """Findings of both source rules, by the module they are in."""
+    modules = _census(PACKAGES)
+    by_module: dict[str, list[str]] = {}
+    for finding in [
+        *_backends_opened_outside_the_shared_pool(modules),
+        *_engines_built_without_the_shared_pool(modules),
+    ]:
+        by_module.setdefault(finding.split(":", 1)[0], []).append(finding)
+    return by_module
 
 
-def test_every_module_that_builds_a_native_engine_asks_the_shared_pool_for_its_backends() -> None:
-    findings = _engines_built_without_the_shared_pool(_census(PACKAGES))
-    assert not findings, "\n".join(findings)
+def test_only_the_shared_pool_and_modules_named_unported_open_a_native_backend() -> None:
+    findings = {
+        module: found
+        for module, found in _outside_the_shared_pool().items()
+        if module not in UNPORTED_ENGINE_MODULES
+    }
+    assert not findings, "\n".join(line for found in findings.values() for line in found)
+
+
+def test_a_module_is_named_unported_only_while_it_loads_outside_the_shared_pool() -> None:
+    assert sorted(_outside_the_shared_pool()) == sorted(UNPORTED_ENGINE_MODULES)
+    # Each has a loader below that a managed call is refused through.
+    assert sorted(UNPORTED_LOADERS) == sorted(UNPORTED_ENGINE_MODULES)
 
 
 def test_a_new_pack_file_is_judged_like_any_other(tmp_path: Path) -> None:
@@ -167,6 +190,7 @@ def test_a_new_pack_file_is_judged_like_any_other(tmp_path: Path) -> None:
 
 CAPACITY = 16 << 30
 GRANT = 6 << 30
+HELD = 1 << 30
 
 
 class _Backend:
@@ -194,12 +218,15 @@ class _Backend:
 
 
 class _World:
-    """A worker with a stand-in runtime: what was admitted, opened and granted."""
+    """A worker with a stand-in runtime: what was admitted and which backends opened.
+
+    Grants are the engine's own. Nothing here answers `granted_bytes`: a test runs a call
+    inside `invocation_grants`, as the worker does, or outside it, as a direct caller.
+    """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.admitted: list[dict[str, Any]] = []
         self.opened: list[_Backend] = []
-        self.grants: dict[str, int] = {}
         self.pool = native_memory.NativePoolConsumer()
         residents: dict[str, object] = {}
 
@@ -232,22 +259,6 @@ class _World:
         monkeypatch.setattr(native_memory, "native_pool", self.pool)
         monkeypatch.setattr(native_memory, "default_pool", lambda: pins)
         monkeypatch.setattr(native_memory, "obtain_resident", obtain_resident)
-        monkeypatch.setattr(
-            native_memory,
-            "granted_bytes",
-            lambda device, default=0: self.grants.get(device, default),
-        )
-
-    def grant(self, requests: tuple[Any, ...]) -> None:
-        """The worker grants what the call asked for, and nothing to a call that asked
-        for nothing."""
-        self.grants = {
-            request.residency: GRANT if request.residency.startswith("vram:") else request.nbytes
-            for request in requests
-        }
-
-    def end_grant(self) -> None:
-        self.grants = {}
 
 
 def _native_model() -> SimpleNamespace:
@@ -258,32 +269,88 @@ def _native_model() -> SimpleNamespace:
     )
 
 
-def _sampling(node_type: str, *, plan_metadata: bool = True) -> InvocationView:
+class _Text:
+    """Resident text conditioning: a tensor that knows only how many values it has."""
+
+    def __init__(self, values: int) -> None:
+        self._values = values
+
+    def numel(self) -> int:
+        return self._values
+
+
+def _stored(nbytes: int) -> SimpleNamespace:
+    """Conditioning that arrives with the size it was stored at."""
+    return SimpleNamespace(meta={"storage_bytes": nbytes})
+
+
+def _resident(values: int) -> SimpleNamespace:
+    """Conditioning that is still a tensor in the worker and carries no stored size."""
+    return SimpleNamespace(meta={}, resolve=lambda: [[_Text(values), {}]])
+
+
+SAMPLER = "dinkster.sampling.k_sampler"
+
+
+def _sampling(
+    node_type: str = SAMPLER,
+    *,
+    plan_metadata: bool = True,
+    positive: SimpleNamespace | None = None,
+    negative: SimpleNamespace | None = None,
+    cfg: float = 1.0,
+) -> InvocationView:
     model = _native_model()
     meta = {"reservationPlan": model._dinkster_reservation_plan} if plan_metadata else {}
-    invocation = SimpleNamespace(
-        node_type=node_type,
-        inputs={
-            "model": SimpleNamespace(meta=meta, resolve=lambda: model),
-            "cfg": SimpleNamespace(resolve=lambda: 1.0),
-            "steps": SimpleNamespace(resolve=lambda: 4),
-            "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
-            "latent_image": SimpleNamespace(meta={"stream_shapes": {"video": [], "audio": []}}),
-            "positive": SimpleNamespace(meta={"storage_bytes": 20}),
-        },
-    )
+    inputs = {
+        "model": SimpleNamespace(meta=meta, resolve=lambda: model),
+        "cfg": SimpleNamespace(resolve=lambda: cfg),
+        "steps": SimpleNamespace(resolve=lambda: 4),
+        "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
+        "latent_image": SimpleNamespace(meta={"stream_shapes": {"video": [], "audio": []}}),
+        "positive": _stored(20) if positive is None else positive,
+    }
+    if negative is not None:
+        inputs["negative"] = negative
+    invocation = SimpleNamespace(node_type=node_type, inputs=inputs)
     assert isinstance(invocation, InvocationView)
     return invocation
 
 
-def _plan(invocation: InvocationView, holds: ExitStack) -> tuple[Any, ...]:
-    """Plans a call the way the worker does before it runs the node."""
-    return plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+@contextmanager
+def _invocation(invocation: InvocationView) -> Iterator[tuple[Any, ...]]:
+    """One call as the worker runs it: its grants live for its length, it is planned the
+    way the worker plans it, and what it asked for is granted before the node runs. A
+    call that asked for nothing is granted nothing."""
+    with invocation_grants() as grants, ExitStack() as holds:
+        requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+        grants.update(
+            {
+                request.residency: GRANT
+                if request.residency.startswith("vram:")
+                else request.nbytes
+                for request in requests
+            }
+        )
+        yield requests
 
 
 def _managed_backends(world: _World, count: int) -> tuple[tuple[_Backend, ...], bool]:
-    """Asks the shared pool for the backends of the running call."""
+    """Asks the shared pool for the backends of the running call, and whether the worker
+    manages the call."""
     return world.pool.backends(count)
+
+
+def _conditioning_told(call: dict[str, Any]) -> list[int] | None:
+    """What the runtime's admission was told of the call's text conditioning: one size
+    per active stream. None: it was told no stream, only a sum the planner made."""
+    return None
+
+
+def _conditioning_charged(call: dict[str, Any]) -> int:
+    """Host bytes of text conditioning the admission was asked to count, in whatever form
+    it was told."""
+    return int(call.get("extra", 0))
 
 
 # What the door raises when it refuses. A stand-in that lacks an attribute raises
@@ -291,115 +358,233 @@ def _managed_backends(world: _World, count: int) -> tuple[tuple[_Backend, ...], 
 REFUSAL = (MemoryError, RuntimeError)
 
 
-def test_a_planned_call_opens_backends_within_its_grant(monkeypatch: pytest.MonkeyPatch) -> None:
-    world = _World(monkeypatch)
-    with ExitStack() as holds:
-        requests = _plan(_sampling("dinkster.sampling.k_sampler"), holds)
-        assert [request.residency for request in requests] == ["ram", "vram:cuda:0"]
-        assert len(world.admitted) == 1
-        world.grant(requests)
-        (backend,), managed = _managed_backends(world, 1)
-        assert managed
-        assert backend.limit == GRANT
-        assert world.opened == [backend]
-        # The same call asks again for its encoder: one backend, one grant.
-        assert _managed_backends(world, 1) == ((backend,), True)
-        assert world.opened == [backend]
-
-
-def test_a_backend_is_refused_to_a_call_that_was_never_planned(
+def test_a_planned_call_opens_backends_within_its_grant_fresh_and_resident(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     world = _World(monkeypatch)
-    with pytest.raises(REFUSAL):
-        _managed_backends(world, 1)
-    assert world.opened == [], "a backend was opened at full device capacity with no plan"
+    with _invocation(_sampling()) as requests:
+        assert [request.residency for request in requests] == ["ram", "vram:cuda:0"]
+        assert len(world.admitted) == 1
+        (backend,), managed = _managed_backends(world, 1)
+        assert managed and backend.limit == GRANT
+        assert world.opened == [backend]
+        # The same call asks again for its encoder: one backend, one grant.
+        assert _managed_backends(world, 1) == ((backend,), True)
+
+    # The next call finds the backend resident and is sized by its own grant, not by
+    # what the last call left.
+    backend.limit = 1
+    with _invocation(_sampling()):
+        (again,), managed = _managed_backends(world, 1)
+        assert again is backend and managed and backend.limit == GRANT
+    assert world.opened == [backend]
+    assert len(world.admitted) == 2
 
 
+def test_a_direct_caller_outside_any_managed_call_chooses_its_own_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Outside `invocation_grants` there is no worker managing memory: the caller is on
+    its own device and takes what it likes. Managed calls are held to more than this."""
+    world = _World(monkeypatch)
+    assert granted_bytes("ram", default=None) is None
+    (backend,), managed = _managed_backends(world, 1)
+    assert not managed
+    assert backend.limit == CAPACITY
+    assert world.opened == [backend]
+
+
+@pytest.mark.parametrize("resident_backend", [False, True], ids=["fresh", "resident"])
 @pytest.mark.parametrize(
     ("node_type", "plan_metadata"),
     [
         # A node the common planner does not list, carrying a native model.
         ("dinkster.newpack.new_sampler", True),
         # A listed node whose native model arrives without its plan metadata.
-        ("dinkster.sampling.k_sampler", False),
+        (SAMPLER, False),
     ],
 )
-def test_a_native_model_the_planner_passes_over_cannot_open_a_backend(
-    monkeypatch: pytest.MonkeyPatch, node_type: str, plan_metadata: bool
+def test_a_managed_call_that_planned_nothing_gets_no_backend(
+    monkeypatch: pytest.MonkeyPatch, node_type: str, plan_metadata: bool, resident_backend: bool
 ) -> None:
     world = _World(monkeypatch)
-    with ExitStack() as holds:
-        requests = _plan(_sampling(node_type, plan_metadata=plan_metadata), holds)
-        world.grant(requests)
+    opened: list[_Backend] = []
+    if resident_backend:
+        # An earlier call was planned, ran and ended, and its backend stays resident.
+        with _invocation(_sampling()):
+            opened = list(_managed_backends(world, 1)[0])
+        # Its model is still on the device: memory the pool holds, granted to no one now.
+        for backend in opened:
+            backend.allocated_vmm_bytes = HELD
+    with _invocation(_sampling(node_type, plan_metadata=plan_metadata)) as requests:
+        # The worker manages this call, and granted it nothing on the device.
+        assert granted_bytes("vram:cuda:0", default=None) == 0
         if requests:
             # The planner planned it after all: then it runs within its grant.
             (backend,), managed = _managed_backends(world, 1)
             assert managed and backend.limit == GRANT
-            assert len(world.admitted) == 1
-        else:
-            with pytest.raises(REFUSAL):
-                _managed_backends(world, 1)
-            assert world.opened == [], "an unplanned native model got a full-capacity backend"
-
-
-def test_a_backend_is_refused_once_the_grant_it_was_sized_by_has_ended(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    world = _World(monkeypatch)
-    with ExitStack() as holds:
-        requests = _plan(_sampling("dinkster.sampling.k_sampler"), holds)
-        world.grant(requests)
-        (backend,), _ = _managed_backends(world, 1)
-        assert backend.limit == GRANT
-    world.end_grant()
-    with pytest.raises(REFUSAL):
-        _managed_backends(world, 1)
-    assert backend.limit == GRANT, "the ended call's backend was resized with no grant"
-    assert world.opened == [backend]
-
-
-@pytest.mark.parametrize("planned_before", [True, False])
-def test_a_backend_is_refused_to_a_caller_with_no_plan_while_another_calls_grant_is_live(
-    monkeypatch: pytest.MonkeyPatch, planned_before: bool
-) -> None:
-    """That some call holds a grant on the device says nothing of who is asking."""
-    world = _World(monkeypatch)
-    other = contextvars.copy_context()
-
-    def run_to_its_end() -> None:
-        with ExitStack() as holds:
-            world.grant(_plan(_sampling("dinkster.sampling.k_sampler"), holds))
-            _managed_backends(world, 1)
-
-    if planned_before:
-        # The other caller's own call was planned, ran and ended.
-        other.run(run_to_its_end)
-        world.end_grant()
-    with ExitStack() as holds:
-        requests = _plan(_sampling("dinkster.sampling.k_sampler"), holds)
-        world.grant(requests)
-        (backend,), managed = _managed_backends(world, 1)
-        assert managed and backend.limit == GRANT
-        backend.limit = GRANT - 1
-        # The other caller asks while this call's grant is live.
+            return
         with pytest.raises(REFUSAL):
-            other.run(_managed_backends, world, 1)
-        assert backend.limit == GRANT - 1, "the live call's backend was resized for another caller"
-        # The live call is not disturbed.
-        assert _managed_backends(world, 1) == ((backend,), True)
+            _managed_backends(world, 1)
+    assert world.opened == opened, "a backend was opened for a call that planned nothing"
+    for backend in opened:
+        assert backend.limit == GRANT, (
+            "the resident backend was resized for a call that planned nothing"
+        )
+
+
+@pytest.mark.parametrize("another_call_live", [False, True], ids=["alone", "beside_a_live_call"])
+def test_a_context_copied_from_a_call_that_ended_gets_no_backend(
+    monkeypatch: pytest.MonkeyPatch, another_call_live: bool
+) -> None:
+    """A thread or task started by a call keeps a copy of its context. When the call
+    ends the copy sees the call's grants emptied, and must lose the backend with them."""
+    world = _World(monkeypatch)
+    with _invocation(_sampling()):
+        (backend,), _ = _managed_backends(world, 1)
+        stale = contextvars.copy_context()
+    assert stale.run(lambda: granted_bytes("vram:cuda:0", default=None)) == 0
+
+    def the_stale_copy_asks() -> None:
+        left = backend.limit
+        with pytest.raises(REFUSAL):
+            stale.run(_managed_backends, world, 1)
+        assert backend.limit == left, "the backend was resized for a call that ended"
+
+    if another_call_live:
+        with _invocation(_sampling()):
+            (live,), managed = _managed_backends(world, 1)
+            assert live is backend and managed and live.limit == GRANT
+            the_stale_copy_asks()
+            # The live call is not disturbed.
+            assert _managed_backends(world, 1) == ((backend,), True)
+    else:
+        the_stale_copy_asks()
     assert world.opened == [backend]
 
 
-def test_the_runtime_is_not_handed_a_byte_count_worked_out_in_python(
+@pytest.mark.parametrize(
+    ("cfg", "negative", "streams"),
+    [
+        # Without guidance the sampler copies the positive stream only.
+        (1.0, None, [20]),
+        (1.0, _stored(12), [20]),
+        # With guidance it copies both.
+        (7.0, _stored(12), [20, 12]),
+    ],
+    ids=["positive_only", "negative_unused", "both"],
+)
+def test_each_text_stream_the_sampler_copies_reaches_the_runtime_with_its_own_size(
     monkeypatch: pytest.MonkeyPatch,
+    cfg: float,
+    negative: SimpleNamespace | None,
+    streams: list[int],
 ) -> None:
+    """A stored size is a fact about the input. What the native copies of a stream take,
+    after dtype conversion and for each pass guidance adds, is for the runtime to work
+    out, and it can only do that for streams it is told of one by one."""
     world = _World(monkeypatch)
-    with ExitStack() as holds:
-        _plan(_sampling("dinkster.sampling.k_sampler"), holds)
+    with _invocation(_sampling(cfg=cfg, negative=negative)):
+        pass
+    (call,) = world.admitted
+    assert _conditioning_told(call) == streams, (
+        f"the admission was told {call.get('extra')} bytes of text and no stream"
+    )
+
+
+@pytest.mark.parametrize(
+    ("positive", "negative", "cfg", "expected"),
+    [
+        (_stored(20), None, 1.0, 20),
+        (_stored(20), _stored(12), 7.0, 32),
+        # A resident tensor has no stored size: four bytes for each value, whatever
+        # dtype the encoder left it in, because the sampler imports text as float32.
+        (_resident(6), None, 1.0, 24),
+        (_resident(6), _stored(12), 7.0, 36),
+        (_stored(20), _resident(5), 7.0, 40),
+    ],
+    ids=["stored", "stored_both", "resident", "resident_and_stored", "stored_and_resident"],
+)
+def test_text_conditioning_is_counted_once_and_never_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+    positive: SimpleNamespace,
+    negative: SimpleNamespace | None,
+    cfg: float,
+    expected: int,
+) -> None:
+    """However the admission is told of the text, the input bytes it is asked to count
+    come to the streams the sampler copies, once each. Leaving them out is not a way to
+    stop Python adding them up."""
+    world = _World(monkeypatch)
+    with _invocation(_sampling(positive=positive, negative=negative, cfg=cfg)):
+        pass
     (call,) = world.admitted
     assert call["weights"] == [{"kind": "minimax_h3.diffusion", "path": Path("h3.safetensors")}]
     assert call["schedule"] == (4, "euler")
-    assert not call.get("extra"), (
-        f"the planner added {call['extra']} bytes of its own to the runtime's admission"
-    )
+    assert _conditioning_charged(call) == expected
+
+
+def test_conditioning_with_no_size_and_no_tensor_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _World(monkeypatch)
+    with pytest.raises(ValueError), _invocation(_sampling(positive=_stored(0))):
+        pass
+    assert world.admitted == []
+
+
+def _qwen3_engine_loader(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[object]]:
+    """The function `LoadQwen3` hands its encoder to load the native engine with, and the
+    backends it has opened. The engine loads when the encoder first runs, in whichever
+    call that is."""
+    qwen3 = import_module("dinkster_llm.qwen3")
+    opened: list[object] = []
+    handed: dict[str, Any] = {}
+
+    def open_backend() -> object:
+        backend = object()
+        opened.append(backend)
+        return backend
+
+    runtime = {
+        "dinkster_runtime.patcher": SimpleNamespace(
+            DinksterBackend=open_backend,
+            DinksterLlmEngine=lambda backend, path: SimpleNamespace(backend=backend),
+        ),
+        "dinkster_runtime.qwen3": SimpleNamespace(
+            Qwen3TextEncoder=lambda **parts: handed.update(parts)
+        ),
+    }
+    monkeypatch.setattr(qwen3, "import_module", runtime.__getitem__)
+    monkeypatch.setattr(qwen3, "obtain_resident", lambda key, load, *, ram_bytes: load())
+    monkeypatch.setattr(qwen3, "native_pool", SimpleNamespace(track=lambda backend: None))
+    monkeypatch.setattr(qwen3, "_load_keys", lambda *parts: ("encoder", "decoder"))
+    monkeypatch.setattr(qwen3, "_device", lambda: "cuda:0")
+    asset = SimpleNamespace(local_path=lambda: "qwen3.safetensors", size=1)
+    qwen3.LoadQwen3.execute(weights=asset, config=asset, tokenizer=asset)
+    return handed["get_engine"], opened
+
+
+UNPORTED_LOADERS = {"dinkster-nodes-llm/src/dinkster_llm/qwen3.py": _qwen3_engine_loader}
+
+
+@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
+def test_an_unported_loader_gets_no_backend_in_a_call_the_worker_manages(
+    monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    """An unported model is kept out of managed execution, not ported by this rule: in a
+    call the worker manages its loader is refused before it opens a backend."""
+    load_engine, opened = UNPORTED_LOADERS[module](monkeypatch)
+    with invocation_grants():
+        with pytest.raises(REFUSAL):
+            load_engine()
+    assert opened == [], "an unported loader opened a backend of its own in a managed call"
+
+
+@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
+def test_an_unported_loader_serves_a_direct_caller(
+    monkeypatch: pytest.MonkeyPatch, module: str
+) -> None:
+    load_engine, opened = UNPORTED_LOADERS[module](monkeypatch)
+    engine = load_engine()
+    assert opened == [engine.backend]
