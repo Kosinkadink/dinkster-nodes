@@ -16,6 +16,7 @@ They change when that entry is renamed; the assertions do not.
 from __future__ import annotations
 
 import ast
+import contextvars
 import re
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -355,6 +356,38 @@ def test_a_backend_is_refused_once_the_grant_it_was_sized_by_has_ended(
     with pytest.raises(REFUSAL):
         _managed_backends(world, 1)
     assert backend.limit == GRANT, "the ended call's backend was resized with no grant"
+    assert world.opened == [backend]
+
+
+@pytest.mark.parametrize("planned_before", [True, False])
+def test_a_backend_is_refused_to_a_caller_with_no_plan_while_another_calls_grant_is_live(
+    monkeypatch: pytest.MonkeyPatch, planned_before: bool
+) -> None:
+    """That some call holds a grant on the device says nothing of who is asking."""
+    world = _World(monkeypatch)
+    other = contextvars.copy_context()
+
+    def run_to_its_end() -> None:
+        with ExitStack() as holds:
+            world.grant(_plan(_sampling("dinkster.sampling.k_sampler"), holds))
+            _managed_backends(world, 1)
+
+    if planned_before:
+        # The other caller's own call was planned, ran and ended.
+        other.run(run_to_its_end)
+        world.end_grant()
+    with ExitStack() as holds:
+        requests = _plan(_sampling("dinkster.sampling.k_sampler"), holds)
+        world.grant(requests)
+        (backend,), managed = _managed_backends(world, 1)
+        assert managed and backend.limit == GRANT
+        backend.limit = GRANT - 1
+        # The other caller asks while this call's grant is live.
+        with pytest.raises(REFUSAL):
+            other.run(_managed_backends, world, 1)
+        assert backend.limit == GRANT - 1, "the live call's backend was resized for another caller"
+        # The live call is not disturbed.
+        assert _managed_backends(world, 1) == ((backend,), True)
     assert world.opened == [backend]
 
 
