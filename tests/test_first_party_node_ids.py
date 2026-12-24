@@ -237,3 +237,22 @@ def test_first_party_replacement_rules_fit_wire_size_limit() -> None:
                         f"{rule.from_type} -> {schema.node_type} ({encoded_bytes} bytes)"
                     )
     assert not oversized, "Replacement rules over 200,000 bytes:\n" + "\n".join(oversized)
+
+
+@pytest.mark.parametrize(
+    "document_path", sorted(Path("packages").glob("dinkster-nodes-*/examples/*.json"))
+)
+def test_example_workflows_use_offered_node_types(document_path: Path) -> None:
+    offered = set()
+    for path in Path("packages").glob("dinkster-nodes-*/dinkster-pack.toml"):
+        nodes = resolve_entry(load_manifest(path).nodes_entry)
+        assert isinstance(nodes, (list, tuple))
+        offered.update(node.schema().node_type for node in nodes)
+    document = json.loads(document_path.read_text())
+    used = {
+        node["type"]
+        for graph in document["graphs"].values()
+        for node in graph["nodes"].values()
+        if node["type"] not in {f"#{name}" for name in document["graphs"]}
+    }
+    assert used and used <= offered, sorted(used - offered)
