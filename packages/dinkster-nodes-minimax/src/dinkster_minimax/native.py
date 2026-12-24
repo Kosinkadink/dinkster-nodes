@@ -327,6 +327,10 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     asset = video_asset(vae, direct)
     if asset is None and not (reference and "audio_latent" in invocation.inputs):
         return ()
+    clip = invocation.inputs["clip"].resolve() if image_prompt else None
+    if asset is None and not isinstance(clip, NativeClip):
+        # Nothing here is a Rust value. The node names the route its encoded sound needs.
+        return ()
     frame = None
     if not image_prompt or any(
         name.startswith(("ref_images.", "ref_videos."))
@@ -339,7 +343,6 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         frame = {"kind": "minimax_h3.frame_encoder", "path": asset.local_path()}
         if not image_prompt:
             return native_pool.requests(_key("frame", asset), [frame])
-    clip = invocation.inputs["clip"].resolve()
     if not isinstance(clip, NativeClip):
         raise ValueError("Expected a native MiniMax H3 encoder")
     extra = 0 if default_pool().pin_for_invocation(clip.tokenizer_key) else clip.tokenizer_size

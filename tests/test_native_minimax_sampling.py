@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -114,9 +114,14 @@ def test_ordinary_catalog_text_crosses_python_and_native_guides_without_losing_t
     none = Members[Item](())
     with pytest.raises(UnsupportedNativeCapability, match=r"guide_latent.*minimax-h3"):
         guide(python)
+    planned = SimpleNamespace(
+        node_type="dinkster.minimax.mini_max_h3_reference_to_video",
+        inputs={"clip": SimpleNamespace(resolve=object), "audio_latent": None},
+    )
+    assert native.plan_reservations(cast(InvocationView, planned)) == ()
     with pytest.raises(UnsupportedNativeCapability, match=r"audio_latent.*minimax-h3"):
         MiniMaxH3ReferenceToVideo.execute(
-            clip=clip,
+            clip=object(),
             audio_latent=latent,
             prompt="clouds",
             width=64,
