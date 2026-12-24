@@ -49,20 +49,26 @@ def _key(purpose: str, *assets: Asset) -> str:
     return json.dumps(["flux1", purpose, identities, os.getenv("DK_BACKEND")])
 
 
-def _resident(key: str, name: str, load: Callable[[Any, Any], Any], *, devices: int = 1) -> Any:
+def _resident(
+    key: str, name: str, load: Callable[[Any, Any, Any], Any], *, devices: int = 1
+) -> Any:
     """Return the engine under `key` on this invocation's devices, loading it once.
 
     An engine asked for more than one device is a sampler: it loads on the first and
-    adds a replica on each of the others it does not have yet.
+    adds a replica on each of the others it does not have yet. In a worker that manages
+    memory the engine loads under the call's grant, and an engine an earlier call
+    loaded is bound to this call's grant before it runs.
     """
     runtime = import_module("dinkster_runtime")
-    backends, _ = native_pool.backends(devices)
+    backends, grant = native_pool.backends(devices)
     # The runtime's pools hold the weights. The resident owns only the engine's lifetime.
-    engine = obtain_resident(key, lambda: load(runtime, backends[0]), ram_bytes=lambda _: 0)
+    engine = obtain_resident(key, lambda: load(runtime, backends[0], grant), ram_bytes=lambda _: 0)
+    if grant is not None:
+        engine.bind(grant)
     native_pool.track_model(key, engine)
     if devices > 1:
         # The primary packs each block once, and replicas copy what it kept on the host.
-        engine.ensure_backends(backends)
+        engine.ensure_backends(backends, grant)
     native_pool.model_loaded(engine)
     native_pool.label_model(engine, name)
     return engine
@@ -124,7 +130,9 @@ class NativeFluxClip:
             encoder = _resident(
                 self.native_host_plan().key,
                 f"Text encoders: {self.clip_l.name}, {self.t5xxl.name}",
-                lambda runtime, backend: runtime.DinksterFluxTextEncoder(backend, clip_l, t5xxl),
+                lambda runtime, backend, grant: runtime.DinksterFluxTextEncoder(
+                    backend, clip_l, t5xxl, grant=grant
+                ),
             )
             text, pooled = encoder.encode(tokens)
         return [[_tensor(text)[None], {"pooled_output": _tensor(pooled)[None]}]]
@@ -184,7 +192,9 @@ class NativeFluxModel:
             engine = _resident(
                 plan.key,
                 f"Diffusion: {self.weights.name}",
-                lambda runtime, backend: runtime.DinksterFluxSampler(path, backends=(backend,)),
+                lambda runtime, backend, grant: runtime.DinksterFluxSampler(
+                    path, backends=(backend,), grant=grant
+                ),
                 devices=chosen.ranks,
             )
             context = current_execution_context()
@@ -250,7 +260,7 @@ class NativeFluxVae:
             vae = _resident(
                 _key("vae", self.asset),
                 f"VAE: {self.asset.name}",
-                lambda runtime, backend: runtime.DinksterFluxVae(backend, path),
+                lambda runtime, backend, grant: runtime.DinksterFluxVae(backend, path, grant=grant),
             )
             pixels = _tensor(vae.decode(_floats(latent)))
         return ((pixels + 1) / 2).clamp_(0, 1).movedim(1, -1)

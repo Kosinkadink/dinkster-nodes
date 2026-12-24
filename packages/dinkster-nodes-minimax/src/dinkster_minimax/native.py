@@ -126,30 +126,37 @@ def _engine(
     files = tuple((item.local_path(), strength) for item, strength in adapters)
     key = _key(purpose, asset, adapters)
     runtime = import_module("dinkster_runtime")
-    backends, managed = native_pool.backends(active)
+    # In a worker that manages memory every load carries the call's grant, and a model
+    # an earlier call loaded is bound to this call's grant before it runs.
+    backends, grant = native_pool.backends(active)
 
     def load() -> Any:
         if purpose == "video":
-            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], path)
+            return runtime.DinksterMiniMaxVideoVaeDecoder(backends[0], path, grant=grant)
         if purpose == "audio":
-            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path)
+            return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path, grant=grant)
         if purpose == "frame":
-            return runtime.DinksterMiniMaxFrameEncoder(backends[0], path)
+            return runtime.DinksterMiniMaxFrameEncoder(backends[0], path, grant=grant)
         if purpose == "encoder":
-            return runtime.DinksterQwen3VlEncoder(backends[0], path)
+            return runtime.DinksterQwen3VlEncoder(backends[0], path, grant=grant)
         # A managed load packs one block at a time. The primary packs first, so the
         # replicas copy what it kept on the host and never pack the same block again.
         return runtime.DinksterDiffusionSampler(
-            path, backends=backends[:1] if managed else backends, adapters=files
+            path,
+            backends=backends if grant is None else backends[:1],
+            adapters=files,
+            grant=grant,
         )
 
     # The physical pools charge weights. The resident owns only their lifetime.
     engine = obtain_resident(key, load, ram_bytes=lambda _: 0)
+    if grant is not None:
+        engine.bind(grant)
     native_pool.track_model(
         key, engine, checkpoint=_checkpoint(asset) if purpose == "diffusion" else None
     )
     if purpose == "diffusion":
-        engine.ensure_backends(backends)
+        engine.ensure_backends(backends, grant)
     native_pool.model_loaded(engine)
     role = {
         "diffusion": "Diffusion",

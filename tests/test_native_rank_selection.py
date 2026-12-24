@@ -43,7 +43,9 @@ def worker(monkeypatch):
     pool = native_memory.NativePoolConsumer()
     for module in (native_memory, native_ranks, flux):
         monkeypatch.setattr(module, "native_pool", pool)
-    state = SimpleNamespace(grants={}, asked=[], opened=[], replicas=[], samples=[], logs=[])
+    state = SimpleNamespace(
+        grants={}, asked=[], opened=[], assigned=[], replicas=[], samples=[], logs=[]
+    )
     monkeypatch.setattr(
         native_memory, "granted_bytes", lambda device, default: state.grants.get(device, default)
     )
@@ -60,9 +62,6 @@ def worker(monkeypatch):
         def set_host_reclaimer(self, reclaim):
             pass
 
-        def resize_budget(self, limit):
-            pass
-
         def pool_residency(self):
             return dict(
                 revision=1,
@@ -74,11 +73,27 @@ def worker(monkeypatch):
                 shared_context_bytes=0,
             )
 
-    class Sampler:
-        def __init__(self, path, *, backends):
-            self.backends = backends
+    class Grant:
+        """The call's grant: it records the devices the pool gives it."""
 
-        def ensure_backends(self, backends):
+        required = persistent = 0
+
+        def loaded(self, model):
+            pass
+
+        def assign(self, backend, limit):
+            state.assigned.append((backend.device_ordinal, limit // GIB))
+
+    class Sampler:
+        def __init__(self, path, *, backends, grant):
+            self.backends = backends
+            self.bound = grant
+
+        def bind(self, grant):
+            self.bound = grant
+
+        def ensure_backends(self, backends, grant):
+            assert grant is self.bound
             state.replicas.append([b.device_ordinal for b in backends])
             self.backends = backends
 
@@ -86,6 +101,7 @@ def worker(monkeypatch):
             return [0] * len(self.backends)
 
         def sample(self, positive, negative, *, height, width, dispatch, **call):
+            assert self.bound is state.grant, "each call binds its own grant before it samples"
             state.samples.append((call["granted_devices"], call["strategy"], negative is not None))
             # The sampler chooses again from the devices it was granted.
             dispatch(_choose([48 * GIB] * call["granted_devices"], call["cfg"]))
@@ -98,8 +114,9 @@ def worker(monkeypatch):
         return _choose(budgets, cfg)
 
     @contextmanager
-    def admit_host(weights, **call):
-        yield SimpleNamespace(required=0, persistent=0, loaded=lambda model: None)
+    def managed_grant(weights, **call):
+        state.grant = Grant()
+        yield state.grant
 
     runtime = SimpleNamespace(
         cuda_visible_device_count=lambda: 2,
@@ -107,7 +124,7 @@ def worker(monkeypatch):
         DinksterBackend=Backend,
         DinksterFluxSampler=Sampler,
         sampling_ranks=sampling_ranks,
-        admit_host=admit_host,
+        managed_grant=managed_grant,
         host_weight_bytes_by_model=lambda models: [0] * len(models),
     )
     modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
@@ -133,7 +150,14 @@ def _sample(worker, model, cfg, grants):
         },
     )
     assert isinstance(invocation, InvocationView)
-    for record in (worker.asked, worker.opened, worker.replicas, worker.samples, worker.logs):
+    for record in (
+        worker.asked,
+        worker.opened,
+        worker.assigned,
+        worker.replicas,
+        worker.samples,
+        worker.logs,
+    ):
         record.clear()
     worker.grants.clear()
     with ExitStack() as holds:
@@ -163,17 +187,20 @@ def test_flux_splits_cfg_across_the_devices_it_is_granted(worker):
     # Offered whole to plan the reservation and to explain it, then at the grants.
     assert worker.asked == [[48, 48], [48, 48], [40, 30]]
     assert worker.opened == [(0, 40), (1, 30)] and worker.replicas == [[0, 1]]
+    assert worker.assigned == [(0, 40), (1, 30)]
     assert worker.samples == [(2, "auto", True)]
     assert worker.logs == ["Rust Flux: euler, 2 of 2 allowed GPUs, split CFG, CFG 3.5."]
 
     # One prediction a step reserves one device, and says so.
     assert _sample(worker, model, 1.0, grants) == ["vram:cuda:0"]
     assert worker.samples == [(1, "auto", False)] and not worker.replicas
+    assert worker.assigned == [(0, 40)], "the call's grant is given only the device it uses"
     assert worker.logs == [f"Rust Flux: euler, 1 of 2 allowed GPUs, single GPU ({ONE}), CFG 1."]
 
     # The loaded replica is used again when the next sample splits.
     assert _sample(worker, model, 3.5, grants) == ["vram:cuda:0", "vram:cuda:1"]
     assert worker.samples == [(2, "auto", True)] and not worker.opened
+    assert worker.assigned == [(0, 40), (1, 30)]
 
     assert _sample(worker, single, 3.5, grants) == ["vram:cuda:0"]
     assert worker.samples == [(1, "auto", True)]
@@ -189,6 +216,7 @@ def test_a_device_that_is_granted_too_little_is_left_out_and_never_opened(worker
     assert reserved == ["vram:cuda:0", "vram:cuda:1"]
     assert worker.asked[-1] == [40, 0]
     assert worker.opened == [(0, 40)] and not worker.replicas
+    assert worker.assigned == [(0, 40)]
     assert worker.samples == [(1, "ring", True)]
     assert worker.logs == [
         f"Rust Flux: euler, 1 of 2 allowed GPUs, single GPU (requested ring: {SMALL}), CFG 3.5."
