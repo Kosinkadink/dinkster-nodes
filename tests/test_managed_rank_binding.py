@@ -481,22 +481,26 @@ def test_no_growth_on_a_device_that_holds_the_model_runs_within_what_it_holds(
 def test_a_call_that_holds_no_lease_is_refused_where_a_grant_of_no_growth_runs(
     monkeypatch: pytest.MonkeyPatch, opened_before_planning: bool
 ) -> None:
-    """Holding no lease is not a grant of zero. With the same bytes held on the first
-    device, a call admitted with no growth on its devices runs within them, and the same
-    call while it holds no lease is refused: it samples neither on the device whole nor
-    within the bytes the device holds.
+    """Ruled 2026-12-24 on #2374: grants that are open and empty are no lease, and a call
+    that holds none is refused before a selection is asked for, a backend opened or
+    resized, or a sample run, while it waits on another node and after its lease is
+    released as much as before it is admitted. A live grant that lists its devices with
+    no growth is a lease, and so is one whose host bytes are zero as well, since the host
+    demand of a call can be zero: with the same bytes held on the first device, that call
+    runs within them.
 
     Workers show a call that holds no lease in two ways. The in-process worker plans a
     call before it opens the call's grants. Every worker opens the grants empty and names
     each reserved device in them on admission, and empties them again when the lease is
     released: when it ends, and in the governed and host workers while the call waits on
-    another node. Emptied grants read as zero on every device, as no growth does."""
+    another node, after which it is admitted anew. Emptied grants read as zero on every
+    device, as no growth does."""
     world = _World(monkeypatch)
     world.sample(3.5, {0: 40 * GIB, 1: 40 * GIB})
     held = 8 * GIB
     world.backends[0].allocated_vmm_bytes = held
 
-    def refused_with_nothing_offered() -> None:
+    def refused_before_anything(when: str) -> None:
         world.forget()
         assert not granted_bytes("ram", default=None)
         assert not granted_bytes("vram:cuda:0", default=None)
@@ -505,25 +509,38 @@ def test_a_call_that_holds_no_lease_is_refused_where_a_grant_of_no_growth_runs(
         except REFUSAL:
             pass
         assert world.sampled == [], (
-            f"a call that holds no lease sampled on {world.sampled}, offered {world.asked}"
+            f"a call that holds no lease sampled {when} on {world.sampled}, offered {world.asked}"
         )
+        assert world.asked == [], f"a selection was asked for {when}: {world.asked}"
         assert world.opened == [] and world.budgets == []
+
+    def runs_within_what_is_held(granted: dict[str, int], host: int) -> None:
+        granted.update({"ram": host, "vram:cuda:0": 0, "vram:cuda:1": 0})
+        world.forget()
+        try:
+            world.run(3.5)
+        except REFUSAL as refused:
+            pytest.fail(f"a call granted no growth and {host} host bytes was refused: {refused}")
+        assert world.asked[-1] == [held, 0]
+        assert world.sampled == [[0]] and not world.opened
 
     with ExitStack() as holds:
         granted = holds.enter_context(invocation_grants()) if opened_before_planning else None
         plan_for_invocation(native_memory.plan_reservations, world.invocation(3.5), holds)
-        refused_with_nothing_offered()
+        refused_before_anything("before it was admitted")
 
         if granted is None:
             granted = holds.enter_context(invocation_grants())
-        granted.update({"ram": GIB, "vram:cuda:0": 0, "vram:cuda:1": 0})
-        world.forget()
-        world.run(3.5)
-        assert world.asked[-1] == [held, 0]
-        assert world.sampled == [[0]] and not world.opened
+        runs_within_what_is_held(granted, GIB)
+        runs_within_what_is_held(granted, 0)
+
+        # The lease is released while the call waits on another node, and taken again.
+        granted.clear()
+        refused_before_anything("while it waited")
+        runs_within_what_is_held(granted, 0)
 
         granted.clear()
-        refused_with_nothing_offered()
+        refused_before_anything("after its lease was released")
 
 
 def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_given(
