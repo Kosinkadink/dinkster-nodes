@@ -407,8 +407,9 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
     assert isinstance(model, native._Model)
     assert isinstance(result["positive"], ConditioningCarrier)
     value = decode_conditioning_carrier(encode_conditioning_carrier(result["positive"]))
-    # The runtime sizes the patch from its file and the hint's latent shape.
-    control = {"path": Path("model/patch"), "latent": (2, 2, 4)}
+    # The runtime sizes the patch from its file and the hint it is told of: the hint's
+    # channels and the frames, height and width of its video.
+    control = {"path": Path("model/patch"), "latent": (2, 2, 4), "channels": 24}
     (named,) = model.host_weights()
     assert named["controls"] == [control] and not named["windowed"]
     assert checked == [model.host_weights()]
@@ -421,6 +422,30 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
     assert model.native_host_plan().key == base.native_host_plan().key
     with pytest.raises(ValueError, match="both MiniMax control outputs"):
         apply(model=model, positive=positive, hint=hint, patch=patch)
+    # The channels the call declares are the hint's own, and a hint is a video latent: one
+    # of other channels is refused when it is attached, before anything is declared.
+    video, audio = (stream for _, stream in hint["samples"].streams)
+    wide = EncodedLatentTensor(
+        "float32", (1, 49, *video.shape[2:]), bytes(len(video.data) // 24 * 49)
+    )
+    streams = EncodedMultiStreamLatent((("video", wide), ("audio", audio)))
+    with pytest.raises(ValueError, match="Expected float32 MiniMax H3 video"):
+        apply(model=base, positive=positive, hint={"samples": streams}, patch=patch)
+    # A hint is sampled with the video it was made for. Another video is refused before
+    # a device is chosen, so the sampler is handed no hint its call did not declare.
+    other = EmptyMiniMaxH3LatentAV.execute(width=128, height=32, length=5)["LATENT"]
+    assert isinstance(other, dict)
+    with pytest.raises(ValueError, match="must match the sampled video shape"):
+        model.sample_native(
+            latent=other,
+            positive=result["positive"],
+            negative=None,
+            seed=0,
+            steps=1,
+            cfg=1.0,
+            sampler="euler",
+        )
+    assert checked == [model.host_weights(), chained.host_weights()]
 
 
 @pytest.mark.parametrize(
