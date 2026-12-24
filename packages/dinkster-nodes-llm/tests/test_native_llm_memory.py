@@ -1,6 +1,7 @@
 """Native pool accounting uses physical identities without owning decoders."""
 
 import asyncio
+import contextvars
 import gc
 import threading
 import weakref
@@ -443,9 +444,13 @@ def test_a_call_the_worker_manages_gets_no_qwen3_model_and_a_direct_caller_does(
     clip.authorize()
     assert clip.get_engine() is clip.engine
 
-    # The model a direct caller loaded is no more a managed call's than a new one.
+    # The model a direct caller loaded is no more a managed call's than a new one, nor
+    # the copy of a managed call's context's once that call has ended.
     for use in (load, clip.get_engine, clip.authorize):
         with invocation_grants(), refusal:
+            ended = contextvars.copy_context()
             use()
+        with refusal:
+            ended.run(use)
     assert len(opened) == 1
     assert load() is clip
