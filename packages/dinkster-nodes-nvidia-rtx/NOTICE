@@ -1,0 +1,11 @@
+This pack adapts Nvidia RTX Nodes for ComfyUI from
+https://github.com/Comfy-Org/Nvidia_RTX_Nodes_ComfyUI
+at commit 38d790ded00650681fa3645362efe28c8560cf40.
+
+The original code is licensed under the Apache License, Version 2.0.
+The adaptation replaces ComfyUI declarations and device selection with the
+Dinkster declaration, importer rules and worker device selection, and defers
+loading NVIDIA's library until execution.
+
+NVIDIA's nvidia-vfx package is a separate dependency distributed under its
+own NVIDIA proprietary license; it is not covered by this Apache-2.0 notice.

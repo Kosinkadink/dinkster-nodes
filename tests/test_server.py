@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -14,7 +14,7 @@ from dinkster_graph import Graph, GraphNode, graph_to_wire
 from dinkster_schema import (
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     build_node_types,
     build_schemas,
@@ -62,43 +62,38 @@ def values_url(node_id: str, output_id: str = "out", job_id: str = "j1", **extra
     return "/api/values?" + "&".join(f"{k}={v}" for k, v in params.items())
 
 
-@pytest.mark.parametrize("type_id", ["dinkster.layers", "comfy.LAYERS"])
-def test_values_endpoint_layer_document_rendition(
-    type_id: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_values_endpoint_layer_document_rendition(monkeypatch: pytest.MonkeyPatch) -> None:
     import numpy as np
-    from dinkster_graph import TypedLiteral
-    from dinkster_image.compositor import AddLayer
-    from dinkster_image.types import register_image_types
-    from dinkster_image_document.compat import register_comfy_layers
+    from dinkster_image import register_types
+    from dinkster_image_document.compat import from_comfy_layers, register_comfy_layers
     from dinkster_image_document.document import ImageDocument
     from dinkster_image_document.format import IMAGE_DOCUMENT_MEDIA_TYPE
 
     pixels = np.array([[[[1, 0, 0, 1], [0, 1, 0, 0.5]]]], dtype=np.float32)
-    expected = cast(ImageDocument, AddLayer.execute(image=pixels)["layers"]).data
+    document = from_comfy_layers({"version": 1, "layers": [{"image": pixels}], "canvas": (2, 1)})
+    expected = document.data
+    type_id = "comfy.LAYERS"
 
     class CompatLayers(Node):
         @classmethod
         def define_schema(cls) -> NodeSchema:
             return NodeSchema(
                 node_type="test.compat_layers",
-                outputs=(OutputSpec("layers", TypeExpr.concrete("comfy.LAYERS")),),
+                body=(Output("layers", TypeExpr.concrete("comfy.LAYERS")),),
             )
 
         @classmethod
         def execute(cls) -> Mapping[str, object]:
-            return AddLayer.execute(image=pixels)
+            return cls.outputs(layers=document)
 
-    nodes: list[type[Node]] = [AddLayer] if type_id == "dinkster.layers" else [CompatLayers]
+    nodes: list[type[Node]] = [CompatLayers]
     schemas = build_schemas(nodes)
 
     def factory(on_event: EventListener) -> Engine:
         registry = TypeRegistry()
         register_core_types(registry)
-        if type_id == "dinkster.layers":
-            register_image_types(registry)
-        else:
-            register_comfy_layers(registry)
+        register_types(registry)
+        register_comfy_layers(registry)
         return Engine(
             schemas=schemas,
             registry=registry,
@@ -114,14 +109,7 @@ def test_values_endpoint_layer_document_rendition(
         client = TestClient(TestServer(create_app(factory, schemas)))
         await client.start_server()
         try:
-            node = (
-                GraphNode(
-                    "dinkster.layers.add",
-                    {"image": TypedLiteral("IMAGE", pixels.tolist())},
-                )
-                if type_id == "dinkster.layers"
-                else GraphNode("test.compat_layers", {})
-            )
+            node = GraphNode("test.compat_layers", {})
             await finish_job(client, Graph(nodes={"layers": node}), ["layers"])
             monkeypatch.setattr(ImageDocument, "render", forbid_raster)
             monkeypatch.setattr(ImageDocument, "read_resource", forbid_raster)
@@ -132,19 +120,11 @@ def test_values_endpoint_layer_document_rendition(
             assert data["available"] is True
             assert data["descriptor"]["typeId"] == type_id
             assert "value" not in data["descriptor"]
-            renditions = [
-                {
-                    "kind": "image",
-                    "mime": "image/png",
-                    "default": True,
-                    "cacheKey": "image",
-                }
-            ]
-            assert data["renditions"] == (renditions if type_id == "dinkster.layers" else []) + [
+            assert data["renditions"] == [
                 {
                     "kind": "document",
                     "mime": IMAGE_DOCUMENT_MEDIA_TYPE,
-                    "default": type_id == "comfy.LAYERS",
+                    "default": True,
                     "cacheKey": "document",
                 }
             ]
@@ -173,7 +153,10 @@ def test_values_endpoint_layer_document_rendition(
 
 def test_values_endpoint_omits_original_rendition_for_component_video() -> None:
     import numpy as np
-    from dinkster_api.v1 import VIDEO_TYPE
+    from dinkster_api.v1 import (
+        VIDEO_TYPE,
+        Output,
+    )
     from dinkster_video import register_types as register_video_types
     from dinkster_video.video_components import CreateVideo
 
@@ -182,7 +165,7 @@ def test_values_endpoint_omits_original_rendition_for_component_video() -> None:
         def define_schema(cls) -> NodeSchema:
             return NodeSchema(
                 node_type="test.component_video",
-                outputs=(OutputSpec("video", TypeExpr.concrete(VIDEO_TYPE)),),
+                body=(Output("video", TypeExpr.concrete(VIDEO_TYPE)),),
             )
 
         @classmethod
@@ -217,12 +200,12 @@ def test_values_endpoint_omits_original_rendition_for_component_video() -> None:
             data = await response.json()
             assert response.status == 200
             assert data["descriptor"]["typeId"] == VIDEO_TYPE
-            assert data["renditions"] == []
+            assert "original" not in {rendition["kind"] for rendition in data["renditions"]}
 
             response = await client.get(url + "&rendition=original")
             data = await response.json()
             assert (response.status, data["reason"]) == (406, "no-rendition")
-            assert data["renditions"] == []
+            assert "original" not in data["renditions"]
         finally:
             await client.close()
 

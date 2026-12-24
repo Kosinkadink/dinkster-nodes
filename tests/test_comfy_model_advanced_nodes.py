@@ -8,6 +8,8 @@ import pytest
 from dinkster_api.v1 import MODEL_TYPE, NumberWidget, TypeExpr
 from dinkster_models import NODES, device_routing, model_advanced
 
+from tests.body_rows import advanced_ids
+
 MODEL_ADVANCED_NODES = (
     model_advanced.ModelSamplingDiscrete,
     model_advanced.ModelSamplingContinuousEDM,
@@ -33,39 +35,33 @@ def test_advanced_model_patch_interfaces() -> None:
     # Named classes below, F bc5f880d, define_schema() without inputs.
     # MODEL uses the canonical native public identity.
     expected = {
-        "dinkster.models.model_sampling_discrete": ("model", "sampling", "zsnr"),
-        "dinkster.models.model_sampling_continuous_edm": (
-            "model",
-            "sampling",
-            "sigma_max",
-            "sigma_min",
-        ),
-        "dinkster.models.model_sampling_continuous_v": (
-            "model",
-            "sampling",
-            "sigma_max",
-            "sigma_min",
-        ),
+        "dinkster.models.model_sampling_discrete": ("model", "sampling"),
+        "dinkster.models.model_sampling_continuous_edm": ("model", "sampling"),
+        "dinkster.models.model_sampling_continuous_v": ("model", "sampling"),
         "dinkster.models.model_sampling_stable_cascade": ("model", "shift"),
         "dinkster.models.model_sampling_sd3": ("model", "shift"),
-        "dinkster.models.model_sampling_aura_flow": ("model", "shift", "sampling"),
-        "dinkster.models.model_sampling_flux": (
-            "model",
-            "max_shift",
-            "base_shift",
-            "width",
-            "height",
-        ),
+        "dinkster.models.model_sampling_aura_flow": ("model", "shift"),
+        "dinkster.models.model_sampling_flux": ("model", "width", "height"),
         "dinkster.models.model_noise_scale": ("model", "noise_scale"),
         "dinkster.models.rescale_cfg": ("model", "multiplier"),
-        "dinkster.models.model_compute_dtype": ("model", "dtype"),
+        "dinkster.models.model_compute_dtype": ("model",),
         "dinkster.models.model_attention_backend": ("model", "attention"),
+    }
+    advanced = {
+        "dinkster.models.model_sampling_discrete": ("zsnr",),
+        "dinkster.models.model_sampling_continuous_edm": ("sigma_max", "sigma_min"),
+        "dinkster.models.model_sampling_continuous_v": ("sigma_max", "sigma_min"),
+        "dinkster.models.model_sampling_aura_flow": ("sampling",),
+        "dinkster.models.model_sampling_flux": ("max_shift", "base_shift"),
+        "dinkster.models.model_compute_dtype": ("dtype",),
     }
     assert {node.define_schema().node_type for node in MODEL_ADVANCED_NODES} == set(expected)
     for node in MODEL_ADVANCED_NODES:
         assert node in NODES
         schema = node.define_schema()
-        assert tuple(item.id for item in schema.inputs) == expected[schema.node_type]
+        shown = advanced.get(schema.node_type, ())
+        assert tuple(item.id for item in schema.inputs) == (*expected[schema.node_type], *shown)
+        assert advanced_ids(schema.body) == shown
         assert schema.inputs[0].type == TypeExpr.concrete(MODEL_TYPE)
         assert [(item.id, item.type) for item in schema.outputs] == [
             ("MODEL", TypeExpr.concrete(MODEL_TYPE))
@@ -75,15 +71,14 @@ def test_advanced_model_patch_interfaces() -> None:
             "dinkster.models.model_sampling_continuous_v",
         ):
             for item in schema.inputs[2:]:
-                assert item.widget == NumberWidget(min=0.0, max=1000.0, step=0.001, round=False)
+                assert item.widget == NumberWidget(min=0.0, max=1000.0, step=0.001)
     aura = next(node for node in MODEL_ADVANCED_NODES if node.__name__ == "ModelSamplingAuraFlow")
     assert not aura.define_schema().inputs[-1].required
     attention = MODEL_ADVANCED_NODES[-1].define_schema()
-    assert attention.outputs[0].display_name == "model"
+    assert attention.outputs[0].label == "model"
 
 
 def test_device_routing_required_inputs_and_cold_discovery() -> None:
-    # Named device-routing classes below, F bc5f880d, define_schema() without inputs.
     expected = {
         "dinkster.models.multi_gpu_work_units": ("model", "max_gpus"),
         "dinkster.models.select_model_device": ("model", "device"),
@@ -98,6 +93,17 @@ def test_device_routing_required_inputs_and_cold_discovery() -> None:
         assert all(item.required for item in schema.inputs)
         assert len(schema.outputs) == 1
         assert schema.inputs[0].type == schema.outputs[0].type
+
+
+def test_disabled_device_hints_pass_through_without_loading_a_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    value = SimpleNamespace(clone=None, cached_patcher_init=True)
+    assert device_routing.MultiGPUWorkUnits.execute(model=value)["MODEL"] is value
+    assert device_routing.SelectModelDevice.execute(model=value, device="gpu:1")["MODEL"] is value
+    assert device_routing.SelectCLIPDevice.execute(clip=value, device="cpu")["CLIP"] is value
+    assert device_routing.SelectVAEDevice.execute(vae=value, device="gpu:1")["VAE"] is value
 
 
 def test_attention_schema_discovery_never_requests_torch_or_inference() -> None:
@@ -127,8 +133,8 @@ def test_attention_backend_resolves_pytorch_only_when_executing(
         assert state.initialized
         return runtime
 
-    monkeypatch.setattr(model_advanced, "importlib", SimpleNamespace(import_module=load))
-    monkeypatch.setattr(model_advanced, "initialize_inference_process", initialize)
+    monkeypatch.setattr(device_routing, "importlib", SimpleNamespace(import_module=load))
+    monkeypatch.setattr(device_routing, "initialize_inference_process", initialize)
     clone = SimpleNamespace(attention=None)
     clone.set_model_optimized_attention = lambda callback: setattr(clone, "attention", callback)
     original = SimpleNamespace(attention=None, clone=lambda: clone)
@@ -154,9 +160,9 @@ def test_portable_attention_uses_available_backend_or_pytorch_fallback(
     runtime = SimpleNamespace(
         get_attention_function=lambda name, default=None: functions.get(name, default)
     )
-    monkeypatch.setattr(model_advanced, "initialize_inference_process", lambda: None)
+    monkeypatch.setattr(device_routing, "initialize_inference_process", lambda: None)
     monkeypatch.setattr(
-        model_advanced, "importlib", SimpleNamespace(import_module=lambda name: runtime)
+        device_routing, "importlib", SimpleNamespace(import_module=lambda name: runtime)
     )
     clone = SimpleNamespace(attention=None)
     clone.set_model_optimized_attention = lambda callback: setattr(clone, "attention", callback)

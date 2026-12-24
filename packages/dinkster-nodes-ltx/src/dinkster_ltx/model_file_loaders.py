@@ -4,15 +4,15 @@ import importlib
 from collections.abc import Mapping
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    VAE_TYPE,
     Node,
     NodeSchema,
-    OutputSpec,
-    TypeExpr,
+    Output,
+    Section,
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.model_file_loaders import (
     asset_input as _asset,
 )
@@ -29,10 +29,6 @@ from dinkster_pack_helpers.model_file_loaders import (
     embedding_roots as _embedding_roots,
 )
 
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
 
 class LTXVAudioVAELoader(Node):
     @classmethod
@@ -41,8 +37,15 @@ class LTXVAudioVAELoader(Node):
             node_type="dinkster.ltx.ltxv_audio_vae_loader",
             display_name="Load LTXV Audio VAE",
             category="model/loaders",
-            inputs=(_asset("ckpt_name", "model/checkpoint", doc="Audio VAE checkpoint to load."),),
-            outputs=(OutputSpec("VAE", _VAE, display_name="Audio VAE"),),
+            body=(
+                _asset(
+                    "ckpt_name",
+                    "model/checkpoint",
+                    label="ckpt",
+                    doc="Audio VAE checkpoint to load.",
+                ),
+                Output("VAE", _VAE, label="audio vae"),
+            ),
         )
         return with_identity_replacement(schema, "LTXVAudioVAELoader")
 
@@ -69,12 +72,23 @@ class LTXAVTextEncoderLoader(Node):
             display_name="Load LTXV Audio Text Encoder",
             category="model/loaders",
             description="Recipes:\nltxav: gemma 3 12B or matching gemma 4 model",
-            inputs=(
+            body=(
                 _asset("text_encoder", "model/text-encoder"),
-                _asset("ckpt_name", "model/checkpoint"),
-                _combo("device", ("default", "cpu"), "default", advanced=True),
+                _asset("ckpt_name", "model/checkpoint", label="ckpt"),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        _combo(
+                            "device",
+                            ("default", "cpu"),
+                            "default",
+                        ),
+                    ),
+                ),
+                Output("CLIP", _CLIP),
             ),
-            outputs=(OutputSpec("CLIP", _CLIP),),
         )
         return with_identity_replacement(schema, "LTXAVTextEncoderLoader")
 

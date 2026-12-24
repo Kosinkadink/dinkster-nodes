@@ -12,11 +12,12 @@ from dinkster_api.v1 import (
     AssetRef,
     AssetWidget,
     LocalAssetRef,
+    default_pool,
     resolve_asset_selection,
     schema_from_wire,
     schema_to_wire,
 )
-from dinkster_assets import digest_bytes
+from dinkster_assets import AssetError, digest_bytes
 from dinkster_graph import Graph, GraphNode, TypedLiteral
 from dinkster_models import NODES
 from dinkster_models import model_selections as loaders
@@ -25,10 +26,14 @@ from dinkster_workers import load_manifest
 
 
 class LoadedVAE:
-    def __init__(self, **kwargs: object) -> None:
-        self.arguments = kwargs
+    def __init__(self, *, sd: dict[str, bytes], metadata: object) -> None:
+        self.arguments = {"sd": sd, "metadata": metadata}
+        self.weights = sd
         self.patcher = SimpleNamespace()
         self.validated = False
+
+    def model_size(self) -> int:
+        return len(self.weights["weight"])
 
     def throw_exception_if_invalid(self) -> None:
         self.validated = True
@@ -38,7 +43,7 @@ class LoadedVAE:
 def granted_loaders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     roots = {
         kind: tmp_path / kind.replace("/", "-")
-        for kind in ("model/vae", "model/vae-approx", "model/diffusers", "model/embedding")
+        for kind in ("model/vae", "model/vae-approx", "model/embedding")
     }
     for root in roots.values():
         root.mkdir()
@@ -85,7 +90,7 @@ def granted_loaders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_native_selection_schema_roundtrip_and_registration():
-    for node in (loaders.VAELoader, loaders.DiffusersLoader):
+    for node in (loaders.VAELoader,):
         schema = node.schema()
         assert schema_from_wire(schema_to_wire(schema)) == schema
         assert len(schema.inputs) == 1
@@ -99,26 +104,17 @@ def test_native_selection_schema_roundtrip_and_registration():
 
 
 def test_preflight_keeps_source_selection_names_and_reports_missing_options(granted_loaders):
-    roots, _, _, _ = granted_loaders
-    path = roots["model/diffusers"] / "vendor" / "model"
-    path.mkdir(parents=True)
-    (path / "model_index.json").write_text("{}")
     graph = Graph(
         {
             "literal": GraphNode("dinkster.models.vae_loader", {"vae_name": "pixel_space"}),
-            "tree": GraphNode("dinkster.models.diffusers_loader", {"model_path": "vendor/model"}),
             "missing": GraphNode(
                 "dinkster.models.vae_loader", {"vae_name": "not-granted.safetensors"}
             ),
         }
     )
-    schemas = {
-        node.schema().node_type: node.schema()
-        for node in (loaders.VAELoader, loaders.DiffusersLoader)
-    }
+    schemas = {node.schema().node_type: node.schema() for node in (loaders.VAELoader,)}
     bound, missing = bind_model_names(graph, schemas, None)
     assert bound.nodes["literal"].inputs["vae_name"] == TypedLiteral("COMBO", "pixel_space")
-    assert bound.nodes["tree"] == graph.nodes["tree"]
     assert bound.nodes["missing"] == graph.nodes["missing"]
     assert len(missing) == 1
     assert missing[0]["nodeId"] == "missing"
@@ -154,6 +150,28 @@ def test_single_file_vae_retains_metadata_validation_and_reload_factory(granted_
     assert loads == [path]
 
 
+def test_vae_reuse_rechecks_grants_and_releases_the_key(granted_loaders):
+    roots, _, loads, _ = granted_loaders
+    path = roots["model/vae"] / "real.safetensors"
+    path.write_bytes(b"first")
+    asset = resolve_asset_selection("model/vae", path.name)
+    assert isinstance(asset, LocalAssetRef)
+    first = loaders.VAELoader.execute(vae_name=asset)["VAE"]
+    assert loaders.VAELoader.execute(vae_name=asset)["VAE"] is first
+    assert loaders.VAELoader.execute(vae_name=path.name)["VAE"] is first
+    assert loads == [path]
+    assert default_pool().release_resident(first)
+    second = loaders.VAELoader.execute(vae_name=asset)["VAE"]
+    assert second is not first
+    path.write_bytes(b"replacement")
+    with pytest.raises(AssetError):
+        loaders.VAELoader.execute(vae_name=asset)
+    replacement = loaders.VAELoader.execute(vae_name=path.name)["VAE"]
+    assert isinstance(replacement, LoadedVAE)
+    assert replacement.weights["weight"] == b"replacement"
+    assert loads == [path, path, path]
+
+
 @pytest.mark.parametrize(
     "name,extras,metadata",
     [
@@ -181,29 +199,3 @@ def test_pair_and_literal_vae_keep_source_scaling_without_single_file_factory(
     assert vae.validated
     assert not hasattr(vae.patcher, "cached_patcher_init")
     assert len(loads) == (0 if name == "pixel_space" else 2)
-
-
-def test_diffusers_consumes_selected_tree_and_exact_embedding_grants(granted_loaders, monkeypatch):
-    roots, _, _, _ = granted_loaders
-    path = roots["model/diffusers"] / "vendor" / "model"
-    path.mkdir(parents=True)
-    (path / "model_index.json").write_text("{}")
-    model, clip, vae = object(), object(), object()
-
-    def load(selected, **kwargs):
-        assert selected == str(path)
-        assert kwargs == {
-            "output_vae": True,
-            "output_clip": True,
-            "embedding_directory": [str(roots["model/embedding"])],
-        }
-        return model, clip, vae
-
-    monkeypatch.setitem(
-        sys.modules, "dinkster_inference.diffusers_load", SimpleNamespace(load_diffusers=load)
-    )
-    assert loaders.DiffusersLoader.execute(model_path="vendor/model") == {
-        "MODEL": model,
-        "CLIP": clip,
-        "VAE": vae,
-    }

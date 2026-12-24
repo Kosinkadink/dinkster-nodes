@@ -3,74 +3,64 @@
 from __future__ import annotations
 
 import importlib
-import logging
 from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_BOOLEAN,
-    CORE_COMBO,
-    CORE_FLOAT,
-    CORE_INT,
-    MODEL_TYPE,
+    VAE_TYPE,
+    BooleanWidget,
     ComboOption,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Section,
     TypeExpr,
-    initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_COMBO = TypeExpr.concrete(CORE_COMBO)
-
-
-_BOOLEAN = TypeExpr.concrete(CORE_BOOLEAN)
-
+from .device_routing import apply_model_preferences
 
 _MAX_RESOLUTION = 16384
 
 
-def _float(name: str, default: float, *, advanced: bool = False) -> InputSpec:
-    return InputSpec(
+def _float(
+    name: str,
+    default: float,
+) -> Input:
+    return Input(
         name,
         _FLOAT,
         default=default,
-        advanced=advanced,
         widget=NumberWidget(min=0.0, max=100.0, step=0.01),
     )
 
 
-def _sigma(name: str, default: float) -> InputSpec:
-    return InputSpec(
+def _sigma(name: str, default: float) -> Input:
+    return Input(
         name,
         _FLOAT,
         default=default,
-        advanced=True,
-        widget=NumberWidget(min=0.0, max=1000.0, step=0.001, round=False),
+        widget=NumberWidget(min=0.0, max=1000.0, step=0.001),
     )
 
 
 def _combo(
-    name: str, options: tuple[str, ...], default: str, *, advanced: bool = False
-) -> InputSpec:
-    return InputSpec(
+    name: str,
+    options: tuple[str, ...],
+    default: str,
+) -> Input:
+    return Input(
         name,
         _COMBO,
         default=default,
-        advanced=advanced,
         widget=ComboWidget(tuple(ComboOption(value) for value in options)),
     )
 
@@ -78,16 +68,21 @@ def _combo(
 def _sampling_schema(
     node_type: str,
     category: str,
-    inputs: tuple[InputSpec, ...],
+    inputs: tuple[Input | Section, ...],
     *,
     search_terms: tuple[str, ...] = (),
+    display_name: str = "",
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         category=category,
         search_terms=search_terms,
-        inputs=(InputSpec("model", _MODEL), *inputs),
-        outputs=(OutputSpec("MODEL", _MODEL),),
+        body=(
+            Input("model", _MODEL),
+            *inputs,
+            Output("MODEL", _MODEL),
+        ),
+        display_name=display_name,
     )
 
 
@@ -114,8 +109,21 @@ class ModelSamplingDiscrete(Node):
                         ("eps", "v_prediction", "lcm", "x0", "img_to_img", "img_to_img_flow"),
                         "eps",
                     ),
-                    InputSpec("zsnr", _BOOLEAN, default=False, advanced=True),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "zsnr",
+                                _BOOLEAN,
+                                default=False,
+                                widget=BooleanWidget(label_on="on", label_off="off"),
+                            ),
+                        ),
+                    ),
                 ),
+                display_name="Model Sampling Discrete",
             ),
             "ModelSamplingDiscrete",
         )
@@ -205,9 +213,17 @@ class ModelSamplingContinuousEDM(Node):
                         ("v_prediction", "edm", "edm_playground_v2.5", "eps", "cosmos_rflow"),
                         "v_prediction",
                     ),
-                    _sigma("sigma_max", 120.0),
-                    _sigma("sigma_min", 0.002),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            _sigma("sigma_max", 120.0),
+                            _sigma("sigma_min", 0.002),
+                        ),
+                    ),
                 ),
+                display_name="Model Sampling Continuous EDM",
             ),
             "ModelSamplingContinuousEDM",
         )
@@ -253,9 +269,17 @@ class ModelSamplingContinuousV(Node):
                 "model/patch",
                 (
                     _combo("sampling", ("v_prediction",), "v_prediction"),
-                    _sigma("sigma_max", 500.0),
-                    _sigma("sigma_min", 0.03),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            _sigma("sigma_max", 500.0),
+                            _sigma("sigma_min", 0.03),
+                        ),
+                    ),
                 ),
+                display_name="Model Sampling Continuous V",
             ),
             "ModelSamplingContinuousV",
         )
@@ -281,6 +305,7 @@ class ModelSamplingStableCascade(Node):
                 "dinkster.models.model_sampling_stable_cascade",
                 "model/patch/stable cascade",
                 (_float("shift", 2.0),),
+                display_name="Model Sampling Stable Cascade",
             ),
             "ModelSamplingStableCascade",
         )
@@ -302,6 +327,7 @@ class ModelSamplingSD3(Node):
                 "dinkster.models.model_sampling_sd3",
                 "model/patch/stable diffusion",
                 (_float("shift", 3.0),),
+                display_name="Model Sampling SD3",
             ),
             "ModelSamplingSD3",
         )
@@ -342,17 +368,24 @@ class ModelSamplingAuraFlow(Node):
                 "model/patch",
                 (
                     _float("shift", 1.73),
-                    InputSpec(
-                        "sampling",
-                        _COMBO,
-                        required=False,
-                        default="flow",
-                        advanced=True,
-                        widget=ComboWidget(
-                            (ComboOption("flow"), ComboOption("img_to_img_velocity"))
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "sampling",
+                                _COMBO,
+                                required=False,
+                                default="flow",
+                                widget=ComboWidget(
+                                    (ComboOption("flow"), ComboOption("img_to_img_velocity"))
+                                ),
+                            ),
                         ),
                     ),
                 ),
+                display_name="Model Sampling AuraFlow",
             ),
             "ModelSamplingAuraFlow",
         )
@@ -370,21 +403,35 @@ class ModelSamplingFlux(Node):
                 "dinkster.models.model_sampling_flux",
                 "model/patch/flux",
                 (
-                    _float("max_shift", 1.15, advanced=True),
-                    _float("base_shift", 0.5, advanced=True),
-                    InputSpec(
+                    Input(
                         "width",
                         _INT,
                         default=1024,
                         widget=NumberWidget(min=16, max=_MAX_RESOLUTION, step=8),
                     ),
-                    InputSpec(
+                    Input(
                         "height",
                         _INT,
                         default=1024,
                         widget=NumberWidget(min=16, max=_MAX_RESOLUTION, step=8),
                     ),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            _float(
+                                "max_shift",
+                                1.15,
+                            ),
+                            _float(
+                                "base_shift",
+                                0.5,
+                            ),
+                        ),
+                    ),
                 ),
+                display_name="Model Sampling Flux",
             ),
             "ModelSamplingFlux",
         )
@@ -411,17 +458,18 @@ class ModelNoiseScale(Node):
                 "dinkster.models.model_noise_scale",
                 "model/patch",
                 (
-                    InputSpec(
+                    Input(
                         "noise_scale",
                         _FLOAT,
                         default=1.0,
-                        doc=(
+                        tooltip=(
                             "Absolute training noise scale. "
                             "For example HiDream-O1 base: 8.0, dev: 7.5."
                         ),
                         widget=NumberWidget(min=0.0, max=64.0, step=0.01),
                     ),
                 ),
+                display_name="Model Noise Scale",
             ),
             "ModelNoiseScale",
         )
@@ -445,13 +493,14 @@ class RescaleCFG(Node):
                 "dinkster.models.rescale_cfg",
                 "model/patch",
                 (
-                    InputSpec(
+                    Input(
                         "multiplier",
                         _FLOAT,
                         default=0.7,
                         widget=NumberWidget(min=0.0, max=1.0, step=0.01),
                     ),
                 ),
+                display_name="Rescale CFG",
             ),
             "RescaleCFG",
         )
@@ -502,8 +551,22 @@ class ModelComputeDtype(Node):
             _sampling_schema(
                 "dinkster.models.model_compute_dtype",
                 "advanced/debug",
-                (_combo("dtype", ("default", "fp32", "fp16", "bf16"), "default", advanced=True),),
+                (
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            _combo(
+                                "dtype",
+                                ("default", "fp32", "fp16", "bf16"),
+                                "default",
+                            ),
+                        ),
+                    ),
+                ),
                 search_terms=("model precision", "change dtype"),
+                display_name="Model Compute Data Type",
             ),
             "ModelComputeDtype",
         )
@@ -520,43 +583,94 @@ class ModelComputeDtype(Node):
         return cls.outputs(MODEL=result)
 
 
+class VAEComputeDtype(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        vae_type = TypeExpr.concrete(VAE_TYPE)
+        return with_identity_replacement(
+            NodeSchema(
+                node_type="dinkster.models.vae_compute_dtype",
+                display_name="VAE Calculation Format",
+                category="advanced/debug",
+                description=(
+                    "Chooses the number format used to encode and decode images with this VAE. "
+                    "Creates a copy, leaving other branches unchanged."
+                ),
+                search_terms=("vae precision", "vae fp32", "vae fp16", "vae bf16"),
+                body=(
+                    Input("vae", vae_type),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "dtype",
+                                _COMBO,
+                                label="format",
+                                default="default",
+                                widget=ComboWidget(("default", "fp32", "fp16", "bf16")),
+                                tooltip="Default keeps the input VAE's number format.",
+                            ),
+                        ),
+                    ),
+                    Output("VAE", vae_type),
+                ),
+            ),
+            "VAEComputeDtype",
+        )
+
+    @classmethod
+    def execute(cls, *, vae: Any, dtype: str) -> Mapping[str, object]:
+        torch = importlib.import_module("torch")
+        result = vae.clone()
+        compute_dtype = {
+            "default": None,
+            "fp32": torch.float32,
+            "fp16": torch.float16,
+            "bf16": torch.bfloat16,
+        }[dtype]
+        if compute_dtype is not None:
+            result.vae_dtype = compute_dtype
+            result.patcher.set_model_compute_dtype(compute_dtype)
+        return cls.outputs(VAE=result)
+
+
 class ModelAttentionBackend(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.model_attention_backend",
-                display_name="Model Attention Backend",
+                display_name="Model Attention Method",
                 category="model/patch",
                 description=(
                     "Selects the dense attention implementation for the model. "
                     "When used with Block "
-                    "Sparse Attention, this backend is used whenever sparse attention "
+                    "Sparse Attention, this method is used whenever sparse attention "
                     "is inactive or "
                     "unsupported."
                 ),
                 search_terms=("comfy kitchen", "attention", "pytorch", "kitchen attention"),
-                inputs=(
-                    InputSpec("model", _MODEL, doc="The model to patch."),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL, tooltip="The model to patch."),
+                    Input(
                         "attention",
                         _COMBO,
                         default="pytorch attention",
-                        display_name="backend",
-                        doc=(
-                            "The dense attention backend. "
+                        label="attention method",
+                        tooltip=(
+                            "The dense attention method. "
                             "Comfy Kitchen attention uses quantized INT8 "
                             "attention and is available only on Nvidia and AMD GPUs."
                         ),
                         widget=ComboWidget(("pytorch attention", "comfy kitchen attention")),
                     ),
-                ),
-                outputs=(
-                    OutputSpec(
+                    Output(
                         "MODEL",
                         _MODEL,
-                        display_name="model",
-                        doc="The model with the selected attention backend.",
+                        label="model",
+                        tooltip="The model with the selected attention method.",
                     ),
                 ),
             ),
@@ -565,18 +679,5 @@ class ModelAttentionBackend(Node):
 
     @classmethod
     def execute(cls, *, model: Any, attention: str) -> Mapping[str, object]:
-        backends = {
-            "pytorch attention": "pytorch",
-            "comfy kitchen attention": "comfy_kitchen_int8",
-        }
-        initialize_inference_process()
-        module = importlib.import_module("dinkster_inference.ldm.modules.attention")
-        function = module.get_attention_function(backends.get(attention), None)
-        if function is None:
-            logging.warning(
-                "Attention backend '%s' is unavailable; using PyTorch attention.", attention
-            )
-            function = module.get_attention_function("pytorch")
-        result = model.clone()
-        result.set_model_optimized_attention(function)
-        return cls.outputs(MODEL=result)
+        method = "comfy_kitchen_int8" if attention == "comfy kitchen attention" else "pytorch"
+        return cls.outputs(MODEL=apply_model_preferences(model, attention=method))

@@ -6,30 +6,26 @@ import importlib
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
-    CORE_STRING,
-    MODEL_TYPE,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    ReplacementCase,
+    ReplacementRule,
+    Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     with_identity_replacement,
 )
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_STRING = TypeExpr.concrete(CORE_STRING)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 
 def _inference_modules() -> tuple[Any, Any, Any, Any]:
@@ -129,23 +125,29 @@ class SelfAttentionGuidance(Node):
                 node_type="dinkster.sampling.self_attention_guidance",
                 display_name="Self-Attention Guidance",
                 category="experimental",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "scale",
                         _FLOAT,
                         default=0.5,
                         widget=NumberWidget(min=-2.0, max=5.0, step=0.01),
                     ),
-                    InputSpec(
-                        "blur_sigma",
-                        _FLOAT,
-                        default=2.0,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=10.0, step=0.1),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "blur_sigma",
+                                _FLOAT,
+                                default=2.0,
+                                widget=NumberWidget(min=0.0, max=10.0, step=0.1),
+                            ),
+                        ),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
             ),
             "SelfAttentionGuidance",
         )
@@ -199,16 +201,17 @@ class PerturbedAttentionGuidance(Node):
             NodeSchema(
                 node_type="dinkster.sampling.perturbed_attention_guidance",
                 category="model/patch/unet",
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "scale",
                         _FLOAT,
                         default=3.0,
-                        widget=NumberWidget(min=0.0, max=100.0, step=0.01, round=0.01),
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.01, precision=2),
                     ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
+                display_name="Perturbed Attention Guidance",
             ),
             "PerturbedAttentionGuidance",
         )
@@ -241,59 +244,119 @@ class PerturbedAttentionGuidance(Node):
 class SkipLayerGuidanceDiT(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        return with_identity_replacement(
+        schema = with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.sampling.skip_layer_guidance_di_t",
                 category="advanced/guidance",
                 description=(
                     "Generic version of SkipLayerGuidance node that can be used on every DiT model."
                 ),
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
-                        "double_layers",
-                        _STRING,
-                        default="7, 8, 9",
-                        advanced=True,
-                        widget=StringWidget(multiline=False),
-                    ),
-                    InputSpec(
-                        "single_layers",
-                        _STRING,
-                        default="7, 8, 9",
-                        advanced=True,
-                        widget=StringWidget(multiline=False),
-                    ),
-                    InputSpec(
+                body=(
+                    Input("model", _MODEL),
+                    Input(
                         "scale",
                         _FLOAT,
                         default=3.0,
                         widget=NumberWidget(min=0.0, max=10.0, step=0.1),
                     ),
-                    InputSpec(
-                        "start_percent",
-                        _FLOAT,
-                        default=0.01,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-                    ),
-                    InputSpec(
-                        "end_percent",
-                        _FLOAT,
-                        default=0.15,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-                    ),
-                    InputSpec(
+                    Input(
                         "rescaling_scale",
                         _FLOAT,
                         default=0.0,
                         widget=NumberWidget(min=0.0, max=10.0, step=0.01),
                     ),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "double_layers",
+                                _STRING,
+                                default="7, 8, 9",
+                                widget=StringWidget(multiline=False),
+                            ),
+                            Input(
+                                "single_layers",
+                                _STRING,
+                                default="7, 8, 9",
+                                widget=StringWidget(multiline=False),
+                            ),
+                            Input(
+                                "start_percent",
+                                _FLOAT,
+                                default=0.01,
+                                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+                            ),
+                            Input(
+                                "end_percent",
+                                _FLOAT,
+                                default=0.15,
+                                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+                            ),
+                        ),
+                    ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
+                display_name="Skip Layer Guidance DiT",
             ),
             "SkipLayerGuidanceDiT",
+        )
+        source_body = (
+            Input("model", _MODEL),
+            Input("layers", _STRING, default="7, 8, 9", widget=StringWidget(multiline=False)),
+            Input("scale", _FLOAT, default=3.0, widget=NumberWidget(min=0.0, max=10.0, step=0.1)),
+            Input(
+                "start_percent",
+                _FLOAT,
+                default=0.01,
+                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+            ),
+            Input(
+                "end_percent",
+                _FLOAT,
+                default=0.15,
+                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+            ),
+            Output("MODEL", _MODEL),
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        source_body=source_body,
+                        preset_name="Skip Layer Guidance SD3"
+                        if source == "SkipLayerGuidanceSD3"
+                        else "",
+                        preset_category="advanced/guidance",
+                        preset_search_terms=("SkipLayerGuidanceSD3",),
+                        cases=(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                inputs={
+                                    **{
+                                        name: MappingSource.copy(name)
+                                        for name in (
+                                            "model",
+                                            "scale",
+                                            "start_percent",
+                                            "end_percent",
+                                        )
+                                    },
+                                    "double_layers": MappingSource.copy("layers"),
+                                    "single_layers": MappingSource.constant(""),
+                                    "rescaling_scale": MappingSource.constant(0.0),
+                                },
+                                outputs={"MODEL": "MODEL"},
+                            ),
+                        ),
+                    )
+                    for source in ("SkipLayerGuidanceSD3", "dinkster.sd.skip_layer_guidance_sd3")
+                ),
+            ),
         )
 
     @classmethod
@@ -356,38 +419,42 @@ class SkipLayerGuidanceDiTSimple(Node):
                     "Simple version of the SkipLayerGuidanceDiT node that only modifies the uncond "
                     "pass."
                 ),
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec(
-                        "double_layers",
-                        _STRING,
-                        default="7, 8, 9",
-                        advanced=True,
-                        widget=StringWidget(multiline=False),
+                body=(
+                    Input("model", _MODEL),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "double_layers",
+                                _STRING,
+                                default="7, 8, 9",
+                                widget=StringWidget(multiline=False),
+                            ),
+                            Input(
+                                "single_layers",
+                                _STRING,
+                                default="7, 8, 9",
+                                widget=StringWidget(multiline=False),
+                            ),
+                            Input(
+                                "start_percent",
+                                _FLOAT,
+                                default=0.0,
+                                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+                            ),
+                            Input(
+                                "end_percent",
+                                _FLOAT,
+                                default=1.0,
+                                widget=NumberWidget(min=0.0, max=1.0, step=0.001),
+                            ),
+                        ),
                     ),
-                    InputSpec(
-                        "single_layers",
-                        _STRING,
-                        default="7, 8, 9",
-                        advanced=True,
-                        widget=StringWidget(multiline=False),
-                    ),
-                    InputSpec(
-                        "start_percent",
-                        _FLOAT,
-                        default=0.0,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-                    ),
-                    InputSpec(
-                        "end_percent",
-                        _FLOAT,
-                        default=1.0,
-                        advanced=True,
-                        widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-                    ),
+                    Output("MODEL", _MODEL),
                 ),
-                outputs=(OutputSpec("MODEL", _MODEL),),
+                display_name="Skip Layer Guidance DiT Simple",
             ),
             "SkipLayerGuidanceDiTSimple",
         )

@@ -8,36 +8,26 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_TYPE,
-    CLIP_VISION_TYPE,
-    CONDITIONING_TYPE,
     CORE_BOOLEAN,
-    CORE_STRING,
-    IMAGE_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    BooleanWidget,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
-    StringWidget,
+    Output,
+    Section,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP = TypeExpr.concrete(CLIP_TYPE)
-
-_CLIP_VISION = TypeExpr.concrete(CLIP_VISION_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
+from dinkster_pack_helpers.declaration_types import CLIP_VISION as _CLIP_VISION
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class TextEncodeZImageOmni(Node):
@@ -46,24 +36,31 @@ class TextEncodeZImageOmni(Node):
         schema = NodeSchema(
             node_type="dinkster.misc.models.text_encode_z_image_omni",
             category="model/conditioning/z-image",
-            inputs=(
-                InputSpec("clip", _CLIP),
-                InputSpec("image_encoder", _CLIP_VISION, required=False),
-                InputSpec(
-                    "prompt", _STRING, widget=StringWidget(multiline=True, dynamic_prompts=True)
+            body=(
+                Input("clip", _CLIP),
+                Input("image_encoder", _CLIP_VISION, required=False),
+                Input("prompt", _STRING, widget=EMBEDDING_PROMPT),
+                Input("vae", _VAE, required=False),
+                Input("image1", _IMAGE, required=False),
+                Input("image2", _IMAGE, required=False),
+                Input("image3", _IMAGE, required=False),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "auto_resize_images",
+                            TypeExpr.concrete(CORE_BOOLEAN),
+                            default=True,
+                            widget=BooleanWidget(label_on="on", label_off="off"),
+                        ),
+                    ),
                 ),
-                InputSpec(
-                    "auto_resize_images",
-                    TypeExpr.concrete(CORE_BOOLEAN),
-                    default=True,
-                    advanced=True,
-                ),
-                InputSpec("vae", _VAE, required=False),
-                InputSpec("image1", _IMAGE, required=False),
-                InputSpec("image2", _IMAGE, required=False),
-                InputSpec("image3", _IMAGE, required=False),
+                Output("CONDITIONING", _CONDITIONING),
             ),
-            outputs=(OutputSpec("CONDITIONING", _CONDITIONING),),
+            occupies=("gpu",),
+            display_name="Text Encode Z-Image Omni",
         )
         return with_identity_replacement(schema, "TextEncodeZImageOmni")
 

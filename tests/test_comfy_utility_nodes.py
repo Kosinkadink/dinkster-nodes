@@ -71,18 +71,16 @@ def test_isolated_manifest_converts_text_and_linked_seed_without_rounding_intege
             result = await composer.composition.make_engine(lambda _event: None).run(
                 Graph(
                     nodes={
-                        "seed": GraphNode(
-                            "dinkster.utilities.seed_node", {"seed": 9007199254740993}
-                        ),
+                        "seed": GraphNode("dinkster.utilities.seed", {"seed": 9007199254740993}),
                         "linked": GraphNode(
-                            "dinkster.utilities.comfy_number_convert",
+                            "dinkster.utilities.convert_number",
                             {"value": Link("seed", "seed")},
                         ),
                         "source": GraphNode(
                             "dinkster.utilities.primitive_string", {"value": " 9007199254740993 "}
                         ),
                         "text": GraphNode(
-                            "dinkster.utilities.comfy_number_convert",
+                            "dinkster.utilities.convert_number",
                             {"value": Link("source", "STRING")},
                         ),
                     }

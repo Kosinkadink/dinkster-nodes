@@ -1,10 +1,10 @@
 {
   "nodes": {
     "dinkster.cosmos.cosmos_image_to_video_latent": {
-      "displayName": "CosmosImageToVideoLatent"
+      "displayName": "Cosmos Image to Video Latent"
     },
     "dinkster.cosmos.cosmos_predict2_image_to_video_latent": {
-      "displayName": "CosmosPredict2ImageToVideoLatent"
+      "displayName": "Cosmos Predict2 Image to Video Latent"
     },
     "dinkster.cosmos.empty_cosmos_latent_video": {
       "displayName": "Empty Cosmos Latent Video"

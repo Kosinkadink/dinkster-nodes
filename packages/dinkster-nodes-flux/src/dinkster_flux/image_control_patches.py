@@ -8,21 +8,17 @@ from typing import Any
 
 from dinkster_api.v1 import (
     CLIP_VISION_OUTPUT_TYPE,
-    MODEL_PATCH_TYPE,
-    MODEL_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
     with_identity_replacement,
 )
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_MODEL_PATCH = TypeExpr.concrete(MODEL_PATCH_TYPE)
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import MODEL_PATCH as _MODEL_PATCH
 
 
 def _modules() -> tuple[Any, Any, Any, Any, Any, Any, Any]:
@@ -75,12 +71,12 @@ class USOStyleReference(Node):
             node_type="dinkster.flux.uso_style_reference",
             display_name="Apply USO Style Reference",
             category="model/patch/flux",
-            inputs=(
-                InputSpec("model", _MODEL),
-                InputSpec("model_patch", _MODEL_PATCH),
-                InputSpec("clip_vision_output", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)),
+            body=(
+                Input("model", _MODEL),
+                Input("model_patch", _MODEL_PATCH),
+                Input("clip_vision_output", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)),
+                Output("MODEL", _MODEL),
             ),
-            outputs=(OutputSpec("MODEL", _MODEL),),
         )
         return with_identity_replacement(schema, "USOStyleReference")
 

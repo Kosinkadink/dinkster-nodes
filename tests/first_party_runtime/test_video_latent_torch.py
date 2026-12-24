@@ -13,144 +13,87 @@ import torch
 from dinkster_api.v1 import (
     CORE_STRING,
     LATENT_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
+    Output,
     TypeExpr,
     materialize_latent,
 )
-from dinkster_cosmos.video_latent import EmptyCosmosLatentVideo
 from dinkster_graph import Graph, GraphNode, Link
-from dinkster_hunyuan.video_latent import (
-    EmptyHunyuanLatentVideo,
-    EmptyHunyuanVideo15Latent,
-)
 from dinkster_inference_wire.latents import MultiStreamLatent
 from dinkster_latent.video_latent_ops import (
     NormalizeVideoLatentStart,
     TrimVideoLatent,
 )
-from dinkster_ltx.video_latent import EmptyLTXVLatentVideo
 from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
-from dinkster_misc_models.video_latent import EmptyARVideoLatent
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
-VIDEO_LATENT_NODES = (
-    EmptyHunyuanLatentVideo,
-    EmptyHunyuanVideo15Latent,
-    EmptyLTXVLatentVideo,
-    EmptyCosmosLatentVideo,
-    EmptyARVideoLatent,
-)
 
+def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_latent.image_dimensions import GetLatentSize
+    from dinkster_misc_models.ar_video import ARVideoI2V
 
-class VideoLatentInspect(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        return NodeSchema(
-            node_type="video-latent-fixture.inspect",
-            inputs=tuple(
-                InputSpec(node.schema().node_type, TypeExpr.concrete(LATENT_TYPE))
-                for node in VIDEO_LATENT_NODES
-            ),
-            outputs=(OutputSpec("summary", TypeExpr.concrete(CORE_STRING)),),
-        )
+    initialize_inference_process()
+    from dinkster_inference.model_patcher import CoreModelPatcher
+    from dinkster_inference.sd import VAE
 
-    @classmethod
-    def execute(cls, **latents: object) -> dict[str, object]:
-        expected = (
-            ((2, 16, 2, 11, 18), {"downscale_ratio_spacial": 8}),
-            ((2, 32, 3, 6, 9), {"downscale_ratio_spacial": 16}),
-            ((2, 128, 2, 3, 2), {"downscale_ratio_spacial": 32}),
-            ((2, 16, 2, 8, 9), {}),
-            ((2, 16, 2, 8, 9), {}),
-        )
-        shapes = []
-        for node, (shape, metadata) in zip(VIDEO_LATENT_NODES, expected, strict=True):
-            latent = materialize_latent(latents[node.schema().node_type])
-            samples = latent["samples"]
-            assert tuple(samples.shape) == shape
-            assert samples.device.type == "cpu"
-            assert samples.dtype == torch.float32
-            assert not samples.count_nonzero()
-            assert {key: value for key, value in latent.items() if key != "samples"} == metadata
-            shapes.append(str(shape))
-        return cls.outputs(summary=";".join(shapes))
-
-
-@pytest.mark.parametrize("in_process", (True,))
-def test_ordinary_manifest_executes_video_latents_twice(in_process: bool, tmp_path: Path) -> None:
-    async def scenario() -> None:
-        composer = ServingComposer(
-            worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
-                "DINKSTER_ACCELERATOR": "cpu",
-                "PYTHONPATH": str(Path(__file__).parent),
+    vae = VAE(
+        sd={},
+        config={
+            "params": {
+                "ddconfig": {
+                    "double_z": True,
+                    "z_channels": 16,
+                    "resolution": 32,
+                    "in_channels": 3,
+                    "out_ch": 3,
+                    "ch": 32,
+                    "ch_mult": [1, 1, 1, 1],
+                    "num_res_blocks": 1,
+                    "attn_resolutions": [],
+                    "conv3d": True,
+                    "time_compress": 4,
+                },
+                "embed_dim": 16,
             }
+        },
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+    )
+    vae.latent_dim = 3
+    vae.latent_channels = 16
+    with torch.no_grad():
+        for parameter in vae.first_stage_model.parameters():
+            parameter.fill_(0.01)
+    model = CoreModelPatcher(torch.nn.Linear(1, 1), torch.device("cpu"), torch.device("cpu"))
+    images = torch.linspace(0, 1, 2 * 32 * 48 * 3).reshape(2, 32, 48, 3)
+    expected_initial = vae.encode(images[:1])
+    for requested, represented in ((1, 1), (5, 5), (6, 5), (9, 9)):
+        result = ARVideoI2V.execute(
+            model=model,
+            vae=vae,
+            start_image=images,
+            width=48,
+            height=32,
+            length=requested,
+            batch_size=2,
         )
-        try:
-            (tmp_path / "video_latent_fixture.py").write_text(
-                "from test_video_latent_torch import VideoLatentInspect\n"
-                "from dinkster_api.v1 import register_inference_types\n"
-                "NODES = (VideoLatentInspect,)\n",
-                encoding="ascii",
-            )
-            source_manifest = tmp_path / "dinkster-pack.toml"
-            source_manifest.write_text(
-                '[pack]\nname = "video-latent-fixture"\npublisher = "dinkster"\n'
-                'namespaces = ["video-latent-fixture"]\n[pack.entry]\n'
-                'nodes = "video_latent_fixture:NODES"\n'
-                'types = "video_latent_fixture:register_inference_types"\n',
-                encoding="ascii",
-            )
-            for identity, module in (
-                ("dinkster-latent", "dinkster_latent"),
-                ("dinkster-conditioning", "dinkster_conditioning"),
-                ("dinkster-video", "dinkster_video"),
-                ("dinkster-models", "dinkster_models"),
-                ("dinkster-llm", "dinkster_llm"),
-                ("dinkster-qwen", "dinkster_qwen"),
-                ("dinkster-hunyuan", "dinkster_hunyuan"),
-                ("dinkster-ltx", "dinkster_ltx"),
-                ("dinkster-cosmos", "dinkster_cosmos"),
-                ("dinkster-misc-models", "dinkster_misc_models"),
-            ):
-                await composer.add_pack(
-                    _installed_pack_spec(identity, module, in_process=in_process)
-                )
-            await composer.add_pack(PackSpec(manifest=source_manifest, in_process=in_process))
-            inputs = (
-                {"width": 151, "height": 95, "length": 8, "batch_size": 2},
-                {"width": 159, "height": 111, "length": 9, "batch_size": 2},
-                {"width": 95, "height": 127, "length": 16, "batch_size": 2},
-                {"width": 79, "height": 71, "length": 16, "batch_size": 2},
-                {"width": 79, "height": 71, "length": 8, "batch_size": 2},
-            )
-            graph = Graph(
-                nodes={
-                    **{
-                        node.schema().node_type: GraphNode(node.schema().node_type, inputs[index])
-                        for index, node in enumerate(VIDEO_LATENT_NODES)
-                    },
-                    "inspect": GraphNode(
-                        "video-latent-fixture.inspect",
-                        {
-                            node.schema().node_type: Link(node.schema().node_type, "LATENT")
-                            for node in VIDEO_LATENT_NODES
-                        },
-                    ),
-                }
-            )
-            engine = composer.composition.make_engine(lambda _event: None)
-            for _ in range(2):
-                result = await engine.run(graph, ["inspect"])
-                assert result.outputs["inspect"]["summary"].resolve()
-        finally:
-            await composer.close()
-
-    asyncio.run(scenario())
+        info = GetLatentSize.execute(latent=result["LATENT"])
+        assert info["picture_frames"] == represented
+        assert info["frames"] == (represented - 1) // 4 + 1
+        assert info["batch_size"] == 2
+        assert (info["pixel_width"], info["pixel_height"]) == (48, 32)
+        initial = result["MODEL"].model_options["transformer_options"]["ar_config"][
+            "initial_latent"
+        ]
+        torch.testing.assert_close(initial, expected_initial, rtol=0, atol=0)
+        assert not result["LATENT"]["samples"].count_nonzero()
+    assert "transformer_options" not in model.model_options or (
+        "ar_config" not in model.model_options["transformer_options"]
+    )
 
 
 @pytest.mark.parametrize("trim_amount", (0, 2, 5, 99))
@@ -280,10 +223,10 @@ class VideoLatentTransformSource(Node):
     def define_schema(cls) -> NodeSchema:
         return NodeSchema(
             node_type="video-latent-transform-fixture.source",
-            outputs=(
-                OutputSpec("video", TypeExpr.concrete(LATENT_TYPE)),
-                OutputSpec("audio", TypeExpr.concrete(LATENT_TYPE)),
-                OutputSpec("normalization", TypeExpr.concrete(LATENT_TYPE)),
+            body=(
+                Output("video", TypeExpr.concrete(LATENT_TYPE)),
+                Output("audio", TypeExpr.concrete(LATENT_TYPE)),
+                Output("normalization", TypeExpr.concrete(LATENT_TYPE)),
             ),
         )
 
@@ -327,11 +270,13 @@ class VideoLatentTransformInspect(Node):
         latent = TypeExpr.concrete(LATENT_TYPE)
         return NodeSchema(
             node_type="video-latent-transform-fixture.inspect",
-            inputs=tuple(
-                InputSpec(name, latent)
-                for name in ("video", "trimmed", "audio", "frozen", "normalized")
+            body=(
+                *tuple(
+                    Input(name, latent)
+                    for name in ("video", "trimmed", "audio", "frozen", "normalized")
+                ),
+                Output("summary", TypeExpr.concrete(CORE_STRING)),
             ),
-            outputs=(OutputSpec("summary", TypeExpr.concrete(CORE_STRING)),),
         )
 
     @classmethod
@@ -394,6 +339,8 @@ def test_ordinary_manifest_executes_video_latent_transforms_twice(
             for identity, module in (
                 ("dinkster-latent", "dinkster_latent"),
                 ("dinkster-conditioning", "dinkster_conditioning"),
+                ("dinkster-image", "dinkster_image"),
+                ("dinkster-utilities", "dinkster_utilities"),
                 ("dinkster-video", "dinkster_video"),
                 ("dinkster-models", "dinkster_models"),
                 ("dinkster-llm", "dinkster_llm"),

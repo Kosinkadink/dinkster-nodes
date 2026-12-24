@@ -68,6 +68,7 @@ def test_splat_mesh_counts_filter_padding_and_preserve_linear_color(
         min_opacity=0.02,
         color_sharpen=color_sharpen,
         smooth=1,
+        solid=False,
     )["mesh"]
     assert mesh.unlit is True
     assert int(mesh.vertex_counts[0]) > 0 and int(mesh.face_counts[0]) > 0
@@ -83,8 +84,8 @@ def test_splat_mesh_counts_filter_padding_and_preserve_linear_color(
     color = mesh.vertex_colors[0, : mesh.vertex_counts[0]].numpy()
     expected = [((0.8 + 0.055) / 1.055) ** 2.4, ((0.5 + 0.055) / 1.055) ** 2.4, 0]
     np.testing.assert_allclose(color, np.broadcast_to(expected, color.shape), atol=0.001, rtol=0)
-    removed: Any = SplatToMesh.execute(splat=splat, resolution=64, kernel=8, min_component=100000)[
-        "mesh"
-    ]
+    removed: Any = SplatToMesh.execute(
+        splat=splat, resolution=64, kernel=8, min_component=100000, solid=False
+    )["mesh"]
     assert removed.vertex_counts.tolist() == [0, 0]
     assert removed.face_counts.tolist() == [0, 0]

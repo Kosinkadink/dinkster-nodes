@@ -8,16 +8,15 @@ from typing import Any, cast
 
 from dinkster_api.v1 import (
     AUDIO_TYPE,
-    CONDITIONING_TYPE,
     CORE_FLOAT,
     CORE_STRING,
-    MODEL_TYPE,
     VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Section,
     StringWidget,
     TypeExpr,
     initialize_inference_process,
@@ -25,25 +24,21 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 _WINDOW = (
-    InputSpec(
+    Input(
         "start_percent",
         TypeExpr.concrete(CORE_FLOAT),
         default=0.0,
         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-        advanced=True,
     ),
-    InputSpec(
+    Input(
         "end_percent",
         TypeExpr.concrete(CORE_FLOAT),
         default=1.0,
         widget=NumberWidget(min=0.0, max=1.0, step=0.001),
-        advanced=True,
     ),
 )
 
@@ -55,24 +50,22 @@ class LTXVReferenceAudio(Node):
             node_type="dinkster.ltx.ltxv_reference_audio",
             display_name="LTXV Reference Audio (ID-LoRA)",
             category="model/conditioning/ltxv",
-            inputs=(
-                InputSpec("model", _MODEL),
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("reference_audio", TypeExpr.concrete(AUDIO_TYPE)),
-                InputSpec("audio_vae", TypeExpr.concrete(VAE_TYPE), display_name="Audio VAE"),
-                InputSpec(
+            body=(
+                Input("model", _MODEL),
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("reference_audio", TypeExpr.concrete(AUDIO_TYPE)),
+                Input("audio_vae", TypeExpr.concrete(VAE_TYPE)),
+                Input(
                     "identity_guidance_scale",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=3.0,
-                    widget=NumberWidget(min=0.0, max=100.0, step=0.01, round=0.01),
+                    widget=NumberWidget(min=0.0, max=100.0, step=0.01, precision=2),
                 ),
-                *_WINDOW,
-            ),
-            outputs=(
-                OutputSpec("MODEL", _MODEL),
-                OutputSpec("positive", _CONDITIONING),
-                OutputSpec("negative", _CONDITIONING),
+                Section("advanced", label="Advanced", collapsed=True, rows=(*_WINDOW,)),
+                Output("MODEL", _MODEL),
+                Output("positive", _CONDITIONING),
+                Output("negative", _CONDITIONING),
             ),
         )
         return with_identity_replacement(schema, "LTXVReferenceAudio")
@@ -145,23 +138,23 @@ class LTXVSpatioTemporalGuidance(Node):
             node_type="dinkster.ltx.ltxv_spatio_temporal_guidance",
             display_name="LTXV Spatio-Temporal Guidance (STG)",
             category="advanced/guidance",
-            inputs=(
-                InputSpec("model", _MODEL),
-                InputSpec(
+            body=(
+                Input("model", _MODEL),
+                Input(
                     "scale",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=1.0,
-                    widget=NumberWidget(min=0.0, max=100.0, step=0.01, round=0.01),
+                    widget=NumberWidget(min=0.0, max=100.0, step=0.01, precision=2),
                 ),
-                InputSpec(
+                Input(
                     "blocks",
                     TypeExpr.concrete(CORE_STRING),
                     default="29",
                     widget=StringWidget(multiline=False),
                 ),
-                *_WINDOW,
+                Section("advanced", label="Advanced", collapsed=True, rows=(*_WINDOW,)),
+                Output("MODEL", _MODEL),
             ),
-            outputs=(OutputSpec("MODEL", _MODEL),),
         )
         return with_identity_replacement(schema, "LTXVSpatioTemporalGuidance")
 
@@ -211,19 +204,19 @@ class LTXVModalityGuidance(Node):
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.ltx.ltxv_modality_guidance",
-            display_name="LTXV Modality Guidance (A/V coupling)",
+            display_name="LTXV Modality Guidance (A/V Coupling)",
             category="advanced/guidance",
-            inputs=(
-                InputSpec("model", _MODEL),
-                InputSpec(
+            body=(
+                Input("model", _MODEL),
+                Input(
                     "modality_scale",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=3.0,
-                    widget=NumberWidget(min=1.0, max=100.0, step=0.1, round=0.01),
+                    widget=NumberWidget(min=1.0, max=100.0, step=0.1, precision=2),
                 ),
-                *_WINDOW,
+                Section("advanced", label="Advanced", collapsed=True, rows=(*_WINDOW,)),
+                Output("MODEL", _MODEL),
             ),
-            outputs=(OutputSpec("MODEL", _MODEL),),
         )
         return with_identity_replacement(schema, "LTXVModalityGuidance")
 

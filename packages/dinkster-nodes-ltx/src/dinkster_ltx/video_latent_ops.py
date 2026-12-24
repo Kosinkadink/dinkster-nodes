@@ -5,17 +5,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    LATENT_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
-    OutputSpec,
-    TypeExpr,
+    Output,
     materialize_latent,
     with_identity_replacement,
 )
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 
 
 class LTXVFreezeLatent(Node):
@@ -25,8 +22,10 @@ class LTXVFreezeLatent(Node):
             node_type="dinkster.ltx.ltxv_freeze_latent",
             display_name="LTXV Freeze Latent",
             category="model/latent/ltxv",
-            inputs=(InputSpec("latent", _LATENT),),
-            outputs=(OutputSpec("latent", _LATENT),),
+            body=(
+                Input("latent", _LATENT),
+                Output("latent", _LATENT),
+            ),
         )
         return with_identity_replacement(schema, "LTXVFreezeLatent")
 
