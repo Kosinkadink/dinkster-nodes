@@ -51,6 +51,18 @@ first-and-last-frame checkpoint. If a model selection has to be picked again
 because the library names it differently, pick the same file on both installs
 and report its name and digest.
 
+## GPU power limits on the host
+
+The user allows runs on this host only with every GPU limited to 350 W. Before
+each run, read the limits:
+
+    nvidia-smi --query-gpu=index,uuid,name,power.limit,enforced.power.limit --format=csv
+
+Stop, and start nothing, if a limit is above 350 W on any GPU or cannot be read.
+Record the output with each run. Timings taken at another limit are a separate
+series and are not compared with these. Run nothing else on the host that is
+being timed.
+
 ## Checks
 
 Do each on the Python install and on the Rust install.
