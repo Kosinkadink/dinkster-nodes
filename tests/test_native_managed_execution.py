@@ -251,6 +251,35 @@ def test_a_context_copied_from_a_call_that_ended_gets_no_backend(worker):
         run()
 
 
+def test_a_call_that_reserved_native_memory_gets_no_model_that_runs_under_no_grant(worker):
+    """A model the runtime holds to no grant is refused to a call from the moment the
+    call reserves native memory: before the worker admits it, while it holds its grants,
+    once its lease has ended, and in a context copied from it after it is over. A direct
+    caller is not refused, before the call or after it."""
+    planner, invocation, _, _ = _flux_decode()
+    assert isinstance(invocation, InvocationView)
+    refusal = pytest.raises(MemoryError, match="does not run under a memory grant")
+
+    def ask():
+        native_memory.refuse_unported("A model no grant covers")
+
+    ask()
+    with ExitStack() as holds:
+        plan_for_invocation(planner, invocation, holds)
+        with refusal:
+            ask()
+        with invocation_grants() as granted:
+            granted.update({"ram": _GIB, "vram:cuda:0": _GIB})
+            with refusal:
+                ask()
+        with refusal:
+            ask()
+        stale = contextvars.copy_context()
+    with refusal:
+        stale.run(ask)
+    ask()
+
+
 def _stored(nbytes):
     """Conditioning that arrives with the size it was stored at."""
     return SimpleNamespace(meta={"storage_bytes": nbytes})
