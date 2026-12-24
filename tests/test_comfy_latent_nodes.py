@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from typing import Any, cast
 
 import dinkster_3d_models
@@ -353,3 +357,176 @@ def test_repeat_offsets_nonconsecutive_indices_and_repeats_original_masks() -> N
     assert result["noise_mask"].array.flatten().tolist() == [2, 7] * 3
     assert result["batch_index"] == [4, 9, 6, 10, 15, 12, 16, 21, 18]
     assert latent["batch_index"] == [4, 9, 6]
+
+
+_PICTURE = {"description": {"kind": "picture"}}
+# Each node that creates an empty latent: where it lives, its inputs, the shape it
+# gives, whether it follows the process's intermediate element type, and what it says
+# of the latent beside the samples.
+_EMPTY_LATENTS: tuple[tuple[str, str, dict[str, int], list[int], bool, dict[str, Any]], ...] = (
+    (
+        "dinkster_latent.latent",
+        "EmptyLatentImage",
+        {"width": 64, "height": 48, "batch_size": 2},
+        [2, 4, 6, 8],
+        True,
+        {"downscale_ratio_spacial": 8, **_PICTURE},
+    ),
+    (
+        "dinkster_sd.latent_model_specific",
+        "EmptySD3LatentImage",
+        {"width": 64, "height": 48, "batch_size": 2},
+        [2, 16, 6, 8],
+        True,
+        {"downscale_ratio_spacial": 8, **_PICTURE},
+    ),
+    (
+        "dinkster_flux.latent_model_specific",
+        "EmptyFlux2LatentImage",
+        {"width": 64, "height": 48, "batch_size": 2},
+        [2, 128, 3, 4],
+        False,
+        _PICTURE,
+    ),
+    (
+        "dinkster_hidream.latent_model_specific",
+        "EmptyHiDreamO1LatentImage",
+        {"width": 64, "height": 48, "batch_size": 2},
+        [2, 3, 48, 64],
+        False,
+        _PICTURE,
+    ),
+    (
+        "dinkster_misc_models.latent_model_specific",
+        "EmptyChromaRadianceLatentImage",
+        {"width": 64, "height": 48, "batch_size": 2},
+        [2, 3, 48, 64],
+        False,
+        _PICTURE,
+    ),
+    (
+        "dinkster_qwen.latent_model_specific",
+        "EmptyQwenImageLayeredLatentImage",
+        {"width": 64, "height": 48, "layers": 3, "batch_size": 2},
+        [2, 16, 4, 6, 8],
+        False,
+        {"description": {"kind": "layers"}},
+    ),
+    (
+        "dinkster_hunyuan.latent_model_specific",
+        "EmptyLatentHunyuan3Dv2",
+        {"resolution": 32, "batch_size": 2},
+        [2, 64, 32],
+        False,
+        {"type": "hunyuan3dv2", "description": {"kind": "volume"}},
+    ),
+)
+
+# Runs every empty latent node in a new process, then starts the Python inference
+# runtime as a later node would and runs them again. Reports what each latent is, and
+# whether the runtime had started or a device had been probed before it was asked to.
+_EMPTY_LATENT_PROCESS = """
+import importlib, json, sys
+
+MANAGEMENT = "dinkster_inference.model_management"
+mode, cases = sys.argv[1], json.loads(sys.argv[2])
+torch = importlib.import_module("torch")
+probes = []
+available = torch.cuda.is_available
+torch.cuda.is_available = lambda: probes.append(1) or available()
+args = importlib.import_module("dinkster_inference.cli_args").args
+args.fp16_intermediates = mode == "half"
+args.gpu_only = mode == "gpu_only"
+
+
+def run(module, name, inputs):
+    latent = dict(getattr(importlib.import_module(module), name).execute(**inputs)["LATENT"])
+    samples = latent.pop("samples")
+    assert type(samples) is torch.Tensor
+    # A meta tensor has a shape and a device and no values.
+    assert samples.device.type == "meta" or not samples.any()
+    return samples, {
+        "shape": list(samples.shape),
+        "dtype": str(samples.dtype),
+        "device": str(samples.device),
+        "inference": samples.is_inference(),
+        "rest": latent,
+    }
+
+
+first = [run(*case) for case in cases]
+report = {
+    "first": [facts for _, facts in first],
+    "started": MANAGEMENT in sys.modules,
+    "probes": len(probes),
+}
+importlib.import_module("dinkster_api.v1").initialize_inference_process()
+management = sys.modules[MANAGEMENT]
+report["probes_once_started"] = len(probes)
+report["management"] = [
+    str(management.intermediate_device()), str(management.intermediate_dtype())
+]
+later = [run(*case) for case in cases]
+# A latent made before the runtime started is used with one made after it.
+assert all(torch.equal(old + new, new) for (old, _), (new, _) in zip(first, later))
+report["later"] = [facts for _, facts in later]
+# The device a process that keeps everything on the GPU is given is the runtime's choice.
+management.get_torch_device = lambda: torch.device("meta")
+report["chosen"] = run(*cases[0])[1]["device"]
+print(json.dumps(report))
+"""
+
+
+def _empty_latents_in_a_new_process(mode: str) -> dict[str, Any]:
+    cases = [[module, name, inputs] for module, name, inputs, *_ in _EMPTY_LATENTS]
+    # No GPU is used. Without the accelerator override, starting the runtime probes
+    # the devices as it does in a worker.
+    environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    environment.pop("DINKSTER_ACCELERATOR", None)
+    result = subprocess.run(
+        [sys.executable, "-c", _EMPTY_LATENT_PROCESS, mode, json.dumps(cases)],
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+    assert result.returncode == 0, result.stderr
+    return cast("dict[str, Any]", json.loads(result.stdout.splitlines()[-1]))
+
+
+def _expected_latents(device: str, half: bool) -> list[dict[str, Any]]:
+    return [
+        {
+            "shape": shape,
+            "dtype": "torch.float16" if half and typed else "torch.float32",
+            "device": device,
+            "inference": True,
+            "rest": rest,
+        }
+        for _, _, _, shape, typed, rest in _EMPTY_LATENTS
+    ]
+
+
+@pytest.mark.parametrize("half", [False, True])
+def test_an_empty_latent_on_the_cpu_does_not_start_the_python_inference_runtime(
+    half: bool,
+) -> None:
+    """A graph that runs no Python model pays for no device probe or model management
+    to make its empty latent. The latent is what the started runtime gives, in the
+    element type the process's arguments ask for, and a later node starts the runtime
+    as usual."""
+    report = _empty_latents_in_a_new_process("half" if half else "default")
+    assert not report["started"] and report["probes"] == 0
+    assert report["first"] == _expected_latents("cpu", half)
+    assert report["probes_once_started"] > 0
+    assert report["management"] == ["cpu", "torch.float16" if half else "torch.float32"]
+    assert report["later"] == report["first"]
+    assert report["chosen"] == "cpu"
+
+
+def test_an_empty_latent_in_a_process_that_keeps_everything_on_the_gpu_starts_the_runtime() -> None:
+    report = _empty_latents_in_a_new_process("gpu_only")
+    assert report["started"] and report["probes"] > 0
+    device, dtype = report["management"]
+    assert dtype == "torch.float32"
+    assert report["first"] == report["later"] == _expected_latents(device, False)
+    assert report["chosen"] == "meta"
