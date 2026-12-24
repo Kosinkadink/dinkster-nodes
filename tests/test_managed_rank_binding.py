@@ -9,10 +9,10 @@ because it has ended, is refused instead of being offered whole devices.
 
 Grants are the engine's own (`invocation_grants`): inside a managed call an unrequested
 device is granted nothing, and only a caller outside any managed call gets its default.
-The runtime is a stand-in whose rank selection follows `select_ranks` in dinkster-runtime
-for a model with no sequence split: ranks are a prefix of the offered devices, the first
-is always taken, and a later one is left out when it is granted nothing, or less than
-the first and less than the whole model.
+The runtime is a stand-in whose selection follows `select_ranks` in dinkster-runtime for
+a model with no sequence split: the devices chosen are those granted the whole model, or,
+when none is, as much as the one granted the most, whatever order they are offered in; a
+device granted nothing is never chosen; and it names them by their places in the offer.
 """
 
 from __future__ import annotations
@@ -47,18 +47,19 @@ class _Ranks(NamedTuple):
     ranks: int
     split: str
     reason: str
+    # Places among the offered devices, in rank order.
+    devices: tuple[int, ...]
 
 
 def _select(budgets: list[int], cfg: float) -> _Ranks:
-    wanted = 1 if cfg == 1 else 2
-    enough = min(budgets[0], WHOLE)
-    roomy = next(
-        (rank for rank in range(1, len(budgets)) if budgets[rank] == 0 or budgets[rank] < enough),
-        len(budgets),
-    )
-    ranks = min(wanted, roomy)
-    reason = "" if ranks == len(budgets) else "fewer ranks than offered"
-    return _Ranks(ranks, "single" if ranks == 1 else "guidance", reason)
+    most = max(budgets)
+    if most == 0:
+        raise RuntimeError("No offered device was granted memory for the model")
+    enough = min(most, WHOLE)
+    roomy = [place for place, granted in enumerate(budgets) if granted >= enough]
+    devices = tuple(roomy[: 1 if cfg == 1 else 2])
+    reason = "" if len(devices) == len(budgets) else "fewer devices than offered"
+    return _Ranks(len(devices), "single" if len(devices) == 1 else "guidance", reason, devices)
 
 
 class _Backend:
@@ -172,7 +173,7 @@ class _World:
             ) -> memoryview[float]:
                 if self.grant is not None and not self.grant.open:
                     raise RuntimeError("The grant bound to this model has closed")
-                ran = self.backends[: call["granted_devices"]]
+                ran = call["backends"]
                 world.sampled.append([backend.device_ordinal for backend in ran])
                 dispatch(_select([backend.limit for backend in ran], call["cfg"]))
                 return memoryview(bytearray(4 * 16 * height * width)).cast(
@@ -185,6 +186,8 @@ class _World:
             steps: int,
             cfg: float,
             shapes: list[list[int]],
+            *,
+            ordinals: list[int] | None = None,
             **sampling: object,
         ) -> _Ranks:
             world.asked.append(list(budgets))
@@ -527,8 +530,11 @@ def test_the_reservation_reads_the_latent_shapes_in_the_order_the_plan_names_its
         with pytest.raises(ValueError, match="Missing native latent shapes"):
             planned(streams, meta)
 
-    # Offered with budgets, the runtime is asked with those budgets, in order.
+    # Offered with budgets by ordinal, the runtime is asked with those budgets in the
+    # order of the ordinals, and the places it answers with are read back as ordinals.
     plan = native_memory.HostPlan("sampler", weights, devices=2)
     world.forget()
-    chosen = native_memory.offered_ranks(plan, 4, 3.5, [video], [30 * GIB, 40 * GIB])
-    assert world.asked == [[30 * GIB, 40 * GIB]] and chosen.ranks == 2
+    chosen = native_memory.offered_ranks(plan, 4, 3.5, [video], {3: 40 * GIB, 1: 30 * GIB})
+    assert world.asked == [[30 * GIB, 40 * GIB]] and chosen.devices == (1, 3)
+    chosen = native_memory.offered_ranks(plan, 4, 3.5, [video], {1: 10 * GIB, 3: 40 * GIB})
+    assert chosen.devices == (3,)
