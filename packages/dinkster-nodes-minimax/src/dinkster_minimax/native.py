@@ -822,11 +822,11 @@ class _Model:
         pos, guides, pos_tags, pos_images, pos_audio, pos_prune = _conditioning(
             positive, video.shape, self.controls
         )
-        if negative is None:
-            if cfg != 1:
-                raise ValueError("MiniMax H3 requires negative conditioning for CFG")
+        if cfg == 1:
             neg, neg_tags, neg_images, neg_audio, neg_prune = None, b"", (), (), 0.0
         else:
+            if negative is None:
+                raise ValueError("MiniMax H3 requires negative conditioning for CFG")
             neg, negative_guides, neg_tags, neg_images, neg_audio, neg_prune = _conditioning(
                 _native_text(negative), video.shape
             )
@@ -876,7 +876,7 @@ class _Model:
 
             outputs = engine.sample_av(
                 pos,
-                neg if cfg != 1 else None,
+                neg,
                 backends=backends,
                 attention=self.attention,
                 strategy=self.strategy,
@@ -893,13 +893,13 @@ class _Model:
                 keyframes=guides,
                 controls=controls,
                 positive_tags=pos_tags,
-                negative_tags=neg_tags if cfg != 1 else b"",
+                negative_tags=neg_tags,
                 positive_images=pos_images,
-                negative_images=neg_images if cfg != 1 else (),
+                negative_images=neg_images,
                 positive_prune_ratio=pos_prune,
-                negative_prune_ratio=neg_prune if cfg != 1 else 0.0,
+                negative_prune_ratio=neg_prune,
                 positive_audio=pos_audio,
-                negative_audio=neg_audio if cfg != 1 else (),
+                negative_audio=neg_audio,
                 progress=progress,
                 dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,

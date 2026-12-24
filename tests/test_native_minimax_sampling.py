@@ -807,7 +807,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
 
     text = encode()
 
-    def sample(model, cfg=1.0, positive=text, negative: ConditioningCarrier | None = text):
+    def sample(model, cfg=1.0, positive=text, negative: object = text):
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
@@ -854,7 +854,8 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         assert offered == [model.devices]
         return sampled
 
-    assert sample(base) == latent
+    # At CFG one neither planning nor sampling may read the unused negative.
+    assert sample(base, negative=object()) == latent
     assert opened == [(0, 32)]
     calls.clear()
     with (
