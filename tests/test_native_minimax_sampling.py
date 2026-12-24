@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 import pytest
@@ -49,6 +50,14 @@ from dinkster_sampling.standard_sampling import KSampler
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
+
+
+class _Ranks(NamedTuple):
+    """The runtime's choice of devices for a sample."""
+
+    ranks: int
+    split: str = "single"
+    reason: str = ""
 
 
 def _planned(handle):
@@ -287,8 +296,8 @@ def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(mon
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     asked, managed_grant = _admissions()
     runtime = SimpleNamespace(
-        DinksterDiffusionSampler=SimpleNamespace(
-            sampling_ranks=lambda devices, steps, cfg, **options: 1 if cfg == 1 else devices,
+        sampling_ranks=lambda weights, budgets, steps, cfg, shapes, **options: _Ranks(
+            1 if cfg == 1 else len(budgets)
         ),
         cuda_device_capacity=lambda _: 8 << 30,
         host_demand=lambda weights: {"schedule_total": 0},
@@ -459,14 +468,15 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         finally:
             protected.clear()
 
-    def sampling_ranks(devices, steps, cfg, windows, *, image):
-        assert image == [1, 16, 8, 12]
-        return devices
+    def sampling_ranks(named, budgets, steps, cfg, shapes, *, windows):
+        # A latent with one stream is planned from its own shape.
+        assert (named, budgets, shapes) == ([dict(weights[0])], [budget] * 2, [[1, 16, 8, 12]])
+        return _Ranks(len(budgets))
 
     runtime = SimpleNamespace(
         managed_grant=managed_grant,
         cuda_device_capacity=lambda _: budget,
-        DinksterDiffusionSampler=SimpleNamespace(sampling_ranks=sampling_ranks),
+        sampling_ranks=sampling_ranks,
     )
     monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
 
@@ -515,7 +525,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
                 "model": _planned(handle),
                 "steps": SimpleNamespace(resolve=lambda: 2),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
-                "latent_image": SimpleNamespace(meta={"stream_shapes": {"image": [1, 16, 8, 12]}}),
+                "latent_image": SimpleNamespace(meta={"shape": [1, 16, 8, 12]}),
                 "cfg": SimpleNamespace(resolve=lambda: 1.0),
                 "positive": SimpleNamespace(meta={"storage_bytes": 20}),
             },
@@ -648,21 +658,26 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     sampled_tags = []
     policies = []
 
-    class Sampler:
-        @staticmethod
-        def sampling_ranks(devices, steps, cfg, windows, video, audio, strategy, controlled):
-            assert (devices, steps) == (2, 2)
-            assert not controlled
-            if strategy == "sequence":
-                assert not windows and cfg == 1
-                return 2
-            assert tuple(video) == (1, 24, 12, 8, 12) and tuple(audio) == (1, 32, 2, 65)
-            if windows:
-                assert windows["temporal"]["context_length"] == 7
-                assert windows["sequential_steps"] == sequential
-                return 1 if sequential == 2 else 2
-            return 2 if cfg == 3 else 1
+    offered = []
 
+    def sampling_ranks(weights, budgets, steps, cfg, shapes, *, windows, strategy):
+        (named,) = weights
+        assert named["kind"] == "minimax_h3.diffusion" and not named["controls"]
+        assert steps == 2 and budgets == [32 << 30, 10 << 30][: len(budgets)]
+        assert [tuple(shape) for shape in shapes] == [(1, 24, 12, 8, 12), (1, 32, 2, 65)]
+        offered.append(len(budgets))
+        if strategy == "sequence":
+            assert not windows and cfg == 1
+            wanted = 2
+        elif windows:
+            assert windows["temporal"]["context_length"] == 7
+            assert windows["sequential_steps"] == sequential
+            wanted = 1 if sequential == 2 else 2
+        else:
+            wanted = 2 if cfg == 3 else 1
+        return _Ranks(min(wanted, len(budgets)))
+
+    class Sampler:
         def __init__(self, path, *, backends, adapters, grant):
             assert adapters == () and grant is None
             loads.append(len(backends))
@@ -733,6 +748,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             DinksterBackend=Backend,
             DinksterDiffusionSampler=Sampler,
             DinksterQwen3VlEncoder=Encoder,
+            sampling_ranks=sampling_ranks,
             host_demand=host_demand,
             managed_grant=managed_grant,
             host_weight_bytes_by_model=lambda models: [
@@ -804,20 +820,24 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             )
             expected = (0 if loads else 120) + (24 if cfg == 1 or negative is None else 60)
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
-            with monkeypatch.context() as admitted:
-                admitted.setattr(Sampler, "sampling_ranks", lambda *args: pytest.fail("replanned"))
-                return KSampler.execute(
-                    model=model,
-                    seed=42,
-                    steps=2,
-                    cfg=cfg,
-                    sampler_name="res_multistep",
-                    scheduler="simple",
-                    positive=positive,
-                    **({"negative": negative} if negative is not None else {}),
-                    latent_image=decode_latent(encode_latent(latent)),
-                    denoise=1.0,
-                )["LATENT"]
+            offered.clear()
+            sampled = KSampler.execute(
+                model=model,
+                seed=42,
+                steps=2,
+                cfg=cfg,
+                sampler_name="res_multistep",
+                scheduler="simple",
+                positive=positive,
+                **({"negative": negative} if negative is not None else {}),
+                latent_image=decode_latent(encode_latent(latent)),
+                denoise=1.0,
+            )["LATENT"]
+            # The sampler asks about the model's devices and then only about those it
+            # reserved, so it can use fewer of them and never more.
+            reserved = sum(r.residency.startswith("vram:") for r in requests)
+            assert offered == [model.devices, reserved]
+            return sampled
 
     assert sample(base) == latent
     assert opened == [(0, 32)]

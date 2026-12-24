@@ -56,7 +56,12 @@ from dinkster_pack_helpers.declaration_types import (
 )
 from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
-from dinkster_pack_helpers.native_memory import HostPlan, native_pool, planned_device_count
+from dinkster_pack_helpers.native_memory import HostPlan, native_pool
+from dinkster_pack_helpers.native_ranks import (
+    allowed_devices,
+    describe_dispatch,
+    sampling_devices,
+)
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
 type Asset = AssetRef | LocalAssetRef
@@ -674,22 +679,13 @@ class _Model:
     def with_execution_preferences(
         self, *, max_gpus: int | None, attention: str | None, strategy: str | None
     ) -> _Model:
-        automatic_count = strategy is not None and max_gpus is None
+        # Resolve once so the reservation plan and sampler see the same ceiling.
+        devices = allowed_devices(self.devices, max_gpus, unlimited=strategy is not None)
         if strategy is None:
             strategy = self.strategy
         policy = self.attention
         if attention is not None:
             policy = "ck_int8" if attention == "comfy_kitchen_int8" else "auto_exact"
-        # Resolve once so the reservation plan and sampler see the same ceiling.
-        devices = self.devices if max_gpus is None and not automatic_count else 1
-        if automatic_count or (max_gpus is not None and max_gpus > 1):
-            visible = import_module("dinkster_runtime").cuda_visible_device_count()
-            if visible >= 2:
-                devices = visible if max_gpus is None else min(visible, max_gpus)
-            elif not automatic_count:
-                report_log(
-                    "info", "Ignoring GPU split: the worker has fewer than two CUDA devices."
-                )
         if devices == self.devices and policy == self.attention and strategy == self.strategy:
             return self
         return replace(self, devices=devices, attention=policy, strategy=strategy)
@@ -724,11 +720,8 @@ class _Model:
             self.host_weights(),
             devices=self.devices,
             checkpoint=_checkpoint(self.weights),
-            sampling={
-                "windows": self.windows,
-                "strategy": self.strategy,
-                "controlled": bool(self.controls),
-            },
+            sampling={"windows": self.windows, "strategy": self.strategy},
+            streams=("video", "audio"),
         )
 
     def with_native_context(
@@ -802,18 +795,8 @@ class _Model:
                     control.end,
                 )
             )
-        active = planned_device_count()
-        if active is None:
-            active = import_module("dinkster_runtime").DinksterDiffusionSampler.sampling_ranks(
-                self.devices,
-                steps,
-                cfg,
-                self.windows,
-                video.shape,
-                audio.shape,
-                strategy=self.strategy,
-                controlled=bool(self.controls),
-            )
+        chosen = sampling_devices(self.native_host_plan(), steps, cfg, (video.shape, audio.shape))
+        active = chosen.ranks
         with native_pool.use_devices(active):
             engine = _engine(
                 self.weights,
@@ -823,39 +806,18 @@ class _Model:
             )
             context = current_execution_context()
 
-            def dispatched(count: int, split: str) -> None:
-                label = {
-                    "single": "single GPU",
-                    "window": "context windows",
-                    "guidance": "split CFG",
-                    "sequence": "Ulysses",
-                    "ring": "Ring attention (BF16 transfer)",
-                    "ring_fp8": "Ring attention (FP8 transfer)",
-                }[split]
-                preference = ""
-                if self.strategy in ("sequence", "ring", "ring_fp8") and split != self.strategy:
-                    if self.windows:
-                        reason = "context windows take precedence"
-                    elif self.controls:
-                        reason = "sequence splitting does not support control latents"
-                    elif self.devices < 2:
-                        reason = "only one GPU is available to this model"
-                    elif active == 1:
-                        reason = "no pair with bidirectional CUDA peer access was selected"
-                    else:
-                        reason = "CUDA peer access could not be enabled on the selected GPUs"
-                    preference = f" (requested {self.strategy}: {reason})"
-                elif self.strategy not in ("auto", split):
-                    preference = f" (requested {self.strategy})"
+            def dispatched(actual: Any) -> None:
+                where, reason = describe_dispatch(self.devices, self.strategy, chosen, actual)
                 report_log(
                     "info",
-                    f"Rust MiniMax H3: {sampler}, {count} of {self.devices} allowed GPUs, "
-                    f"{label}{preference}, CFG {cfg:g}, attention policy {self.attention}.",
+                    f"Rust MiniMax H3: {sampler}, {where}, CFG {cfg:g}, "
+                    f"attention policy {self.attention}.",
                     data={
-                        "deviceOrdinals": list(range(count)),
+                        "deviceOrdinals": list(range(actual.ranks)),
                         "attentionPolicy": self.attention,
                         "preferredSplit": self.strategy,
-                        "actualSplit": split,
+                        "actualSplit": actual.split,
+                        "reason": reason,
                     },
                 )
 
