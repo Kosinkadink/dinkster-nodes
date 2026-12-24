@@ -50,28 +50,33 @@ def _key(purpose: str, *assets: Asset) -> str:
 
 
 def _resident(
-    key: str, name: str, load: Callable[[Any, Any, Any], Any], *, devices: int = 1
-) -> Any:
-    """Return the engine under `key` on this invocation's devices, loading it once.
+    key: str,
+    name: str,
+    load: Callable[[Any, Any, Any], Any],
+    *,
+    devices: tuple[int, ...] | None = None,
+) -> tuple[Any, tuple[Any, ...]]:
+    """Return the engine under `key`, loading it once, and the backends it runs on for
+    this invocation: the first device, or those of the ordinals in `devices`.
 
-    An engine asked for more than one device is a sampler: it loads on the first and
-    adds a replica on each of the others it does not have yet. In a worker that manages
-    memory the engine loads under the call's grant, and an engine an earlier call
-    loaded is bound to this call's grant before it runs.
+    An engine given `devices` is a sampler: it loads on the first of them, and adds a
+    replica on each of them it has no rank on yet. In a worker that manages memory the
+    engine loads under the call's grant, and an engine an earlier call loaded is bound
+    to this call's grant before it runs.
     """
     runtime = import_module("dinkster_runtime")
-    backends, grant = native_pool.backends(devices)
+    backends, grant = native_pool.backends(1 if devices is None else devices)
     # The runtime's pools hold the weights. The resident owns only the engine's lifetime.
     engine = obtain_resident(key, lambda: load(runtime, backends[0], grant), ram_bytes=lambda _: 0)
     if grant is not None:
         engine.bind(grant)
     native_pool.track_model(key, engine)
-    if devices > 1:
+    if devices is not None:
         # The primary packs each block once, and replicas copy what it kept on the host.
         engine.ensure_backends(backends, grant)
     native_pool.model_loaded(engine)
     native_pool.label_model(engine, name)
-    return engine
+    return engine, backends
 
 
 def _floats(tensor: Any) -> memoryview[float]:
@@ -127,7 +132,7 @@ class NativeFluxClip:
     def encode_from_tokens_scheduled(self, tokens: str) -> list[list[Any]]:
         clip_l, t5xxl = self.clip_l.local_path(), self.t5xxl.local_path()
         with native_pool.use_devices(1):
-            encoder = _resident(
+            encoder, _ = _resident(
                 self.native_host_plan().key,
                 f"Text encoders: {self.clip_l.name}, {self.t5xxl.name}",
                 lambda runtime, backend, grant: runtime.DinksterFluxTextEncoder(
@@ -188,14 +193,14 @@ class NativeFluxModel:
         path = self.weights.local_path()
         plan = self.native_host_plan()
         chosen = sampling_devices(plan, steps, cfg, (shape,))
-        with native_pool.use_devices(chosen.ranks):
-            engine = _resident(
+        with native_pool.use_devices(chosen.devices):
+            engine, backends = _resident(
                 plan.key,
                 f"Diffusion: {self.weights.name}",
                 lambda runtime, backend, grant: runtime.DinksterFluxSampler(
                     path, backends=(backend,), grant=grant
                 ),
-                devices=chosen.ranks,
+                devices=chosen.devices,
             )
             context = current_execution_context()
 
@@ -205,7 +210,7 @@ class NativeFluxModel:
                     "info",
                     f"Rust Flux: {sampler}, {where}, CFG {cfg:g}.",
                     data={
-                        "deviceOrdinals": list(range(actual.ranks)),
+                        "deviceOrdinals": list(chosen.devices[: actual.ranks]),
                         "preferredSplit": self.strategy,
                         "actualSplit": actual.split,
                         "reason": reason,
@@ -221,7 +226,7 @@ class NativeFluxModel:
                 steps=steps,
                 cfg=cfg,
                 sampler=sampler,
-                granted_devices=chosen.ranks,
+                backends=backends,
                 strategy=self.strategy,
                 progress=progress,
                 dispatch=dispatched,
@@ -257,7 +262,7 @@ class NativeFluxVae:
             raise ValueError("The native Flux VAE decodes image latents")
         path = self.asset.local_path()
         with native_pool.use_devices(1):
-            vae = _resident(
+            vae, _ = _resident(
                 _key("vae", self.asset),
                 f"VAE: {self.asset.name}",
                 lambda runtime, backend, grant: runtime.DinksterFluxVae(backend, path, grant=grant),

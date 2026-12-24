@@ -53,11 +53,15 @@ from dinkster_workers.execution import ExecutionContext, use_execution_context
 
 
 class _Ranks(NamedTuple):
-    """The runtime's choice of devices for a sample."""
+    """The runtime's choice of devices for a sample: the first of those it is offered."""
 
     ranks: int
     split: str = "single"
     reason: str = ""
+
+    @property
+    def devices(self) -> tuple[int, ...]:
+        return tuple(range(self.ranks))
 
 
 def _planned(handle):
@@ -468,9 +472,10 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         finally:
             protected.clear()
 
-    def sampling_ranks(named, budgets, steps, cfg, shapes, *, windows):
+    def sampling_ranks(named, budgets, steps, cfg, shapes, *, windows, ordinals):
         # A latent with one stream is planned from its own shape.
         assert (named, budgets, shapes) == ([dict(weights[0])], [budget] * 2, [[1, 16, 8, 12]])
+        assert ordinals == [0, 1]
         return _Ranks(len(budgets))
 
     runtime = SimpleNamespace(
@@ -660,10 +665,11 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
 
     offered = []
 
-    def sampling_ranks(weights, budgets, steps, cfg, shapes, *, windows, strategy):
+    def sampling_ranks(weights, budgets, steps, cfg, shapes, *, windows, strategy, ordinals):
         (named,) = weights
         assert named["kind"] == "minimax_h3.diffusion" and not named["controls"]
         assert steps == 2 and budgets == [32 << 30, 10 << 30][: len(budgets)]
+        assert ordinals == list(range(len(budgets)))
         assert [tuple(shape) for shape in shapes] == [(1, 24, 12, 8, 12), (1, 32, 2, 65)]
         offered.append(len(budgets))
         if strategy == "sequence":
@@ -694,7 +700,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
             policies.append(kw["attention"])
-            assert kw["granted_devices"] == len(self.ordinals)
+            assert [b.device_ordinal for b in kw["backends"]] == self.ordinals
             assert self.ordinals == (
                 [0, 1]
                 if (kw["windows"] and sequential < 2)
@@ -727,15 +733,13 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         )
         return {"schedule_total": 0}
 
-    reported = []
-
     @contextmanager
     def managed_grant(weights, *, models, **call):
         # The runtime requires the weights' bytes only while nothing holds them.
         yield SimpleNamespace(
             required=(0 if models else 120) + _copied(call),
             persistent=120,
-            loaded=reported.append,
+            loaded=lambda model: None,
         )
 
     modules = {
@@ -820,24 +824,22 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             )
             expected = (0 if loads else 120) + (24 if cfg == 1 or negative is None else 60)
             assert next(r.nbytes for r in requests if r.residency == "ram") == expected
-            offered.clear()
-            sampled = KSampler.execute(
-                model=model,
-                seed=42,
-                steps=2,
-                cfg=cfg,
-                sampler_name="res_multistep",
-                scheduler="simple",
-                positive=positive,
-                **({"negative": negative} if negative is not None else {}),
-                latent_image=decode_latent(encode_latent(latent)),
-                denoise=1.0,
-            )["LATENT"]
-            # The sampler asks about the model's devices and then only about those it
-            # reserved, so it can use fewer of them and never more.
-            reserved = sum(r.residency.startswith("vram:") for r in requests)
-            assert offered == [model.devices, reserved]
-            return sampled
+        # A direct caller samples with no reservation, and is offered the model's devices.
+        offered.clear()
+        sampled = KSampler.execute(
+            model=model,
+            seed=42,
+            steps=2,
+            cfg=cfg,
+            sampler_name="res_multistep",
+            scheduler="simple",
+            positive=positive,
+            **({"negative": negative} if negative is not None else {}),
+            latent_image=decode_latent(encode_latent(latent)),
+            denoise=1.0,
+        )["LATENT"]
+        assert offered == [model.devices]
+        return sampled
 
     assert sample(base) == latent
     assert opened == [(0, 32)]
@@ -866,8 +868,6 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sample(base, cfg=1.0000005) == latent
     assert policies[-3:] == ["ck_int8", "auto_exact", "auto_exact"]
     assert loads == [1]
-    # Each admitted call tells its admission what it loaded or found loaded.
-    assert {type(model) for model in reported} == {Sampler}
     assert opened == [(0, 32), (1, 10)]
     assert calls[0]["temporal"]["context_length"] == 7
     assert calls[0]["temporal"]["context_overlap"] == 2

@@ -119,7 +119,7 @@ def _engine(
     asset: Asset,
     purpose: Literal["encoder", "diffusion", "frame", "video", "audio"],
     *,
-    active: int = 1,
+    devices: tuple[int, ...] = (0,),
     adapters: Adapters = (),
 ) -> Any:
     path = asset.local_path()
@@ -128,7 +128,7 @@ def _engine(
     runtime = import_module("dinkster_runtime")
     # In a worker that manages memory every load carries the call's grant, and a model
     # an earlier call loaded is bound to this call's grant before it runs.
-    backends, grant = native_pool.backends(active)
+    backends, grant = native_pool.backends(devices)
 
     def load() -> Any:
         if purpose == "video":
@@ -796,14 +796,15 @@ class _Model:
                 )
             )
         chosen = sampling_devices(self.native_host_plan(), steps, cfg, (video.shape, audio.shape))
-        active = chosen.ranks
-        with native_pool.use_devices(active):
+        with native_pool.use_devices(chosen.devices):
             engine = _engine(
                 self.weights,
                 "diffusion",
-                active=active,
+                devices=chosen.devices,
                 adapters=self.adapters,
             )
+            # The sampler keeps the ranks it has. These are the ones this call runs on.
+            backends, _ = native_pool.backends(chosen.devices)
             context = current_execution_context()
 
             def dispatched(actual: Any) -> None:
@@ -813,7 +814,7 @@ class _Model:
                     f"Rust MiniMax H3: {sampler}, {where}, CFG {cfg:g}, "
                     f"attention policy {self.attention}.",
                     data={
-                        "deviceOrdinals": list(range(actual.ranks)),
+                        "deviceOrdinals": list(chosen.devices[: actual.ranks]),
                         "attentionPolicy": self.attention,
                         "preferredSplit": self.strategy,
                         "actualSplit": actual.split,
@@ -824,7 +825,7 @@ class _Model:
             outputs = engine.sample_av(
                 pos,
                 neg if cfg != 1 else None,
-                granted_devices=active,
+                backends=backends,
                 attention=self.attention,
                 strategy=self.strategy,
                 prefix=prefix,
