@@ -19,6 +19,7 @@ import ast
 import contextvars
 import re
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from importlib import import_module
 from pathlib import Path
@@ -459,6 +460,22 @@ def test_a_managed_call_that_planned_nothing_gets_no_backend(
         )
 
 
+def test_a_thread_a_planned_call_started_runs_within_the_calls_grant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The copy of a live call's context is the call: a thread the call started gets the
+    call's backend, within its grant, and opens no other."""
+    world = _World(monkeypatch)
+    with _invocation(_sampling()):
+        (backend,), managed = _managed_backends(world, 1)
+        copied = contextvars.copy_context()
+        with ThreadPoolExecutor(max_workers=1) as threads:
+            again, still_managed = threads.submit(copied.run, _managed_backends, world, 1).result()
+        assert managed and still_managed
+        assert again == (backend,) and backend.limit == GRANT
+    assert world.opened == [backend]
+
+
 @pytest.mark.parametrize("another_call_live", [False, True], ids=["alone", "beside_a_live_call"])
 def test_a_context_copied_from_a_call_that_ended_gets_no_backend(
     monkeypatch: pytest.MonkeyPatch, another_call_live: bool
@@ -669,6 +686,36 @@ def test_an_unported_engine_already_loaded_does_not_run_in_a_call_the_worker_man
             loader.handle()()
     assert loader.opened == [engine.backend], "a managed call opened a second backend"
     assert load_engine() is engine and loader.handle()() is engine
+
+
+@MANAGED_GRANTS
+@pytest.mark.parametrize("moment", ["while_the_call_is_live", "after_the_call_ended"])
+@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
+def test_an_unported_loader_gets_no_backend_in_a_context_copied_from_a_managed_call(
+    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int], moment: str
+) -> None:
+    """A thread or task a call started keeps a copy of the call's context, as the decoder
+    thread of text generation does. The copy belongs to the call the worker manages, while
+    the call runs and after it ended: an unported loader is refused in it and is never
+    taken for a direct caller's."""
+    loader = UNPORTED_LOADERS[module](monkeypatch)
+
+    def load() -> object:
+        return loader.handle()()
+
+    with invocation_grants() as grants:
+        grants.update(granted)
+        copied = contextvars.copy_context()
+        if moment == "while_the_call_is_live":
+            with ThreadPoolExecutor(max_workers=1) as threads, pytest.raises(REFUSAL):
+                threads.submit(copied.run, load).result()
+    if moment == "after_the_call_ended":
+        with pytest.raises(REFUSAL):
+            copied.run(load)
+    assert loader.opened == [], "an unported loader opened a backend for a managed call's copy"
+    # A caller outside any managed call is still served.
+    engine = load()
+    assert loader.opened == [engine.backend]
 
 
 @pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
