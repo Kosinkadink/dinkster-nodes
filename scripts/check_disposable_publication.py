@@ -54,7 +54,6 @@ def check_publication(
     *,
     runtime: Path,
     timeout: float = 600,
-    before: str | None = None,
 ) -> dict:
     """Images and the complete dependency index must already exist locally."""
     start = time.monotonic()
@@ -396,30 +395,7 @@ def check_publication(
         for path in locks:
             arguments.extend(["--pack-lock", "/inputs/" + str(path.relative_to(inputs))])
         submissions = []
-        providers = []
-        if before:
-            providers = json.loads(
-                docker(
-                    "exec",
-                    publisher,
-                    "python",
-                    "-m",
-                    "scripts.check_video_routing",
-                    "seed",
-                    token=token,
-                    monitor_scanner=True,
-                )
-            )
         for attempt in ("submitted", "already-active"):
-            if before:
-                from scripts.check_video_routing import route
-
-                route(root, before, registry, attempt)
-            command = (
-                ["scripts.check_video_routing", attempt]
-                if before
-                else ["scripts.publish_official_packs", *arguments, "--output", "/tmp/" + attempt]
-            )
             submissions.append(
                 json.loads(
                     docker(
@@ -427,14 +403,15 @@ def check_publication(
                         publisher,
                         "python",
                         "-m",
-                        *command,
+                        "scripts.publish_official_packs",
+                        *arguments,
+                        "--output",
+                        "/tmp/" + attempt,
                         token=token,
                         monitor_scanner=True,
                     )
                 )
             )
-            if before and attempt == "submitted":
-                submissions[-1] = providers + submissions[-1]
             verify = (
                 "import json,sys; from pathlib import Path; "
                 "from scripts.check_disposable_publication import verify_active; "
