@@ -111,8 +111,12 @@ def _installed_build() -> str | None:
 
 
 @cache
-def runtime_refusal() -> str | None:
-    """Why the listed routes cannot run in this worker, or None when they can."""
+def _route_refusal(route: str) -> str | None:
+    """Why a listed route cannot run in this worker, or None when it can.
+
+    The installed software is checked before the machine, so a worker that sees no device
+    still names a runtime the add-on or the pack does not match.
+    """
     chosen = selection()
     if chosen is None:
         return "no Rust add-on is installed"
@@ -129,6 +133,12 @@ def runtime_refusal() -> str | None:
         return (
             f"the installed Rust runtime is another build of {chosen.runtime} than the one "
             "the add-on was built for"
+        )
+    missing = [name for name in _needed.get(route, ()) if not hasattr(runtime, name)]
+    if missing:
+        return (
+            f"the installed Rust runtime has no {', '.join(missing)}, which this install's "
+            f"{route} pack calls"
         )
     try:
         devices = runtime.cuda_visible_device_count()
@@ -148,21 +158,6 @@ def offer_route(route: str, loader: str | Loader, *, needs: tuple[str, ...] = ()
     _offered[route] = loader
     _needed[route] = needs
     _route_refusal.cache_clear()
-
-
-@cache
-def _route_refusal(route: str) -> str | None:
-    refusal = runtime_refusal()
-    if refusal is not None:
-        return refusal
-    runtime = import_module("dinkster_runtime")
-    missing = [name for name in _needed.get(route, ()) if not hasattr(runtime, name)]
-    if missing:
-        return (
-            f"the installed Rust runtime has no {', '.join(missing)}, which this install's "
-            f"{route} pack calls"
-        )
-    return None
 
 
 def _loader(route: str) -> Loader:

@@ -84,9 +84,10 @@ def test_addon_turns_on_only_its_routes_and_leaves_the_ordinary_catalog_unchange
     current = "__version__ = '0.1.7'\ncuda_visible_device_count = lambda: 1\n"
     bindings = {
         "current": current + "admit_host = host_demand = None\n",
-        # The same version built from other sources, and bindings without host admission.
+        # The same version built from other sources, and bindings without host admission
+        # on a worker with no device, where the software is still what the refusal names.
         "rebuilt": current + "admit_host = host_demand = None\nREBUILT = True\n",
-        "older": current,
+        "older": current.replace("lambda: 1", "lambda: 0"),
     }
     wheels = {
         name: _runtime_wheel(tmp_path / name / "dinkster_runtime-0.1.7-py3-none-any.whl", text)
@@ -169,7 +170,6 @@ def test_a_listed_route_that_cannot_run_refuses_its_files_and_leaves_others_to_p
 
     for cached in (
         native_runtime.selection,
-        native_runtime.runtime_refusal,
         native_runtime._route_refusal,
     ):
         monkeypatch.setattr(native_runtime, cached.__name__, cache(cached.__wrapped__))
