@@ -350,6 +350,16 @@ class NativePoolConsumer:
         return context[1].idle_context_bytes(ordinal) if context else 0
 
     def device_budget(self, ordinal: int) -> int | None:
+        """The bytes this call may map on device ``ordinal``, or None for a direct
+        caller. A device the call can map nothing on is refused."""
+        limit = self.device_limit(ordinal)
+        if limit == 0:
+            raise MemoryError(f"No native memory available on vram:cuda:{ordinal}")
+        return limit
+
+    def device_limit(self, ordinal: int) -> int | None:
+        """``device_budget`` for a caller that chooses among its devices: zero for a
+        device that was granted no growth and holds nothing the call can reuse."""
         device = f"vram:cuda:{ordinal}"
         grant = granted_bytes(device, default=None)
         if grant is None:
@@ -365,10 +375,7 @@ class NativePoolConsumer:
             if ordinal not in plan.initial:
                 plan.initial[ordinal] = self._reusable(ordinal)
             held = plan.initial[ordinal]
-        limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
-        if not limit:
-            raise MemoryError(f"No native memory available on {device}")
-        return limit
+        return min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
 
     def backends(self, devices: Devices) -> tuple[tuple[Any, ...], ManagedGrant | None]:
         """Open ``devices`` in the order given and apply this invocation's grants to

@@ -67,15 +67,13 @@ def sampling_devices(
     whole = offered_ranks(plan, steps, cfg, shapes)
     if reserved is None:
         return whole
-    capacity = native_runtime().cuda_device_capacity
 
     def granted(ordinal: int) -> int:
-        try:
-            limit = native_pool.device_budget(ordinal)
-        except MemoryError:
-            # The pool refuses a device that was granted nothing and holds nothing.
-            return 0
-        return capacity(ordinal) if limit is None else limit
+        limit = native_pool.device_limit(ordinal)
+        if limit is None:
+            # Only a direct caller is offered a device whole, and it reserved none.
+            raise MemoryError(f"This call holds no grant for vram:cuda:{ordinal}")
+        return limit
 
     budgets = {ordinal: granted(ordinal) for ordinal in reserved}
     if not any(budgets.values()):
