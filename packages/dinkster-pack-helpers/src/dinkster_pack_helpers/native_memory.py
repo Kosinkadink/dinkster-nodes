@@ -385,12 +385,16 @@ class NativePoolConsumer:
         schedule: tuple[int, str] | None = None,
         checkpoint: str | None = None,
         vision_key: str | None = None,
+        conditioning: Mapping[str, object] | None = None,
     ) -> tuple[ReservationRequest, ...]:
         """Reserve what running ``weights`` on ``devices`` requires.
 
         The runtime works out the host bytes from the checkpoints and from the copies
         the host already has. ``extra_ram`` is the caller's own data that the call
         copies to the host, and ``schedule`` the sampler's steps and name.
+        ``conditioning`` describes what a sampling call is given, stream by stream. The
+        runtime works out the copies its sampler makes of them, so their bytes are no
+        part of ``extra_ram``.
         """
         model = self._pin_weights(key, checkpoint)
         # Only this handle's ranks hold its adapter factors.
@@ -409,6 +413,7 @@ class NativePoolConsumer:
                 extra=extra_ram,
                 schedule=schedule,
                 vision=encoder is not None,
+                conditioning=conditioning,
             )
         )
         hold_for_invocation(_device_plan(_NativePlan(devices, {}, {}, grant)))
@@ -579,27 +584,35 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         devices = runtime.DinksterDiffusionSampler.sampling_ranks(
             devices, steps, cfg, **(plan.sampling or {}), **shapes
         )
-    # The native sampler copies each active text stream into the host pool.
-    text = 0
-    for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
-        source = invocation.inputs[stream]
-        nbytes = source.meta.get("storage_bytes")
-        if nbytes is None:
-            # Resident Torch conditioning has no serialized size. The sampler
-            # imports its text as float32 regardless of the encoder dtype.
-            tensor, _ = single_text_conditioning(source.resolve())
-            nbytes = tensor.numel() * 4
-        if type(nbytes) is not int or nbytes <= 0:
-            raise ValueError("Missing native conditioning size")
-        text += nbytes
+    # The native sampler copies the text it runs into the host pool, and the runtime
+    # works out what the copies come to from what each stream is here. At a CFG of one
+    # the sampler is handed no negative, which may then be anything and is not described.
+    conditioning: dict[str, object] = {
+        "cfg": float(cfg),
+        "positive": _conditioning_stream(invocation.inputs["positive"]),
+    }
+    if cfg != 1:
+        conditioning["negative"] = _conditioning_stream(invocation.inputs["negative"])
     return native_pool.requests(
         plan.key,
         plan.weights,
         devices=devices,
-        extra_ram=text,
         schedule=(steps, sampler),
         checkpoint=plan.checkpoint,
+        conditioning=conditioning,
     )
+
+
+def _conditioning_stream(source: Any) -> dict[str, object]:
+    """What the planner knows of one conditioning input: the bytes it is stored in, or
+    the shape of its tensor when it is resident and has no stored size."""
+    nbytes = source.meta.get("storage_bytes")
+    if nbytes is None:
+        tensor, _ = single_text_conditioning(source.resolve())
+        return {"shape": list(tensor.shape)}
+    if type(nbytes) is not int or nbytes <= 0:
+        raise ValueError("Missing native conditioning size")
+    return {"storage_bytes": nbytes}
 
 
 def consumers() -> Mapping[str, Shedder]:
