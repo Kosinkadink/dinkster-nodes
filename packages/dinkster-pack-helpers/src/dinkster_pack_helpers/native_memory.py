@@ -53,6 +53,9 @@ class HostPlan:
     checkpoint: str | None = None
     # Options the runtime uses to choose how many of the devices sample.
     sampling: Mapping[str, object] | None = None
+    # Roles of the sampled latent's streams in the model's order, for a latent with
+    # several. The runtime reads the sample's size from their shapes.
+    streams: tuple[str, ...] = ()
     # A resident the call loads beside the weights unless it is already there.
     companion: tuple[str, int] | None = None
 
@@ -525,6 +528,31 @@ class NativePoolConsumer:
 native_pool = NativePoolConsumer()
 
 
+def native_runtime() -> Any:
+    """The runtime module, imported on first use so that packs load without it."""
+    return import_module("dinkster_runtime")
+
+
+def offered_ranks(
+    plan: HostPlan,
+    steps: int,
+    cfg: float,
+    shapes: Sequence[Sequence[int]],
+    budgets: Sequence[int] | None = None,
+) -> Any:
+    """The runtime's choice of devices and split for a sample of ``plan``.
+
+    ``budgets`` are the bytes each offered device may map, in runner order. Without
+    them each of the model's devices is offered whole, as before any is reserved.
+    """
+    runtime = native_runtime()
+    if budgets is None:
+        budgets = [runtime.cuda_device_capacity(ordinal) for ordinal in range(plan.devices)]
+    return runtime.sampling_ranks(
+        [dict(item) for item in plan.weights], budgets, steps, cfg, shapes, **(plan.sampling or {})
+    )
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     name = {
         "dinkster.conditioning.clip_text_encode": "clip",
@@ -548,13 +576,17 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         raise ValueError("Invalid native sampling plan")
     devices = plan.devices
     if devices > 1:
-        shapes = invocation.inputs["latent_image"].meta.get("stream_shapes")
-        if not isinstance(shapes, Mapping) or not shapes:
-            raise ValueError("Missing native latent stream shapes")
-        runtime = import_module("dinkster_runtime")
-        devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-            devices, steps, cfg, **(plan.sampling or {}), **shapes
-        )
+        meta = invocation.inputs["latent_image"].meta
+        shapes: list[object] = [meta.get("shape")]
+        if plan.streams:
+            found = meta.get("stream_shapes")
+            streams: Mapping[str, object] = (
+                cast("Mapping[str, object]", found) if isinstance(found, Mapping) else {}
+            )
+            shapes = [streams.get(role) for role in plan.streams]
+        if not all(isinstance(shape, list) for shape in shapes):
+            raise ValueError("Missing native latent shapes")
+        devices = offered_ranks(plan, steps, cfg, cast("list[list[int]]", shapes)).ranks
     # The native sampler copies each active text stream into the host pool.
     text = 0
     for stream in ("positive",) if cfg == 1 else ("positive", "negative"):

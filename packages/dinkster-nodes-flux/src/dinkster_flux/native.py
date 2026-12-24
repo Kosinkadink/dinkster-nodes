@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 from typing import Any, cast
 
@@ -22,10 +22,16 @@ from dinkster_api.v1 import (
     current_execution_context,
     materialize_latent,
     obtain_resident,
+    report_log,
 )
 from dinkster_pack_helpers.conditioning import single_text_conditioning
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, native_pool
+from dinkster_pack_helpers.native_ranks import (
+    allowed_devices,
+    describe_dispatch,
+    sampling_devices,
+)
 
 type Asset = AssetRef | LocalAssetRef
 
@@ -43,13 +49,20 @@ def _key(purpose: str, *assets: Asset) -> str:
     return json.dumps(["flux1", purpose, identities, os.getenv("DK_BACKEND")])
 
 
-def _resident(key: str, name: str, load: Callable[[Any, Any], Any]) -> Any:
-    """Return the engine under `key` on this invocation's device, loading it once."""
+def _resident(key: str, name: str, load: Callable[[Any, Any], Any], *, devices: int = 1) -> Any:
+    """Return the engine under `key` on this invocation's devices, loading it once.
+
+    An engine asked for more than one device is a sampler: it loads on the first and
+    adds a replica on each of the others it does not have yet.
+    """
     runtime = import_module("dinkster_runtime")
-    (backend,), _ = native_pool.backends(1)
+    backends, _ = native_pool.backends(devices)
     # The runtime's pools hold the weights. The resident owns only the engine's lifetime.
-    engine = obtain_resident(key, lambda: load(runtime, backend), ram_bytes=lambda _: 0)
+    engine = obtain_resident(key, lambda: load(runtime, backends[0]), ram_bytes=lambda _: 0)
     native_pool.track_model(key, engine)
+    if devices > 1:
+        # The primary packs each block once, and replicas copy what it kept on the host.
+        engine.ensure_backends(backends)
     native_pool.model_loaded(engine)
     native_pool.label_model(engine, name)
     return engine
@@ -120,13 +133,28 @@ class NativeFluxClip:
 @dataclass(frozen=True)
 class NativeFluxModel:
     weights: Asset
+    devices: int = 1
+    strategy: str = "auto"
 
     _dinkster_reservation_plan = "native"
+
+    def with_execution_preferences(
+        self, *, max_gpus: int | None, attention: str | None, strategy: str | None
+    ) -> NativeFluxModel:
+        # Resolve once so the reservation plan and sampler see the same ceiling.
+        devices = allowed_devices(self.devices, max_gpus, unlimited=strategy is not None)
+        if strategy is None:
+            strategy = self.strategy
+        if (devices, strategy) == (self.devices, self.strategy):
+            return self
+        return replace(self, devices=devices, strategy=strategy)
 
     def native_host_plan(self) -> HostPlan:
         return HostPlan(
             _key("diffusion", self.weights),
             ({"kind": "flux1.diffusion", "path": self.weights.local_path()},),
+            devices=self.devices,
+            sampling={"strategy": self.strategy},
         )
 
     def sample_native(
@@ -150,13 +178,30 @@ class NativeFluxModel:
         prompt = _prompt(positive)
         unconditional = None if cfg == 1 else _prompt(negative)
         path = self.weights.local_path()
-        with native_pool.use_devices(1):
+        plan = self.native_host_plan()
+        chosen = sampling_devices(plan, steps, cfg, (shape,))
+        with native_pool.use_devices(chosen.ranks):
             engine = _resident(
-                self.native_host_plan().key,
+                plan.key,
                 f"Diffusion: {self.weights.name}",
                 lambda runtime, backend: runtime.DinksterFluxSampler(path, backends=(backend,)),
+                devices=chosen.ranks,
             )
             context = current_execution_context()
+
+            def dispatched(actual: Any) -> None:
+                where, reason = describe_dispatch(self.devices, self.strategy, chosen, actual)
+                report_log(
+                    "info",
+                    f"Rust Flux: {sampler}, {where}, CFG {cfg:g}.",
+                    data={
+                        "deviceOrdinals": list(range(actual.ranks)),
+                        "preferredSplit": self.strategy,
+                        "actualSplit": actual.split,
+                        "reason": reason,
+                    },
+                )
+
             samples = engine.sample(
                 prompt,
                 unconditional,
@@ -166,7 +211,10 @@ class NativeFluxModel:
                 steps=steps,
                 cfg=cfg,
                 sampler=sampler,
+                granted_devices=chosen.ranks,
+                strategy=self.strategy,
                 progress=progress,
+                dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,
             )
         return {**source, "samples": _tensor(samples)}
