@@ -278,13 +278,13 @@ def _native_model() -> SimpleNamespace:
 
 
 class _Text:
-    """Resident text conditioning: a tensor that knows only how many values it has."""
+    """Resident text conditioning: a tensor of one prompt, a value to each token."""
 
     def __init__(self, values: int) -> None:
-        self._values = values
+        self.shape = (1, values, 1)
 
     def numel(self) -> int:
-        return self._values
+        return self.shape[1]
 
 
 def _stored(nbytes: int) -> SimpleNamespace:
@@ -350,16 +350,33 @@ def _managed_backends(world: _World, count: int) -> tuple[tuple[_Backend, ...], 
     return backends, grant is not None
 
 
+def _streams(call: dict[str, Any]) -> list[dict[str, Any]]:
+    """The text streams the admission was told of, positive first."""
+    told = call.get("conditioning") or {}
+    return [told[name] for name in ("positive", "negative") if name in told]
+
+
 def _conditioning_told(call: dict[str, Any]) -> list[int] | None:
     """What the runtime's admission was told of the call's text conditioning: one size
     per active stream. None: it was told no stream, only a sum the planner made."""
-    return None
+    streams = _streams(call)
+    return [stream["storage_bytes"] for stream in streams] if streams else None
 
 
 def _conditioning_charged(call: dict[str, Any]) -> int:
     """Host bytes of text conditioning the admission was asked to count, in whatever form
-    it was told."""
-    return int(call.get("extra", 0))
+    it was told: bytes the planner added to the caller's own data, and the bytes of each
+    stream it described, which for a tensor are four to a value."""
+    described = 0
+    for stream in _streams(call):
+        if "storage_bytes" in stream:
+            described += stream["storage_bytes"]
+        else:
+            values = 1
+            for extent in stream["shape"]:
+                values *= extent
+            described += 4 * values
+    return int(call.get("extra", 0)) + described
 
 
 # What the door raises when it refuses. A stand-in that lacks an attribute raises
