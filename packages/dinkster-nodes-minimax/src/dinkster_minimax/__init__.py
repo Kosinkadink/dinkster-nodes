@@ -46,8 +46,6 @@ NATIVE_ONLY = (
     DecodeMiniMaxH3Audio,
     DecodeMiniMaxH3Video,
     LoadNativeMiniMaxH3,
-    MiniMaxH3Continue,
-    MiniMaxH3Join,
 )
 
 NODES = (
@@ -55,9 +53,11 @@ NODES = (
     EmptyMiniMaxMusic3LatentAudio,
     MiniMaxH3AddGuide,
     MiniMaxH3ContextWindows,
+    MiniMaxH3Continue,
     MiniMaxH3FunControlNetApply,
     MiniMaxH3ImageConditioning,
     MiniMaxH3ImageToVideo,
+    MiniMaxH3Join,
     MiniMaxH3LatentUpscaleWithModel,
     MiniMaxH3ReferenceToVideo,
     MiniMaxH3SigmaShift,
