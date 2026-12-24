@@ -97,6 +97,25 @@ class _Backend:
         return 0
 
 
+class _Grant:
+    """The runtime's grant for one call, open until the call's holds are released. As in
+    the runtime, a grant that has closed assigns no device."""
+
+    required = persistent = GIB
+
+    def __init__(self) -> None:
+        self.open = True
+
+    def loaded(self, model: object) -> None:
+        pass
+
+    def assign(self, backend: _Backend, nbytes: int) -> int:
+        if not self.open:
+            raise RuntimeError("The call's grant has closed")
+        backend.resize_budget(nbytes)
+        return nbytes
+
+
 class _World:
     """A worker with two 48 GiB devices and a stand-in runtime.
 
@@ -120,10 +139,22 @@ class _World:
             return backend
 
         class Sampler:
-            def __init__(self, path: object, *, backends: tuple[_Backend, ...]) -> None:
-                self.backends = backends
+            """Loads and runs without a grant for a caller outside managed calls. Given
+            one, it runs only while the grant last bound to it is open, as the runtime
+            does."""
 
-            def ensure_backends(self, backends: tuple[_Backend, ...]) -> None:
+            def __init__(
+                self, path: object, *, backends: tuple[_Backend, ...], grant: _Grant | None = None
+            ) -> None:
+                self.backends = backends
+                self.grant = grant
+
+            def bind(self, grant: _Grant) -> None:
+                self.grant = grant
+
+            def ensure_backends(
+                self, backends: tuple[_Backend, ...], grant: _Grant | None = None
+            ) -> None:
                 self.backends = backends
 
             def mapped_bytes_by_rank(self) -> list[int]:
@@ -139,6 +170,8 @@ class _World:
                 dispatch: Callable[[_Ranks], None],
                 **call: Any,
             ) -> memoryview[float]:
+                if self.grant is not None and not self.grant.open:
+                    raise RuntimeError("The grant bound to this model has closed")
                 ran = self.backends[: call["granted_devices"]]
                 world.sampled.append([backend.device_ordinal for backend in ran])
                 dispatch(_select([backend.limit for backend in ran], call["cfg"]))
@@ -162,6 +195,14 @@ class _World:
         def admit_host(weights: object, **call: Any) -> Any:
             yield SimpleNamespace(required=GIB, persistent=GIB, loaded=lambda model: None)
 
+        @contextmanager
+        def managed_grant(weights: object, **call: Any) -> Any:
+            grant = _Grant()
+            try:
+                yield grant
+            finally:
+                grant.open = False
+
         runtime = SimpleNamespace(
             cuda_visible_device_count=lambda: 2,
             cuda_device_capacity=lambda ordinal: CAPACITY,
@@ -169,6 +210,7 @@ class _World:
             DinksterFluxSampler=Sampler,
             sampling_ranks=sampling_ranks,
             admit_host=admit_host,
+            managed_grant=managed_grant,
             host_weight_bytes_by_model=lambda models: [0] * len(models),
         )
         modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
@@ -288,6 +330,42 @@ def test_a_sample_runs_each_chosen_device_at_the_bytes_its_call_was_granted_ther
     assert world.sample(3.5, again) == [0, 1]
     assert world.sampled == [ran] and not world.opened
     _bound_to_the_call(world, reserved, again)
+
+
+@pytest.mark.parametrize(
+    ("grants", "ran"),
+    [
+        # Each device is granted at least the model's bytes: both run a copy.
+        ({0: 40 * GIB, 1: 20 * GIB}, [0, 1]),
+        ({0: 20 * GIB, 1: 40 * GIB}, [0, 1]),
+        # One is granted twice the model's bytes and the other half of them.
+        ({0: 40 * GIB, 1: 10 * GIB}, [0]),
+        ({0: 10 * GIB, 1: 40 * GIB}, [1]),
+    ],
+    ids=[
+        "second_just_holds_the_model",
+        "first_just_holds_the_model",
+        "first_alone_holds_the_model",
+        "second_alone_holds_the_model",
+    ],
+)
+def test_a_guided_sample_runs_a_copy_of_the_model_only_on_a_device_granted_all_of_it(
+    monkeypatch: pytest.MonkeyPatch, grants: dict[int, int], ran: list[int]
+) -> None:
+    """Guidance on two devices runs a whole copy of the model on each. A reserved device
+    granted less than the model runs none: the sample runs on the device that holds the
+    model, whichever ordinal it has, and the other is never opened."""
+    world = _World(monkeypatch)
+    reserved = world.sample(3.5, grants)
+    assert reserved == [0, 1]
+    assert world.sampled == [ran], (
+        f"a model of {WHOLE // GIB} GiB ran on GPUs {world.sampled[0]} granted "
+        f"{[grants[ordinal] // GIB for ordinal in world.sampled[0]]} GiB"
+    )
+    assert world.opened == [(ordinal, grants[ordinal]) for ordinal in ran], (
+        "a device too small for the model was opened"
+    )
+    _bound_to_the_call(world, reserved, grants)
 
 
 @pytest.mark.parametrize("usable", [0, 1], ids=["first_usable", "second_usable"])
