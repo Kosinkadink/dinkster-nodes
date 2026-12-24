@@ -4,7 +4,8 @@ them, against the installed runtime and the device it sees.
 Each call is planned by the handle, granted memory and executed, as the worker does it.
 The script checks that planned calls load, run and reuse the models under their grants
 within the device budget, and that the runtime and the native pool refuse a call that
-did not plan, a load that carries no grant, and a model whose grant has closed.
+did not plan, a load that carries no grant, a model whose grant has closed, and a call
+from a thread that bound no grant while another caller's grant is open.
 
 It prints one JSON object and exits nonzero when a check fails. It needs `dinkster_runtime`
 with its FFI library, and the three checkpoints:
@@ -28,6 +29,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from importlib import import_module
 from pathlib import Path
@@ -293,6 +295,14 @@ def main() -> int:
         kept.bind(grant)
         assert bytes(kept.decode(view)) == reference
         report["decode_reused"] = "ok"
+        # The grant is this caller's. A caller on another thread that bound none does
+        # not run the decoder on it while it is open.
+        with ThreadPoolExecutor(1) as other:
+            report["other_caller_run"] = _refused(
+                RuntimeError,
+                "no grant was bound to it",
+                lambda: other.submit(kept.decode, view).result(),
+            )
     if sampled is not None:
         with _call(plan_decode, decode_call, device_bytes):
             save(vae.decode_native({"samples": sampled}, "video"))
