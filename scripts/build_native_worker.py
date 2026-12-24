@@ -50,7 +50,7 @@ def managed_source(output: Path) -> None:
     english = output / "locales/en.json"
     locale = json.loads(english.read_bytes())
     extras = json.loads((source / "native-en.json").read_bytes())
-    additional = ("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join")
+    additional = ("ApplyMiniMaxH3ControlLatent",)
     for name in additional:
         key = f"dinkster.minimax.{CATALOGS['minimax'][name]}"
         locale["nodes"][key] = extras[key]
