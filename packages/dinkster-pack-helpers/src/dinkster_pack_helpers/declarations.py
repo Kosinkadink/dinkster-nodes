@@ -45,8 +45,33 @@ def latent_schema(
     )
 
 
+class _CpuIntermediates:
+    """What model management answers about intermediates that stay on the CPU."""
+
+    def __init__(self, torch: Any, args: Any) -> None:
+        self._torch = torch
+        self._args = args
+
+    def intermediate_device(self) -> Any:
+        return self._torch.device("cpu")
+
+    def intermediate_dtype(self) -> Any:
+        torch = self._torch
+        return torch.float16 if self._args.fp16_intermediates else torch.float32
+
+
 def latent_runtime() -> tuple[Any, Any]:
+    """Torch, and where and in what element type a node creates an intermediate.
+
+    Intermediates stay on the CPU unless the process keeps everything on the GPU, and
+    the process's arguments say which without choosing a device. Only that case probes
+    the devices and loads model management, so a node that makes an empty latent does
+    not start the Python inference runtime for a graph that never runs it. A later node
+    that needs the runtime starts it as if this one had not run.
+    """
+    torch = importlib.import_module("torch")
+    args = importlib.import_module("dinkster_inference.cli_args").args
+    if not args.gpu_only:
+        return torch, _CpuIntermediates(torch, args)
     initialize_inference_process()
-    return importlib.import_module("torch"), importlib.import_module(
-        "dinkster_inference.model_management"
-    )
+    return torch, importlib.import_module("dinkster_inference.model_management")

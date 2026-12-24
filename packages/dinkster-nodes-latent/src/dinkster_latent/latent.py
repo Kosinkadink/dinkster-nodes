@@ -40,7 +40,6 @@ from dinkster_api.v1 import (
     StringWidget,
     TypeExpr,
     ValueTransform,
-    initialize_inference_process,
     materialize_image,
     materialize_latent,
     with_identity_replacement,
@@ -48,6 +47,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.batch_resize import batch_count_input, match_batch_counts, resize_spatial
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.declarations import latent_runtime
 from dinkster_pack_helpers.input_values import parse_batch_indexes
 from dinkster_pack_helpers.latent_scale import latent_scale
 
@@ -245,9 +245,7 @@ class EmptyLatentImage(Node):
 
     @classmethod
     def execute(cls, *, width: int, height: int, batch_size: int = 1) -> Mapping[str, object]:
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
+        torch, management = latent_runtime()
         samples = torch.zeros(
             [batch_size, 4, height // 8, width // 8],
             device=management.intermediate_device(),
