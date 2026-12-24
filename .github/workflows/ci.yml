@@ -520,6 +520,106 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  shadow-native:
+    name: Expected native conflict (${{ matrix.variant }})
+    if: github.event_name == 'pull_request' && github.head_ref == 'q292-publisher-boundary' && github.base_ref == 'feature/node-declaration'
+    needs: published-inputs
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.published-inputs.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-admission-inputs
+          path: .admission-inputs
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.8"
+          python-version: "3.12"
+      - run: uv sync --locked --all-packages
+      - name: Propagate native resolver failure
+        env:
+          VARIANT: ${{ matrix.variant }}
+          ENGINE_IDENTITY: ${{ matrix.engineIdentity }}
+          PYTHONUTF8: "1"
+        run: |
+          uv run --no-sync python -m scripts.prepare_admission_engine --release .admission-inputs/engine --output admission-runtime --store .admission-store --base-manifest .admission-inputs/bases/${{ matrix.variant }}/manifest.json --engine-identity ${{ matrix.engineIdentity }}
+          uv run --no-sync python -m scripts.rehearse_native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shadow-result-${{ matrix.variant }}
+          path: shadow/
+          if-no-files-found: error
+          retention-days: 1
+
+  boundary:
+    name: Inspect failed jobs at a read-only publisher boundary
+    if: always() && !cancelled() && github.event_name == 'pull_request' && github.head_ref == 'q292-publisher-boundary' && github.base_ref == 'feature/node-declaration'
+    concurrency: q292-disposable-boundary
+    needs: [checks, tests, native-publication-contracts, published-inputs, native-pack-locks, admission, disposable-publication, shadow-native, disposable-registry-image, disposable-probe-inputs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-admission-inputs
+          path: .admission-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shadow-result-*
+          merge-multiple: true
+          path: shadow
+      - uses: actions/download-artifact@v4
+        with:
+          name: disposable-publication-result
+          path: full
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-pack-locks-*
+          path: stock-locks
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --all-packages
+      - name: Check retained selection and stop before submission
+        shell: bash
+        env:
+          GATE_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          identity=$(sha256sum .admission-inputs/engine/release-manifest.json | cut -d' ' -f1)
+          uv run --no-sync python -m scripts.prepare_admission_engine --release .admission-inputs/engine --output runtime --store .video-runtime/store --base-manifest .admission-inputs/bases/linux-cpu/manifest.json --engine-identity "sha256:$identity"
+          uv run --no-sync python -m scripts.shadow_install | tee installed.log
+          uv run --no-sync python -m scripts.boundary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: readonly-boundary
+          path: |
+            retained/*/catalog.lock
+            retained/*/locks/
+            installed.log
+            installed-selection.json
+            scoped/*.json
+            scoped/catalog.lock
+            scoped/locks/
+            receipts/
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish official pack versions
     needs: [checks, tests, native-publication-contracts, published-inputs, native-pack-locks, admission, disposable-publication]
