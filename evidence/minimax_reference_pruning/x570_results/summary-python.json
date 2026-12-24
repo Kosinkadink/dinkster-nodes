@@ -1,0 +1,96 @@
+{
+ "c13-prune-python-none": {
+  "jobRef": "01a2a916eae1aad999b583d3ef321fe9",
+  "state": "completed",
+  "error": null,
+  "submittedNodeTypes": [
+   "dinkster.latent.vae_decode",
+   "dinkster.latent.vae_decode_audio",
+   "dinkster.minimax.mini_max_h3_reference_to_video",
+   "dinkster.models.execution_preferences",
+   "dinkster.models.load_clip",
+   "dinkster.models.unet_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.sampling.k_sampler",
+   "dinkster.video.create_video",
+   "dinkster.video.load_video",
+   "dinkster.video.save_video"
+  ],
+  "engineSeconds": 245.5,
+  "samplerLogs": [
+   [
+    "sampler",
+    "Starting sampling",
+    {
+     "operationId": "3c55e214ef494385b38437d434b3662d",
+     "operationKind": "sampling",
+     "operationState": "running"
+    }
+   ],
+   [
+    "sampler",
+    "Sampled 20 steps in 190.9s",
+    {
+     "operationId": "3c55e214ef494385b38437d434b3662d",
+     "operationKind": "sampling",
+     "operationState": "completed"
+    }
+   ]
+  ],
+  "referenceLogs": [],
+  "caps": [
+   "caps: 0, 350.00, 350.00;1, 350.00, 350.00;\n"
+  ],
+  "file": "outputs-c/h3-reference-pruning-none_00002.mp4",
+  "bytes": 1109795,
+  "sha256": "dc7fa4d91db1a0b2a687fbd26eec5e0aa13dfd194cb6a2721904ecd9b10ceab8"
+ },
+ "c13-prune-python-codecopsd": {
+  "jobRef": "01a2a91b906a6f9250bff085524cc974",
+  "state": "completed",
+  "error": null,
+  "submittedNodeTypes": [
+   "dinkster.latent.vae_decode",
+   "dinkster.latent.vae_decode_audio",
+   "dinkster.minimax.mini_max_h3_reference_to_video",
+   "dinkster.models.execution_preferences",
+   "dinkster.models.load_clip",
+   "dinkster.models.unet_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.sampling.k_sampler",
+   "dinkster.video.create_video",
+   "dinkster.video.load_video",
+   "dinkster.video.save_video"
+  ],
+  "engineSeconds": 123.2,
+  "samplerLogs": [
+   [
+    "sampler",
+    "Starting sampling",
+    {
+     "operationId": "ec6f843899164e5db6c9d247a2eae7f2",
+     "operationKind": "sampling",
+     "operationState": "running"
+    }
+   ],
+   [
+    "sampler",
+    "Sampled 20 steps in 73.7s",
+    {
+     "operationId": "ec6f843899164e5db6c9d247a2eae7f2",
+     "operationKind": "sampling",
+     "operationState": "completed"
+    }
+   ]
+  ],
+  "referenceLogs": [],
+  "caps": [
+   "caps: 0, 350.00, 350.00;1, 350.00, 350.00;\n"
+  ],
+  "file": "outputs-c/h3-reference-pruning-codecopsd-0p7_00002.mp4",
+  "bytes": 733079,
+  "sha256": "f8d327fbc241f29d01bd140a8651c6ca151d20d9ace55e3c6b2fa44c2e88f9fa"
+ }
+}

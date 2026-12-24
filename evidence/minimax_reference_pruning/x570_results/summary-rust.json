@@ -1,0 +1,120 @@
+{
+ "c12-prune-rust-none": {
+  "jobRef": "01a2a90a1939cf733499f7a672f9aed2",
+  "state": "completed",
+  "error": null,
+  "submittedNodeTypes": [
+   "dinkster.latent.vae_decode",
+   "dinkster.latent.vae_decode_audio",
+   "dinkster.minimax.mini_max_h3_reference_to_video",
+   "dinkster.models.execution_preferences",
+   "dinkster.models.load_clip",
+   "dinkster.models.unet_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.sampling.k_sampler",
+   "dinkster.video.create_video",
+   "dinkster.video.load_video",
+   "dinkster.video.save_video"
+  ],
+  "engineSeconds": 267.6,
+  "samplerLogs": [
+   [
+    "sampler",
+    "Starting sampling",
+    {
+     "operationId": "85a16c5be4764f39b4fc8ddb5d592bb7",
+     "operationKind": "sampling",
+     "operationState": "running"
+    }
+   ],
+   [
+    "sampler",
+    "Rust MiniMax H3: res_multistep, 1 of 1 allowed GPUs, single GPU, CFG 1, attention policy auto_exact.",
+    {
+     "deviceOrdinals": [
+      0
+     ],
+     "attentionPolicy": "auto_exact",
+     "preferredSplit": "auto",
+     "actualSplit": "single"
+    }
+   ],
+   [
+    "sampler",
+    "Sampled 20 steps in 196.8s",
+    {
+     "operationId": "85a16c5be4764f39b4fc8ddb5d592bb7",
+     "operationKind": "sampling",
+     "operationState": "completed"
+    }
+   ]
+  ],
+  "referenceLogs": [],
+  "caps": [
+   "caps: 0, 350.00, 350.00;1, 350.00, 350.00;\n"
+  ],
+  "file": "outputs-c/h3-reference-pruning-none_00001.mp4",
+  "bytes": 956430,
+  "sha256": "cea03fe345dc4ca5897dcfb012ea2b3e60016dd4e3140524b3037bfb443bbb07"
+ },
+ "c12-prune-rust-codecopsd": {
+  "jobRef": "01a2a90f1020f8a8098f2964c52c1365",
+  "state": "completed",
+  "error": null,
+  "submittedNodeTypes": [
+   "dinkster.latent.vae_decode",
+   "dinkster.latent.vae_decode_audio",
+   "dinkster.minimax.mini_max_h3_reference_to_video",
+   "dinkster.models.execution_preferences",
+   "dinkster.models.load_clip",
+   "dinkster.models.unet_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.models.vae_loader",
+   "dinkster.sampling.k_sampler",
+   "dinkster.video.create_video",
+   "dinkster.video.load_video",
+   "dinkster.video.save_video"
+  ],
+  "engineSeconds": 130.0,
+  "samplerLogs": [
+   [
+    "sampler",
+    "Starting sampling",
+    {
+     "operationId": "5027c00a64b040cd978c6e7bb01b0b40",
+     "operationKind": "sampling",
+     "operationState": "running"
+    }
+   ],
+   [
+    "sampler",
+    "Rust MiniMax H3: res_multistep, 1 of 1 allowed GPUs, single GPU, CFG 1, attention policy auto_exact.",
+    {
+     "deviceOrdinals": [
+      0
+     ],
+     "attentionPolicy": "auto_exact",
+     "preferredSplit": "auto",
+     "actualSplit": "single"
+    }
+   ],
+   [
+    "sampler",
+    "Sampled 20 steps in 74.6s",
+    {
+     "operationId": "5027c00a64b040cd978c6e7bb01b0b40",
+     "operationKind": "sampling",
+     "operationState": "completed"
+    }
+   ]
+  ],
+  "referenceLogs": [],
+  "caps": [
+   "caps: 0, 350.00, 350.00;1, 350.00, 350.00;\n"
+  ],
+  "file": "outputs-c/h3-reference-pruning-codecopsd-0p7_00001.mp4",
+  "bytes": 731164,
+  "sha256": "69636c897784503a7934e14767fb2bad1633f8c77c2f24447670b986047dde03"
+ }
+}

@@ -21,15 +21,16 @@ were checked against the node declarations of dinkster-nodes
 `f899193ce01eaf63d96d8bc80f7d5c4b19e79f84`. The Load Video node stores its
 `frames` choice as `off`; the engine refuses the graph without it.
 
-Admission so far, as reported from the Rust install on X570 (dinkster-nodes
-`f899193ce01eaf63d96d8bc80f7d5c4b19e79f84`, engine `7bc98077`) with another
-diffusion model substituted, and not repeated on SidePC: `dinkster workflow
-check` accepts the reference node as stored here (the choice
-`reference_optimization`, the value `reference_optimization.prune_ratio`, the
-member `ref_video_0` of `ref_videos` and its link end). No engine has admitted
-these two files with the ref2va checkpoint present, so `dinkster workflow check`
-is still the first step. If it refuses a stored key, rebuild only that part in
-the editor, save, and report what changed.
+Admission, as recorded on X570 with the five input files present (dinkster-nodes
+`f899193ce01eaf63d96d8bc80f7d5c4b19e79f84`, engine `7bc98077`) and not repeated
+on SidePC: `dinkster workflow check` passes with no diagnostics on a Rust install
+and on a Python install. Semantic hashes `1140ed9dba14d8c1` (none) and
+`bff1f269ce96e245` (CodecOPSD 0.7), equal across the two installs. On another
+host, run the check first all the same. If it refuses a stored key, rebuild only
+that part in the editor, save, and report what changed.
+
+The comparison of the four videos those installs saved is in `x570_results/`,
+made by `compare_saved_videos.py` and `compare_saved_audio.py`.
 
 When a model file the graph names is not in the library, the check answers only
 "The engine could not read this file." and names no node. Confirm the five files

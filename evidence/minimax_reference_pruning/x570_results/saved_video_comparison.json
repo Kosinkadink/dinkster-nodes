@@ -1,0 +1,186 @@
+{
+ "files": {
+  "x570_rust_none": {
+   "file": "h3-reference-pruning-none_00001.mp4",
+   "frames_shape": [
+    56,
+    832,
+    480,
+    3
+   ],
+   "audio_shape": [
+    2,
+    74752
+   ],
+   "audio_rate": 32000
+  },
+  "x570_rust_0p7": {
+   "file": "h3-reference-pruning-codecopsd-0p7_00001.mp4",
+   "frames_shape": [
+    56,
+    832,
+    480,
+    3
+   ],
+   "audio_shape": [
+    2,
+    74752
+   ],
+   "audio_rate": 32000
+  },
+  "x570_python_none": {
+   "file": "h3-reference-pruning-none_00002.mp4",
+   "frames_shape": [
+    56,
+    832,
+    480,
+    3
+   ],
+   "audio_shape": [
+    2,
+    74752
+   ],
+   "audio_rate": 32000
+  },
+  "x570_python_0p7": {
+   "file": "h3-reference-pruning-codecopsd-0p7_00002.mp4",
+   "frames_shape": [
+    56,
+    832,
+    480,
+    3
+   ],
+   "audio_shape": [
+    2,
+    74752
+   ],
+   "audio_rate": 32000
+  },
+  "sidepc_python_none": {
+   "file": "dense_1.mp4",
+   "frames_shape": [
+    56,
+    832,
+    480,
+    3
+   ],
+   "audio_shape": [
+    2,
+    74400
+   ],
+   "audio_rate": 32000
+  },
+  "sidepc_python_0p7": {
+   "file": "pruned_1.mp4",
+   "frames_shape": [
+    56,
+    832,
+    480,
+    3
+   ],
+   "audio_shape": [
+    2,
+    74400
+   ],
+   "audio_rate": 32000
+  }
+ },
+ "comparisons": [
+  {
+   "pair": [
+    "x570_rust_none",
+    "x570_python_none"
+   ],
+   "psnr_db_mean": 12.68,
+   "psnr_db_min": 10.9,
+   "ssim_mean": 0.4799,
+   "ssim_min": 0.4175,
+   "audio_correlation_best": 0.2048,
+   "audio_lag_samples": 0
+  },
+  {
+   "pair": [
+    "x570_rust_0p7",
+    "x570_python_0p7"
+   ],
+   "psnr_db_mean": 33.56,
+   "psnr_db_min": 31.62,
+   "ssim_mean": 0.9668,
+   "ssim_min": 0.9579,
+   "audio_correlation_best": 0.0887,
+   "audio_lag_samples": 2928
+  },
+  {
+   "pair": [
+    "x570_rust_0p7",
+    "x570_rust_none"
+   ],
+   "psnr_db_mean": 10.69,
+   "psnr_db_min": 10.52,
+   "ssim_mean": 0.451,
+   "ssim_min": 0.4427,
+   "audio_correlation_best": 0.0237,
+   "audio_lag_samples": -3936
+  },
+  {
+   "pair": [
+    "x570_python_0p7",
+    "x570_python_none"
+   ],
+   "psnr_db_mean": 10.18,
+   "psnr_db_min": 9.55,
+   "ssim_mean": 0.4285,
+   "ssim_min": 0.3989,
+   "audio_correlation_best": 0.0698,
+   "audio_lag_samples": 0
+  },
+  {
+   "pair": [
+    "x570_python_none",
+    "sidepc_python_none"
+   ],
+   "psnr_db_mean": 13.08,
+   "psnr_db_min": 11.12,
+   "ssim_mean": 0.4796,
+   "ssim_min": 0.4026,
+   "audio_correlation_best": 0.2602,
+   "audio_lag_samples": 96
+  },
+  {
+   "pair": [
+    "x570_python_0p7",
+    "sidepc_python_0p7"
+   ],
+   "psnr_db_mean": 36.95,
+   "psnr_db_min": 35.65,
+   "ssim_mean": 0.978,
+   "ssim_min": 0.9738,
+   "audio_correlation_best": 0.0773,
+   "audio_lag_samples": -2928
+  },
+  {
+   "pair": [
+    "x570_rust_none",
+    "sidepc_python_none"
+   ],
+   "psnr_db_mean": 16.87,
+   "psnr_db_min": 15.09,
+   "ssim_mean": 0.6425,
+   "ssim_min": 0.578,
+   "audio_correlation_best": 0.1552,
+   "audio_lag_samples": 304
+  },
+  {
+   "pair": [
+    "x570_rust_0p7",
+    "sidepc_python_0p7"
+   ],
+   "psnr_db_mean": 35.75,
+   "psnr_db_min": 34.83,
+   "ssim_mean": 0.9748,
+   "ssim_min": 0.9716,
+   "audio_correlation_best": 0.9816,
+   "audio_lag_samples": 0
+  }
+ ]
+}
