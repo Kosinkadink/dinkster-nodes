@@ -11,6 +11,9 @@ with its FFI library, and the three checkpoints:
 
     python scripts/managed_flux_stage_smoke.py CLIP_L T5XXL VAE --device-mib 6144
 
+With `--diffusion FLUX1_DEV` it also samples a 512x512 image from the prompt the same
+way, and with `--image PNG` saves the decoded sample to look at.
+
 With `--direct` it runs the same prompt and latent as a direct caller, with no grants
 and the whole device, and prints the same output digests to compare. A process is one
 or the other: a model loaded without a grant cannot run under one.
@@ -32,7 +35,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from dinkster_api.v1 import InvocationView, LocalAssetRef, ReservationRequest
-from dinkster_flux.native import NativeFluxClip, NativeFluxVae
+from dinkster_flux.native import NativeFluxClip, NativeFluxModel, NativeFluxVae
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_pack_helpers import native_memory
 from dinkster_pack_helpers.native_memory import native_pool
@@ -94,6 +97,9 @@ def main() -> int:
     parser.add_argument("vae", type=Path)
     parser.add_argument("--device-mib", type=int, default=6144)
     parser.add_argument("--direct", action="store_true")
+    parser.add_argument("--diffusion", type=Path)
+    parser.add_argument("--steps", type=int, default=4)
+    parser.add_argument("--image", type=Path)
     args = parser.parse_args()
     runtime = import_module("dinkster_runtime")
     torch = import_module("torch")
@@ -123,6 +129,41 @@ def main() -> int:
         ((text, extra),) = clip.encode_from_tokens_scheduled(prompt)
         return text, extra["pooled_output"], time.perf_counter() - started
 
+    model = NativeFluxModel(_asset(args.diffusion)) if args.diffusion is not None else None
+
+    def sample_call(text: Any) -> SimpleNamespace:
+        return SimpleNamespace(
+            node_type="dinkster.sampling.k_sampler",
+            inputs={
+                "model": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: model),
+                "steps": SimpleNamespace(resolve=lambda: args.steps),
+                "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
+                "positive": SimpleNamespace(meta={"storage_bytes": text.numel() * 4}),
+                "latent_image": SimpleNamespace(meta={}),
+            },
+        )
+
+    def sample(text: Any, pooled: Any) -> tuple[Any, float]:
+        assert model is not None
+        started = time.perf_counter()
+        sampled: Any = model.sample_native(
+            latent={"samples": torch.zeros(1, 16, 64, 64)},
+            positive=[[text, {"pooled_output": pooled}]],
+            negative=None,
+            seed=7,
+            steps=args.steps,
+            cfg=1.0,
+            sampler="euler",
+        )["samples"]
+        assert tuple(sampled.shape) == (1, 16, 64, 64)
+        assert bool(torch.isfinite(sampled).all()) and float(sampled.std()) > 0
+        return sampled, time.perf_counter() - started
+
+    def save(pixels: Any) -> None:
+        if args.image is not None:
+            rows = (pixels[0] * 255).round().to(torch.uint8).numpy()
+            import_module("PIL.Image").fromarray(rows).save(args.image)
+
     def peak_mib(backend: Any) -> int:
         return int(backend.pool_residency()["device_bytes"]) >> 20
 
@@ -138,6 +179,10 @@ def main() -> int:
             "pooled": digest(pooled),
             "pixels": digest(pixels),
         }
+        if model is not None:
+            sampled, _ = sample(text, pooled)
+            report["digests"]["latent"] = digest(sampled)
+            save(vae.decode_native({"samples": sampled}, "video"))
         print(json.dumps(report, indent=2))
         return 0
 
@@ -164,7 +209,7 @@ def main() -> int:
         report["ungranted_load"] = _refused(
             RuntimeError, "carries no grant", lambda: runtime.DinksterFluxVae(backend, args.vae)
         )
-        first = text.clone()
+        first, first_pooled = text.clone(), pooled.clone()
 
     # The next call reuses the loaded encoders under its own grant.
     with _call(native_memory.plan_reservations, text_call, device_bytes) as requested:
@@ -179,6 +224,33 @@ def main() -> int:
         report["unplanned_text_when_loaded"] = _refused(
             MemoryError, "planned no native", lambda: encode("x")
         )
+
+    sampled = None
+    if model is not None:
+        call = sample_call(first)
+        with _call(None, call, device_bytes):
+            report["unplanned_sample"] = _refused(
+                MemoryError, "planned no native", lambda: sample(first, first_pooled)
+            )
+        with _call(native_memory.plan_reservations, call, device_bytes) as requested:
+            sampled, seconds = sample(first, first_pooled)
+            (backend,), _ = native_pool.backends(1)
+            report["digests"]["latent"] = digest(sampled)
+            report["sample_first"] = {
+                "requested_ram_mib": requested["ram"] >> 20,
+                "steps": args.steps,
+                "seconds": round(seconds, 2),
+                "device_mib_after": peak_mib(backend),
+                "budget_mib": round(backend.budget_gib * 1024),
+            }
+        # The next call samples with the loaded model under its own grant.
+        with _call(native_memory.plan_reservations, call, device_bytes) as requested:
+            again, seconds = sample(first, first_pooled)
+            assert torch.equal(again, sampled), "the same seed sampled differently on reuse"
+            report["sample_reused"] = {
+                "requested_ram_mib": requested["ram"] >> 20,
+                "seconds": round(seconds, 2),
+            }
 
     with _call(plan_decode, decode_call, device_bytes) as requested:
         started = time.perf_counter()
@@ -221,6 +293,9 @@ def main() -> int:
         kept.bind(grant)
         assert bytes(kept.decode(view)) == reference
         report["decode_reused"] = "ok"
+    if sampled is not None:
+        with _call(plan_decode, decode_call, device_bytes):
+            save(vae.decode_native({"samples": sampled}, "video"))
 
     print(json.dumps(report, indent=2))
     return 0
