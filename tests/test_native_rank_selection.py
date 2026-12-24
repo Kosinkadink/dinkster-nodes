@@ -295,7 +295,7 @@ def test_the_device_that_holds_the_model_runs_the_sample_whichever_ordinal_it_ha
     given to the call."""
     other = 1 - usable
     assert _sample(worker, model, 3.5, {usable: 40, other: less}) == [0, 1]
-    assert worker.asked[-1] == [40, less] if usable == 0 else [less, 40]
+    assert worker.asked[-1] == ([40, less] if usable == 0 else [less, 40])
     assert worker.opened == [(usable, 40)] and worker.assigned == [(usable, 40)]
     assert worker.samples == [([usable], "auto", True)] and not worker.ranks
     text, data = worker.logs[0]
