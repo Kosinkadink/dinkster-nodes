@@ -61,11 +61,17 @@ class HostPlanned(Protocol):
     def native_host_plan(self) -> HostPlan: ...
 
 
-class _HostAdmission(Protocol):
+class ManagedGrant(Protocol):
+    """The runtime's grant for one call: its host admission, the weights it declared and
+    the devices it is given. The runtime loads and runs a model under it only while it
+    is open, and only on those devices."""
+
     required: int
     persistent: int
 
     def loaded(self, model: object) -> None: ...
+
+    def assign(self, backend: Any, nbytes: int) -> int: ...
 
 
 @dataclass(frozen=True)
@@ -73,7 +79,7 @@ class _NativePlan:
     devices: int
     initial: dict[int, int]
     backends: dict[int, NativeBackend]
-    admission: _HostAdmission
+    grant: ManagedGrant
 
 
 _layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
@@ -256,7 +262,7 @@ class NativePoolConsumer:
         """
         plan = _layout.get()
         if plan is not None:
-            plan.admission.loaded(model)
+            plan.grant.loaded(model)
 
     def _pin_weights(self, key: str, checkpoint: str | None = None) -> object | None:
         pool = default_pool()
@@ -313,16 +319,30 @@ class NativePoolConsumer:
             raise MemoryError(f"No native memory available on {device}")
         return limit
 
-    def backends(self, count: int) -> tuple[tuple[Any, ...], bool]:
+    def backends(self, count: int) -> tuple[tuple[Any, ...], ManagedGrant | None]:
         """Apply this invocation's grants even when the model is already resident.
 
-        Also says whether the worker manages the call: its backends then read weights
-        from their checkpoint a block at a time, and the runtime keeps a host copy of a
-        block while the host has memory for it.
+        Also returns the call's grant when the worker manages the call, and None for a
+        direct caller. A managed call loads and binds every model with the grant, and
+        its backends are given to the grant with their budgets, so the runtime refuses
+        loads that carry no grant on them. Managed backends read weights from their
+        checkpoint a block at a time, and the runtime keeps a host copy of a block while
+        the host has memory for it.
+
+        A managed call that planned no native weights has no grant: it is refused here,
+        before a backend is opened or resized, instead of running on device memory the
+        pool happens to hold.
         """
         runtime = import_module("dinkster_runtime")
-        managed = granted_bytes("ram", default=None) is not None
         plan = _layout.get()
+        grant = None
+        if granted_bytes("ram", default=None) is not None:
+            if plan is None:
+                raise MemoryError(
+                    "This worker manages memory and the call planned no native weights, "
+                    "so no native model can be loaded or run for it"
+                )
+            grant = plan.grant
 
         def acquire(ordinal: int) -> Any:
             # Text and frame encoders in a reference node spend one grant.
@@ -344,13 +364,16 @@ class NativePoolConsumer:
                 ram_bytes=lambda _: 0,
             )
             if limit is not None:
-                backend.resize_budget(limit)
+                if grant is None:
+                    backend.resize_budget(limit)
+                else:
+                    grant.assign(backend, limit)
                 if plan is not None:
                     plan.backends[ordinal] = backend
             self.track(backend, shared=True)
             return backend
 
-        return tuple(acquire(i) for i in range(count)), managed
+        return tuple(acquire(i) for i in range(count)), grant
 
     def requests(
         self,
@@ -376,8 +399,9 @@ class NativePoolConsumer:
             model = self._pin_sibling(key, checkpoint)
         encoder = self._pin_weights(vision_key) if vision_key is not None else None
         runtime = import_module("dinkster_runtime")
-        admission: _HostAdmission = hold_for_invocation(
-            runtime.admit_host(
+        # The grant is the call's host admission and names the weights it may load.
+        grant: ManagedGrant = hold_for_invocation(
+            runtime.managed_grant(
                 [dict(item) for item in weights],
                 models=tuple(m for m in (model, encoder) if m is not None),
                 factors=factors,
@@ -387,11 +411,11 @@ class NativePoolConsumer:
                 vision=encoder is not None,
             )
         )
-        hold_for_invocation(_device_plan(_NativePlan(devices, {}, {}, admission)))
-        working_set = admission.persistent
+        hold_for_invocation(_device_plan(_NativePlan(devices, {}, {}, grant)))
+        working_set = grant.persistent
         # The call must be able to allocate this much. Host copies beyond it belong to
         # the runtime, which keeps them while the host has memory and sheds them here.
-        requests = [ReservationRequest("ram", admission.required)]
+        requests = [ReservationRequest("ram", grant.required)]
         capacity = runtime.cuda_device_capacity
         for ordinal in range(devices):
             device = f"vram:cuda:{ordinal}"

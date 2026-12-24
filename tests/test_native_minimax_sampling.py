@@ -59,17 +59,17 @@ def _planned(handle):
 
 
 def _admissions(required=50, persistent=300):
-    """A runtime admission that records what it was asked and requires a fixed size."""
+    """A runtime grant that records what it was asked and requires a fixed size."""
     asked = []
 
     @contextmanager
-    def admit_host(weights, **call):
+    def managed_grant(weights, **call):
         asked.append((weights, call))
         yield SimpleNamespace(
             required=required + call["extra"], persistent=persistent, loaded=lambda model: None
         )
 
-    return asked, admit_host
+    return asked, managed_grant
 
 
 def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
@@ -277,14 +277,14 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
 
 def test_native_lora_names_adapters_in_order_and_counts_only_resident_copies(monkeypatch):
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
-    asked, admit_host = _admissions()
+    asked, managed_grant = _admissions()
     runtime = SimpleNamespace(
         DinksterDiffusionSampler=SimpleNamespace(
             sampling_ranks=lambda devices, steps, cfg, **options: 1 if cfg == 1 else devices,
         ),
         cuda_device_capacity=lambda _: 8 << 30,
         host_demand=lambda weights: {"schedule_total": 0},
-        admit_host=admit_host,
+        managed_grant=managed_grant,
     )
     monkeypatch.setattr(native, "import_module", lambda _: runtime)
     monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
@@ -400,8 +400,8 @@ def test_control_latent_stays_with_conditioning_and_rejects_mixed_graph_branches
     ],
 )
 def test_native_decode_names_its_weights_and_latent_for_the_runtime(monkeypatch, role, named):
-    asked, admit_host = _admissions(required=37)
-    runtime = SimpleNamespace(admit_host=admit_host, cuda_device_capacity=lambda _: 1024)
+    asked, managed_grant = _admissions(required=37)
+    runtime = SimpleNamespace(managed_grant=managed_grant, cuda_device_capacity=lambda _: 1024)
     monkeypatch.setattr(native_memory, "import_module", lambda _: runtime)
     monkeypatch.setattr(native, "_key", lambda role, asset: role)
     monkeypatch.setattr(native_memory, "default_pool", lambda: resident.ResidentPool())
@@ -430,15 +430,17 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     monkeypatch.setattr(native_memory, "native_pool", pool)
     budget = 48 << 30
     protected = set()
+    assigned = []
 
     @contextmanager
-    def admit_host(weights, *, models, **call):
+    def managed_grant(weights, *, models, **call):
         protected.update(models)
         try:
             yield SimpleNamespace(
                 required=(45 if models else 120) + call["extra"],
                 persistent=100,
                 loaded=lambda model: None,
+                assign=lambda backend, limit: assigned.append((backend, limit)),
             )
         finally:
             protected.clear()
@@ -448,7 +450,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         return devices
 
     runtime = SimpleNamespace(
-        admit_host=admit_host,
+        managed_grant=managed_grant,
         cuda_device_capacity=lambda _: budget,
         DinksterDiffusionSampler=SimpleNamespace(sampling_ranks=sampling_ranks),
     )
@@ -458,9 +460,6 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         device_ordinal = 0
         _handle = object()
         allocated_vmm_bytes = 540
-
-        def resize_budget(self, limit):
-            self.limit = limit
 
         @staticmethod
         def idle_context_bytes(ordinal):
@@ -542,8 +541,10 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         assert pool.device_budget(0) == grant + 400
         backend.allocated_vmm_bytes = 540
         assert pool.device_budget(0) == grant + 400
-        (granted,), managed = pool.backends(1)
-        assert managed and granted.limit == grant + 400
+        # The call's grant gives the device its budget. The backend is not resized
+        # apart from it.
+        (granted,), held = pool.backends(1)
+        assert held is not None and assigned == [(granted, grant + 400)]
         with pytest.raises(MemoryError, match="outside the native allocation plan"):
             pool.device_budget(1)
     assert pool.device_budget(0) == 8 << 30
@@ -597,7 +598,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     class Encoder:
         mapped_vmm_bytes = 13
 
-        def __init__(self, backend, path):
+        def __init__(self, backend, path, *, grant):
+            # A direct caller has no grant and loads on a backend of its own.
+            assert grant is None
             self.backend = backend
 
         def encode_buffer(self, ids):
@@ -646,11 +649,11 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                 return 1 if sequential == 2 else 2
             return 2 if cfg == 3 else 1
 
-        def __init__(self, path, *, backends, adapters):
-            assert adapters == ()
+        def __init__(self, path, *, backends, adapters, grant):
+            assert adapters == () and grant is None
             loads.append(len(backends))
 
-        def ensure_backends(self, backends):
+        def ensure_backends(self, backends, grant):
             self.ordinals = [b.device_ordinal for b in backends]
             self.backends = backends
 
@@ -698,7 +701,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     reported = []
 
     @contextmanager
-    def admit_host(weights, *, models, **call):
+    def managed_grant(weights, *, models, **call):
         # The runtime requires the weights' bytes only while nothing holds them.
         yield SimpleNamespace(
             required=(0 if models else 120) + call["extra"],
@@ -717,7 +720,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             DinksterDiffusionSampler=Sampler,
             DinksterQwen3VlEncoder=Encoder,
             host_demand=host_demand,
-            admit_host=admit_host,
+            managed_grant=managed_grant,
             host_weight_bytes_by_model=lambda models: [
                 90 if isinstance(model, Encoder) else 120 for model in models
             ],
@@ -846,7 +849,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     class FrameEncoder:
         mapped_vmm_bytes = 17
 
-        def __init__(self, backend, path):
+        def __init__(self, backend, path, *, grant):
             assert path == Path("video_vae") and backend.device_ordinal == 0
             self.backend = backend
 
