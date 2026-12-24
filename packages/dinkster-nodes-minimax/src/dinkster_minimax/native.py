@@ -713,6 +713,8 @@ class _Control:
     end: float
     # Frames, height and width of the sampled video latent the hint matches.
     latent: tuple[int, int, int]
+    # Channels of the hint the sampler is handed for the patch.
+    channels: int
 
 
 @dataclass(frozen=True)
@@ -755,8 +757,11 @@ class _Model:
                 "kind": "minimax_h3.diffusion",
                 "path": self.weights.local_path(),
                 "adapters": [asset.local_path() for asset, _ in self.adapters],
+                # The runtime holds the call to these: a hint of other channels or for a
+                # longer or larger video than declared is refused before it is copied.
                 "controls": [
-                    {"path": c.patch.local_path(), "latent": c.latent} for c in self.controls
+                    {"path": c.patch.local_path(), "latent": c.latent, "channels": c.channels}
+                    for c in self.controls
                 ],
                 "windowed": bool(self.windows),
             },
@@ -987,9 +992,9 @@ class ApplyMiniMaxH3ControlLatent(Node):
         )
         refs = dict(result.conditioning.records[0].extension_metadata)[_CONTROLS]
         assert isinstance(refs, tuple) and isinstance(refs[-1], PayloadReference)
-        _, _, frames, height, width = video.shape
+        _, channels, frames, height, width = video.shape
         control = _Control(
-            patch, refs[-1], strength, start_percent, end_percent, (frames, height, width)
+            patch, refs[-1], strength, start_percent, end_percent, (frames, height, width), channels
         )
         patched = replace(model, controls=(*model.controls, control))
         # Reject a patch the denoiser cannot use here, not when the sampler loads it.
