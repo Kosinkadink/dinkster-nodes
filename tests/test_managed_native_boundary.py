@@ -700,7 +700,7 @@ def test_an_unported_loader_gets_no_backend_in_a_context_copied_from_a_managed_c
     taken for a direct caller's."""
     loader = UNPORTED_LOADERS[module](monkeypatch)
 
-    def load() -> object:
+    def load() -> Any:
         return loader.handle()()
 
     with invocation_grants() as grants:
