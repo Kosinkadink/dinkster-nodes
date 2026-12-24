@@ -20,6 +20,9 @@ from packaging.utils import parse_wheel_filename
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 RUNTIME = "dinkster-runtime[text]==0.1.7"
+# The runtime library links cuBLAS 13, which the NVIDIA driver does not ship. Only the
+# add-on asks for it, and the range takes the copy a CUDA build of Torch already installed.
+CUBLAS = "nvidia-cublas>=13,<14; sys_platform != 'darwin'"
 CATALOGS = {
     "models": {
         "ExecutionPreferences": "execution_preferences",
@@ -91,7 +94,7 @@ def addon(output: Path, runtime: Path, routes: tuple[str, ...]) -> None:
             "version": f"{version}+{label}",
             "description": "Rust routes of a private Dinkster install",
             "requires-python": ">=3.12",
-            "dependencies": [f"dinkster-runtime[text]=={version}"],
+            "dependencies": [f"dinkster-runtime[text]=={version}", CUBLAS],
             "classifiers": ["Private :: Do Not Upload"],
         }
         config = {

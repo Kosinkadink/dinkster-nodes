@@ -8,6 +8,7 @@ depend on it: the same saved graph loads with and without the add-on.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import logging
@@ -16,6 +17,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache
 from importlib import import_module, metadata
+from importlib.util import find_spec
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from dinkster_api.v1 import AssetRef, LocalAssetRef
@@ -110,6 +113,24 @@ def _installed_build() -> str | None:
     )
 
 
+def _load_cublas() -> None:
+    """Load the cuBLAS of the NVIDIA wheel the add-on installs.
+
+    The runtime library links cuBLAS by name. The runtime finds the wheel too, but adds it
+    to the search path of the running process, which the dynamic loader does not read
+    again. A library already loaded under that name satisfies the link.
+    """
+    try:
+        spec = find_spec("nvidia.cu13")
+    except ModuleNotFoundError:
+        return
+    for root in (spec.submodule_search_locations if spec else None) or ():
+        for name in ("lib/libcublasLt.so.13", "bin/cublasLt64_13.dll"):
+            if (library := Path(root, name)).is_file():
+                ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+                return
+
+
 @cache
 def _route_refusal(route: str) -> str | None:
     """Why a listed route cannot run in this worker, or None when it can.
@@ -141,6 +162,7 @@ def _route_refusal(route: str) -> str | None:
             f"{route} pack calls"
         )
     try:
+        _load_cublas()
         devices = runtime.cuda_visible_device_count()
     except OSError as error:
         return f"the Rust runtime library cannot be loaded ({error})"

@@ -103,7 +103,11 @@ def test_addon_turns_on_only_its_routes_and_leaves_the_ordinary_catalog_unchange
             metadata = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
             headers = BytesParser().parsebytes(archive.read(metadata))
             archive.extractall(tmp_path / name / "addon")
-        assert headers.get_all("Requires-Dist") == ["dinkster-runtime[text]==0.1.7"]
+        # Only the add-on brings the runtime and the cuBLAS its library links.
+        assert [Requirement(r).name for r in headers.get_all("Requires-Dist", [])] == [
+            "dinkster-runtime",
+            "nvidia-cublas",
+        ]
         assert "Private :: Do Not Upload" in headers.get_all("Classifier", [])
 
     def install(*paths: Path) -> dict[str, Any]:

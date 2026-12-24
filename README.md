@@ -90,6 +90,13 @@ dinkster develop --root /absolute/environment --source /absolute/Dinkster \
 
 Leave the last two sources out for a Python install of the same packs. Another
 add-on, built for a newer runtime wheel or more routes, is a new snapshot.
+The add-on alone depends on the NVIDIA cuBLAS wheel the runtime library links,
+and takes the copy a CUDA build of Torch already installed. No CUDA toolkit or
+library path is needed, and a Python install gains no dependency.
+
+A development snapshot has no workflow compiler. Add the published
+`dinkster-workflow` wheel as one more `--library-source` to use
+`dinkster workflow check` and `dinkster workflow run` against it.
 `dinkster-env restore N` returns to an earlier snapshot with the runtime and
 routes it had. In a snapshot, `python -m dinkster_pack_helpers.native_runtime
 dinkster_minimax` prints the listed routes and, when they cannot run, the reason.
