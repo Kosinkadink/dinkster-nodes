@@ -39,6 +39,7 @@ from .native import (
     add_frame_guide,
     image_prompt,
     native_vae_inputs,
+    rust_only,
     video_asset,
 )
 
@@ -306,6 +307,10 @@ class MiniMaxH3AddGuide(Node):
             target = cast("Mapping[str, object]", latent)["samples"]
             guide = None
             if guide_latent is not None:
+                rust_only(
+                    "An encoded frame guide (guide_latent)",
+                    "Connect an image and the video VAE to guide in Python.",
+                )
                 if image is not None or audio is not None or native_vae is not None:
                     raise ValueError("Use an encoded guide or image/audio inputs, not both")
                 guide = tensor_record(guide_latent["samples"])

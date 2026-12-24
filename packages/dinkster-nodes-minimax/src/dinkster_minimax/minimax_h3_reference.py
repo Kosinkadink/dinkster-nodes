@@ -52,6 +52,7 @@ from .native import (
     native_vae_inputs,
     reference_prompt,
     resized_rgb,
+    rust_only,
     video_asset,
 )
 
@@ -255,6 +256,11 @@ class MiniMaxH3ReferenceToVideo(Node):
         ratio = 0.0
         if reference_optimization is not None and reference_optimization.key == "CodecOPSD":
             ratio = float(cast(float, reference_optimization["prune_ratio"]))
+        if audio_latent is not None:
+            rust_only(
+                "An encoded reference sound (audio_latent)",
+                "Connect ref_audios and the audio VAE to use sound references in Python.",
+            )
         if native_vae is not None or audio_latent is not None or isinstance(clip, NativeClip):
             if (
                 not isinstance(clip, NativeClip)

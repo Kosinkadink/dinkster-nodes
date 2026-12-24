@@ -44,6 +44,9 @@
     },
     "dinkster.minimax.join_h3": {
       "displayName": "Join MiniMax H3"
+    },
+    "dinkster.minimax.apply_h3_control_latent": {
+      "displayName": "Apply MiniMax H3 Fun Control Latent"
     }
   },
   "searchTerms": {

@@ -24,6 +24,7 @@ from dinkster_api.v1 import (
 from dinkster_inference_wire.conditioning_wire import register_conditioning_type
 from dinkster_inference_wire.hook_values import normalize_clip_hook_owners
 from dinkster_pack_helpers.native_memory import consumers as consumers
+from dinkster_pack_helpers.native_runtime import offer_route
 
 from .audio_generators import EmptyMiniMaxMusic3LatentAudio
 from .audio_music_conditioning import MiniMaxMusic3TextEncode, ReferenceTimbreAudio
@@ -36,21 +37,23 @@ from .minimax_h3_latent import EmptyMiniMaxH3LatentAV, MiniMaxH3AddGuide, MiniMa
 from .minimax_h3_reference import MiniMaxH3ReferenceToVideo
 from .minimax_h3_sampling import MiniMaxH3SigmaShift
 from .native import (
+    ROUTE,
     ApplyMiniMaxH3ControlLatent,
     DecodeMiniMaxH3Audio,
     DecodeMiniMaxH3Video,
     LoadNativeMiniMaxH3,
+    load_h3,
 )
 
-# The ordinary pack does not install the Rust runtime.
+# Nodes of the isolated native catalog, which selects its files on the nodes themselves.
 NATIVE_ONLY = (
-    ApplyMiniMaxH3ControlLatent,
     DecodeMiniMaxH3Audio,
     DecodeMiniMaxH3Video,
     LoadNativeMiniMaxH3,
 )
 
 NODES = (
+    ApplyMiniMaxH3ControlLatent,
     EmptyMiniMaxH3LatentAV,
     EmptyMiniMaxMusic3LatentAudio,
     MiniMaxH3AddGuide,
@@ -94,3 +97,6 @@ def register_types(registry: TypeRegistry) -> None:
 __all__ = ["NODES", "register_types"]
 
 inference_nodes(NODES + NATIVE_ONLY)
+# The ordinary loader nodes use this only on an install whose Rust add-on lists the route.
+# It calls the runtime's host admission, which runtimes before 0.1.7 do not have.
+offer_route(ROUTE, load_h3, needs=("admit_host", "host_demand"))

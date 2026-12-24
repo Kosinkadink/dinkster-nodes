@@ -1,7 +1,4 @@
 {
-  "dinkster.minimax.apply_h3_control_latent": {
-    "displayName": "Apply MiniMax H3 Fun Control Latent"
-  },
   "dinkster.minimax.decode_h3_audio": {
     "displayName": "Decode MiniMax H3 Audio"
   },

@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-latent"
-version = "0.0.29"
+version = "0.0.30"
 engine = ">=0.0.23.dev1817,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.latent"]
-requires = ["torch", "safetensors", "numpy>=1.26", "dinkster-inference", "dinkster-pack-helpers>=0.0.19,<1"]
+requires = ["torch", "safetensors", "numpy>=1.26", "dinkster-inference", "dinkster-pack-helpers>=0.0.26,<1"]
 
 [pack.sandbox]
 gpu = true
@@ -16,4 +16,5 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_latent:NODES"
 types = "dinkster_latent.types:register_types"
+consumers = "dinkster_latent:consumers"
 reservations = "dinkster_latent.vae:plan_reservations"

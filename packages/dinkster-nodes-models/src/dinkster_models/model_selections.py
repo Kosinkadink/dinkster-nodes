@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -32,19 +32,8 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
+from dinkster_pack_helpers.native_runtime import load_native
 from dinkster_pack_helpers.operation_logs import loading
-
-# Only opt-in catalogs install loaders in the shared inference worker.
-native_loaders: list[Callable[[str, AssetRef | LocalAssetRef], object | None]] = []
-
-
-def load_native(kind: str, asset: object) -> object | None:
-    if isinstance(asset, (AssetRef, LocalAssetRef)):
-        for loader in native_loaders:
-            result = loader(kind, asset)
-            if result is not None:
-                return result
-    return None
 
 
 class VAELoader(Node):
