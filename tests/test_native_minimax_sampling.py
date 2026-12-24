@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -45,7 +46,11 @@ from dinkster_models.device_routing import (
 from dinkster_models.lora_file_loaders import LoraLoaderModelOnly
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_pack_helpers import native_memory
-from dinkster_sampling.standard_sampling import KSampler
+from dinkster_pack_helpers.native_runtime import UnsupportedNativeCapability
+from dinkster_sampling.cfg_guiders import OptionalCFGGuider
+from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
+from dinkster_sampling.noise import seeded_noise
+from dinkster_sampling.standard_sampling import KSampler, PrepareSampling
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import decode_latent, encode_latent, latent_storage_meta
 from dinkster_workers.execution import ExecutionContext, use_execution_context
@@ -108,6 +113,88 @@ def test_ordinary_catalog_text_crosses_python_and_native_guides_without_losing_t
     tags[1] = 0
     with pytest.raises(ValueError, match="text-only"):
         guide(python)
+
+
+def test_the_editor_form_of_k_sampler_samples_and_reserves_like_the_node(monkeypatch):
+    import torch
+
+    calls, planned = [], []
+
+    class Model:
+        native_route = "probe"
+        _dinkster_reservation_plan = "native"
+
+        def native_host_plan(self):
+            return native_memory.HostPlan("key", ({"kind": "probe"},))
+
+        def sample_native(self, *, progress, **request):
+            calls.append(request)
+            return {"samples": "sampled"}
+
+    monkeypatch.setattr(
+        native_memory.native_pool, "requests", lambda *a, **k: planned.append((a, k)) or ()
+    )
+    model, latent = Model(), {"samples": "empty"}
+    text, other = [[torch.zeros(1, 3, 8), {}]], [[torch.zeros(1, 5, 8), {}]]
+    request: dict[str, Any] = dict(steps=4, sampler_name="euler", scheduler="simple", denoise=1.0)
+
+    def value(item):
+        return SimpleNamespace(meta={}, resolve=lambda: item)
+
+    def plan(node_type, inputs):
+        invocation = SimpleNamespace(node_type=node_type, inputs=inputs)
+        assert isinstance(invocation, InvocationView)
+        native_memory.plan_reservations(invocation)
+
+    def node(negative):
+        inputs = {"model": _planned(model), "latent_image": value(latent), "positive": value(text)}
+        inputs |= {"cfg": value(3.0), "steps": value(4), "sampler_name": value("euler")}
+        plan("dinkster.sampling.k_sampler", inputs | negative)
+        guidance = {name: item.resolve() for name, item in negative.items()}
+        return KSampler.execute(
+            model=model, seed=7, cfg=3.0, positive=text, latent_image=latent, **request, **guidance
+        )["LATENT"]
+
+    def editor(negative, **changed):
+        # The three nodes the editor puts in place of K Sampler, wired as its blueprint.
+        prepared = PrepareSampling.execute(
+            model=model,
+            noise_seed=7,
+            add_noise="enable",
+            start_at_step=0,
+            end_at_step=10_000,
+            return_with_leftover_noise=False,
+            **request,
+        )
+        guidance = {name: item.resolve() for name, item in negative.items()}
+        guider = OptionalCFGGuider.execute(
+            model=prepared["prepared_model"], positive=text, cfg=3.0, **guidance
+        )["GUIDER"]
+        inputs = {"guider": _planned(guider), "latent_image": value(latent)}
+        plan("dinkster.sampling.sampler_custom_advanced", inputs)
+        wires = {name: prepared[name] for name in ("noise", "sampler", "sigmas")} | changed
+        return SamplerCustomAdvanced.execute(guider=guider, latent_image=latent, **wires)["output"]
+
+    for negative in ({}, {"negative": value(other)}):
+        assert node(negative) == editor(negative) == {"samples": "sampled"}
+        assert calls[-2] == calls[-1] and calls[-1]["cfg"] == (3.0 if negative else 1.0)
+        assert planned[-2] == planned[-1]
+    # The runtime makes its own noise and schedule, so a value changed on the way is refused.
+    sampled = len(calls)
+    for changed in ({"sigmas": torch.linspace(1, 0, 5)}, {"noise": seeded_noise(8, True)}):
+        with pytest.raises(UnsupportedNativeCapability, match="unchanged"):
+            editor({}, **changed)
+    with pytest.raises(UnsupportedNativeCapability, match="simple schedule"):
+        PrepareSampling.execute(
+            model=model,
+            noise_seed=7,
+            add_noise="disable",
+            start_at_step=0,
+            end_at_step=10_000,
+            return_with_leftover_noise=False,
+            **request,
+        )
+    assert len(calls) == sampled
 
 
 _COLD_TOKENIZE = """

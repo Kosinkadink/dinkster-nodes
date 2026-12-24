@@ -46,6 +46,14 @@ def unsupported(route: str, capability: str, reason: str) -> UnsupportedNativeCa
     )
 
 
+def missing_operation(value: object, route: str, name: str) -> UnsupportedNativeCapability:
+    """The error for an attribute a Python node reached for on a Rust value."""
+    return _UnsupportedOperation(
+        f"This install runs {route} in the Rust runtime, which has no '{name}' operation "
+        f"for this {type(value).__name__} value. {_PYTHON}"
+    )
+
+
 @dataclass(frozen=True)
 class Selection:
     routes: frozenset[str]
@@ -149,10 +157,7 @@ class NativeHandle:
         def __getattr__(self, name: str) -> Any:
             if name.startswith("_"):
                 raise AttributeError(name)
-            raise _UnsupportedOperation(
-                f"This install runs {self.native_route} in the Rust runtime, which has no "
-                f"'{name}' operation for this {type(self).__name__} value. {_PYTHON}"
-            )
+            raise missing_operation(self, self.native_route, name)
 
 
 def describe() -> dict[str, object]:

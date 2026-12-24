@@ -530,6 +530,8 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         "dinkster.conditioning.clip_text_encode": "clip",
         "dinkster.sampling.k_sampler": "model",
         "dinkster.sampling.k_sampler_advanced": "model",
+        # The K Sampler blueprint samples here, from what its guider was given.
+        "dinkster.sampling.sampler_custom_advanced": "guider",
     }.get(invocation.node_type)
     if name is None or name not in invocation.inputs:
         return ()
@@ -541,9 +543,16 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         if plan.companion is not None and not default_pool().pin_for_invocation(plan.companion[0]):
             extra = plan.companion[1]
         return native_pool.requests(plan.key, plan.weights, extra_ram=extra)
-    cfg = invocation.inputs["cfg"].resolve() if "negative" in invocation.inputs else 1.0
-    steps = invocation.inputs["steps"].resolve()
-    sampler = invocation.inputs["sampler_name"].resolve()
+    texts: dict[str, Any]
+    if name == "guider":
+        guider = cast(Any, invocation.inputs[name].resolve())
+        cfg, steps, sampler = guider.cfg, guider.prepared.steps, guider.prepared.sampler
+        texts = {"positive": guider.positive, "negative": guider.negative}
+    else:
+        cfg = invocation.inputs["cfg"].resolve() if "negative" in invocation.inputs else 1.0
+        steps = invocation.inputs["steps"].resolve()
+        sampler = invocation.inputs["sampler_name"].resolve()
+        texts = {}
     if not isinstance(cfg, (float, int)) or type(steps) is not int or not isinstance(sampler, str):
         raise ValueError("Invalid native sampling plan")
     devices = plan.devices
@@ -558,12 +567,13 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     # The native sampler copies each active text stream into the host pool.
     text = 0
     for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
-        source = invocation.inputs[stream]
-        nbytes = source.meta.get("storage_bytes")
+        source = invocation.inputs.get(stream)
+        nbytes = source.meta.get("storage_bytes") if source is not None else None
         if nbytes is None:
             # Resident Torch conditioning has no serialized size. The sampler
             # imports its text as float32 regardless of the encoder dtype.
-            tensor, _ = single_text_conditioning(source.resolve())
+            value = source.resolve() if source is not None else texts[stream]
+            tensor, _ = single_text_conditioning(value)
             nbytes = tensor.numel() * 4
         if type(nbytes) is not int or nbytes <= 0:
             raise ValueError("Missing native conditioning size")

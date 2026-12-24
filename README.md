@@ -65,6 +65,46 @@ keeps that work on one card. Set `DINKSTER_DEVICE_HINTS=off` in the worker
 environment before startup to ignore both requests and the Python model,
 CLIP and VAE selectors. This does not change which GPUs the worker can see.
 
+## Optional Rust runtime
+
+The ordinary packs are the only catalog of a Python and a Rust install. Node
+signatures are the same in both, so a saved graph opens in either. A private
+add-on wheel turns Rust routes on. It lists the routes and pins the
+`dinkster-runtime` wheel it was built for. Never publish it:
+
+```sh
+uv run --script scripts/build_native_worker.py /tmp/addon --addon "$RUNTIME_WHEEL" --route minimax-h3
+```
+
+`minimax-h3` runs MiniMax H3 diffusion, text encoder and VAE files chosen in
+the ordinary loader nodes. `flux` runs Flux.1 dev and is on only when named.
+Select the runtime wheel and the add-on as library sources of a development
+snapshot, beside the unchanged pack sources:
+
+```sh
+dinkster develop --root /absolute/environment --source /absolute/Dinkster \
+  --pack-source packages/dinkster-nodes-minimax --pack-source packages/dinkster-nodes-models \
+  --library-source packages/dinkster-pack-helpers \
+  --library-source "$RUNTIME_WHEEL" --library-source /tmp/addon/dinkster_native_addon-*.whl \
+  --variant linux-nvidia --plan
+```
+
+Leave the last two sources out for a Python install of the same packs. Another
+add-on, built for a newer runtime wheel or more routes, is a new snapshot.
+`dinkster-env restore N` returns to an earlier snapshot with the runtime and
+routes it had. In a snapshot, `python -m dinkster_pack_helpers.native_runtime`
+prints the listed routes and, when they cannot run, the reason.
+
+A file of a listed route refuses with that reason when the runtime is missing,
+another version, cannot load its library or sees no CUDA device. It does not
+fall back to Python. Files of other families load in Python as before. A Python
+node given a Rust model, CLIP or VAE names the operation the route lacks.
+
+A Rust model samples whole in its runtime, from noise on a simple schedule.
+K Sampler does that, and so do the Prepare Sampling, guider and Sampler Custom
+Advanced nodes the editor puts in its place, as long as the noise, sampler and
+sigmas reach the last node unchanged. Anything else is refused by name.
+
 ## Publication
 
 Building or testing a pack does not submit it to the public registry.
