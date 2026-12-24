@@ -30,7 +30,7 @@ from dinkster_inference_wire.conditioning_wire import (
 from dinkster_latent.audio_vae import VAEDecodeAudio
 from dinkster_latent.vae import VAEDecode
 from dinkster_memory import resident
-from dinkster_memory.reservations import plan_for_invocation
+from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import (
     EmptyMiniMaxH3LatentAV,
     MiniMaxH3AddGuide,
@@ -592,10 +592,10 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
     assert plan(backend)["ram"] == 65
     assert pool.footprint("vram:cuda:0") == 540
     grant = (8 << 30) - 540
-    monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
     invocation = SimpleNamespace(node_type="image", inputs={})
     assert isinstance(invocation, InvocationView)
-    with ExitStack() as holds:
+    with ExitStack() as holds, invocation_grants() as grants:
+        grants["vram:cuda:0"] = grant
         plan_for_invocation(lambda _: pool.requests("encoder", weights), invocation, holds)
         assert protected == {encoder}
         monkeypatch.setattr(native_memory, "obtain_resident", lambda *args, **kwargs: backend)
@@ -609,6 +609,7 @@ def test_native_admission_counts_only_growth_and_does_not_credit_other_backends(
         assert held is not None and assigned == [(granted, grant + 400)]
         with pytest.raises(MemoryError, match="outside the native allocation plan"):
             pool.device_budget(1)
+    monkeypatch.setattr(native_memory, "granted_bytes", lambda device, default: grant)
     assert pool.device_budget(0) == 8 << 30
     assert pool.device_budget(1) == grant
     grant = budget

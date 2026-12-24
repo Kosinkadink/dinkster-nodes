@@ -145,13 +145,17 @@ def _call_plan() -> _NativePlan | None:
     direct caller is.
     """
     plan = _layout.get()
-    managed = granted_bytes("ram", default=None) is not None
-    if (managed and plan is None) or (plan is not None and not plan.live):
+    if plan is None and granted_bytes("ram", default=None) is None:
+        return None
+    if plan is None or not plan.live:
         raise MemoryError(
             "This worker manages memory and the call planned no native weights, "
             "so no native model can be loaded or run for it"
         )
-    if plan is not None and not managed:
+    # Only managed native calls require the grant-presence API.
+    from dinkster_api.v1 import has_grant
+
+    if not has_grant():
         raise MemoryError(
             "This call reserved native memory and holds no grant for it, "
             "so no native model can be loaded or run for it"
