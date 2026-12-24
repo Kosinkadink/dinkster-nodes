@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
 from importlib.util import find_spec
+from inspect import signature
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -108,6 +109,13 @@ def _key(purpose: str, asset: Asset, adapters: Adapters = ()) -> str:
 def _checkpoint(asset: Asset) -> str | None:
     # A digest can resolve to another path, which does not share packed weights.
     return _key("diffusion", asset) if isinstance(asset, LocalAssetRef) else None
+
+
+def _runtime_takes_video_references() -> bool:
+    # The runtime gained video reference latents and their pruning together, so the
+    # sampler's pruning argument marks both.
+    sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
+    return "positive_prune_ratio" in signature(sampler.sample_av).parameters
 
 
 def _engine(
@@ -565,6 +573,11 @@ def reference_prompt(
     audio: EncodedLatentTensor | None,
     prune_ratio: float = 0.0,
 ) -> ConditioningCarrier:
+    # An older runtime fails before any encoding instead of sampling every reference row.
+    if (prune_ratio or any(f.ndim == 4 for f in frames)) and not _runtime_takes_video_references():
+        if prune_ratio:
+            raise ValueError("The installed dinkster-runtime cannot prune MiniMax H3 references")
+        raise ValueError("The installed dinkster-runtime cannot encode MiniMax H3 video references")
     positive, guides = _encode_pictures(clip, vae, prompt, frames, audio is not None)
     if not guides and audio is None:
         return positive
@@ -775,6 +788,16 @@ class _Model:
             )
             if negative_guides:
                 raise ValueError("MiniMax H3 frame guides require positive conditioning")
+        if cfg == 1:
+            neg_prune = 0.0
+        # Unpruned requests omit the ratios, which keeps them valid on an older runtime.
+        prune: dict[str, float] = {}
+        if pos_prune or neg_prune:
+            if not _runtime_takes_video_references():
+                raise ValueError(
+                    "The installed dinkster-runtime cannot prune MiniMax H3 references"
+                )
+            prune = {"positive_prune_ratio": pos_prune, "negative_prune_ratio": neg_prune}
         hints = {b.reference_id: b for b in positive.bindings if isinstance(b, PayloadBinding)}
         controls: list[tuple[Path, memoryview[float], float, float, float]] = []
         for control in self.controls:
@@ -869,8 +892,7 @@ class _Model:
                 negative_tags=neg_tags if cfg != 1 else b"",
                 positive_images=pos_images,
                 negative_images=neg_images if cfg != 1 else (),
-                positive_prune_ratio=pos_prune,
-                negative_prune_ratio=neg_prune if cfg != 1 else 0.0,
+                **prune,
                 positive_audio=pos_audio,
                 negative_audio=neg_audio if cfg != 1 else (),
                 progress=progress,

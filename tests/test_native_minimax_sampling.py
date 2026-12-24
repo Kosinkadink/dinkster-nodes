@@ -551,7 +551,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         def mapped_bytes_by_rank(self):
             return [45, 32][: len(self.backends)]
 
-        def sample_av(self, pos, neg, **kw):
+        def sample_av(
+            self, pos, neg, *, positive_prune_ratio=None, negative_prune_ratio=None, **kw
+        ):
             assert pos.shape == (len(kw["positive_tags"]) or 2, 3)
             assert (neg is None) == (kw["cfg"] == 1)
             sampled_tags.append(kw["positive_tags"])
@@ -570,7 +572,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             calls.append(kw["windows"])
             sampled_guides.append([(index, view.tobytes()) for index, view in kw["keyframes"]])
             sampled_images.append([view.tobytes() for view in kw["positive_images"]])
-            sampled_ratios.append(kw["positive_prune_ratio"])
+            sampled_ratios.append((positive_prune_ratio, negative_prune_ratio))
             sampled_audio.append([view.tobytes() for view in kw["positive_audio"]])
             return (
                 memoryview(bytes(4 * 24 * 12 * 8 * 12)).cast("f", (1, 24, 12, 8, 12)),
@@ -806,17 +808,37 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_audio[-1] == []
     pixels = np.zeros((23, 128, 192, 3), dtype=np.uint8)
     pixels[12] = 255
-    for source, option, ratio in (
-        (pixels, None, 0.0),
-        (assemble_video(pixels), Record("CodecOPSD", {"prune_ratio": 0.7}), 0.7),
+    codec_opsd = Record("CodecOPSD", {"prune_ratio": 0.7})
+    # An unpruned request sends no ratios, so it stays valid on a runtime without them.
+    for source, option, ratios in (
+        (pixels, None, (None, None)),
+        (assemble_video(pixels), codec_opsd, (0.7, 0.0)),
     ):
-        video_ref = reference((Item("ref_video_0", source),), optimization=option)
-        sample(
-            windowed, positive=decode_conditioning_carrier(encode_conditioning_carrier(video_ref))
+        video_ref = decode_conditioning_carrier(
+            encode_conditioning_carrier(
+                reference((Item("ref_video_0", source),), optimization=option)
+            )
         )
+        sample(windowed, positive=video_ref)
         assert sampled_images[-1] == [frame.data, portrait.data, frame.data * 7]
         assert sampled_audio[-1] == []
-        assert sampled_ratios[-1] == ratio
+        assert sampled_ratios[-1] == ratios
+
+    class OlderSampler(Sampler):
+        def sample_av(self, pos, neg, **kw):
+            return super().sample_av(pos, neg, **kw)
+
+    with monkeypatch.context() as older:
+        older.setattr(modules["dinkster_runtime"], "DinksterDiffusionSampler", OlderSampler)
+        sample(windowed, positive=ref)
+        assert sampled_images[-1] == [frame.data, portrait.data]
+        assert sampled_ratios[-1] == (None, None)
+        with pytest.raises(ValueError, match="dinkster-runtime cannot prune"):
+            sample(windowed, positive=video_ref)
+        with pytest.raises(ValueError, match="dinkster-runtime cannot prune"):
+            reference(optimization=codec_opsd)
+        with pytest.raises(ValueError, match="dinkster-runtime cannot encode MiniMax H3 video"):
+            reference((Item("ref_video_0", pixels),))
     stereo = EncodedLatentTensor("float32", (1, 32, 2, 7), bytes(range(256)) * 7)
     audio_label.append(3)
     mixed = reference(audio={"samples": stereo})
