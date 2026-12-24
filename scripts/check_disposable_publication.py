@@ -54,7 +54,6 @@ def check_publication(
     *,
     runtime: Path,
     timeout: float = 600,
-    routed: bool = False,
 ) -> dict:
     """Images and the complete dependency index must already exist locally."""
     start = time.monotonic()
@@ -397,11 +396,6 @@ def check_publication(
             arguments.extend(["--pack-lock", "/inputs/" + str(path.relative_to(inputs))])
         submissions = []
         for attempt in ("submitted", "already-active"):
-            command = (
-                ["scripts.check_video_routing", attempt]
-                if routed
-                else ["scripts.publish_official_packs", *arguments, "--output", "/tmp/" + attempt]
-            )
             submissions.append(
                 json.loads(
                     docker(
@@ -409,7 +403,10 @@ def check_publication(
                         publisher,
                         "python",
                         "-m",
-                        *command,
+                        "scripts.publish_official_packs",
+                        *arguments,
+                        "--output",
+                        "/tmp/" + attempt,
                         token=token,
                         monitor_scanner=True,
                     )
