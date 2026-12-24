@@ -520,6 +520,125 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  shadow-native:
+    name: Shadow independent native resolution (${{ matrix.variant }})
+    if: github.event_name == 'pull_request' && github.head_ref == 'q292-offline-receipts' && github.base_ref == 'feature/node-declaration'
+    needs: published-inputs
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.published-inputs.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-admission-inputs
+          path: .admission-inputs
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.8"
+          python-version: "3.12"
+      - run: uv sync --locked --all-packages
+      - name: Resolve both orders and require provider failure
+        env:
+          VARIANT: ${{ matrix.variant }}
+          ENGINE_IDENTITY: ${{ matrix.engineIdentity }}
+          PYTHONUTF8: "1"
+        run: |
+          uv run --no-sync python -m scripts.prepare_admission_engine --release .admission-inputs/engine --output admission-runtime --store .admission-store --base-manifest .admission-inputs/bases/${{ matrix.variant }}/manifest.json --engine-identity ${{ matrix.engineIdentity }}
+          uv run --no-sync python -m scripts.rehearse_native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shadow-result-${{ matrix.variant }}
+          path: shadow/
+          if-no-files-found: error
+          retention-days: 1
+
+  video-routing:
+    name: Check exact-run Video receipts against full gates
+    if: github.event_name == 'pull_request' && github.head_ref == 'q292-offline-receipts' && github.base_ref == 'feature/node-declaration'
+    needs: [checks, tests, native-publication-contracts, published-inputs, native-pack-locks, admission, disposable-publication, shadow-native, disposable-registry-image, disposable-probe-inputs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-admission-inputs
+          path: .admission-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shadow-result-*
+          merge-multiple: true
+          path: shadow
+      - uses: actions/download-artifact@v4
+        with:
+          name: disposable-publication-result
+          path: full
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-pack-locks-*
+          path: stock-locks
+      - uses: actions/download-artifact@v4
+        with:
+          name: disposable-probe-index
+          path: .probe-index
+      - uses: actions/download-artifact@v4
+        with:
+          name: disposable-registry-images
+          path: .disposable-images
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --all-packages
+      - name: Reverse only the Trim Video change in a private index and replay it
+        run: |
+          mkdir .admission-inputs/locks
+          cp shadow/*/*.pack-lock.json .admission-inputs/locks/
+          test "$(ls .admission-inputs/locks | wc -l)" -eq 50
+          export GIT_INDEX_FILE="$RUNNER_TEMP/trim.index"
+          git read-tree HEAD
+          git diff b9d4ef25860eb952a4a8e99820b06a95204d958d^! | git apply --reverse --cached
+          before=$(git write-tree)
+          unset GIT_INDEX_FILE
+          docker load --input .disposable-images/disposable-images.tar
+          uv run --no-sync python -m scripts.check_video_routing "$before"
+      - name: Install from both snapshots and evaluate same-run receipts
+        env:
+          GATE_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          identity=$(sha256sum .admission-inputs/engine/release-manifest.json | cut -d' ' -f1)
+          uv run --no-sync python -m scripts.prepare_admission_engine --release .admission-inputs/engine --output runtime --store .video-runtime/store --base-manifest .admission-inputs/bases/linux-cpu/manifest.json --engine-identity "sha256:$identity"
+          uv run --no-sync python -m scripts.shadow_install | tee installed.log
+          uv run --no-sync python -m scripts.shadow_receipts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-routing-result
+          path: |
+            video-routing.json
+            disposable-scanner.log
+            dinkster-publication-*-static/
+            installed.log
+            installed-selection.json
+            scoped/*.json
+            scoped/catalog.lock
+            scoped/locks/
+            receipts/
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish official pack versions
     needs: [checks, tests, native-publication-contracts, published-inputs, native-pack-locks, admission, disposable-publication]
