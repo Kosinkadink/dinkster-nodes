@@ -385,6 +385,22 @@ def test_a_call_that_reserved_devices_and_holds_no_grant_is_not_a_direct_caller(
                 assert not (worker.asked or worker.opened or worker.assigned or worker.samples)
 
 
+def test_an_engine_that_cannot_report_a_grant_plans_no_managed_call(worker, model, monkeypatch):
+    """A worker on an engine build that cannot say whether a call holds a grant is
+    refused by name when it plans the call, before the runtime opens a grant or a
+    device. A direct caller asks the engine nothing and still runs."""
+    monkeypatch.delattr("dinkster_api.v1.has_grant", raising=False)
+    with ExitStack() as holds:
+        with pytest.raises(RuntimeError, match=r"dinkster_api\.v1\.has_grant.*paired"):
+            plan_for_invocation(native_memory.plan_reservations, _invocation(model, 3.5), holds)
+    assert worker.grant is None
+    assert not (worker.opened or worker.assigned or worker.samples)
+    _forget(worker)
+    _run(model, 3.5)
+    assert worker.opened == [(0, 48), (1, 48)] and not worker.assigned
+    assert worker.samples == [([0, 1], "auto", True)]
+
+
 def test_a_call_with_no_reservation_is_a_direct_caller_offered_the_devices_whole(worker, model):
     _run(model, 3.5)
     assert worker.asked == [[48, 48]] and worker.samples == [([0, 1], "auto", True)]
