@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from dinkster_registry import Lockfile, artifact_digest
@@ -26,6 +28,7 @@ from dinkster.registries import (
     publish_release,
 )
 from scripts.check_candidate_receipts import _read, check_receipts
+from scripts.check_default_pack_admission import admission_groups
 from scripts.publish_official_packs import _wait_active, publish_official_packs
 from scripts.select_official_packs import candidate_groups
 
@@ -72,6 +75,68 @@ def qualification_digest(bundle: Path | None = None) -> str:
     return "sha256:" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
+def job_proof(job: str, *digests: str, packs: tuple[str, ...] = (), conflict: bool = False) -> dict:
+    """Emit after the named shard checks these inputs, before forwarding its exit status."""
+    outcome = "dependency-conflict" if conflict else "complete"
+    body = json.dumps([qualification_digest(), job, digests, packs, outcome]).encode()
+    return {
+        "qualification": hashlib.sha256(body).hexdigest(),
+        "outcome": outcome,
+        "packs": json.dumps(packs),
+    }
+
+
+def _check_jobs(bundle: Path, needs: dict, digest: str) -> None:
+    inputs = qualification_digest(bundle / "inputs")
+    expected = {
+        "checks": job_proof("checks"),
+        "published-inputs": job_proof("published-inputs", inputs),
+    }
+    for job in (
+        "tests/root/1",
+        "tests/root/2",
+        "tests/packages/1",
+        "tests/packages/2",
+        "native-publication-contracts/windows-latest",
+        "native-publication-contracts/macos-latest",
+    ):
+        expected[job] = job_proof(job)
+    for job in ("disposable-registry-image", "disposable-probe-inputs"):
+        directory = bundle / job
+        if not any(p.is_file() for p in directory.rglob("*")):
+            raise ValueError(f"missing staged inputs: {job}")
+        expected[job] = job_proof(job, inputs, qualification_digest(directory))
+    for job in ("admission-prepare", "disposable-publication"):
+        expected[job] = job_proof(job, digest)
+    engine = _read(bundle / "inputs/engine/release-manifest.json")
+    for variant in engine["dependencies"]:
+        job = f"native-pack-locks/{variant}"
+        directory = bundle / "native" / variant
+        conflict = any("error" in row for row in _read(directory / "results.json"))
+        expected[job] = job_proof(job, inputs, qualification_digest(directory), conflict=conflict)
+    sources = bundle / "selected/sources"
+    names = []
+    for pack in Lockfile.from_record_json((sources / "official-packs.lock").read_text()).packs:
+        with zipfile.ZipFile(
+            sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
+        ) as wheel:
+            if any(Path(path).name == "dinkster-pack.toml" for path in wheel.namelist()):
+                names.append(pack.pack)
+    if not names:
+        raise ValueError("missing installed tests")
+    for index, packs in enumerate(admission_groups(names), 1):
+        job = f"admission/{index}"
+        expected[job] = job_proof(job, digest, packs=tuple(packs))
+    if needs.keys() != expected.keys():
+        raise ValueError("missing or unexpected job")
+    for job, proof in expected.items():
+        wanted = "failure" if proof["outcome"] == "dependency-conflict" else "success"
+        if needs[job]["result"] != wanted:
+            raise ValueError(f"{job}: job result contradicts evidence")
+        if needs[job]["outputs"] != proof:
+            raise ValueError(f"{job}: different run or qualification inputs")
+
+
 def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
     digest = qualification_digest(bundle)
     before = _read(Path(os.environ["GITHUB_EVENT_PATH"]))["before"]
@@ -83,24 +148,7 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
     ):
         raise ValueError("checkout differs from push")
     subprocess.run(["git", "merge-base", "--is-ancestor", before, head], cwd=root, check=True)
-    push = qualification_digest()
-    proofs = {
-        "checks": push,
-        "tests": push,
-        "native-publication-contracts": push,
-        "published-inputs": qualification_digest(bundle / "inputs"),
-        "native": qualification_digest(bundle / "native"),
-        "admission": digest,
-        "disposable-publication": digest,
-        "installed": digest,
-    }
-    if needs.keys() != proofs.keys() or any(
-        needs[k]["result"] != "success" for k in proofs if k != "native"
-    ):
-        raise ValueError("missing or unsuccessful shared job")
-    for name, expected in proofs.items():
-        if needs[name]["outputs"]["qualification"] != expected:
-            raise ValueError(f"{name}: different run or qualification inputs")
+    _check_jobs(bundle, needs, digest)
 
     native = bundle / "native"
     result = check_receipts(root, before, bundle / "inputs", native, bundle / "gates.json")
@@ -149,9 +197,6 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
                 ).read_bytes():
                     raise ValueError("qualified native lock changed")
         pending.extend(group["eligible"])
-    outcome = (needs["native"]["result"], needs["native"]["outputs"]["outcome"])
-    if outcome != (("failure", "dependency-conflict") if failed else ("success", "complete")):
-        raise ValueError("native job contradicts receipts")
     retained = {name for name, version in previous.items() if version is not None}
     if versions.keys() != retained | set(pending) or any(
         (name not in pending and previous[name] != version)
@@ -164,7 +209,7 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
         for name, version in versions.items()
     ):
         raise ValueError("selection differs from qualified retained versions")
-    return result, pending
+    return result | {"qualification": digest}, pending
 
 
 def _static(path: str, size: int) -> bytes:
@@ -266,21 +311,59 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
     return [name for name in pending if name in missing]
 
 
-def publish_main(
-    root: Path, bundle: Path, needs: dict, registry: NamedRegistry, journal: Path
-) -> dict:
-    """Caller supplies protected job outputs and a persistent, exclusive publisher journal."""
-    if registry.endpoint != REGISTRY:
-        raise ValueError("unexpected official registry")
+def _sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _record_exists(path: Path) -> bool:
+    # Path.exists also suppresses I/O errors on an unavailable journal.
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+@contextmanager
+def publication_writer(journal: Path, *, reconcile: bool = False):
+    """Every writer shares this guard. Only exact readback can clear an outstanding intent."""
+    if (journal / "registry").read_text().strip() != REGISTRY:
+        raise RegistryPublishError("wrong publication journal")
     guard = journal / "publishing"
     guard.mkdir()
     try:
+        intent = journal / "unconfirmed.json"
+        if not reconcile and _record_exists(intent):
+            raise RegistryPublishError("unconfirmed submission; reconcile before retry")
+        yield intent
+    finally:
+        guard.rmdir()
+
+
+def record_intent(intent: Path, identity: dict) -> None:
+    with intent.open("x") as stream:
+        json.dump(identity, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    _sync_directory(intent.parent)
+
+
+def publish_main(
+    root: Path, bundle: Path, needs: dict, registry: NamedRegistry | None, journal: Path
+) -> dict:
+    """Without a registry credential object, inspect only. Never advance recovery state."""
+    if registry is not None and registry.endpoint != REGISTRY:
+        raise ValueError("unexpected official registry")
+    with publication_writer(journal, reconcile=True) as intent:
         result, pending = _qualify(root, bundle, needs)
         previous = _read(bundle / "previous.json")
         inputs = bundle / "inputs"
         selected = bundle / "selected"
         sources = selected / "sources"
-        intent = journal / "unconfirmed.json"
         submitted = []
         while True:
             with tempfile.TemporaryDirectory() as directory:
@@ -294,7 +377,7 @@ def publish_main(
                     candidate_releases=frozenset(pending),
                 )
                 remaining = _readback(rows, sources, previous, pending)
-                if qualification_digest(bundle) != needs["installed"]["outputs"]["qualification"]:
+                if qualification_digest(bundle) != result["qualification"]:
                     raise ValueError("qualification changed during preflight")
                 identities = {
                     str(r["pack"]): {k: str(r[k]) for k in ("pack", "version", "artifactDigest")}
@@ -303,23 +386,30 @@ def publish_main(
                 }
                 for name, identity in identities.items():
                     confirmed = journal / f"{name}-{identity['version']}.active.json"
-                    if confirmed.exists() and (name in remaining or _read(confirmed) != identity):
+                    if _record_exists(confirmed) and (
+                        name in remaining or _read(confirmed) != identity
+                    ):
                         raise RegistryPublishError(f"{name}: confirmed release changed or vanished")
                 if remaining and remaining != pending[-len(remaining) :]:
                     raise RegistryPublishError("active releases are not a provider-first prefix")
-                if intent.exists():
+                if _record_exists(intent):
                     prior = _read(intent)
                     if identities.get(prior["pack"]) != prior or prior["pack"] in remaining:
                         raise RegistryPublishError("unconfirmed submission; reconcile before retry")
-                    intent.replace(journal / f"{prior['pack']}-{prior['version']}.active.json")
+                    if registry is not None:
+                        intent.replace(journal / f"{prior['pack']}-{prior['version']}.active.json")
+                        _sync_directory(journal)
+                if registry is None:
+                    return result | {
+                        "submitted": [],
+                        "active": pending[: len(pending) - len(remaining)],
+                        "remaining": remaining,
+                    }
                 if not remaining:
                     return result | {"submitted": submitted, "active": pending}
                 name = remaining[0]
                 version = identities[name]["version"]
-                with intent.open("x") as stream:
-                    json.dump(identities[name], stream)
-                    stream.flush()
-                    os.fsync(stream.fileno())
+                record_intent(intent, identities[name])
                 verdict = publish_release(
                     registry,
                     sources / f"{name.replace('-', '_')}-{version}-py3-none-any.whl",
@@ -340,5 +430,3 @@ def publish_main(
                     identities[name]["artifactDigest"],
                 )
                 submitted.append(name)
-    finally:
-        guard.rmdir()

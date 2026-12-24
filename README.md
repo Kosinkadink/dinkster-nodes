@@ -121,18 +121,24 @@ other events. A trusted workflow must pass direct job results and outputs
 (`needs`), never a copy from a checkout or artifact. The digest binds inputs;
 only the protected workflow can establish who ran the checks.
 
-Each job emits `outputs.qualification` with `qualification_digest` after
-checking the indicated scope. Every proof includes the push range, run and
-attempt. Do not mix attempts, even when the head has not changed.
+Each job emits the three strings from `job_proof(job, *digests, packs=...,
+conflict=...)` after checking the indicated inputs. Use `qualification_digest`
+on each directory in order. Bind the actual installed test list, not just the
+requested list. Every proof includes the job slot, push range, run and attempt.
+Pass one `{result, outputs}` per unique slot. Use the platform conclusion,
+not a self-reported result. Reject duplicate slots before constructing this
+map. Never use a matrix's last output or aggregate success as shard evidence.
 
 | Job | Digest input |
 | --- | --- |
-| `checks`, `tests`, `native-publication-contracts` | No files |
+| `checks`, `tests/{root,packages}/{1,2}`, `native-publication-contracts/{windows,macos}-latest` | No files |
 | `published-inputs` | `inputs/` with verified engine, bases and sources |
-| `native` | `native/` with complete per-variant group results |
-| `admission`, `disposable-publication`, `installed` | Entire immutable bundle |
+| `native-pack-locks/<variant>` | `inputs/`, then `native/<variant>/` |
+| `disposable-registry-image`, `disposable-probe-inputs` | `inputs/`, then the staged directory named for the job |
+| `admission-prepare`, `disposable-publication` | Entire immutable bundle |
+| `admission/<one-based group>` | Entire bundle and `packs` in admission order |
 
-The bundle includes both directories, the offline `gates.json` above,
+The bundle includes the directories above, the offline `gates.json`,
 `previous.json` mapping every catalog identity to its active version or null,
 and `selected/{sources,locks}` for the complete resulting installation. Include
 retained versions of held groups. The trusted native collector must account for
@@ -141,9 +147,14 @@ every matrix job before emitting `outputs.outcome`: `complete` on success or
 packs. Any other failure, missing proof or failed shared check stops all writes.
 Keep the aggregate red when the result contains `failed: true`.
 
-Use one durable, operator-controlled journal across runs and writers inside
-the existing publication concurrency group. An ephemeral runner directory
-cannot provide recovery. A stale `publishing` guard requires operator review.
+Every writer, including manual and snapshot paths, must hold `publication_writer`
+from preflight through ACTIVE readback inside the existing concurrency group.
+Use one operator-controlled POSIX journal with a `registry` file naming the
+endpoint, coherent exclusive mkdir/create, atomic rename and durable file and
+directory fsync. Never initialize it on a runner. A stale `publishing` guard
+requires operator review. Only the reconciling publisher may enter with an
+outstanding intent. Pass `registry=None` for a credential-free inspection:
+it takes the guard but never submits or changes the durable records.
 Never clear an unconfirmed intent to retry: reconcile the exact ACTIVE API
 and static bytes first. If they disagree, stop. The returned `submitted`
 list distinguishes new requests from already active releases on replay.
