@@ -141,7 +141,7 @@ def main() -> int:
                 "steps": SimpleNamespace(resolve=lambda: args.steps),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
                 "positive": SimpleNamespace(meta={"storage_bytes": text.numel() * 4}),
-                "latent_image": SimpleNamespace(meta={}),
+                "latent_image": SimpleNamespace(meta={"shape": [1, 16, 64, 64]}),
             },
         )
 
