@@ -376,19 +376,23 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     if direct is not None and not isinstance(direct, (AssetRef, LocalAssetRef)):
         raise ValueError("Expected a MiniMax video VAE asset")
     asset = video_asset(vae, direct)
-    if asset is None and not (reference and "audio_latent" in invocation.inputs):
+    if asset is None and not reference:
         return ()
     clip = invocation.inputs["clip"].resolve() if image_prompt else None
     if asset is None and not isinstance(clip, NativeClip):
         # Nothing here is a Rust value. The node names the route its encoded sound needs.
         return ()
-    frame = None
-    if not image_prompt or any(
+    pictures = not image_prompt or any(
         name.startswith(("ref_images.", "ref_videos."))
         if reference
         else name in ("first_frame", "last_frame")
         for name in invocation.inputs
-    ):
+    )
+    if asset is None and pictures and "audio_latent" not in invocation.inputs:
+        # The node names the VAE its pictures and videos need.
+        return ()
+    frame = None
+    if pictures:
         if asset is None:
             raise ValueError("MiniMax image references require a video VAE")
         frame = {"kind": "minimax_h3.frame_encoder", "path": asset.local_path()}

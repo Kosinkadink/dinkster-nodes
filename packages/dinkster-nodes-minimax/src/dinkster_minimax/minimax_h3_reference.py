@@ -259,9 +259,11 @@ class MiniMaxH3ReferenceToVideo(Node):
         if audio_latent is not None:
             rust_only("audio_latent")
         if native_vae is not None or audio_latent is not None or isinstance(clip, NativeClip):
+            # A prompt with no pictures or videos needs no VAE; visual references do.
+            visual = any(m.value is not None for group in (ref_images, ref_videos) for m in group)
             if (
                 not isinstance(clip, NativeClip)
-                or (native_vae is None and audio_latent is None)
+                or (visual and native_vae is None and audio_latent is None)
                 or (vae is not None and native_vae is None)
                 or audio_vae is not None
             ):

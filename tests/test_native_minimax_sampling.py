@@ -119,6 +119,28 @@ def test_ordinary_catalog_text_crosses_python_and_native_guides_without_losing_t
         inputs={"clip": SimpleNamespace(resolve=object), "audio_latent": None},
     )
     assert native.plan_reservations(cast(InvocationView, planned)) == ()
+    # A Rust prompt alone, with no VAE and no media, still plans its text encoder.
+    asked = []
+    with monkeypatch.context() as pool:
+        pool.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
+        pool.setattr(
+            native.native_pool, "requests", lambda key, weights, **kw: asked.append(weights)
+        )
+        native.plan_reservations(
+            cast(
+                InvocationView,
+                SimpleNamespace(node_type=planned.node_type, inputs={"clip": _planned(clip)}),
+            )
+        )
+        # A picture without a VAE plans nothing, so the node refuses it by name.
+        pictured = {"clip": _planned(clip), "ref_images.0": None}
+        assert (
+            native.plan_reservations(
+                cast(InvocationView, SimpleNamespace(node_type=planned.node_type, inputs=pictured))
+            )
+            == ()
+        )
+    assert [[item["kind"] for item in weights] for weights in asked] == [["qwen3_vl.text"]]
     with pytest.raises(UnsupportedNativeCapability, match=r"audio_latent.*minimax-h3"):
         MiniMaxH3ReferenceToVideo.execute(
             clip=object(),
@@ -1032,7 +1054,13 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert sampled_tags[-1] == b"\x01\x01" + bytes(26) + b"\x01\x01"
     assert sampled_images[-1] == []
 
-    def reference(videos=(), audio=None, optimization=None):
+    def reference(videos=(), audio=None, optimization=None, vae: Any = vae, pictures=True):
+        images: tuple[Item, ...] = ()
+        if pictures:
+            images = (
+                Item("ref_image_0", image[:, :, 4:-4]),
+                Item("ref_image_1", image[:, :, 4:-4].swapaxes(1, 2)),
+            )
         value = MiniMaxH3ReferenceToVideo.execute(
             clip=clip,
             vae=vae,
@@ -1042,12 +1070,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             width=192,
             height=128,
             length=39,
-            ref_images=Members(
-                (
-                    Item("ref_image_0", image[:, :, 4:-4]),
-                    Item("ref_image_1", image[:, :, 4:-4].swapaxes(1, 2)),
-                )
-            ),
+            ref_images=Members[Item](images),
             ref_videos=Members(videos),
             ref_video_audios=Members[Item](()),
             ref_audios=Members[Item](()),
@@ -1104,6 +1127,14 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
             reference((Item("ref_video_0", pixels),), optimization=codec_opsd)
         with pytest.raises(ValueError, match="dinkster-runtime cannot encode MiniMax H3 video"):
             reference((Item("ref_video_0", pixels),))
+    # A prompt alone needs no VAE; a picture or a video still does.
+    words = reference(vae=None, pictures=False)
+    assert len(words.bindings) == 1
+    sample(windowed, positive=decode_conditioning_carrier(encode_conditioning_carrier(words)))
+    assert sampled_images[-1] == [] and sampled_audio[-1] == []
+    for media in ({}, {"pictures": False, "videos": (Item("ref_video_0", pixels),)}):
+        with pytest.raises(ValueError, match="with a video VAE"):
+            reference(vae=None, **media)
     stereo = EncodedLatentTensor("float32", (1, 32, 2, 7), bytes(range(256)) * 7)
     audio_label.append(3)
     mixed = reference(audio={"samples": stereo})
