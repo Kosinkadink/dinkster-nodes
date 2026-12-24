@@ -1,0 +1,406 @@
+{
+  "format": "dinkster-workflow",
+  "formatVersion": 1,
+  "lineage": "h3-reference-pruning-codecopsd-0p7",
+  "root": "root",
+  "graphs": {
+    "root": {
+      "id": "root",
+      "name": "MiniMax H3 reference to video, CodecOPSD 0.7",
+      "nodes": {
+        "model": {
+          "id": "model",
+          "type": "dinkster.models.unet_loader",
+          "values": {
+            "unet_name": {
+              "digest": "blake3:1c0f78d76938b48b6916bd40f4b87a677abb2fdc80e56594e11bd12152eb4a65",
+              "name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+              "size": 20970379616,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            },
+            "weight_dtype": "default"
+          }
+        },
+        "preferences": {
+          "id": "preferences",
+          "type": "dinkster.models.execution_preferences",
+          "values": {
+            "backend": "auto"
+          }
+        },
+        "encoder": {
+          "id": "encoder",
+          "type": "dinkster.models.load_clip",
+          "values": {
+            "encoders.1": {
+              "digest": "blake3:8f0310d55387b528c47d03af87ff3084e80b28bfb3a0c6decae4414d81fbeee4",
+              "name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+              "size": 27141342152,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            },
+            "type": "minimax",
+            "device": "default"
+          },
+          "dynamic": {
+            "encoders": {
+              "members": [
+                "1"
+              ],
+              "seq": 2
+            }
+          }
+        },
+        "video_vae": {
+          "id": "video_vae",
+          "type": "dinkster.models.vae_loader",
+          "values": {
+            "vae_name": {
+              "digest": "blake3:2ee6ea136bb5b5be69487d6c3593361e7a4bb26aa49a9b87a315e6888ece93eb",
+              "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+              "size": 3171670912,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            }
+          }
+        },
+        "audio_vae": {
+          "id": "audio_vae",
+          "type": "dinkster.models.vae_loader",
+          "values": {
+            "vae_name": {
+              "digest": "blake3:b39ce3a80299ac3f58297ee773a6d25b97693127dad9bd80de18dc6919816543",
+              "name": "minimax_h3_audio_vae_fp32.safetensors",
+              "size": 605254808,
+              "mediaType": "application/octet-stream",
+              "virtualPath": ""
+            }
+          }
+        },
+        "reference_clip": {
+          "id": "reference_clip",
+          "type": "dinkster.video.load_video",
+          "values": {
+            "file": {
+              "digest": "blake3:145f175c342366e9797885b5fb74cae56e3e9ccd837b4c84abc84e460e1993fd",
+              "name": "woman_holding_the_pipeapple.mp4",
+              "size": 29056361,
+              "mediaType": "video/mp4",
+              "virtualPath": ""
+            }
+          }
+        },
+        "reference": {
+          "id": "reference",
+          "type": "dinkster.minimax.mini_max_h3_reference_to_video",
+          "values": {
+            "prompt": "The woman from <Video 1> holds a pineapple in a bright kitchen, smiles at the camera and says hello.",
+            "width": 480,
+            "height": 832,
+            "length": 56,
+            "ref_image_size": "match",
+            "reference_optimization.prune_ratio": 0.7
+          },
+          "dynamic": {
+            "reference_optimization": {
+              "selected": "CodecOPSD"
+            },
+            "ref_videos": {
+              "members": [
+                "ref_video_0"
+              ],
+              "seq": 1
+            }
+          }
+        },
+        "sampler": {
+          "id": "sampler",
+          "type": "dinkster.sampling.k_sampler",
+          "values": {
+            "seed": 2374,
+            "steps": 20,
+            "cfg": 1,
+            "sampler_name": "res_multistep",
+            "scheduler": "simple",
+            "denoise": 1
+          }
+        },
+        "decode_video": {
+          "id": "decode_video",
+          "type": "dinkster.latent.vae_decode",
+          "values": {}
+        },
+        "decode_audio": {
+          "id": "decode_audio",
+          "type": "dinkster.latent.vae_decode_audio",
+          "values": {}
+        },
+        "video": {
+          "id": "video",
+          "type": "dinkster.video.create_video",
+          "values": {
+            "fps": 24
+          }
+        },
+        "save": {
+          "id": "save",
+          "type": "dinkster.video.save_video",
+          "values": {
+            "filename_prefix": "h3-reference-pruning-codecopsd-0p7"
+          },
+          "dynamic": {
+            "format": {
+              "selected": "auto"
+            },
+            "video": {
+              "selected": "video"
+            }
+          }
+        }
+      },
+      "links": {
+        "model-to-preferences-model": {
+          "id": "model-to-preferences-model",
+          "from": {
+            "node": "model",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "preferences",
+            "port": "model"
+          }
+        },
+        "encoder-to-reference-clip": {
+          "id": "encoder-to-reference-clip",
+          "from": {
+            "node": "encoder",
+            "port": "CLIP"
+          },
+          "to": {
+            "node": "reference",
+            "port": "clip"
+          }
+        },
+        "video_vae-to-reference-vae": {
+          "id": "video_vae-to-reference-vae",
+          "from": {
+            "node": "video_vae",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "reference",
+            "port": "vae"
+          }
+        },
+        "reference_clip-to-reference-ref_videos-ref_video_0": {
+          "id": "reference_clip-to-reference-ref_videos-ref_video_0",
+          "from": {
+            "node": "reference_clip",
+            "port": "video"
+          },
+          "to": {
+            "node": "reference",
+            "port": "ref_videos.ref_video_0"
+          }
+        },
+        "preferences-to-sampler-model": {
+          "id": "preferences-to-sampler-model",
+          "from": {
+            "node": "preferences",
+            "port": "MODEL"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "model"
+          }
+        },
+        "reference-to-sampler-positive": {
+          "id": "reference-to-sampler-positive",
+          "from": {
+            "node": "reference",
+            "port": "positive"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "positive"
+          }
+        },
+        "reference-to-sampler-latent_image": {
+          "id": "reference-to-sampler-latent_image",
+          "from": {
+            "node": "reference",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "sampler",
+            "port": "latent_image"
+          }
+        },
+        "sampler-to-decode_video-samples": {
+          "id": "sampler-to-decode_video-samples",
+          "from": {
+            "node": "sampler",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "decode_video",
+            "port": "samples"
+          }
+        },
+        "video_vae-to-decode_video-vae": {
+          "id": "video_vae-to-decode_video-vae",
+          "from": {
+            "node": "video_vae",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "decode_video",
+            "port": "vae"
+          }
+        },
+        "sampler-to-decode_audio-samples": {
+          "id": "sampler-to-decode_audio-samples",
+          "from": {
+            "node": "sampler",
+            "port": "LATENT"
+          },
+          "to": {
+            "node": "decode_audio",
+            "port": "samples"
+          }
+        },
+        "audio_vae-to-decode_audio-vae": {
+          "id": "audio_vae-to-decode_audio-vae",
+          "from": {
+            "node": "audio_vae",
+            "port": "VAE"
+          },
+          "to": {
+            "node": "decode_audio",
+            "port": "vae"
+          }
+        },
+        "decode_video-to-video-images": {
+          "id": "decode_video-to-video-images",
+          "from": {
+            "node": "decode_video",
+            "port": "IMAGE"
+          },
+          "to": {
+            "node": "video",
+            "port": "images"
+          }
+        },
+        "decode_audio-to-video-audio": {
+          "id": "decode_audio-to-video-audio",
+          "from": {
+            "node": "decode_audio",
+            "port": "AUDIO"
+          },
+          "to": {
+            "node": "video",
+            "port": "audio"
+          }
+        },
+        "video-to-save-video": {
+          "id": "video-to-save-video",
+          "from": {
+            "node": "video",
+            "port": "video"
+          },
+          "to": {
+            "node": "save",
+            "port": "video"
+          }
+        }
+      },
+      "nets": {},
+      "reroutes": {},
+      "nextOrdinal": 1
+    }
+  },
+  "view": {
+    "graphs": {
+      "root": {
+        "nodes": {
+          "model": {
+            "position": {
+              "x": 80,
+              "y": 80
+            }
+          },
+          "encoder": {
+            "position": {
+              "x": 80,
+              "y": 300
+            }
+          },
+          "video_vae": {
+            "position": {
+              "x": 80,
+              "y": 520
+            }
+          },
+          "audio_vae": {
+            "position": {
+              "x": 80,
+              "y": 740
+            }
+          },
+          "preferences": {
+            "position": {
+              "x": 500,
+              "y": 80
+            }
+          },
+          "reference_clip": {
+            "position": {
+              "x": 500,
+              "y": 300
+            }
+          },
+          "reference": {
+            "position": {
+              "x": 920,
+              "y": 80
+            }
+          },
+          "sampler": {
+            "position": {
+              "x": 1340,
+              "y": 80
+            }
+          },
+          "decode_video": {
+            "position": {
+              "x": 1760,
+              "y": 80
+            }
+          },
+          "decode_audio": {
+            "position": {
+              "x": 1760,
+              "y": 300
+            }
+          },
+          "video": {
+            "position": {
+              "x": 2180,
+              "y": 80
+            }
+          },
+          "save": {
+            "position": {
+              "x": 2600,
+              "y": 80
+            }
+          }
+        }
+      }
+    }
+  },
+  "meta": {
+    "title": "MiniMax H3 reference to video, CodecOPSD 0.7"
+  }
+}
