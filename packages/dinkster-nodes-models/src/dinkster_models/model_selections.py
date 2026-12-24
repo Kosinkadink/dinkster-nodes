@@ -34,14 +34,16 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.operation_logs import loading
 
-# Only opt-in catalogs install loaders in the shared inference worker.
-native_loaders: list[Callable[[str, AssetRef | LocalAssetRef], object | None]] = []
+# Only opt-in catalogs install loaders in the shared inference worker. A loader receives
+# one asset, or for a node that selects several files, their tuple in the node's order.
+native_loaders: list[Callable[[str, Any], object | None]] = []
 
 
-def load_native(kind: str, asset: object) -> object | None:
-    if isinstance(asset, (AssetRef, LocalAssetRef)):
+def load_native(kind: str, *assets: object) -> object | None:
+    if all(isinstance(asset, (AssetRef, LocalAssetRef)) for asset in assets):
+        selection = assets[0] if len(assets) == 1 else assets
         for loader in native_loaders:
-            result = loader(kind, asset)
+            result = loader(kind, selection)
             if result is not None:
                 return result
     return None

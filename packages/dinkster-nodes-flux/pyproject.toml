@@ -7,7 +7,7 @@ dependencies = [
     "dinkster-api>=0.0.23.dev1865,!=0.0.23,<0.1",
     "dinkster-inference",
     "torch",
-    "dinkster-pack-helpers>=0.0.20,<1",
+    "dinkster-pack-helpers>=0.0.37,<1",
 ]
 
 [build-system]

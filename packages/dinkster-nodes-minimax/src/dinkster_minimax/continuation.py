@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_INT,
@@ -49,6 +50,15 @@ def _frames(video: EncodedLatentTensor) -> int:
 
 def _ticks(frames: int) -> int:
     return round(frames * 40 / 24)
+
+
+def _endpoint(clip: Mapping[str, object], frames: int) -> int:
+    metadata = cast(Mapping[str, object], clip.get("stream_metadata", {}))
+    video = cast(Mapping[str, object], metadata.get("video", {}))
+    end = video.get("continuation_end", frames)
+    if type(end) is not int or end < frames or (end - frames) % 17:
+        raise ValueError("Invalid MiniMax continuation endpoint")
+    return end
 
 
 def _mask(shape: tuple[int, ...], count: int) -> EncodedLatentTensor:
@@ -115,8 +125,15 @@ class MiniMaxH3Continue(Node):
 
         v, a = av_streams(previous["samples"])
         old = _frames(v)
+        end = _endpoint(previous, old)
+        if "noise_mask" in previous:
+            pv, pa = prefix_lengths(previous["noise_mask"], v, a)
+            start = end - old + (pv // 5 * 17 + 5)
+            expected = _ticks(end) - _ticks(start) + pa
+        else:
+            expected = _ticks(old)
         if (
-            a.shape[3] != _ticks(old)
+            a.shape[3] != expected
             or overlap < 5
             or overlap % 17 != 5
             or overlap > old
@@ -127,9 +144,12 @@ class MiniMaxH3Continue(Node):
             )
         h, w = v.shape[3:]
         length += (5 - length) % 17
-        nv, na = video_latent_frames(overlap), _ticks(overlap)
+        nv = video_latent_frames(overlap)
+        # A carried clip can have one tick more or less than a standalone clip.
+        na = a.shape[3] if overlap == old else _ticks(overlap)
         # Round the joined endpoint once. Rounding each clip independently drifts by ticks.
-        vt, at = video_latent_frames(length), _ticks(old + length - overlap) - a.shape[3] + na
+        next_end = end + length - overlap
+        vt, at = video_latent_frames(length), _ticks(next_end) - _ticks(end) + na
         video = np.zeros((1, 24, vt, h, w), dtype="f")
         audio = np.zeros((1, 32, 2, at), dtype="f")
         video[:, :, :nv] = np.frombuffer(v.data, "f").reshape(v.shape)[:, :, -nv:]
@@ -141,6 +161,9 @@ class MiniMaxH3Continue(Node):
             )
         )
         latent = av_latent(streams, length)
+        cast(dict[str, dict[str, object]], latent["stream_metadata"])["video"][
+            "continuation_end"
+        ] = next_end
         latent["noise_mask"] = EncodedMultiStreamLatent(
             (("video", _mask((1, 1, vt, 1, 1), nv)), ("audio", _mask((1, 1, 1, at), na)))
         )
@@ -157,42 +180,70 @@ class MiniMaxH3Join(Node):
             description="Append a sampled clip without repeating the video and audio overlap.",
             body=(
                 Input("previous", _LATENT),
-                Input("continuation", _LATENT),
+                Input("continuation", _LATENT, required=False),
+                Input(
+                    "continuations",
+                    TypeExpr.list_of(_LATENT),
+                    required=False,
+                    tooltip="Gather KSampler outputs from Repeat. Set previous to the source.",
+                ),
                 Output("LATENT", _LATENT),
             ),
         )
 
     @classmethod
     def execute(
-        cls, *, previous: Mapping[str, object], continuation: Mapping[str, object]
+        cls,
+        *,
+        previous: Mapping[str, object],
+        continuation: Mapping[str, object] | None = None,
+        continuations: Sequence[Mapping[str, object]] | None = None,
     ) -> Mapping[str, object]:
         import numpy as np
 
+        if (continuation is None) == (continuations is None):
+            raise ValueError("Connect one continuation or a list of continuations")
+        clips = [continuation] if continuation is not None else continuations
+        if not clips:
+            return cls.outputs(LATENT=previous)
         v, a = av_streams(previous["samples"])
-        cv, ca = av_streams(continuation["samples"])
-        nv, na = prefix_lengths(continuation.get("noise_mask"), cv, ca)
-        length = _frames(v) + _frames(cv) - (nv // 5 * 17 + 5)
-        if (
-            nv % 5 != 2
-            or na != _ticks(nv // 5 * 17 + 5)
-            or a.shape[3] + ca.shape[3] - na != _ticks(length)
-            or v.shape[3:] != cv.shape[3:]
-        ):
-            raise ValueError("Continuation does not match the source clock or resolution")
-        streams: list[tuple[str, EncodedLatentTensor]] = []
-        for role, first, second, n, axis in (("video", v, cv, nv, 2), ("audio", a, ca, na, 3)):
-            left = np.frombuffer(first.data, "f").reshape(first.shape)
-            right = np.frombuffer(second.data, "f").reshape(second.shape)
-            prefix, body = np.split(right, [n], axis=axis)
-            if not np.array_equal(np.split(left, [-n], axis=axis)[1], prefix):
+        length = _frames(v)
+        if a.shape[3] != _ticks(length):
+            raise ValueError("Start the join with the original video and audio")
+
+        def array(x: EncodedLatentTensor) -> Any:
+            return np.frombuffer(x.data, "f").reshape(x.shape)
+
+        videos, audios = [array(v)], [array(a)]
+        last_v, last_a = videos[0], audios[0]
+        for clip in clips:
+            cv, ca = av_streams(clip["samples"])
+            nv, na = prefix_lengths(clip.get("noise_mask"), cv, ca)
+            overlap = nv // 5 * 17 + 5
+            end = length + _frames(cv) - overlap
+            if (
+                nv % 5 != 2
+                or na != (last_a.shape[3] if nv == last_v.shape[2] else _ticks(overlap))
+                or _ticks(length) + ca.shape[3] - na != _ticks(end)
+                or v.shape[3:] != cv.shape[3:]
+            ):
+                raise ValueError("Continuation does not match the source clock or resolution")
+            video, audio = array(cv), array(ca)
+            if not np.array_equal(last_v[:, :, -nv:], video[:, :, :nv]) or not np.array_equal(
+                last_a[..., -na:], audio[..., :na]
+            ):
                 raise ValueError("Continuation prefix differs from the previous clip")
+            videos.append(video[:, :, nv:])
+            audios.append(audio[..., na:])
+            last_v, last_a = video, audio
+            length = end
+        streams: list[tuple[str, EncodedLatentTensor]] = []
+        for role, parts, axis in (("video", videos, 2), ("audio", audios, 3)):
             # Each channel has contiguous time spans. Freeze them directly in C order.
-            shape = list(first.shape)
-            shape[axis] += body.shape[axis]
+            shape = list(parts[0].shape)
+            shape[axis] = sum(part.shape[axis] for part in parts)
             data = b"".join(
-                memoryview(clip[index])
-                for index in np.ndindex(first.shape[:axis])
-                for clip in (left, body)
+                memoryview(part[index]) for index in np.ndindex(*shape[:axis]) for part in parts
             )
             streams.append((role, EncodedLatentTensor("float32", tuple(shape), data)))
         latent = av_latent(EncodedMultiStreamLatent(tuple(streams)), length)

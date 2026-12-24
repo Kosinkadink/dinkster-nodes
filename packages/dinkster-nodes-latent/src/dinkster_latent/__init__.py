@@ -1,6 +1,7 @@
 """First-party latent nodes."""
 
 from dinkster_api.v1 import inference_nodes
+from dinkster_pack_helpers.native_memory import consumers as consumers
 
 from .audio_latent import (
     EmptyLatentAudio,

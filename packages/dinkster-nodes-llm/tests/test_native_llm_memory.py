@@ -75,6 +75,19 @@ class Backend:
         return released
 
 
+def test_full_release_trims_idle_storage_only_after_the_last_device_lease():
+    consumer = NativePoolConsumer()
+    backend = Backend()
+    consumer.track(backend)
+    with consumer.use_devices(2):
+        assert asyncio.run(consumer.full_release()).status == "busy"
+        assert (backend.idle_host, backend.idle_device) == (23, 35)
+    assert asyncio.run(consumer.full_release()).status == "complete"
+    assert (backend.idle_host, backend.idle_device) == (0, 0)
+    assert consumer.footprint("ram") == 57
+    assert consumer.footprint("vram:cuda:0") == 115
+
+
 def test_rank_callback_only_reaches_the_active_device_lease():
     consumer = NativePoolConsumer()
     reclaim = consumer.peer_reclaimer(1)
