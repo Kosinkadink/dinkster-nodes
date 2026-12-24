@@ -548,6 +548,58 @@ def test_a_call_that_holds_no_lease_is_refused_where_a_grant_of_no_growth_runs(
         refused_before_anything("after its lease was released")
 
 
+@pytest.mark.parametrize(
+    "opened_before_planning", [False, True], ids=["planned_first", "grants_open_first"]
+)
+def test_an_engine_that_cannot_say_whether_a_call_holds_a_grant_runs_no_managed_call(
+    monkeypatch: pytest.MonkeyPatch, opened_before_planning: bool
+) -> None:
+    """Only the engine can tell a call that reserved its devices and was not admitted
+    from one that was (`dinkster_api.v1.has_grant`), and nothing stands in for it. On an
+    engine build without that report a worker's call is refused by name when it is
+    planned: the runtime opens no grant for it, no backend is opened or resized and
+    nothing is sampled, whether the worker plans before it opens the call's grants or
+    after it has admitted them. Work the node goes on to inside those grants is refused
+    as well, before a selection is asked for. A direct caller, who plans nothing and asks
+    the engine nothing, runs on whole devices.
+
+    With the report the same call runs, so what is refused is the engine and not the
+    call."""
+    world = _World(monkeypatch)
+    assert world.sample(3.5, {0: 40 * GIB, 1: 40 * GIB}) == [0, 1]
+    assert world.sampled == [[0, 1]]
+
+    monkeypatch.delattr("dinkster_api.v1.has_grant", raising=False)
+    world.forget()
+    with ExitStack() as holds:
+        if opened_before_planning:
+            granted = holds.enter_context(invocation_grants())
+            granted.update({"ram": GIB, "vram:cuda:0": 40 * GIB, "vram:cuda:1": 40 * GIB})
+        try:
+            plan_for_invocation(native_memory.plan_reservations, world.invocation(3.5), holds)
+        except RuntimeError as refused:
+            assert "dinkster_api.v1.has_grant" in str(refused), refused
+        else:
+            pytest.fail("a managed call was planned on an engine that reports no grant")
+        assert world.calls_open == 0, "the runtime opened a grant for a call that was refused"
+        # A plan asks which devices would serve the call, which takes nothing.
+        asked = list(world.asked)
+        if opened_before_planning:
+            # The node's own work, should a worker go on to it inside the open grants.
+            with pytest.raises(REFUSAL):
+                world.run(3.5)
+        assert world.asked == asked, f"a refused call asked for a selection: {world.asked}"
+        assert world.opened == [] and world.budgets == [] and world.sampled == []
+
+    assert world.calls_open == 0
+    assert granted_bytes("ram", default=None) is None
+    try:
+        world.run(3.5)
+    except REFUSAL as refused:
+        pytest.fail(f"a direct caller was refused on an engine that reports no grant: {refused}")
+    assert world.asked[-1] == [CAPACITY, CAPACITY] and world.sampled == [[0, 1]]
+
+
 @pytest.mark.parametrize("first", ["direct", "managed"])
 def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_given(
     monkeypatch: pytest.MonkeyPatch, first: str
