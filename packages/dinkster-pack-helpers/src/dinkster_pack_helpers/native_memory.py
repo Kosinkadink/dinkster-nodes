@@ -414,6 +414,7 @@ class NativePoolConsumer:
         checkpoint: str | None = None,
         vision_key: str | None = None,
         conditioning: Mapping[str, object] | None = None,
+        latent: object = None,
     ) -> tuple[ReservationRequest, ...]:
         """Reserve what running ``weights`` on ``devices`` requires.
 
@@ -422,7 +423,9 @@ class NativePoolConsumer:
         copies to the host, and ``schedule`` the sampler's steps and name.
         ``conditioning`` describes what a sampling call is given, stream by stream. The
         runtime works out the copies its sampler makes of them, so their bytes are no
-        part of ``extra_ram``.
+        part of ``extra_ram``. ``latent`` is the shape of the latent a sampling call
+        starts from, or of each of its streams by role. The runtime refuses the call a
+        sample of another schedule or from another latent.
         """
         model = self._pin_weights(key, checkpoint)
         # Only this handle's ranks hold its adapter factors.
@@ -442,6 +445,7 @@ class NativePoolConsumer:
                 schedule=schedule,
                 vision=encoder is not None,
                 conditioning=conditioning,
+                latent=latent,
             )
         )
         hold_for_invocation(_device_plan(_NativePlan(devices, {}, {}, grant)))
@@ -603,14 +607,20 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     sampler = invocation.inputs["sampler_name"].resolve()
     if not isinstance(cfg, (float, int)) or type(steps) is not int or not isinstance(sampler, str):
         raise ValueError("Invalid native sampling plan")
+    # The call samples from this latent and no other: the runtime holds it to the shape
+    # of each stream, or of the one tensor of a latent that has no streams.
+    described = invocation.inputs["latent_image"].meta
+    streams = described.get("stream_shapes")
+    latent: object = streams or described.get("shape")
+    if not latent:
+        raise ValueError("Missing native latent shape")
     devices = plan.devices
     if devices > 1:
-        shapes = invocation.inputs["latent_image"].meta.get("stream_shapes")
-        if not isinstance(shapes, Mapping) or not shapes:
+        if not isinstance(streams, Mapping) or not streams:
             raise ValueError("Missing native latent stream shapes")
         runtime = import_module("dinkster_runtime")
         devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-            devices, steps, cfg, **(plan.sampling or {}), **shapes
+            devices, steps, cfg, **(plan.sampling or {}), **streams
         )
     # The native sampler copies the text it runs into the host pool, and the runtime
     # works out what the copies come to from what each stream is here. At a CFG of one
@@ -628,6 +638,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         schedule=(steps, sampler),
         checkpoint=plan.checkpoint,
         conditioning=conditioning,
+        latent=latent,
     )
 
 

@@ -261,7 +261,10 @@ def _resident(tensor):
     return SimpleNamespace(meta={}, resolve=lambda: [[tensor, {}]])
 
 
-def _sampling(cfg, positive, negative):
+_IMAGE = {"shape": [1, 16, 96, 128], "storage_bytes": 786432}
+
+
+def _sampling(cfg, positive, negative, latent=_IMAGE):
     weights = ({"kind": "flux1.diffusion", "path": Path("flux")},)
     model = SimpleNamespace(native_host_plan=lambda: native_memory.HostPlan("sampler", weights))
     inputs = {
@@ -270,6 +273,7 @@ def _sampling(cfg, positive, negative):
         "steps": SimpleNamespace(resolve=lambda: 4),
         "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
         "positive": positive,
+        "latent_image": SimpleNamespace(meta=latent),
     }
     if negative is not None:
         inputs["negative"] = negative
@@ -328,6 +332,40 @@ def test_a_text_stream_the_sampler_runs_that_cannot_be_described_is_refused_befo
     with (
         pytest.raises(ValueError, match="Missing native conditioning size"),
         _managed_call(native_memory.plan_reservations, _sampling(cfg, positive, negative)),
+    ):
+        pass
+    assert not worker.grants
+
+
+_STREAMS = {"video": [1, 24, 7, 30, 52], "audio": [1, 32, 2, 11]}
+
+
+@pytest.mark.parametrize(
+    ("latent", "told"),
+    [
+        (_IMAGE, [1, 16, 96, 128]),
+        # A latent of several streams has no shape of its own.
+        ({"stream_shapes": _STREAMS, "storage_bytes": 4}, _STREAMS),
+        ({"stream_shapes": _STREAMS, "shape": [9]}, _STREAMS),
+    ],
+    ids=["image", "streams", "streams_first"],
+)
+def test_a_sampling_call_names_the_schedule_and_latent_the_runtime_holds_it_to(
+    worker, latent, told
+):
+    with _managed_call(native_memory.plan_reservations, _sampling(1.0, _stored(20), None, latent)):
+        (grant,) = worker.grants
+        assert grant.call["latent"] == told
+        assert grant.call["schedule"] == (4, "euler")
+
+
+@pytest.mark.parametrize(
+    "latent", [{}, {"storage_bytes": 4}, {"stream_shapes": {}}, {"shape": []}], ids=repr
+)
+def test_a_sampling_call_whose_latent_has_no_shape_is_refused_before_admission(worker, latent):
+    with (
+        pytest.raises(ValueError, match="Missing native latent shape"),
+        _managed_call(native_memory.plan_reservations, _sampling(1.0, _stored(20), None, latent)),
     ):
         pass
     assert not worker.grants
