@@ -135,7 +135,7 @@ def main() -> None:
         return SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: handle)
 
     def stream(prompt: list[Any]) -> SimpleNamespace:
-        return SimpleNamespace(meta={"storage_bytes": prompt[0][0].numel() * 4})
+        return SimpleNamespace(meta={}, resolve=lambda: prompt)
 
     def sample_call(model: object, cfg: float) -> SimpleNamespace:
         inputs = {

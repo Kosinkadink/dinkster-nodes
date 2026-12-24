@@ -179,6 +179,9 @@ def worker(monkeypatch):
     return state
 
 
+_PROMPT = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
+
+
 def _invocation(model, cfg):
     invocation = SimpleNamespace(
         node_type="dinkster.sampling.k_sampler",
@@ -188,8 +191,8 @@ def _invocation(model, cfg):
             "steps": SimpleNamespace(resolve=lambda: 4),
             "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
             "latent_image": SimpleNamespace(meta={"shape": [1, 16, 8, 12]}),
-            "positive": SimpleNamespace(meta={"storage_bytes": 20}),
-            "negative": SimpleNamespace(meta={"storage_bytes": 20}),
+            "positive": SimpleNamespace(meta={}, resolve=lambda: _PROMPT),
+            "negative": SimpleNamespace(meta={}, resolve=lambda: _PROMPT),
         },
     )
     assert isinstance(invocation, InvocationView)
@@ -198,11 +201,10 @@ def _invocation(model, cfg):
 
 def _run(model, cfg):
     """The node's own work: one sample of the model."""
-    prompt = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
     sampled = model.sample_native(
         latent={"samples": torch.zeros(1, 16, 8, 12)},
-        positive=prompt,
-        negative=prompt,
+        positive=_PROMPT,
+        negative=_PROMPT,
         seed=1,
         steps=4,
         cfg=cfg,

@@ -34,12 +34,23 @@ from dinkster_api.v1 import (
     obtain_resident,
 )
 
-from .conditioning import single_text_conditioning
-
 # Native weights a call runs, as the runtime names them: each item has a "kind" such
 # as "minimax_h3.diffusion", its checkpoint "path" and what that kind needs to know of
 # the call. The runtime reads every size from the checkpoints.
 type Weights = Sequence[Mapping[str, object]]
+
+
+@dataclass(frozen=True)
+class TextStream:
+    """One conditioning input of a native sampling call, as its sampler is handed it."""
+
+    # What the runtime is told of the stream: the exact "shape" of its text, the "dtype"
+    # its caller holds the text in, and what else the family's sampler copies with it.
+    # The runtime works out its own copies from these.
+    facts: Mapping[str, object]
+    # Bytes of the copies Python makes of the stream before the runtime reads it. They
+    # are the caller's own data and are counted apart from the runtime's copies.
+    python_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -56,8 +67,11 @@ class HostPlan:
     # Roles of the sampled latent's streams in the model's order, for a latent with
     # several. The runtime reads the sample's size from their shapes.
     streams: tuple[str, ...] = ()
-    # A resident the call loads beside the weights unless it is already there.
+    # A Python object the call loads beside the weights unless it is already resident,
+    # by its resident key and its bytes. The runtime holds no weights for it.
     companion: tuple[str, int] | None = None
+    # Describes one conditioning input of a sampling call from the value itself.
+    text: Callable[[object], TextStream] | None = None
 
 
 class HostPlanned(Protocol):
@@ -734,34 +748,25 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     devices: tuple[int, ...] = (0,)
     if plan.devices > 1:
         devices = offered_ranks(plan, steps, cfg, cast("list[list[int]]", shapes)).devices
-    # At CFG one the sampler receives no negative stream.
-    conditioning: dict[str, object] = {
-        "cfg": float(cfg),
-        "positive": _conditioning_stream(invocation.inputs["positive"]),
-    }
-    if cfg != 1:
-        conditioning["negative"] = _conditioning_stream(invocation.inputs["negative"])
+    if plan.text is None:
+        raise ValueError("Missing native conditioning description")
+    # Each stream the sampler runs is described once, from the value itself. At CFG one
+    # the sampler receives no negative stream, whatever is wired.
+    roles = ("positive",) if cfg == 1 else ("positive", "negative")
+    streams = {role: plan.text(invocation.inputs[role].resolve()) for role in roles}
     return native_pool.requests(
         plan.key,
         plan.weights,
         devices=devices,
+        extra_ram=sum(stream.python_bytes for stream in streams.values()),
         schedule=(steps, sampler),
         checkpoint=plan.checkpoint,
-        conditioning=conditioning,
+        conditioning={
+            "cfg": float(cfg),
+            **{role: dict(stream.facts) for role, stream in streams.items()},
+        },
         latent=latent,
     )
-
-
-def _conditioning_stream(source: Any) -> dict[str, object]:
-    """What the planner knows of one conditioning input: the bytes it is stored in, or
-    the shape of its tensor when it is resident and has no stored size."""
-    nbytes = source.meta.get("storage_bytes")
-    if nbytes is None:
-        tensor, _ = single_text_conditioning(source.resolve())
-        return {"shape": list(tensor.shape)}
-    if type(nbytes) is not int or nbytes <= 0:
-        raise ValueError("Missing native conditioning size")
-    return {"storage_bytes": nbytes}
 
 
 def consumers() -> Mapping[str, Shedder]:

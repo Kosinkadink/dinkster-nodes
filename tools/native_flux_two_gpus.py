@@ -125,7 +125,7 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
     shape = [1, 16, args.side // 8, args.side // 8]
 
     def sample_call(model: object, cfg: float) -> SimpleNamespace:
-        text = SimpleNamespace(meta={"storage_bytes": positive[0][0].numel() * 4})
+        text = SimpleNamespace(meta={}, resolve=lambda: positive)
         inputs = {
             "model": planned(model),
             "steps": SimpleNamespace(resolve=lambda: args.steps),
@@ -133,7 +133,7 @@ def managed(args: argparse.Namespace, logs: list[tuple[str, Any]]) -> None:
             "cfg": SimpleNamespace(resolve=lambda: cfg),
             "latent_image": SimpleNamespace(meta={"shape": shape}),
             "positive": text,
-            "negative": SimpleNamespace(meta={"storage_bytes": negative[0][0].numel() * 4}),
+            "negative": SimpleNamespace(meta={}, resolve=lambda: negative),
         }
         return SimpleNamespace(node_type="dinkster.sampling.k_sampler", inputs=inputs)
 
