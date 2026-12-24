@@ -10,11 +10,16 @@ It prints one JSON object and exits nonzero when a check fails. It needs `dinkst
 with its FFI library, and the three checkpoints:
 
     python scripts/managed_flux_stage_smoke.py CLIP_L T5XXL VAE --device-mib 6144
+
+With `--direct` it runs the same prompt and latent as a direct caller, with no grants
+and the whole device, and prints the same output digests to compare. A process is one
+or the other: a model loaded without a grant cannot run under one.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -88,6 +93,7 @@ def main() -> int:
     parser.add_argument("t5xxl", type=Path)
     parser.add_argument("vae", type=Path)
     parser.add_argument("--device-mib", type=int, default=6144)
+    parser.add_argument("--direct", action="store_true")
     args = parser.parse_args()
     runtime = import_module("dinkster_runtime")
     torch = import_module("torch")
@@ -120,12 +126,28 @@ def main() -> int:
     def peak_mib(backend: Any) -> int:
         return int(backend.pool_residency()["device_bytes"]) >> 20
 
+    def digest(tensor: Any) -> str:
+        return hashlib.sha256(tensor.contiguous().numpy().tobytes()).hexdigest()
+
+    prompt = "a red fox runs through fresh snow at dawn"
+    if args.direct:
+        text, pooled, _ = encode(prompt)
+        pixels = vae.decode_native({"samples": latent}, "video")
+        report["digests"] = {
+            "text": digest(text),
+            "pooled": digest(pooled),
+            "pixels": digest(pixels),
+        }
+        print(json.dumps(report, indent=2))
+        return 0
+
     # A call the worker manages that did not plan native weights loads nothing.
     with _call(None, text_call, device_bytes):
         report["unplanned_text"] = _refused(MemoryError, "planned no native", lambda: encode("x"))
 
     with _call(native_memory.plan_reservations, text_call, device_bytes) as requested:
-        text, pooled, seconds = encode("a red fox runs through fresh snow at dawn")
+        text, pooled, seconds = encode(prompt)
+        report["digests"] = {"text": digest(text), "pooled": digest(pooled)}
         (backend,), grant = native_pool.backends(1)
         assert grant is not None
         assert tuple(text.shape[::2]) == (1, 4096) and tuple(pooled.shape) == (1, 768)
@@ -146,7 +168,7 @@ def main() -> int:
 
     # The next call reuses the loaded encoders under its own grant.
     with _call(native_memory.plan_reservations, text_call, device_bytes) as requested:
-        text, _, seconds = encode("a red fox runs through fresh snow at dawn")
+        text, _, seconds = encode(prompt)
         assert torch.equal(text, first), "the same prompt encoded differently on reuse"
         report["text_reused"] = {
             "requested_ram_mib": requested["ram"] >> 20,
@@ -162,6 +184,7 @@ def main() -> int:
         started = time.perf_counter()
         pixels = vae.decode_native({"samples": latent}, "video")
         assert tuple(pixels.shape) == (1, 512, 512, 3)
+        report["digests"]["pixels"] = digest(pixels)
         assert bool(torch.isfinite(pixels).all()) and 0 <= float(pixels.min())
         assert float(pixels.max()) <= 1 and float(pixels.std()) > 0
         (backend,), grant = native_pool.backends(1)
