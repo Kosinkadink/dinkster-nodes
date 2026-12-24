@@ -89,8 +89,55 @@ def _shared_inputs(
     return old_lock != new_lock
 
 
-def publication_plan(root: Path, before: str, *, pack: str | None = None) -> PublicationPlan:
-    """Group changed providers with consumers, without releasing validation inputs."""
+@dataclass(frozen=True)
+class CandidateGroups:
+    releases: tuple[tuple[str, ...], ...]
+    shared: bool
+    versions: dict[str, str]
+    dependencies: dict[str, list[PackDependency]]
+
+    def plan(self, pack: str | None = None) -> PublicationPlan:
+        groups = self.releases
+        if pack is not None:
+            groups = tuple(group for group in groups if pack in group)
+            if not groups:
+                raise ValueError(f"{pack} is not a changed release candidate")
+        impacted = {name for group in groups for name in group}
+        if self.shared:
+            impacted = set(self.versions)
+        else:
+            # Expand consumers first. Two consumers sharing a provider are independent.
+            while (
+                consumers := {
+                    name
+                    for name, deps in self.dependencies.items()
+                    if any(d.pack in impacted for d in deps)
+                }
+                - impacted
+            ):
+                impacted.update(consumers)
+        pending = sorted(impacted)
+        graph: dict[str, list[str]] = {}
+        while pending:
+            name = pending.pop()
+            if name in graph:
+                continue
+            graph[name] = []
+            for dep in self.dependencies[name]:
+                provider = self.versions.get(dep.pack)
+                if provider is None or not dep.accepts(provider):
+                    raise ValueError(
+                        f"{name} requires {dep.pack}{dep.version}; "
+                        f"found {provider or 'no matching pack'}"
+                    )
+                graph[name].append(dep.pack)
+                pending.append(dep.pack)
+        TopologicalSorter(graph).prepare()
+        return PublicationPlan(groups, tuple(sorted(graph)))
+
+
+def candidate_groups(root: Path, before: str) -> CandidateGroups:
+    """Read the complete catalog before resolving dependencies within each group."""
     if re.fullmatch(r"[0-9a-f]{40}", before) is None:
         raise ValueError("publication base must be a full Git commit identity")
     head, tracked, packs, libraries, dependencies = _catalog(root)
@@ -103,48 +150,28 @@ def publication_plan(root: Path, before: str, *, pack: str | None = None) -> Pub
     versions = {name: info[2] for name, info in packs.items()}
     projects = {str(directory): (name, version) for name, (directory, _, version) in packs.items()}
     # Form independent units before checking providers, so a broken unit can be held back.
-    links = {
-        name: [d.pack for d in dependencies[name] if d.pack in changed] for name in sorted(changed)
-    }
+    links = {}
+    for name in sorted(changed):
+        # An unchanged intermediary still binds changed consumers to changed providers.
+        providers: set[str] = set()
+        pending = [name]
+        while pending:
+            for dep in dependencies.get(pending.pop(), ()):
+                if dep.pack not in providers:
+                    providers.add(dep.pack)
+                    pending.append(dep.pack)
+        links[name] = sorted(providers & changed)
     groups: list[list[str]] = []
     for name in TopologicalSorter(links).static_order():
         coupled = [group for group in groups if set(group).intersection(links[name])]
         groups = [group for group in groups if group not in coupled]
         groups.append([provider for group in coupled for provider in group] + [name])
-    if pack is not None:
-        groups = [group for group in groups if pack in group]
-        if not groups:
-            raise ValueError(f"{pack} is not a changed release candidate")
-    impacted = {name for group in groups for name in group}
-    if changed & libraries or _shared_inputs(root, before, head, projects):
-        impacted = set(packs)
-    else:
-        # Expand consumers before adding providers. Sharing a provider alone does
-        # not make two otherwise independent consumers affect one another.
-        while (
-            consumers := {
-                name for name, deps in dependencies.items() if any(d.pack in impacted for d in deps)
-            }
-            - impacted
-        ):
-            impacted.update(consumers)
-    pending = sorted(impacted)
-    graph: dict[str, list[str]] = {}
-    while pending:
-        name = pending.pop()
-        if name in graph:
-            continue
-        graph[name] = []
-        for dep in dependencies[name]:
-            if dep.pack not in versions or not dep.accepts(versions[dep.pack]):
-                raise ValueError(
-                    f"{name} requires {dep.pack}{dep.version}; "
-                    f"found {versions.get(dep.pack, 'no matching pack')}"
-                )
-            graph[name].append(dep.pack)
-            pending.append(dep.pack)
-    TopologicalSorter(graph).prepare()
-    return PublicationPlan(tuple(sorted(map(tuple, groups))), tuple(sorted(graph)))
+    shared = bool(changed & libraries) or _shared_inputs(root, before, head, projects)
+    return CandidateGroups(tuple(sorted(map(tuple, groups))), shared, versions, dependencies)
+
+
+def publication_plan(root: Path, before: str, *, pack: str | None = None) -> PublicationPlan:
+    return candidate_groups(root, before).plan(pack)
 
 
 def publication_selection(root: Path, before: str) -> tuple[str, ...]:
@@ -208,6 +235,7 @@ def _catalog(root: Path):
     libraries = set()
     dependencies: dict[str, list[PackDependency]] = {}
     requirements = {}
+    projects = {}
     with tempfile.TemporaryDirectory(prefix="official-pack-selection-") as directory:
         manifest_path = Path(directory) / "dinkster-pack.toml"
         for name in tracked:
@@ -218,6 +246,14 @@ def _catalog(root: Path):
                         ["git", "-C", str(root), "show", f"{head}:{name}"]
                     ).decode("utf-8")
                 )
+                if (
+                    is_official_pack_manifest(path.with_name("dinkster-pack.toml"))
+                    and path.parent != vision
+                ):
+                    projects[path.parent] = (
+                        project["project"]["name"],
+                        project["project"]["version"],
+                    )
                 if identity := official_library(project):
                     library, version = identity
                     if f"{path.parent}/dinkster-pack.toml" in tracked or library in packs:
@@ -241,6 +277,13 @@ def _catalog(root: Path):
             packs[manifest.name] = (path.parent, source, manifest.compatibility.version)
             dependencies[manifest.name] = list(manifest.dependencies)
             requirements[manifest.name] = manifest.requires
+    identities = {
+        directory: (name, version)
+        for name, (directory, _, version) in packs.items()
+        if name not in libraries and directory.parent != vision
+    }
+    if identities != projects:
+        raise ValueError("official pack manifest and project identities differ")
     for name, values in requirements.items():
         for requirement in map(Requirement, values):
             provider = canonicalize_name(requirement.name)

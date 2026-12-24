@@ -154,6 +154,7 @@ def publish_official_packs(
     *,
     registry: NamedRegistry | None = None,
     preflight_registry: str | None = None,
+    candidate_releases: frozenset[str] | None = None,
     activation_timeout: float = 600,
 ) -> list[dict[str, object]]:
     """Validate the entire publication set before exposing maps or making a request.
@@ -282,6 +283,20 @@ def publish_official_packs(
             )
         staged.rename(output)
     selected = {pack.pack: pack for pack in catalog.packs}
+    if candidate_releases is not None:
+        if (
+            registry is not None
+            or not preflight_registry
+            or not candidate_releases <= selected.keys()
+        ):
+            raise ValueError("candidate routing requires read-only preflight of selected sources")
+        required_active = {
+            d.pack for deps in dependencies.values() for d in deps
+        } - candidate_releases
+        if not required_active <= selected.keys():
+            raise ValueError("candidate validation lacks a required provider")
+    else:
+        required_active = set()
     ordered: list[LockedPack] = []
     pending = list(catalog.packs)
     while pending:
@@ -312,6 +327,10 @@ def publish_official_packs(
                     published = json.load(response)
             except urllib.error.HTTPError as exc:
                 if exc.code == 404:
+                    if pack.pack in required_active:
+                        raise RegistryPublishError(
+                            f"{pack.pack}@{pack.version}: required provider is not active"
+                        ) from exc
                     continue
                 raise RegistryPublishError(
                     f"{pack.pack}@{pack.version}: registry lookup failed: {exc}"
@@ -400,6 +419,10 @@ def publish_official_packs(
                     raise RegistryPublishError(
                         f"{pack.pack}@{pack.version}: cannot verify published lock: {exc}"
                     ) from exc
+                if candidate_releases is not None and binding["lock"] != retained:
+                    raise RegistryPublishError(
+                        f"{pack.pack}@{pack.version}: {variant} lock differs; bump the pack version"
+                    )
                 binding["lock"] = retained
             expected = {}
             for variant, binding in bindings.items():
@@ -435,6 +458,8 @@ def publish_official_packs(
             "artifactDigest": pack.artifact_digest,
             "locks": str(locks),
         }
+        if candidate_releases is not None:
+            row["state"] = "active" if pack.pack in public else "absent"
         result.append(row)
         if registry is not None:
             if pack.pack in public:
