@@ -159,14 +159,26 @@ Never clear an unconfirmed intent to retry: reconcile the exact ACTIVE API
 and static bytes first. If they disagree, stop. The returned `submitted`
 list distinguishes new requests from already active releases on replay.
 
-A main push publishes selected versions only after all checks, native dependency locks, selected
-wheel admission and isolated publisher/scanner checks pass. The publisher uses
-the same source wheels and native locks those jobs checked. It compares the
-selected set with existing public versions without credentials before submitting
-anything: changed bytes or install locks require a version bump. Identical public
-versions are not resubmitted. Submissions are serialized without cancellation,
-and the job waits for public activation rather than treating a queue receipt as
-acceptance. The credential is available only to the submission step.
+### Main publication is read-only by default
+
+Main pushes preflight the selected versions without a registry token. A manual
+run on main checks the complete catalog, including retained releases. Leave
+`allow_write` empty for a read-only run. Both paths require the checks, native
+locks, installed admission and isolated publisher/scanner rehearsal to pass.
+
+When exactly one release is missing, `official-publication-result` includes
+`preflight/proposed-write.txt`. Its `pack@version#sha256:...` value binds the
+registry, engine manifest, selected versions, archives, bases and effective
+locks. Existing public locks are immutable and may differ from a new resolution.
+Review the retained installation and the proposed release before authorizing
+a separate manual run with that exact value. A proposal alone is not approval.
+
+Only the submission step receives the token. It repeats preflight inside the
+publication concurrency group, refuses a changed selection or bindings, and
+waits for public activation. An identical active release needs no write. After
+an ambiguous failure, reconcile the candidate, ACTIVE API record and static
+bytes before retrying. The exact declaration snapshot tag remains a separate
+batch authorization. The independent main publisher remains dormant.
 
 Publication preparation requires every declared pack dependency to have a
 matching version in the prepared source set. A partial `--pack` selection must

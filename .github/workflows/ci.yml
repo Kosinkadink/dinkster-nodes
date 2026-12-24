@@ -8,6 +8,11 @@ on:
     tags: [packs-node-declaration-snapshot-*]
   merge_group:
   workflow_dispatch:
+    inputs:
+      allow_write:
+        description: Reviewed pack@version#sha256 digest from the full preflight (blank is read-only)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -136,10 +141,8 @@ jobs:
           }
           if not any(row["variant"] == "linux-cpu" for row in rows):
               raise ValueError("admission requires a published Linux CPU base")
-          if snapshot:
+          if snapshot or os.environ["EVENT"] == "workflow_dispatch":
               publication = tuple(sorted(admitted))
-          elif os.environ["EVENT"] == "workflow_dispatch":
-              publication = select_packs(root, unpublished_at="https://registry.dinkster.org")
           elif os.environ["EVENT"] == "push":
               publication = publication_selection(root, os.environ["BEFORE"])
           else:
@@ -582,6 +585,8 @@ jobs:
           (output / "sources/official-packs.lock").write_text(Lockfile.of(packs).record_json())
           PY
       - name: Validate every native lock and public version without credentials
+        env:
+          ALLOW_WRITE: ${{ inputs.allow_write }}
         run: |
           arguments=()
           for base in .admission-inputs/bases/*/manifest.json; do arguments+=(--base-manifest "$base"); done
@@ -589,9 +594,13 @@ jobs:
           uv run --no-sync python -m scripts.publish_official_packs \
             --release .admission-inputs/engine \
             --sources .publication/sources "${arguments[@]}" \
-            --output .publication/preflight --check-published
+            --output .publication/preflight --check-published --allow-write="$ALLOW_WRITE"
       - name: Submit own-version packs and wait for public activation
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.allow_write != '') ||
+          (github.event_name == 'push' && github.ref == format('refs/tags/packs-node-declaration-snapshot-{0}', github.sha))
         env:
+          ALLOW_WRITE: ${{ inputs.allow_write }}
           DINKSTER_REGISTRY_TOKEN: ${{ secrets.DINKSTER_REGISTRY_TOKEN }}
         run: |
           if [ -z "$DINKSTER_REGISTRY_TOKEN" ]; then
@@ -604,7 +613,7 @@ jobs:
           timeout --kill-after=30s "${{ needs.published-inputs.outputs.publication_minutes }}m" uv run --no-sync python -m scripts.publish_official_packs \
             --release .admission-inputs/engine \
             --sources .publication/sources "${arguments[@]}" \
-            --output .publication/submitted --publish
+            --output .publication/submitted --publish --allow-write="$ALLOW_WRITE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import re
 import tempfile
 import time
 import urllib.error
@@ -36,6 +39,7 @@ from packaging.utils import canonicalize_name
 from dinkster.registries import NamedRegistry, RegistryPublishError, publish_release
 from scripts.base_manifest import read_base_manifest
 from scripts.build_official_packs import library_metadata
+from scripts.select_official_packs import published_versions
 from tools.upstream_node_prerequisites import verify_pack_prerequisites
 
 # Principals the registry records as publishing versions of publisher "dinkster": the
@@ -155,6 +159,7 @@ def publish_official_packs(
     registry: NamedRegistry | None = None,
     preflight_registry: str | None = None,
     candidate_releases: frozenset[str] | None = None,
+    write_allowance: str = "",
     activation_timeout: float = 600,
 ) -> list[dict[str, object]]:
     """Validate the entire publication set before exposing maps or making a request.
@@ -448,6 +453,26 @@ def publish_official_packs(
                 encoding="ascii",
             )
             public.add(pack.pack)
+
+    if endpoint is not None and candidate_releases is None:
+        # Only the isolated rehearsal and exact snapshot tag authorize a batch.
+        sha = os.environ.get("GITHUB_SHA", "")
+        snapshot = (
+            os.environ.get("GITHUB_REPOSITORY") == "Kosinkadink/dinkster-nodes"
+            and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and re.fullmatch("[0-9a-f]{40}", sha)
+            and os.environ.get("GITHUB_REF") == f"refs/tags/packs-node-declaration-snapshot-{sha}"
+        )
+        if not snapshot and endpoint != "http://registry:8000":
+            _check_write_allowance(
+                endpoint,
+                engine_manifest,
+                selected,
+                public,
+                output,
+                write_allowance,
+                publishing=registry is not None,
+            )
     result: list[dict[str, object]] = []
     candidates: dict[str, str] = {}
     for pack in ordered if registry is not None else catalog.packs:
@@ -523,6 +548,47 @@ def publish_official_packs(
     return result
 
 
+def _check_write_allowance(
+    endpoint: str,
+    engine_manifest: Path,
+    selected: dict[str, LockedPack],
+    public: set[str],
+    output: Path,
+    allowance: str,
+    *,
+    publishing: bool,
+) -> None:
+    missing = selected.keys() - public
+    if not missing and not allowance:
+        return
+    if len(missing) > 1:
+        if publishing or allowance:
+            raise RegistryPublishError("publication requires one exact reviewed write allowance")
+        return
+    indexed = published_versions(endpoint, set(selected))
+    if public != {p.pack for p in selected.values() if (p.pack, p.version) in indexed}:
+        raise RegistryPublishError("API and static versions disagree; reconcile before publishing")
+    # Hash the effective installation after replacing fresh resolutions with
+    # verified immutable registry locks. On replay the same release may be active.
+    bindings = {
+        f"{item.pack}@{item.version}": content_digest(output / f"{item.pack}-{item.version}.json")
+        for item in selected.values()
+    }
+    identity = json.dumps([endpoint, content_digest(engine_manifest), bindings], sort_keys=True)
+    digest = hashlib.sha256(identity.encode("ascii")).hexdigest()
+    if missing:
+        pack = selected[next(iter(missing))]
+        release = f"{pack.pack}@{pack.version}"
+        proposal = f"{release}#sha256:{digest}"
+        (output / "proposed-write.txt").write_text(proposal + "\n", encoding="ascii")
+    else:
+        release = allowance.partition("#")[0]
+    if (publishing or allowance) and (
+        release not in bindings or allowance != f"{release}#sha256:{digest}"
+    ):
+        raise RegistryPublishError("publication requires one exact reviewed write allowance")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", required=True, type=Path)
@@ -532,6 +598,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--check-published", action="store_true")
+    parser.add_argument("--allow-write", default="")
     parser.add_argument("--registry", default="https://registry.dinkster.org")
     args = parser.parse_args()
     try:
@@ -545,6 +612,7 @@ if __name__ == "__main__":
             if args.publish
             else None,
             preflight_registry=args.registry if args.check_published else None,
+            write_allowance=args.allow_write,
         )
     except RegistryPublishError as exc:
         if args.output.exists():
