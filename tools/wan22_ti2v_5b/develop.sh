@@ -7,15 +7,15 @@
 # The build starts the engine; stop it (dkenv stop --yes) before measuring.
 set -euo pipefail
 source "$(dirname "$0")/environment.sh"
-N=$LANE/dinkster-nodes/packages
-if [ ! -d "$LANE/managed/wan" ]; then
-  (cd "$LANE/dinkster-nodes" && uv run --script scripts/build_native_worker.py "$LANE/managed/wan" --managed-source --pack wan)
+N=$NODES/packages
+if [ ! -d "$MANAGED/wan" ]; then
+  (cd "$NODES" && uv run --script scripts/build_native_worker.py "$MANAGED/wan" --managed-source --pack wan)
 fi
 packs=()
 for name in models conditioning sampling latent video image utilities vision-sam3; do
   packs+=(--pack-source "$N/dinkster-nodes-$name")
 done
-dkenv develop --source "$LANE/Dinkster" --pack-source "$LANE/managed/wan" "${packs[@]}" \
+dkenv develop --source "$LANE/Dinkster" --pack-source "$MANAGED/wan" "${packs[@]}" \
   --library-source "$N/dinkster-pack-helpers" \
   --library-source "$(ls "$WHEELS"/dinkster_runtime-*.whl)" \
   --variant linux-nvidia --variants "$LANE/dk/variants.toml" --data "$LANE/dk/store" \

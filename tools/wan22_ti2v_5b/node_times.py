@@ -50,6 +50,10 @@ def main() -> int:
             f"swap out {memory.get('swap_out_bytes')}"
         )
         for index, run in enumerate(report["runs"]):
+            if not run["completed"]:
+                # A job that failed left no node times; its wall time is to the failure.
+                print(f"  {run['phase']}: failed after {run['client_wall_seconds']:.2f} s")
+                continue
             if report["system"] == "comfyui":
                 nodes = comfyui_nodes(json.loads((directory / run["step_events_file"]).read_text()))
             else:
