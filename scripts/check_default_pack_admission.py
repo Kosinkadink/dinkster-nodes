@@ -47,7 +47,15 @@ from dinkster.registries import (
 from scripts.build_official_packs import build, library_metadata, official_library
 from scripts.prepare_admission_engine import read_runtime
 from scripts.run_selected_pack_tests import run_selected_tests, selected_library_wheels
-from scripts.select_official_packs import publication_selection
+from scripts.select_official_packs import validation_selection
+
+
+def admission_groups(names: list[str]) -> list[list[str]]:
+    heavy = ("dinkster-3d", "dinkster-image", "dinkster-video", "dinkster-audio")
+    groups = [[name] for name in heavy if name in names]
+    remaining = [name for name in names if name not in heavy]
+    groups.extend(remaining[index::3] for index in range(3) if remaining[index::3])
+    return groups
 
 
 def _require_accepted(result: StageResult, identity: str) -> None:
@@ -254,7 +262,7 @@ def check_defaults(
             ):
                 raise ValueError("candidate locks do not match the pack source and engine release")
             candidates = (
-                publication_selection(root, candidate_base) if candidate_base is not None else ()
+                validation_selection(root, candidate_base) if candidate_base is not None else ()
             )
             if candidates:
                 output = work / "candidate"
@@ -409,11 +417,7 @@ def check_defaults(
                     lock.write(lock_output / f"{lock.pack}.json")
             libraries = selected_library_wheels(catalog, artifacts)
             names = [pack.pack for pack in catalog.packs if pack.pack not in libraries]
-            heavy = ("dinkster-3d", "dinkster-image", "dinkster-video", "dinkster-audio")
-            groups = [[name] for name in heavy if name in names]
-            remaining = [name for name in names if name not in heavy]
-            groups.extend(remaining[index::3] for index in range(3) if remaining[index::3])
-            return {"engineVersion": engine_version, "groups": groups}
+            return {"engineVersion": engine_version, "groups": admission_groups(names)}
         if missing := set(test_packs) - {pack.pack for pack in catalog.packs}:
             raise ValueError(f"requested admission packs are not in the catalog: {sorted(missing)}")
         entries = {pack.pack: pack for pack in catalog.packs}

@@ -362,11 +362,11 @@ def test_condition_yes_passes_value_on_unchanged() -> None:
 def test_condition_nothing_skips_only_if_instead_of_reading_no() -> None:
     result = _run(
         {
-            "nothing": GraphNode("test.nothing"),
+            "literal": GraphNode("test.literal", {"kind": "int"}),
             "upscale": _produce("upscale", 4),
             "only_if": GraphNode(
                 "dinkster.utilities.only_if",
-                {"value": Link("upscale", "value"), "condition": Link("nothing", "value")},
+                {"value": Link("upscale", "value"), "condition": Link("literal", "bool")},
             ),
         },
         ["only_if"],

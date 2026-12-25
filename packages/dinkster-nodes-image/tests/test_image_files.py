@@ -317,7 +317,7 @@ def test_repeated_small_blends_keep_the_measured_storage_difference(
     asyncio.run(scenario())
 
 
-def test_single_and_folder_png_loads_budget_decoder_separately_from_retained_pixels(
+def test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from dinkster_image.ported import image_file_tools
@@ -339,6 +339,23 @@ def test_single_and_folder_png_loads_budget_decoder_separately_from_retained_pix
         assert masks[0, -1, -1].item() == pytest.approx(1 - 77 / 255)
     with pytest.raises(ValueError, match="batch exceeds"):
         LoadImages.execute(place="mounts/images", load_as=batch)
+
+    monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 256 * 1024)
+    frames = [Image.new("RGB", (32, 16), (index * 7, 41, 97)) for index in range(24)]
+    for name, count in (("short.gif", 2), ("long.gif", 24)):
+        frames[0].save(tmp_path / name, save_all=True, append_images=frames[1:count], duration=100)
+    table.scan("images")
+    short = LoadImage.execute(image=table.ref("mounts/images/short.gif"))["images"]
+    assert short.shape[:3] == (2, 16, 32)
+    torch.testing.assert_close(short[1, -1, -1], torch.tensor([7, 41, 97, 255]) / 255)
+    for operation in (
+        lambda: LoadImage.execute(image=table.ref("mounts/images/long.gif")),
+        lambda: image_file_tools.load_image_batch(
+            [table.ref("mounts/images/long.gif")], include_masks=True, keep_alpha=False
+        ),
+    ):
+        with pytest.raises(ValueError, match="Reduce the frame count.*Load Video and Trim Video"):
+            operation()
 
 
 def test_load_images_masks_follow_files_and_batch_fitting(

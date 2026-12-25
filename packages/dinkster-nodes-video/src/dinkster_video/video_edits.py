@@ -28,7 +28,6 @@ from dinkster_api.v1 import (
     ReplacementCase,
     ReplacementMigration,
     ReplacementRule,
-    Row,
     Set,
     State,
     ValueTransform,
@@ -139,24 +138,19 @@ class TrimVideo(Node):
                         Option(
                             "time",
                             rows=(
-                                Row(
-                                    rows=(
-                                        Input(
-                                            "start_time",
-                                            _FLOAT,
-                                            default=0.0,
-                                            widget=NumberWidget(min=-1e5, max=1e5, step=0.01),
-                                            tooltip="Start time in seconds",
-                                        ),
-                                        Input(
-                                            "duration",
-                                            _FLOAT,
-                                            default=0.0,
-                                            widget=NumberWidget(min=0.0, step=0.01),
-                                            tooltip="Duration in seconds, or 0 for the rest "
-                                            "of the video",
-                                        ),
-                                    )
+                                Input(
+                                    "start_time",
+                                    _FLOAT,
+                                    default=0.0,
+                                    widget=NumberWidget(min=-1e5, max=1e5, step=0.01),
+                                    tooltip="Start time in seconds",
+                                ),
+                                Input(
+                                    "duration",
+                                    _FLOAT,
+                                    default=0.0,
+                                    widget=NumberWidget(min=0.0, step=0.01),
+                                    tooltip="Duration in seconds, or 0 for the rest of the video",
                                 ),
                             ),
                         ),
