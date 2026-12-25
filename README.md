@@ -97,15 +97,106 @@ CLIP and VAE selectors. This does not change which GPUs the worker can see.
 Building or testing a pack does not submit it to the public registry.
 Pull requests, merge groups and forks cannot publish.
 
-A main push affecting pack sources or publication inputs publishes
-their declared versions only after all checks, native dependency locks, selected
-wheel admission and isolated publisher/scanner checks pass. The publisher uses
-the same source wheels and native locks those jobs checked. It compares the
-selected set with existing public versions without credentials before submitting
-anything: changed bytes or install locks require a version bump. Identical public
-versions are not resubmitted. Submissions are serialized without cancellation,
-and the job waits for public activation rather than treating a queue receipt as
-acceptance. The credential is available only to the submission step.
+For a local rehearsal, run `uv run --no-sync python -m scripts.select_official_packs
+--before <full-base-sha>` to list release candidates. Changed wheel sources count
+even without a version bump so immutable-version checks still see them. A new
+branch with no base validates the catalog without requesting releases.
+
+`publication_plan(root, before, pack=name)` selects the changed pack and any
+changed providers and consumers connected to it, in provider-first order. Omit
+`pack` to see all groups. Use `validation` for preparation, never for submission:
+it includes reverse consumers and their providers. Shared helper, tooling, engine
+or dependency changes require broad validation. Matching project and editable
+lock version bumps alone do not. The snapshot workflow still selects all 36
+defaults and the helper independently of this push plan.
+
+For read-only candidate checks, use a clean checkout and a new output directory:
+
+```sh
+uv run --no-sync python -m scripts.check_release_candidates --before "$BASE" \
+  --inputs verified-inputs --output candidate-results --registry "$REGISTRY"
+```
+
+Supply verified `engine`, `bases`, `sources` and `locks` directories from the
+native builds. Each group rebuilds its validation wheels, checks input bytes,
+and compares archives and native locks with public records without credentials.
+An unchanged required provider must already be active. `--first <pack>` changes
+the order without excluding any group. `results.json` records each group's
+release names, validation scope, unpublished subset and any failure. A failed group leaves the
+command nonzero after its independent peers run. Shared changes use one broad
+check; invalid catalog identities or manifests stop routing before any build.
+This command cannot submit releases and does not replace scanner admission.
+
+For an offline policy rehearsal, collect each `scripts.check_native_candidates`
+output under `native/<variant>` for every variant in the verified engine. Run
+`uv run --no-sync python -m scripts.check_candidate_receipts --before "$BASE"
+--inputs verified-inputs --native native --gates gates.json`. The trusted JSON
+input names `head`, `before`, `engineRelease` (manifest digest), `native`
+(variant to `results.json` SHA-256 digest), `shared` (`sources`, `contracts`,
+`tests`) and `groups` (directory name to checks for each native success).
+Each group supplies `validation`, ordered `unpublished` names and `providers`,
+`preflight`, `scanner`, `installed` results. Use `pass` or `fail` for checks.
+Include providers explicitly in installed validation. A failed group leaves
+the exit status nonzero but preserves eligible names in independent groups.
+Failed shared checks or incomplete or inconsistent evidence invalidate the
+whole report. This tool does not authenticate its inputs or authorize releases.
+
+`scripts.protected_publication.publish_main` is dormant. No workflow, CLI or
+credential is wired to it. Its integration contract is limited to ordinary
+protected `main` pushes in this repository. A trusted workflow must pass direct
+job results and outputs (`needs`), never a copy from a checkout or artifact.
+The digest binds inputs;
+only the protected workflow can establish who ran the checks.
+
+Each job emits the three strings from `job_proof(job, *digests, packs=...,
+conflict=...)` after checking the indicated inputs. Use `qualification_digest`
+on each directory in order. Bind the actual installed test list, not just the
+requested list. Every proof includes the job slot, push range, run and attempt.
+Pass one `{result, outputs}` per unique slot. Use the platform conclusion,
+not a self-reported result. Reject duplicate slots before constructing this
+map. Never use a matrix's last output or aggregate success as shard evidence.
+
+| Job | Digest input |
+| --- | --- |
+| `checks`, `tests/{root,packages}/{1,2}`, `native-publication-contracts/{windows,macos}-latest` | No files |
+| `published-inputs` | `inputs/` with verified engine, bases and sources |
+| `native-pack-locks/<variant>` | `inputs/`, then `native/<variant>/` |
+| `disposable-registry-image`, `disposable-probe-inputs` | `inputs/`, then the staged directory named for the job |
+| `admission-prepare`, `disposable-publication` | Entire immutable bundle |
+| `admission/<one-based group>` | Entire bundle and `packs` in admission order |
+
+The bundle includes the directories above, the offline `gates.json`,
+`previous.json` mapping every catalog identity to its active version or null,
+and `selected/{sources,locks}` for the complete resulting installation. Include
+retained versions of held groups. The trusted native collector must account for
+every matrix job before emitting `outputs.outcome`: `complete` on success or
+`dependency-conflict` only for isolated unsatisfiable requirements in changed
+packs. Any other failure, missing proof or failed shared check stops all writes.
+Keep the aggregate red when the result contains `failed: true`.
+
+Every writer, including manual and snapshot paths, must hold `publication_writer`
+from preflight through ACTIVE readback inside the existing concurrency group.
+Use one operator-controlled POSIX journal with a `registry` file naming the
+endpoint, coherent exclusive mkdir/create, atomic rename and durable file and
+directory fsync. Never initialize it on a runner. A stale `publishing` guard
+requires operator review. Only the reconciling publisher may enter with an
+outstanding intent. Pass `registry=None` for a credential-free inspection:
+it takes the guard but never submits or changes the durable records.
+Never clear an unconfirmed intent to retry: reconcile the exact ACTIVE API
+and static bytes first. If they disagree, stop. The returned `submitted`
+list distinguishes new requests from already active releases on replay.
+
+### CI validates packs without publishing
+
+Pushes, manual runs and snapshots have no registry submission job or registry
+credential. Release selection is diagnostic only. Native locks, installed
+admission and the isolated publisher and scanner still run. Keep submission
+disabled on rollback: restoring the old workflow also restores its writer.
+
+Publication preparation requires every declared pack dependency to have a
+matching version in the prepared source set. A partial `--pack` selection must
+include its providers; the normal full-catalog workflow supplies them together.
+Every pack must also admit the pinned published engine.
 
 This repository is the only publisher of these packs. The engine does not
 publish them; the two repositories must never publish the same pack name

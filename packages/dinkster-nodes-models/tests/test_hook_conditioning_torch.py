@@ -103,12 +103,22 @@ def test_hook_conditioning_nodes_preserve_asymmetric_values() -> None:
         existing, fallback = defaults[side]["conditioning"]
         assert existing[1] == {"source": side}
         assert fallback[1]["source"] == other and fallback[1]["default"] is True
-    assert (
-        PairConditioningCombine.execute(
-            positive_A=positive, negative_A=negative, positive_B=negative, negative_B=positive
-        )["positive"][1][1]["source"]
-        == "negative"
+    paired = PairConditioningCombine.execute(
+        pairs=Members(
+            (
+                Record("3", {"positive": positive, "negative": []}),
+                Record("1", {"positive": negative, "negative": positive}),
+                Record("2", {"positive": positive, "negative": negative}),
+            )
+        )
     )
+    for side, expected in (
+        ("positive", positive + negative + positive),
+        ("negative", positive + negative),
+    ):
+        assert all(
+            actual is original for actual, original in zip(paired[side], expected, strict=True)
+        )
 
     group.hooks[0].need_weight_init = False
     group.hooks[0].weights_clip = {}

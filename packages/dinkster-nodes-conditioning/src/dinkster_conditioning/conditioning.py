@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     ComboWidget,
+    Formula,
+    Group,
     Input,
+    InputFamilyMapping,
+    Item,
     MappingSource,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
     Output,
     ReplacementCase,
@@ -70,24 +75,91 @@ def _schema(
     )
 
 
+def _combine_inputs(count: int) -> dict[str, InputFamilyMapping]:
+    return {
+        "conditionings": InputFamilyMapping.indexed(
+            member_prefix="",
+            member_first=1,
+            member_input="conditioning",
+            source_prefix="conditioning_",
+            source_first=1,
+            count=count,
+        )
+    }
+
+
+def _multi_case(target: str, operation: str, count: int) -> ReplacementCase:
+    nodes = {"count": ReplacementNode("dinkster.utilities.primitive_int")}
+    inputs = {"count:value": MappingSource.constant(count)}
+    links: list[ReplacementLink] = []
+    if operation == "concat":
+        target = "dinkster.conditioning.conditioning_concat"
+        # Token concatenation is a left fold, unlike appending conditioning records.
+        for i in range(2, count + 1):
+            prefix = f"step{i}:" if i < count else ""
+            if i < count:
+                nodes[f"step{i}"] = ReplacementNode(target)
+            if i == 2:
+                inputs[prefix + "conditioning_to"] = MappingSource.copy("conditioning_1")
+            else:
+                links.append(
+                    ReplacementLink(f"step{i - 1}:CONDITIONING", prefix + "conditioning_to")
+                )
+            inputs[prefix + "conditioning_from"] = MappingSource.copy(f"conditioning_{i}")
+    return ReplacementCase.build(
+        target,
+        when=ReplacementPredicate.all_of(
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("inputcount")),
+            ReplacementPredicate.not_(ReplacementPredicate.input_connected("operation")),
+            ReplacementPredicate.value_equals("inputcount", count),
+            ReplacementPredicate.value_equals("operation", operation),
+        ),
+        nodes=nodes,
+        inputs=inputs,
+        links=tuple(links),
+        input_families=_combine_inputs(count) if operation == "combine" else {},
+        outputs={"CONDITIONING": "combined", "count:INT": "inputcount"},
+    )
+
+
 class ConditioningCombine(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        schema = with_identity_replacement(
-            _schema(
-                "dinkster.conditioning.conditioning_combine",
-                "Conditioning (Combine)",
-                (
-                    Input("conditioning_1", _CONDITIONING),
-                    Input("conditioning_2", _CONDITIONING),
+        target = "dinkster.conditioning.conditioning_combine"
+        names = ("conditioning_1", "conditioning_2")
+        output = Output("CONDITIONING", _CONDITIONING, own_row=True)
+        case = ReplacementCase.build(
+            target, input_families=_combine_inputs(2), outputs={"CONDITIONING": "CONDITIONING"}
+        )
+        return NodeSchema(
+            node_type=target,
+            display_name="Conditioning (Combine)",
+            category=_CATEGORY,
+            search_terms=("ConditioningCombine", "Conditioning Combine"),
+            body=(
+                output,
+                Group(
+                    "conditionings",
+                    value=Input("conditioning", _CONDITIONING),
+                    keys=Numbered("", start=1),
+                    grows="button",
+                    min_members=2,
+                    reorderable=True,
+                    member_label=Formula('"conditioning " + str(index() + 1)'),
+                    add_label="Add conditioning",
+                    open_name=False,
                 ),
             ),
-            "ConditioningCombine",
-        )
-        return replace(
-            schema,
             replacements=(
-                *schema.replacements,
+                *(
+                    ReplacementRule(
+                        source,
+                        migration=ReplacementMigration(names),
+                        source_body=(*(Input(name, _CONDITIONING) for name in names), output),
+                        cases=(case,),
+                    )
+                    for source in ("ConditioningCombine", target)
+                ),
                 ReplacementRule(
                     "ConditioningMultiCombine",
                     migration=ReplacementMigration(
@@ -109,52 +181,8 @@ class ConditioningCombine(Node):
                         Output("inputcount", _INT),
                     ),
                     cases=tuple(
-                        ReplacementCase.build(
-                            target,
-                            when=ReplacementPredicate.all_of(
-                                ReplacementPredicate.not_(
-                                    ReplacementPredicate.input_connected("inputcount")
-                                ),
-                                ReplacementPredicate.not_(
-                                    ReplacementPredicate.input_connected("operation")
-                                ),
-                                ReplacementPredicate.value_equals("inputcount", count),
-                                ReplacementPredicate.value_equals("operation", operation),
-                            ),
-                            nodes={
-                                **{f"step{i}": ReplacementNode(target) for i in range(2, count)},
-                                "count": ReplacementNode("dinkster.utilities.primitive_int"),
-                            },
-                            inputs={
-                                f"{'step2:' if count > 2 else ''}{left}": MappingSource.copy(
-                                    "conditioning_1"
-                                ),
-                                **{
-                                    f"{'step' + str(i) + ':' if i < count else ''}{right}": (
-                                        MappingSource.copy(f"conditioning_{i}")
-                                    )
-                                    for i in range(2, count + 1)
-                                },
-                                "count:value": MappingSource.constant(count),
-                            },
-                            links=tuple(
-                                ReplacementLink(
-                                    f"step{i}:CONDITIONING",
-                                    f"{'step' + str(i + 1) + ':' if i + 1 < count else ''}{left}",
-                                )
-                                for i in range(2, count)
-                            ),
-                            outputs={"CONDITIONING": "combined", "count:INT": "inputcount"},
-                        )
-                        for operation, target, left, right in (
-                            ("combine", schema.node_type, "conditioning_1", "conditioning_2"),
-                            (
-                                "concat",
-                                "dinkster.conditioning.conditioning_concat",
-                                "conditioning_to",
-                                "conditioning_from",
-                            ),
-                        )
+                        _multi_case(target, operation, count)
+                        for operation in ("combine", "concat")
                         for count in range(2, 21)
                     )
                     + (ReplacementCase.build("ConditioningMultiCombine"),),
@@ -163,10 +191,12 @@ class ConditioningCombine(Node):
         )
 
     @classmethod
-    def execute(
-        cls, *, conditioning_1: list[list[Any]], conditioning_2: list[list[Any]]
-    ) -> Mapping[str, object]:
-        return cls.outputs(CONDITIONING=conditioning_1 + conditioning_2)
+    def execute(cls, *, conditionings: Members[Item]) -> Mapping[str, object]:
+        return cls.outputs(
+            CONDITIONING=[
+                record for member in conditionings for record in cast(Sequence[Any], member.value)
+            ]
+        )
 
 
 class ConditioningAverage(Node):
