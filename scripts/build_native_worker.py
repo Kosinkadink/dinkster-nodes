@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tomli-w==1.2.0"]
 # ///
-"""Prepare a managed MiniMax or Flux source, or isolated native worker wheels."""
+"""Prepare a managed MiniMax, Flux, Wan or Qwen source, or isolated native worker wheels."""
 
 import argparse
 import json
@@ -45,6 +45,8 @@ CATALOGS = {
 MANAGED = {
     "minimax": (("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join"), "load_h3"),
     "flux": ((), "load_flux"),
+    "wan": ((), "load_wan"),
+    "qwen": ((), "load_qwen_image"),
 }
 
 
@@ -74,8 +76,8 @@ def managed_source(output: Path, pack: str = "minimax") -> None:
     manifest["pack"]["entry"]["nodes"] = f"{module}.managed_catalog:NODES"
     # The catalog installs its loader in the models pack's loader nodes.
     models = tomllib.loads((PACKAGES / "dinkster-nodes-models/dinkster-pack.toml").read_text())
-    manifest["pack"].setdefault("dependencies", {}).setdefault(
-        "dinkster-models", f">={models['pack']['version']}"
+    manifest["pack"].setdefault("dependencies", {})["dinkster-models"] = (
+        f">={models['pack']['version']}"
     )
     (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
     names = "".join(f", {name}" for name in additional)

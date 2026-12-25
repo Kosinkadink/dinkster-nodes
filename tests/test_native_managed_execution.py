@@ -22,7 +22,10 @@ from dinkster_inference_wire.conditioning_wire import (
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
-from dinkster_pack_helpers import native_memory
+from dinkster_models.model_advanced import ModelSamplingAuraFlow, ModelSamplingSD3
+from dinkster_pack_helpers import native_memory, native_stages
+from dinkster_qwen import native as qwen
+from dinkster_wan import native as wan
 
 _GIB = 1 << 30
 
@@ -107,6 +110,7 @@ def worker(monkeypatch):
         cuda_device_capacity=lambda ordinal: 8 * _GIB,
         DinksterBackend=Backend,
         DinksterFluxVae=model,
+        DinksterWanVideoVae=model,
         DinksterQwen3VlEncoder=model,
         host_weight_bytes_by_model=lambda loaded: [0] * len(loaded),
     )
@@ -115,7 +119,7 @@ def worker(monkeypatch):
     def imported(name):
         return runtime if name == "dinkster_runtime" else import_module(name)
 
-    for module in (native_memory, flux, minimax):
+    for module in (native_memory, native_stages, flux, minimax):
         monkeypatch.setattr(module, "import_module", imported)
         monkeypatch.setattr(module, "native_pool", pool)
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
@@ -151,6 +155,21 @@ def _flux_decode():
     )
 
 
+def _wan_decode():
+    vae = native_stages.NativeWanVae(LocalAssetRef("vae", "vae", 1, "vae"), 48, 16)
+    samples = {"samples": torch.zeros(1, 48, 2, 3, 4)}
+    invocation = SimpleNamespace(
+        node_type="decode", inputs={"samples": SimpleNamespace(meta={"shape": [1, 48, 2, 3, 4]})}
+    )
+    declared = {"kind": "wan.video_decoder", "path": Path("vae"), "latent": [2, 3, 4]}
+    return (
+        lambda view: vae.plan_native_decode(view, "video"),
+        invocation,
+        lambda: vae.decode_native(samples, "video"),
+        declared,
+    )
+
+
 def _minimax_encode():
     clip = minimax.NativeClip(LocalAssetRef("qwen", "qwen", 1, "qwen"), None)
     handle = SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: clip)
@@ -166,7 +185,7 @@ def _minimax_encode():
     )
 
 
-@pytest.mark.parametrize("stage", [_flux_decode, _minimax_encode])
+@pytest.mark.parametrize("stage", [_flux_decode, _wan_decode, _minimax_encode])
 def test_a_native_model_loads_and_runs_only_under_the_grant_of_a_call_that_planned_it(
     worker, stage
 ):
@@ -543,3 +562,25 @@ def test_a_sampling_call_whose_latent_has_no_shape_is_refused_before_admission(
     ):
         pass
     assert not worker.grants
+
+
+def test_model_sampling_sd3_gives_a_native_model_its_shift_without_patching_it():
+    """A native model has no Python sampling object to patch. The node hands it the shift,
+    which its sampler passes to the runtime, and leaves the model it was given as it was."""
+    model = wan.NativeWanModel(LocalAssetRef("wan", "wan", 1, "wan"))
+    shifted = ModelSamplingSD3.execute(model=model, shift=5.0)["MODEL"]
+    assert isinstance(shifted, wan.NativeWanModel)
+    assert (model.shift, shifted.shift) == (8.0, 5.0)
+    assert replace(shifted, shift=8.0) == model
+
+
+def test_model_sampling_aura_flow_gives_a_native_model_its_shift_and_refuses_velocity():
+    """Qwen-Image workflows set the shift with Model Sampling AuraFlow. A native model takes
+    it as a number, and has no image-to-image velocity sampling to switch to."""
+    model = qwen.NativeQwenImageModel(LocalAssetRef("qwen", "qwen", 1, "qwen"))
+    shifted = ModelSamplingAuraFlow.execute(model=model, shift=3.1)["MODEL"]
+    assert isinstance(shifted, qwen.NativeQwenImageModel)
+    assert (model.shift, shifted.shift) == (None, 3.1)
+    assert replace(shifted, shift=None) == model
+    with pytest.raises(ValueError, match="flow sampling alone"):
+        ModelSamplingAuraFlow.execute(model=model, shift=3.1, sampling="img_to_img_velocity")

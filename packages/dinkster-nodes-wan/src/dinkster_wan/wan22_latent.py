@@ -52,14 +52,16 @@ class Wan22ImageToVideoLatent(Node):
         batch_size: int,
         start_image: object | None = None,
     ) -> Mapping[str, object]:
-        initialize_inference_process()
-        torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         result = empty_video_latent(1, 48, length, 4, height, width, 16)
         latent = cast(Any, result["samples"])
         if start_image is None:
+            # Zeros need no model, so a graph whose models run natively starts no
+            # Python inference runtime here.
             return cls.outputs(LATENT=result)
 
+        initialize_inference_process()
+        torch = importlib.import_module("torch")
+        management = importlib.import_module("dinkster_inference.model_management")
         utils = importlib.import_module("dinkster_inference.utils")
         image = materialize_image(start_image)[:length]
         image = utils.common_upscale(
