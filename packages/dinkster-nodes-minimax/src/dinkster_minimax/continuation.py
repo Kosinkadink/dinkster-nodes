@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
@@ -9,6 +10,7 @@ from typing import Any, cast
 from dinkster_api.v1 import (
     CORE_INT,
     Input,
+    MultiStreamLatent,
     Node,
     NodeSchema,
     NumberWidget,
@@ -17,11 +19,23 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
+from dinkster_values.latent_codec import tensor_record
 
 from .minimax_h3_latent import av_latent, video_latent_frames
 
 
+def _records(value: object) -> object:
+    # The Torch sampler returns live tensors. Native sampling and stored latents use records.
+    if type(value) is not MultiStreamLatent:
+        return value
+    live = cast("MultiStreamLatent[object]", value)
+    return EncodedMultiStreamLatent(
+        tuple((stream.role, tensor_record(stream.payload)) for stream in live.streams)
+    )
+
+
 def av_streams(value: object) -> tuple[EncodedLatentTensor, EncodedLatentTensor]:
+    value = _records(value)
     if not isinstance(value, EncodedMultiStreamLatent) or value.roles != ("video", "audio"):
         raise ValueError("Expected MiniMax H3 video and audio")
     video, audio = (x for _, x in value.streams)
@@ -52,13 +66,32 @@ def _ticks(frames: int) -> int:
     return round(frames * 40 / 24)
 
 
-def _endpoint(clip: Mapping[str, object], frames: int) -> int:
+def _video_facts(clip: Mapping[str, object]) -> Mapping[str, object]:
     metadata = cast(Mapping[str, object], clip.get("stream_metadata", {}))
-    video = cast(Mapping[str, object], metadata.get("video", {}))
-    end = video.get("continuation_end", frames)
+    return cast(Mapping[str, object], metadata.get("video", {}))
+
+
+def _endpoint(clip: Mapping[str, object], frames: int) -> int:
+    end = _video_facts(clip).get("continuation_end", frames)
     if type(end) is not int or end < frames or (end - frames) % 17:
         raise ValueError("Invalid MiniMax continuation endpoint")
     return end
+
+
+def _source(video: Any, audio: Any) -> str:
+    """Name the frames and ticks a continuation locks.
+
+    The Torch sampler returns a locked prefix about one float32 rounding step away from the
+    values it was given; the native sampler returns it bit for bit. Sampled values therefore
+    cannot name the prefix, and Join takes the overlap from the previous clip, never from
+    the sampler's copy of it.
+    """
+    import numpy as np
+
+    digest = hashlib.sha256()
+    for part in (video, audio):
+        digest.update(np.ascontiguousarray(part))
+    return digest.hexdigest()
 
 
 def _mask(shape: tuple[int, ...], count: int) -> EncodedLatentTensor:
@@ -72,6 +105,7 @@ def _mask(shape: tuple[int, ...], count: int) -> EncodedLatentTensor:
 def prefix_lengths(
     mask: object, video: EncodedLatentTensor, audio: EncodedLatentTensor
 ) -> tuple[int, int]:
+    mask = _records(mask)
     if not isinstance(mask, EncodedMultiStreamLatent) or mask.roles != ("video", "audio"):
         raise ValueError("Expected MiniMax H3 continuation masks")
     counts: list[int] = []
@@ -161,9 +195,9 @@ class MiniMaxH3Continue(Node):
             )
         )
         latent = av_latent(streams, length)
-        cast(dict[str, dict[str, object]], latent["stream_metadata"])["video"][
-            "continuation_end"
-        ] = next_end
+        facts = cast(dict[str, dict[str, object]], latent["stream_metadata"])["video"]
+        facts["continuation_end"] = next_end
+        facts["continuation_source"] = _source(video[:, :, :nv], audio[..., :na])
         latent["noise_mask"] = EncodedMultiStreamLatent(
             (("video", _mask((1, 1, vt, 1, 1), nv)), ("audio", _mask((1, 1, 1, at), na)))
         )
@@ -228,11 +262,11 @@ class MiniMaxH3Join(Node):
                 or v.shape[3:] != cv.shape[3:]
             ):
                 raise ValueError("Continuation does not match the source clock or resolution")
-            video, audio = array(cv), array(ca)
-            if not np.array_equal(last_v[:, :, -nv:], video[:, :, :nv]) or not np.array_equal(
-                last_a[..., -na:], audio[..., :na]
+            if _video_facts(clip).get("continuation_source") != _source(
+                last_v[:, :, -nv:], last_a[..., -na:]
             ):
-                raise ValueError("Continuation prefix differs from the previous clip")
+                raise ValueError("Continuation does not start from the previous clip")
+            video, audio = array(cv), array(ca)
             videos.append(video[:, :, nv:])
             audios.append(audio[..., na:])
             last_v, last_a = video, audio

@@ -43,7 +43,7 @@ CATALOGS = {
 
 # Nodes each managed pack adds to its ordinary catalog, and the loader it installs.
 MANAGED = {
-    "minimax": (("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join"), "load_h3"),
+    "minimax": (("ApplyMiniMaxH3ControlLatent",), "load_h3"),
     "flux": ((), "load_flux"),
     "wan": ((), "load_wan"),
     "qwen": ((), "load_qwen_image"),
@@ -58,6 +58,8 @@ def managed_source(output: Path, pack: str = "minimax") -> None:
     output.mkdir()
     shutil.copytree(source / "src", output / "src", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(source / "locales", output / "locales")
+    if (source / "templates").is_dir():
+        shutil.copytree(source / "templates", output / "templates")
     if additional:
         english = output / "locales/en.json"
         locale = json.loads(english.read_bytes())
@@ -123,6 +125,11 @@ def build(output: Path) -> None:
                 requirements.extend(manifest["requires"])
                 if name == "minimax":
                     requirements.append(versions["models"])
+                    # Its template uses nodes outside the restricted native interface.
+                    del manifest["templates"]
+                    del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][
+                        "templates"
+                    ]
                 if name == "conditioning":
                     # Only the Torch reference-conditioning nodes use the latent pack.
                     del manifest["dependencies"]
