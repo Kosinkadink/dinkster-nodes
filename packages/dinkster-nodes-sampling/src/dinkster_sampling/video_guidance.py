@@ -7,21 +7,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from dinkster_api.v1 import (
-    CORE_FLOAT,
-    MODEL_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
+    Section,
     with_identity_replacement,
 )
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
 
 def _schema(node_type: str, display_name: str) -> NodeSchema:
@@ -29,17 +24,23 @@ def _schema(node_type: str, display_name: str) -> NodeSchema:
         node_type=node_type,
         display_name=display_name,
         category="model/sampling/guiders",
-        inputs=(
-            InputSpec("model", _MODEL),
-            InputSpec(
-                "min_cfg",
-                _FLOAT,
-                default=1.0,
-                advanced=True,
-                widget=NumberWidget(min=0.0, max=100.0, step=0.5, round=0.01),
+        body=(
+            Input("model", _MODEL),
+            Section(
+                "advanced",
+                label="Advanced",
+                collapsed=True,
+                rows=(
+                    Input(
+                        "min_cfg",
+                        _FLOAT,
+                        default=1.0,
+                        widget=NumberWidget(min=0.0, max=100.0, step=0.5, precision=2),
+                    ),
+                ),
             ),
+            Output("MODEL", _MODEL),
         ),
-        outputs=(OutputSpec("MODEL", _MODEL),),
     )
 
 

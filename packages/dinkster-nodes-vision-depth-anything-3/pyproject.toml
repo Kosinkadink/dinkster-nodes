@@ -1,12 +1,13 @@
 [project]
 name = "dinkster-vision-depth-anything-3"
-version = "0.0.7"
+version = "0.0.10"
 description = "ComfyUI-origin vision-depth-anything-3 nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.23.dev1865,!=0.0.23,<0.1",
     "torch",
     "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.18,<1",
 ]
 
 [build-system]
@@ -20,3 +21,6 @@ packages = ["src/dinkster_vision_depth_anything_3"]
 [tool.hatch.build.targets.wheel.force-include]
 "dinkster-pack.toml" = "dinkster_vision_depth_anything_3/dinkster-pack.toml"
 "locales" = "dinkster_vision_depth_anything_3/locales"
+
+[tool.uv.sources]
+dinkster-pack-helpers = { workspace = true }

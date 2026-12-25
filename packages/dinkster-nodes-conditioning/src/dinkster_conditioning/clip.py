@@ -15,16 +15,17 @@ from dinkster_api.v1 import (
     CORE_STRING,
     IMAGE_TYPE,
     ComboWidget,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    StringWidget,
+    Output,
+    Section,
     TypeExpr,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class CLIPTextEncode(Node):
@@ -49,29 +50,28 @@ class CLIPTextEncode(Node):
                     "Encodes a text prompt using a CLIP model into an embedding that can be "
                     "used to guide the diffusion model towards generating specific images."
                 ),
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "text",
                         TypeExpr.concrete(CORE_STRING),
-                        doc="The text to be encoded.",
-                        widget=StringWidget(multiline=True, dynamic_prompts=True),
+                        tooltip="The text to be encoded.",
+                        widget=EMBEDDING_PROMPT,
                     ),
-                    InputSpec(
+                    Input(
                         "clip",
                         TypeExpr.concrete(CLIP_TYPE),
-                        doc="The CLIP model used for encoding the text.",
+                        tooltip="The CLIP model used for encoding the text.",
                     ),
-                ),
-                outputs=(
-                    OutputSpec(
+                    Output(
                         "CONDITIONING",
                         TypeExpr.concrete(CONDITIONING_TYPE),
-                        doc=(
+                        tooltip=(
                             "A conditioning containing the embedded text used to guide "
                             "the diffusion model towards generating specific images."
                         ),
                     ),
                 ),
+                occupies=("gpu",),
             ),
             "CLIPTextEncode",
         )
@@ -96,17 +96,23 @@ class CLIPSetLastLayer(Node):
                 node_type="dinkster.conditioning.clip_set_last_layer",
                 display_name="CLIP Set Last Layer",
                 category="model/conditioning",
-                inputs=(
-                    InputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
-                    InputSpec(
-                        "stop_at_clip_layer",
-                        TypeExpr.concrete(CORE_INT),
-                        default=-1,
-                        widget=NumberWidget(min=-24, max=-1, step=1),
-                        advanced=True,
+                body=(
+                    Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Input(
+                                "stop_at_clip_layer",
+                                TypeExpr.concrete(CORE_INT),
+                                default=-1,
+                                widget=NumberWidget(min=-24, max=-1, step=1),
+                            ),
+                        ),
                     ),
+                    Output("CLIP", TypeExpr.concrete(CLIP_TYPE)),
                 ),
-                outputs=(OutputSpec("CLIP", TypeExpr.concrete(CLIP_TYPE)),),
             ),
             "CLIPSetLastLayer",
         )
@@ -126,19 +132,18 @@ class CLIPVisionEncode(Node):
                 node_type="dinkster.conditioning.clip_vision_encode",
                 display_name="CLIP Vision Encode",
                 category="model/conditioning",
-                inputs=(
-                    InputSpec("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
-                    InputSpec("image", TypeExpr.concrete(IMAGE_TYPE)),
-                    InputSpec(
+                body=(
+                    Input("clip_vision", TypeExpr.concrete(CLIP_VISION_TYPE)),
+                    Input("image", TypeExpr.concrete(IMAGE_TYPE)),
+                    Input(
                         "crop",
                         TypeExpr.concrete(CORE_COMBO),
                         default="center",
                         widget=ComboWidget(("center", "none")),
                     ),
+                    Output("CLIP_VISION_OUTPUT", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)),
                 ),
-                outputs=(
-                    OutputSpec("CLIP_VISION_OUTPUT", TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)),
-                ),
+                occupies=("gpu",),
             ),
             "CLIPVisionEncode",
         )

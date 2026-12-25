@@ -6,18 +6,15 @@ from typing import Any
 
 from dinkster_api.v1 import (
     AUDIO_ENCODER_OUTPUT_TYPE,
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_INT,
     IMAGE_TYPE,
     LATENT_TYPE,
     MASK_TYPE,
     VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
@@ -26,12 +23,10 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_VISION = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _VISION
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 
 class WanDancerVideo(Node):
@@ -40,65 +35,62 @@ class WanDancerVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_dancer_video",
             category="model/conditioning/wan/dancer",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", TypeExpr.concrete(VAE_TYPE)),
-                InputSpec(
-                    "width", _INT, default=480, widget=NumberWidget(min=16, max=16384, step=16)
-                ),
-                InputSpec(
-                    "height", _INT, default=832, widget=NumberWidget(min=16, max=16384, step=16)
-                ),
-                InputSpec(
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", TypeExpr.concrete(VAE_TYPE)),
+                Input("width", _INT, default=480, widget=NumberWidget(min=16, max=16384, step=16)),
+                Input("height", _INT, default=832, widget=NumberWidget(min=16, max=16384, step=16)),
+                Input(
                     "length",
                     _INT,
                     default=149,
                     widget=NumberWidget(min=1, max=16384, step=4),
-                    doc="The number of frames in the generated video. "
+                    tooltip="The number of frames in the generated video. "
                     "Should stay 149 for WanDancer.",
                 ),
-                InputSpec(
+                Input(
                     "clip_vision_output",
                     _VISION,
                     required=False,
-                    doc="The CLIP vision embeds for the first frame.",
+                    tooltip="The CLIP vision embeds for the first frame.",
                 ),
-                InputSpec(
+                Input(
                     "clip_vision_output_ref",
                     _VISION,
                     required=False,
-                    doc="The CLIP vision embeds for the reference image.",
+                    tooltip="The CLIP vision embeds for the reference image.",
                 ),
-                InputSpec(
+                Input(
                     "start_image",
                     TypeExpr.concrete(IMAGE_TYPE),
                     required=False,
-                    doc="The initial image(s) to be encoded, can be any number of frames.",
+                    tooltip="The initial image(s) to be encoded, can be any number of frames.",
                 ),
-                InputSpec(
+                Input(
                     "mask",
                     TypeExpr.concrete(MASK_TYPE),
                     required=False,
-                    doc="Image conditioning mask for the start image(s). White is kept, black is "
+                    tooltip="Image conditioning mask for the start image(s). White is kept, black "
+                    "is "
                     "generated. Used for the local generations.",
                 ),
-                InputSpec(
+                Input(
                     "audio_encoder_output",
                     TypeExpr.concrete(AUDIO_ENCODER_OUTPUT_TYPE),
                     required=False,
                 ),
-            ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec(
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output(
                     "latent",
                     TypeExpr.concrete(LATENT_TYPE),
-                    display_name="latent",
-                    doc="Empty latent.",
+                    label="latent",
+                    tooltip="Empty latent.",
                 ),
             ),
+            occupies=("gpu",),
+            display_name="WanDancer Video",
         )
         return with_identity_replacement(schema, "WanDancerVideo")
 
@@ -120,12 +112,8 @@ class WanDancerVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         utils = importlib.import_module("dinkster_inference.utils")
-        latent = torch.zeros(
-            [1, 16, ((length - 1) // 4) + 1, height // 8, width // 8],
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(1, 16, length, 4, height, width, 8)
         if start_image is not None:
             start = materialize_image(start_image)
             start = utils.common_upscale(
@@ -138,7 +126,7 @@ class WanDancerVideo(Node):
             encoded = vae.encode(image[:, :, :, :3])
             if mask is None:
                 concat_mask = torch.ones(
-                    (1, 1, latent.shape[2], encoded.shape[-2], encoded.shape[-1]),
+                    (1, 1, latent["frame_count_latent"], encoded.shape[-2], encoded.shape[-1]),
                     device=start.device,
                     dtype=start.dtype,
                 )
@@ -180,4 +168,4 @@ class WanDancerVideo(Node):
             }
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=latent)

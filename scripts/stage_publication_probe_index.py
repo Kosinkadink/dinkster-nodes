@@ -88,6 +88,8 @@ def stage_index(sources: Path, output: Path, *, engine: Path | None = None) -> d
         package, wheel = item
         parts = urlsplit(wheel["url"])
         name = unquote(parts.path.rsplit("/", 1)[-1])
+        if not name.endswith(".whl") or "/" in name or "\\" in name:
+            raise ValueError(f"expected a probe wheel for {package}")
         destination = output / name
         if parts.scheme == "file":
             source = Path(url2pathname(parts.path)).resolve()
@@ -113,7 +115,12 @@ def stage_index(sources: Path, output: Path, *, engine: Path | None = None) -> d
             size = destination.stat().st_size
         return {"package": package, "filename": name, "sha256": digest, "size": size}
 
-    items = [(p["name"], w) for p in resolution.get("packages", []) for w in p["wheels"]]
+    # pylock records direct wheel requirements as a single archive.
+    items = [
+        (p["name"], w)
+        for p in resolution["packages"]
+        for w in ([p["archive"]] if "archive" in p else p["wheels"])
+    ]
     with ThreadPoolExecutor(max_workers=4) as pool:
         rows = list(pool.map(acquire, items))
     pages: dict[str, list[str]] = {}

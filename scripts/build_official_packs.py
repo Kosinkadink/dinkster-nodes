@@ -143,6 +143,8 @@ def build(
         manifests_by_name = {manifest.name: manifest for _, manifest in manifests}
         requirements_by_name: dict[str, tuple[str, ...]] = {}
         for _, manifest in manifests:
+            if packs and manifest.name not in packs:
+                continue
             pending = [manifest]
             included: set[str] = set()
             requirements = []

@@ -8,46 +8,180 @@ import re
 import subprocess
 import tempfile
 import tomllib
+from dataclasses import dataclass
+from graphlib import TopologicalSorter
 from pathlib import Path, PurePosixPath
 
 from dinkster_registry import validate_version
 from dinkster_schema import validate_name
 from dinkster_workers import load_manifest
+from dinkster_workers.manifest import PackDependency
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from scripts.build_official_packs import is_official_pack_manifest, official_library
 
 
-def publication_selection(root: Path, before: str) -> tuple[str, ...]:
-    """Engine dependency and publication changes require checking every official pack."""
+@dataclass(frozen=True)
+class PublicationPlan:
+    releases: tuple[tuple[str, ...], ...]
+    validation: tuple[str, ...]
+
+
+def _shared_inputs(
+    root: Path, before: str, head: str, projects: dict[str, tuple[str, str]]
+) -> bool:
+    if before == "0" * 40:
+        return True
+    changed = (
+        subprocess.check_output(
+            ["git", "-C", str(root), "diff", "--no-renames", "--name-only", "-z", before, head]
+        )
+        .decode()
+        .split("\0")
+    )
+    bumps = {}
+    for path in changed:
+        if path in {"pyproject.toml", ".github/workflows/ci.yml"} or path.startswith("scripts/"):
+            return True
+        if (
+            is_official_pack_manifest(PurePosixPath(path))
+            and path.rsplit("/", 1)[0] not in projects
+        ):
+            return True
+        if not (path.startswith("packages/") and path.endswith("/pyproject.toml")):
+            continue
+        directory = path.rsplit("/", 1)[0]
+        if directory not in projects:
+            return True
+        name, version = projects[directory]
+        try:
+            old, new = [
+                tomllib.loads(
+                    subprocess.check_output(
+                        ["git", "-C", str(root), "show", f"{rev}:{path}"]
+                    ).decode()
+                )
+                for rev in (before, head)
+            ]
+            previous = old["project"]["version"]
+            old["project"]["version"] = version
+        except (subprocess.CalledProcessError, KeyError):
+            return True
+        if old != new or new["project"]["name"] != name:
+            return True
+        bumps[(name, directory, previous)] = version
+    if "uv.lock" not in changed:
+        return False
+    try:
+        old_lock, new_lock = [
+            tomllib.loads(
+                subprocess.check_output(["git", "-C", str(root), "show", f"{rev}:uv.lock"]).decode()
+            )
+            for rev in (before, head)
+        ]
+    except subprocess.CalledProcessError:
+        return True
+    for row in old_lock.get("package", []):
+        key = (row["name"], row["source"].get("editable"), row.get("version"))
+        if key in bumps:
+            row["version"] = bumps[key]
+    return old_lock != new_lock
+
+
+@dataclass(frozen=True)
+class CandidateGroups:
+    releases: tuple[tuple[str, ...], ...]
+    shared: bool
+    versions: dict[str, str]
+    dependencies: dict[str, list[PackDependency]]
+
+    def plan(self, pack: str | None = None) -> PublicationPlan:
+        groups = self.releases
+        if pack is not None:
+            groups = tuple(group for group in groups if pack in group)
+            if not groups:
+                raise ValueError(f"{pack} is not a changed release candidate")
+        impacted = {name for group in groups for name in group}
+        if self.shared:
+            impacted = set(self.versions)
+        else:
+            # Expand consumers first. Two consumers sharing a provider are independent.
+            while (
+                consumers := {
+                    name
+                    for name, deps in self.dependencies.items()
+                    if any(d.pack in impacted for d in deps)
+                }
+                - impacted
+            ):
+                impacted.update(consumers)
+        pending = sorted(impacted)
+        graph: dict[str, list[str]] = {}
+        while pending:
+            name = pending.pop()
+            if name in graph:
+                continue
+            graph[name] = []
+            for dep in self.dependencies[name]:
+                provider = self.versions.get(dep.pack)
+                if provider is None or not dep.accepts(provider):
+                    raise ValueError(
+                        f"{name} requires {dep.pack}{dep.version}; "
+                        f"found {provider or 'no matching pack'}"
+                    )
+                graph[name].append(dep.pack)
+                pending.append(dep.pack)
+        TopologicalSorter(graph).prepare()
+        return PublicationPlan(groups, tuple(sorted(graph)))
+
+
+def candidate_groups(root: Path, before: str) -> CandidateGroups:
+    """Read the complete catalog before resolving dependencies within each group."""
     if re.fullmatch(r"[0-9a-f]{40}", before) is None:
         raise ValueError("publication base must be a full Git commit identity")
-    if before == "0" * 40:
-        return select_packs(root, before=before)
-    changed = subprocess.check_output(
-        ["git", "-C", str(root), "diff", "--name-only", before, "HEAD"], text=True
-    ).splitlines()
-    engine_changed = any(
-        path in {"pyproject.toml", "uv.lock"}
-        or path.startswith("packages/")
-        and path.endswith("/pyproject.toml")
-        for path in changed
+    head, tracked, packs, libraries, dependencies = _catalog(root)
+    # A new branch has no release delta. Inventory and validation still cover everything.
+    changed = (
+        set()
+        if before == "0" * 40
+        else set(_changed(root, before, head, tracked, packs, libraries, True, False))
     )
-    publication_changed = any(
-        path == ".github/workflows/ci.yml"
-        or path
-        in {
-            "scripts/select_official_packs.py",
-            "scripts/prepare_official_publication.py",
-            "scripts/build_release_pack_locks.py",
-            "scripts/build_official_packs.py",
-            "scripts/publish_official_packs.py",
-            "scripts/check_disposable_publication.py",
-            "scripts/check_publication_controls.py",
-            "scripts/stage_publication_probe_index.py",
-        }
-        for path in changed
+    versions = {name: info[2] for name, info in packs.items()}
+    projects = {str(directory): (name, version) for name, (directory, _, version) in packs.items()}
+    # Form independent units before checking providers, so a broken unit can be held back.
+    links = {}
+    for name in sorted(changed):
+        # An unchanged intermediary still binds changed consumers to changed providers.
+        providers: set[str] = set()
+        pending = [name]
+        while pending:
+            for dep in dependencies.get(pending.pop(), ()):
+                if dep.pack not in providers:
+                    providers.add(dep.pack)
+                    pending.append(dep.pack)
+        links[name] = sorted(providers & changed)
+    groups: list[list[str]] = []
+    for name in TopologicalSorter(links).static_order():
+        coupled = [group for group in groups if set(group).intersection(links[name])]
+        groups = [group for group in groups if group not in coupled]
+        groups.append([provider for group in coupled for provider in group] + [name])
+    shared = bool(changed & libraries) or _shared_inputs(root, before, head, projects)
+    return CandidateGroups(tuple(sorted(map(tuple, groups))), shared, versions, dependencies)
+
+
+def publication_plan(root: Path, before: str, *, pack: str | None = None) -> PublicationPlan:
+    return candidate_groups(root, before).plan(pack)
+
+
+def publication_selection(root: Path, before: str) -> tuple[str, ...]:
+    return tuple(
+        sorted(name for group in publication_plan(root, before).releases for name in group)
     )
-    return select_packs(root, before="0" * 40 if engine_changed or publication_changed else before)
+
+
+def validation_selection(root: Path, before: str) -> tuple[str, ...]:
+    return publication_plan(root, before).validation
 
 
 def select_packs(
@@ -66,46 +200,7 @@ def select_packs(
         raise ValueError("version changes require a push base")
     if before is not None and re.fullmatch(r"[0-9a-f]{40}", before) is None:
         raise ValueError("push base must be a full Git commit identity")
-    head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
-    tracked = (
-        subprocess.check_output(
-            ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z", head, "--", "packages"]
-        )
-        .decode()
-        .split("\0")
-    )
-    vision = PurePosixPath("packages/dinkster-nodes-vision")
-    packs = {}
-    libraries = set()
-    with tempfile.TemporaryDirectory(prefix="official-pack-selection-") as directory:
-        manifest_path = Path(directory) / "dinkster-pack.toml"
-        for name in tracked:
-            path = PurePosixPath(name)
-            if path.name == "pyproject.toml" and len(path.parts) == 3:
-                project = tomllib.loads(
-                    subprocess.check_output(
-                        ["git", "-C", str(root), "show", f"{head}:{name}"]
-                    ).decode("utf-8")
-                )
-                if identity := official_library(project):
-                    library, version = identity
-                    if f"{path.parent}/dinkster-pack.toml" in tracked or library in packs:
-                        raise ValueError("official library duplicates a pack identity")
-                    libraries.add(library)
-                    packs[library] = (path.parent, path.parent, version)
-                continue
-            if not is_official_pack_manifest(path):
-                continue
-            manifest_path.write_bytes(
-                subprocess.check_output(["git", "-C", str(root), "show", f"{head}:{name}"])
-            )
-            manifest = load_manifest(manifest_path)
-            if manifest.compatibility is None or manifest.publisher != "dinkster":
-                raise ValueError(f"official pack {manifest.name} lacks publication declarations")
-            if manifest.name in packs:
-                raise ValueError(f"duplicate official pack identity: {manifest.name}")
-            source = vision / "src" / manifest.nodes_entry.partition(":")[0].replace(".", "/")
-            packs[manifest.name] = (path.parent, source, manifest.compatibility.version)
+    head, tracked, packs, libraries, _ = _catalog(root)
     if unpublished_at is not None:
         published = published_versions(unpublished_at, set(packs))
         return tuple(
@@ -120,6 +215,94 @@ def select_packs(
         if not selected:
             raise ValueError("pack tag must name an official id and its declared version")
         return tuple(selected)
+    assert before is not None
+    return _changed(
+        root, before, head, tracked, packs, libraries, exclude_tests, version_changes_only
+    )
+
+
+def _catalog(root: Path):
+    head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    tracked = (
+        subprocess.check_output(
+            ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z", head, "--", "packages"]
+        )
+        .decode()
+        .split("\0")
+    )
+    vision = PurePosixPath("packages/dinkster-nodes-vision")
+    packs = {}
+    libraries = set()
+    dependencies: dict[str, list[PackDependency]] = {}
+    requirements = {}
+    projects = {}
+    with tempfile.TemporaryDirectory(prefix="official-pack-selection-") as directory:
+        manifest_path = Path(directory) / "dinkster-pack.toml"
+        for name in tracked:
+            path = PurePosixPath(name)
+            if path.name == "pyproject.toml" and len(path.parts) == 3:
+                project = tomllib.loads(
+                    subprocess.check_output(
+                        ["git", "-C", str(root), "show", f"{head}:{name}"]
+                    ).decode("utf-8")
+                )
+                if (
+                    is_official_pack_manifest(path.with_name("dinkster-pack.toml"))
+                    and path.parent != vision
+                ):
+                    projects[path.parent] = (
+                        project["project"]["name"],
+                        project["project"]["version"],
+                    )
+                if identity := official_library(project):
+                    library, version = identity
+                    if f"{path.parent}/dinkster-pack.toml" in tracked or library in packs:
+                        raise ValueError("official library duplicates a pack identity")
+                    libraries.add(library)
+                    packs[library] = (path.parent, path.parent, version)
+                    dependencies[library] = []
+                    requirements[library] = project["project"].get("dependencies", [])
+                continue
+            if not is_official_pack_manifest(path):
+                continue
+            manifest_path.write_bytes(
+                subprocess.check_output(["git", "-C", str(root), "show", f"{head}:{name}"])
+            )
+            manifest = load_manifest(manifest_path)
+            if manifest.compatibility is None or manifest.publisher != "dinkster":
+                raise ValueError(f"official pack {manifest.name} lacks publication declarations")
+            if manifest.name in packs:
+                raise ValueError(f"duplicate official pack identity: {manifest.name}")
+            source = vision / "src" / manifest.nodes_entry.partition(":")[0].replace(".", "/")
+            packs[manifest.name] = (path.parent, source, manifest.compatibility.version)
+            dependencies[manifest.name] = list(manifest.dependencies)
+            requirements[manifest.name] = manifest.requires
+    identities = {
+        directory: (name, version)
+        for name, (directory, _, version) in packs.items()
+        if name not in libraries and directory.parent != vision
+    }
+    if identities != projects:
+        raise ValueError("official pack manifest and project identities differ")
+    for name, values in requirements.items():
+        for requirement in map(Requirement, values):
+            provider = canonicalize_name(requirement.name)
+            if provider in libraries or provider == "dinkster-pack-helpers":
+                dependencies[name].append(PackDependency(provider, str(requirement.specifier)))
+    return head, tracked, packs, libraries, dependencies
+
+
+def _changed(
+    root: Path,
+    before: str,
+    head: str,
+    tracked: list[str],
+    packs: dict[str, tuple[PurePosixPath, PurePosixPath, str]],
+    libraries: set[str],
+    exclude_tests: bool,
+    version_changes_only: bool,
+) -> tuple[str, ...]:
+    vision = PurePosixPath("packages/dinkster-nodes-vision")
     if before == "0" * 40:
         changed = tracked
     else:
@@ -266,8 +449,11 @@ if __name__ == "__main__":
     selection.add_argument("--before")
     selection.add_argument("--tag")
     args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
     print(
         json.dumps(
-            select_packs(Path(__file__).resolve().parents[1], before=args.before, tag=args.tag)
+            publication_selection(root, args.before)
+            if args.before is not None
+            else select_packs(root, tag=args.tag)
         )
     )

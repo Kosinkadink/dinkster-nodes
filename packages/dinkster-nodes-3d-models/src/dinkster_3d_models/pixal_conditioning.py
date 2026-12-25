@@ -13,16 +13,17 @@ from dinkster_api.v1 import (
     CONDITIONING_TYPE,
     CORE_FLOAT,
     IMAGE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
     initialize_inference_process,
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.batch_resize import match_batch_counts
 
 _VIEW_AZIMUTHS = {"front": 0.0, "left": 90.0, "back": 180.0, "right": 270.0}
 
@@ -185,31 +186,33 @@ class Pixal3DConditioning(Node):
             node_type="dinkster.3d.models.pixal3_d_conditioning",
             display_name="Pixal3D Conditioning",
             category="model/conditioning/trellis",
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "clip_vision_model",
                     TypeExpr.concrete(CLIP_VISION_TYPE),
-                    doc="DINOv3 ViT-L/16 ClipVision.",
+                    tooltip="DINOv3 ViT-L/16 ClipVision.",
                 ),
-                InputSpec(
+                Input(
                     "image",
                     TypeExpr.concrete(IMAGE_TYPE),
-                    doc="Preprocessed image from ImageCropToMask (pad_factor=1.1 for Pixal3D).",
+                    tooltip="Preprocessed image from the Crop node set by a mask "
+                    "(grow=1.1 for Pixal3D).",
                 ),
-                InputSpec(
+                Input(
                     "camera_angle_x",
                     TypeExpr.concrete(CORE_FLOAT),
-                    display_name="fov",
+                    label="fov",
                     default=49.13,
                     widget=NumberWidget(min=1.0, max=170.0, step=0.01),
-                    doc=(
+                    tooltip=(
                         "Horizontal FOV in degrees. Wire a MoGeGeometryToFOV "
                         "(axis='horizontal', unit='degrees') for a per-image FoV "
                         "(matches upstream default)."
                     ),
                 ),
+                Output("positive", conditioning),
+                Output("negative", conditioning),
             ),
-            outputs=(OutputSpec("positive", conditioning), OutputSpec("negative", conditioning)),
         )
         return with_identity_replacement(schema, "Pixal3DConditioning")
 
@@ -242,29 +245,29 @@ class Pixal3DMultiViewConditioning(Node):
             node_type="dinkster.3d.models.pixal3_d_multi_view_conditioning",
             display_name="Pixal3D Multi-View Conditioning",
             category="model/conditioning/trellis",
-            inputs=(
-                InputSpec(
+            body=(
+                Input(
                     "clip_vision_model",
                     TypeExpr.concrete(CLIP_VISION_TYPE),
-                    doc="DINOv3 ViT-L/16 ClipVision with bundled NAF weights.",
+                    tooltip="DINOv3 ViT-L/16 ClipVision with bundled NAF weights.",
                 ),
-                InputSpec(
+                Input(
                     "fov",
                     TypeExpr.concrete(CORE_FLOAT),
                     default=20.0,
-                    widget=NumberWidget(min=1.0, max=170.0, step=0.01, round=False),
-                    doc=(
+                    widget=NumberWidget(min=1.0, max=170.0, step=0.01),
+                    tooltip=(
                         "Horizontal FOV in degrees of the views as framed: 20 for rig renders "
                         "and most multi-view generators, or MoGeGeometryToFOV on one of the "
                         "views for photos."
                     ),
                 ),
                 *(
-                    InputSpec(
+                    Input(
                         name,
                         TypeExpr.concrete(IMAGE_TYPE),
                         required=False,
-                        doc=(
+                        tooltip=(
                             f"Square view of the object's {name} side, with alpha or on a black "
                             "background, framed like the rig: the object spans about 1/1.1 of "
                             "the frame at its widest, the same scale in every view. The first "
@@ -274,8 +277,9 @@ class Pixal3DMultiViewConditioning(Node):
                     )
                     for name in _VIEW_AZIMUTHS
                 ),
+                Output("positive", conditioning),
+                Output("negative", conditioning),
             ),
-            outputs=(OutputSpec("positive", conditioning), OutputSpec("negative", conditioning)),
         )
         return with_identity_replacement(schema, "Pixal3DMultiViewConditioning")
 
@@ -302,6 +306,9 @@ class Pixal3DMultiViewConditioning(Node):
         if not names:
             raise ValueError("Pixal3DMultiViewConditioning needs at least one view")
         batch_size, num_views = views[names[0]].shape[0], len(names)
+        views = dict(
+            zip(names, match_batch_counts(list(views.values()), count=batch_size), strict=True)
+        )
         if names[0] != "front":
             logging.warning(
                 "Pixal3DMultiViewConditioning: no front view, the mesh will be posed with "
@@ -311,7 +318,7 @@ class Pixal3DMultiViewConditioning(Node):
         items: list[Any] = []
         for batch in range(batch_size):
             for name in names:
-                view = views[name][batch % views[name].shape[0]][None]
+                view = views[name][batch : batch + 1]
                 if view.shape[-1] == 4:
                     view = view[..., :3] * view[..., 3:4]
                 if view.shape[1:3] != (1024, 1024):

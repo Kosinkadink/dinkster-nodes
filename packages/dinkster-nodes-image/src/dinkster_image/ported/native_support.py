@@ -8,6 +8,7 @@ from typing import Literal
 
 import numpy as np
 from dinkster_api.v1 import IMAGE_WORKING_SET_LIMIT_BYTES
+from dinkster_pack_helpers.batch_resize import match_image_channels
 from PIL import Image
 
 MAX_IMAGE_BYTES = IMAGE_WORKING_SET_LIMIT_BYTES
@@ -37,10 +38,9 @@ def check_output_size(shape: tuple[int, ...]) -> None:
 
 def image_array(image: object, *, subject: str = "image") -> np.ndarray:
     array = np.asarray(image, dtype=np.float32)
-    if array.ndim != 4 or array.shape[0] < 1 or array.shape[3] not in (1, 3, 4):
-        raise ValueError(
-            f"{subject} must have BHWC shape with 1, 3, or 4 channels, got {array.shape}"
-        )
+    array = match_image_channels([array], kind="preserve", node=subject)[0]
+    if array.shape[0] < 1:
+        raise ValueError(f"{subject} must contain at least one picture")
     if array.shape[1] < 1 or array.shape[2] < 1:
         raise ValueError(f"{subject} dimensions must be non-zero, got {array.shape}")
     return np.ascontiguousarray(array)

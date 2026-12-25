@@ -1,7 +1,8 @@
 [pack]
+requires = ["dinkster-pack-helpers>=0.0.18,<1"]
 name = "dinkster-text"
-version = "0.0.6"
-engine = ">=0.0.3,<0.1"
+version = "0.0.9"
+engine = ">=0.0.23.dev1865,!=0.0.23,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.text"]
 
@@ -13,3 +14,4 @@ api = "dinkster-api/v1"
 
 [pack.entry]
 nodes = "dinkster_text:NODES"
+types = "dinkster_text:register_types"

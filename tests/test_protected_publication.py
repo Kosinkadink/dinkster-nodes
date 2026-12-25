@@ -1,0 +1,415 @@
+"""Run the dormant publisher against an isolated Git range and a loopback registry."""
+
+import hashlib
+import json
+import shutil
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from dinkster_registry import Lockfile, artifact_digest
+from dinkster_supervisor.environment_state import content_digest
+
+from dinkster.registries import NamedRegistry, RegistryPublishError
+from scripts import protected_publication as publisher
+from scripts.check_native_candidates import native_evidence
+from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
+from tests.registry_fixtures import _serve_artifacts
+from tests.test_library_publication import _engine_and_base
+
+OTHER = "dinkster-other"
+
+
+def _range(root: Path, inputs: Path, independent: bool) -> tuple[str, str]:
+    def git(*args: str, data: bytes | None = None) -> str:
+        return subprocess.check_output(["git", *args], cwd=root, input=data).decode().strip()
+
+    # CI checkouts are shallow. Reuse their identity headers in two private fixture objects.
+    headers = subprocess.check_output(["git", "cat-file", "commit", "HEAD"]).split(b"\n\n")[0]
+    identity = b"\n".join(
+        line for line in headers.splitlines() if line.startswith((b"author ", b"committer "))
+    )
+    root.mkdir()
+    git("init", "-q")
+    library = root / "packages/helpers"
+    shutil.copytree(inputs / "library", library)
+    with (library / "pyproject.toml").open("a") as stream:
+        stream.write("\n[tool.dinkster]\nofficial-library = true\n")
+    consumer = root / "packages/dinkster-nodes-consumer"
+    shutil.copytree(inputs / "pack", consumer)
+    (consumer / "pyproject.toml").write_text(f'[project]\nname = "{CONSUMER}"\nversion = "0.0.1"\n')
+    sibling = root / "packages/dinkster-nodes-other"
+    if independent:
+        sibling.mkdir()
+        for filename in ("dinkster-pack.toml", "pyproject.toml"):
+            (sibling / filename).write_text(
+                (consumer / filename).read_text().replace(CONSUMER, OTHER)
+            )
+    git("add", ".")
+    head_tree = git("write-tree")
+    for directory in (sibling if independent else library, consumer):
+        (directory / "old.py").touch()
+    git("add", ".")
+    before = git(
+        "hash-object",
+        "-w",
+        "-t",
+        "commit",
+        "--stdin",
+        data=f"tree {git('write-tree')}\n".encode() + identity + b"\n\nbase\n",
+    )
+    head = git(
+        "hash-object",
+        "-w",
+        "-t",
+        "commit",
+        "--stdin",
+        data=f"tree {head_tree}\nparent {before}\n".encode() + identity + b"\n\nhead\n",
+    )
+    git("update-ref", "HEAD", head)
+    return before, head
+
+
+def _bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool):
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    engine, bases = _engine_and_base(tmp_path)
+    root, bundle, journal = (tmp_path / p for p in ("repo", "bundle", "journal"))
+    journal.mkdir()
+    inputs = bundle / "inputs"
+    prepare_fixture(bases, inputs, engine=engine)
+    before, head = _range(root, inputs, independent)
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            dict(
+                repository=dict(full_name=publisher.REPOSITORY),
+                ref=publisher.MAIN,
+                before=before,
+                after=head,
+                created=False,
+                forced=False,
+                deleted=False,
+            )
+        )
+    )
+    for key, value in dict(
+        EVENT_NAME="push",
+        EVENT_PATH=str(event),
+        REF=publisher.MAIN,
+        REF_PROTECTED="true",
+        SHA=head,
+        WORKFLOW_SHA=head,
+        RUN_ID="817",
+        RUN_ATTEMPT="1",
+        REPOSITORY=publisher.REPOSITORY,
+        WORKFLOW_REF=f"{publisher.REPOSITORY}/.github/workflows/ci.yml@{publisher.MAIN}",
+    ).items():
+        monkeypatch.setenv("GITHUB_" + key, value)
+    catalog = inputs / "sources/official-packs.lock"
+    packs = Lockfile.from_record_json(catalog.read_text()).packs
+    catalog.write_text(
+        Lockfile.of(
+            [replace(p, source=f"git:{publisher.REPOSITORY}@{head}") for p in packs]
+        ).record_json()
+    )
+    variant = "linux-cpu"
+    group = bundle / "native" / variant / (CONSUMER if independent else "shared")
+    for name in ("sources", "locks"):
+        shutil.copytree(inputs / name, group / name)
+        shutil.copytree(inputs / name, bundle / "selected" / name)
+    identity = content_digest(engine / "release-manifest.json")
+    base = json.loads((bases / variant / "manifest.json").read_bytes())["id"]
+    (group / "locks/engine.json").write_text(
+        json.dumps(
+            dict(
+                packSourceCommit=head,
+                engineRelease=identity,
+                engineVersion="0.0.4.dev123",
+                engineCommit="c" * 40,
+                variant=variant,
+                baseId=base,
+            )
+        )
+    )
+    order = [HELPER, CONSUMER]
+    pending = [CONSUMER] if independent else order
+    row = dict(
+        directory=group.name,
+        releases=[pending],
+        validation=sorted(order),
+        **native_evidence(variant, catalog, tuple((group / "locks").glob("*.pack-lock.json"))),
+    )
+    report = group.parent / "results.json"
+    rows: list[dict] = [row]
+    if independent:
+        rows.append(
+            dict(
+                directory=OTHER,
+                releases=[[OTHER]],
+                validation=sorted([HELPER, OTHER]),
+                error=(
+                    f"pack {OTHER} dependency conflict: error: "
+                    "No solution found when resolving dependencies\n"
+                    "  cause: you require numpy<1 and numpy>=1.26, which are incompatible"
+                ),
+            )
+        )
+    report.write_text(json.dumps(rows))
+    checks = dict(
+        validation=sorted(order),
+        unpublished=pending,
+        providers="pass",
+        preflight="pass",
+        scanner="pass",
+        installed="pass",
+    )
+    gates = dict(
+        head=head,
+        before=before,
+        engineRelease=identity,
+        shared=dict(sources="pass", contracts="pass", tests="pass"),
+        native={variant: content_digest(report)},
+        groups={group.name: checks},
+    )
+    (bundle / "gates.json").write_text(json.dumps(gates))
+    previous = (
+        {HELPER: "0.0.1", CONSUMER: None, OTHER: None} if independent else dict.fromkeys(order)
+    )
+    (bundle / "previous.json").write_text(json.dumps(previous))
+    for job in ("disposable-registry-image", "disposable-probe-inputs"):
+        (bundle / job).mkdir()
+        (bundle / job / "stage").write_text(job)
+    return root, bundle, journal, report, gates, rows
+
+
+def _needs(bundle: Path, independent: bool) -> dict:
+    needs = {}
+
+    def emit(job, *paths, packs=(), conflict=False):
+        proof = publisher.job_proof(
+            job,
+            *(publisher.qualification_digest(bundle / path) for path in paths),
+            packs=packs,
+            conflict=conflict,
+        )
+        needs[job] = dict(result="failure" if conflict else "success", outputs=proof)
+
+    emit("checks")
+    for suite in ("root", "packages"):
+        for shard in (1, 2):
+            emit(f"tests/{suite}/{shard}")
+    for platform in ("macos", "windows"):
+        emit(f"native-publication-contracts/{platform}-latest")
+    emit("published-inputs", "inputs")
+    for job in ("disposable-registry-image", "disposable-probe-inputs"):
+        emit(job, "inputs", job)
+    emit("native-pack-locks/linux-cpu", "inputs", "native/linux-cpu", conflict=independent)
+    emit("admission-prepare", "")
+    emit("admission/1", "", packs=(CONSUMER,))
+    emit("disposable-publication", "")
+    return needs
+
+
+def _registry(inputs: Path):
+    variant = "linux-cpu"
+    base = json.loads((inputs / "bases" / variant / "manifest.json").read_bytes())["id"]
+    files = {}
+    submissions = []
+    active = []
+    files["/static/packs/index.json"] = lambda: json.dumps(
+        dict(schemaVersion=2, items=active)
+    ).encode()
+
+    def activate(name: str) -> None:
+        path = f"/v1/packs/{name}/versions/0.0.1"
+        archive = inputs / "sources" / f"{name.replace('-', '_')}-0.0.1-py3-none-any.whl"
+        data = archive.read_bytes()
+        digest = artifact_digest(data)
+        sha = hashlib.sha256(data).hexdigest()
+        wheel_url = f"wheels/{sha}/{archive.name}"
+        files["/static/" + wheel_url] = data
+        lock = json.loads(
+            (inputs / "locks" / f"{name}-0.0.1-{variant}.pack-lock.json").read_bytes()
+        )
+        body = json.dumps(lock, sort_keys=True, separators=(",", ":")).encode()
+        binding = dict(
+            baseId=base, artifactDigest=digest, digest=artifact_digest(body), size=len(body)
+        )
+        url = path + "/locks/" + variant
+        files[url + "?baseId=" + base.replace(":", "%3A")] = body
+        files[path] = json.dumps(
+            dict(
+                state="active",
+                packName=name,
+                version="0.0.1",
+                publishedBy=dict(principalId="dinkster"),
+                artifact=dict(digest=digest, size=len(data)),
+                installLocks={variant: dict(binding, url=url)},
+            )
+        ).encode()
+        static_url = f"locks/blake3/{artifact_digest(body)[7:]}.json"
+        files["/static/" + static_url] = body
+        item = dict(
+            name=name,
+            publisher="dinkster",
+            version="0.0.1",
+            library=name == HELPER,
+            wheels=[
+                dict(
+                    filename=archive.name,
+                    size=len(data),
+                    sha256=sha,
+                    digest=digest,
+                    url=wheel_url,
+                    tags=["py3-none-any"],
+                )
+            ],
+            installLocks={variant: dict(binding, url=static_url)},
+        )
+        index = f"packs/{name}/index.json"
+        files["/static/" + index] = json.dumps(
+            dict(schemaVersion=2, name=name, items=[item])
+        ).encode()
+        active.append(
+            dict(
+                name=name,
+                publisher="dinkster",
+                library=name == HELPER,
+                latestVersion="0.0.1",
+                url=index,
+            )
+        )
+
+    def submit(name: str) -> bytes:
+        submissions.append(name)
+        if name == HELPER:
+            return b"{}"  # The response was lost after the registry received the request.
+        activate(name)
+        return b'{"status":"queued","candidateId":"second"}'
+
+    for name in (HELPER, CONSUMER):
+        files[f"/v1/publish/{name}/versions/0.0.1"] = lambda name=name: submit(name)
+    return files, submissions, activate
+
+
+@pytest.mark.parametrize(
+    "independent", [False, True], ids=["coupled-recovery", "independent-conflict"]
+)
+def test_protected_main_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool
+) -> None:
+    root, bundle, journal, report, gates, rows = _bundle(tmp_path, monkeypatch, independent)
+    needs = _needs(bundle, independent)
+    files, submissions, activate = _registry(bundle / "inputs")
+    requests = []
+    order = [HELPER, CONSUMER]
+    server = _serve_artifacts(files, requests)
+    registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(publisher, "REGISTRY", registry.endpoint)
+    (journal / "registry").write_text(registry.endpoint)
+
+    def run():
+        return publisher.publish_main(root, bundle, needs, registry, journal)
+
+    try:
+        if independent:
+            valid = report.read_bytes()
+            for error in ("network unavailable", rows[1]["error"].replace(OTHER, HELPER)):
+                report.write_text(json.dumps([rows[0], rows[1] | {"error": error}]))
+                changed = gates | {"native": {"linux-cpu": content_digest(report)}}
+                (bundle / "gates.json").write_text(json.dumps(changed))
+                needs = _needs(bundle, independent)
+                with pytest.raises(ValueError, match="unknown native failure"):
+                    run()
+            assert not requests
+            report.write_bytes(valid)
+            (bundle / "gates.json").write_text(json.dumps(gates))
+            needs = _needs(bundle, independent)
+            with pytest.raises(RegistryPublishError, match="required provider is not active"):
+                run()
+            activate(HELPER)
+            result = run()
+            assert result["failed"] and result["submitted"] == submissions == [CONSUMER]
+            assert not run()["submitted"]
+            return
+        for key, value in (
+            ("EVENT_NAME", "workflow_dispatch"),
+            ("REF", "refs/tags/test"),
+            ("REF_PROTECTED", "false"),
+            ("WORKFLOW_SHA", "f" * 40),
+            ("RUN_ID", "818"),
+            ("RUN_ATTEMPT", "2"),
+        ):
+            with monkeypatch.context() as patch, pytest.raises(ValueError):
+                patch.setenv("GITHUB_" + key, value)
+                run()
+        for job in tuple(needs):
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="missing"):
+                patch.delitem(needs, job)
+                run()
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="contradicts"):
+            patch.setitem(needs["tests/root/1"], "result", "cancelled")
+            run()
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="contradicts"):
+            patch.setitem(needs["native-pack-locks/linux-cpu"], "result", "failure")
+            run()
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+            patch.setitem(needs, "tests/root/1", needs["tests/root/2"])
+            run()
+        with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+            patch.setitem(
+                needs["admission/1"],
+                "outputs",
+                publisher.job_proof(
+                    "admission/1", publisher.qualification_digest(bundle), packs=(OTHER,)
+                ),
+            )
+            run()
+        original = report.read_bytes()
+        report.write_bytes(original + b" ")
+        with pytest.raises(ValueError, match="different run"):
+            run()
+        report.write_bytes(original)
+        with publisher.publication_writer(journal), pytest.raises(FileExistsError):
+            run()
+        assert not requests
+        with pytest.raises(RegistryPublishError, match="malformed receipt"):
+            run()
+        with pytest.raises(RegistryPublishError, match="unconfirmed"):
+            run()
+        with (
+            pytest.raises(RegistryPublishError, match="unconfirmed"),
+            publisher.publication_writer(journal),
+        ):
+            pytest.fail("a different writer entered during recovery")
+        activate(HELPER)
+        static = next(k for k in files if k.startswith("/static/locks/"))
+        with (
+            monkeypatch.context() as patch,
+            pytest.raises(RegistryPublishError, match="static lock differs"),
+        ):
+            patch.setitem(files, static, b"stale")
+            run()
+        assert submissions == [HELPER]
+        intent = journal / "unconfirmed.json"
+        before = intent.read_bytes()
+        preview = publisher.publish_main(root, bundle, needs, None, journal)
+        assert preview["active"] == [HELPER] and preview["remaining"] == [CONSUMER]
+        assert (
+            not preview["submitted"] and intent.read_bytes() == before and submissions == [HELPER]
+        )
+        resumed = run()
+        assert not resumed["failed"] and resumed["submitted"] == [CONSUMER]
+        assert resumed["active"] == order
+        assert (journal / f"{HELPER}-0.0.1.active.json").exists()
+        assert not (journal / "unconfirmed.json").exists()
+        assert not run()["submitted"]
+        confirmed = journal / f"{CONSUMER}-0.0.1.active.json"
+        confirmed.write_text(json.dumps(json.loads(confirmed.read_bytes()) | {"bindings": "drift"}))
+        with pytest.raises(RegistryPublishError, match="confirmed release changed"):
+            run()
+        assert submissions == order and not any(auth for _, auth in requests)
+    finally:
+        server.shutdown()
+        server.server_close()

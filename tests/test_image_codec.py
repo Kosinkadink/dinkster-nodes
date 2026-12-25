@@ -54,7 +54,7 @@ def test_comfy_host_mask_shares_image_bytes_with_mask_rendition() -> None:
     specs = registry.renditions_of(COMFY_MASK_TYPE)
     assert [(s.kind, s.mime, s.default) for s in specs] == [("png", "image/png", True)]
     mask = np.arange(24, dtype=np.float32).reshape(2, 3, 4) / 24
-    rendition = registry.render(registry.wrap(COMFY_MASK_TYPE, mask), "png")
+    rendition = registry.render(registry.wrap(COMFY_MASK_TYPE, mask), "png", {"batch": "0"})
     assert rendition.mime == "image/png"
     assert rendition.data == render_mask_png(mask)
 
@@ -162,7 +162,7 @@ def test_encoded_comfy_image_renders_without_torch() -> None:
         meta=ValueMeta(dict(image_array_meta(array))),
         payload=EncodedPayload(COMFY_IMAGE_TYPE, spec.encode(array), spec.decode),
     )
-    rendition = registry.render(value, "png")
+    rendition = registry.render(value, "png", {"batch": "0"})
     assert (rendition.kind, rendition.mime) == ("png", "image/png")
     assert png_header(rendition.data) == (3, 2, 2)
 

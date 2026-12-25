@@ -8,37 +8,23 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CORE_INT,
-    LATENT_TYPE,
-    MODEL_TYPE,
-    NOISE_TYPE,
-    SIGMAS_TYPE,
-    InputSpec,
+    BooleanWidget,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import NOISE as _NOISE
+from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import to_public, to_runtime
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_MODEL = TypeExpr.concrete(MODEL_TYPE)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_NOISE = TypeExpr.concrete(NOISE_TYPE)
-
-
-_SIGMAS = TypeExpr.concrete(SIGMAS_TYPE)
-
 
 _CATEGORY = "model/sampling/noise"
 
@@ -82,6 +68,11 @@ class _EmptyNoise:
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
 
 
+def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:
+    # Stochastic samplers still use the seed when the initial noise is zero.
+    return _RandomNoise(seed) if add_noise else _EmptyNoise(seed)
+
+
 class RandomNoise(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -89,22 +80,31 @@ class RandomNoise(Node):
             NodeSchema(
                 node_type="dinkster.sampling.random_noise",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec(
+                body=(
+                    Input(
                         "noise_seed",
                         _INT,
                         default=0,
-                        widget=NumberWidget(min=0, max=_MAX_SEED, control_after_generate="fixed"),
+                        widget=NumberWidget(min=0, max=_MAX_SEED),
+                        after_run="fixed",
+                        seed=True,
                     ),
+                    Input(
+                        "add_noise",
+                        _BOOLEAN,
+                        default=True,
+                        widget=BooleanWidget(label_on="on", label_off="off"),
+                    ),
+                    Output("NOISE", _NOISE),
                 ),
-                outputs=(OutputSpec("NOISE", _NOISE),),
+                display_name="Random Noise",
             ),
             "RandomNoise",
         )
 
     @classmethod
-    def execute(cls, *, noise_seed: int) -> Mapping[str, object]:
-        return cls.outputs(NOISE=_RandomNoise(noise_seed))
+    def execute(cls, *, noise_seed: int, add_noise: bool = True) -> Mapping[str, object]:
+        return cls.outputs(NOISE=seeded_noise(noise_seed, add_noise))
 
 
 class DisableNoise(Node):
@@ -115,8 +115,8 @@ class DisableNoise(Node):
                 node_type="dinkster.sampling.disable_noise",
                 search_terms=("zero noise",),
                 category=_CATEGORY,
-                inputs=(),
-                outputs=(OutputSpec("NOISE", _NOISE),),
+                body=(Output("NOISE", _NOISE),),
+                display_name="Disable Noise",
             ),
             "DisableNoise",
         )
@@ -133,13 +133,14 @@ class AddNoise(Node):
             NodeSchema(
                 node_type="dinkster.sampling.add_noise",
                 category=_CATEGORY,
-                inputs=(
-                    InputSpec("model", _MODEL),
-                    InputSpec("noise", _NOISE),
-                    InputSpec("sigmas", _SIGMAS),
-                    InputSpec("latent_image", _LATENT),
+                body=(
+                    Input("model", _MODEL),
+                    Input("noise", _NOISE),
+                    Input("sigmas", _SIGMAS),
+                    Input("latent_image", _LATENT),
+                    Output("LATENT", _LATENT),
                 ),
-                outputs=(OutputSpec("LATENT", _LATENT),),
+                display_name="Add Noise",
             ),
             "AddNoise",
         )

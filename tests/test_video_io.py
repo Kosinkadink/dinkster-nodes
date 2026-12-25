@@ -26,7 +26,6 @@ from dinkster_assets import (
 )
 from dinkster_values import edit_video
 from dinkster_video.video_load import LoadVideo
-from dinkster_video.webm_save import EncodedVideoSpool
 from dinkster_video_runtime import assemble_video, disassemble_video, save_video_stream
 
 pytestmark = pytest.mark.usefixtures("saved_artifact_context")
@@ -197,7 +196,7 @@ def test_indexed_video_over_one_gib_is_admitted_without_copy(
     path_source = video_source(admit_video_source(path))
     assert isinstance(path_source, AssetRef)
     assert path_source.digest == selected.digest
-    loaded = LoadVideo.execute(file=selected)["VIDEO"]
+    loaded = LoadVideo.execute(file=selected)["video"]
     loaded_source = video_source(loaded)
     assert isinstance(loaded_source, AssetRef)
     assert loaded_source.digest == selected.digest
@@ -349,7 +348,7 @@ def test_video_value_load_and_save_preserve_container_bytes(
     source_ref = _bound(cast(AssetRef, saved["video"]), snapshot)
     source_bytes = (root / "video" / source_ref.name).read_bytes()
 
-    value = LoadVideo.execute(file=source_ref)["VIDEO"]
+    value = LoadVideo.execute(file=source_ref)["video"]
     assert cast(dict[str, object], value)["source"] is source_ref
     assert cast(dict[str, object], value)["edits"] == []
     with io.BytesIO() as output:
@@ -425,7 +424,7 @@ def test_vp9_alpha_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     path = root / "video" / ref.name
     with av.open(path) as container:
         assert container.streams.video[0].metadata["alpha_mode"] == "1"
-    loaded = disassemble_video(LoadVideo.execute(file=_bound(ref, snapshot))["VIDEO"])
+    loaded = disassemble_video(LoadVideo.execute(file=_bound(ref, snapshot))["video"])
     images = cast(np.ndarray, image_input(loaded["images"]))
     assert images.shape == (3, 64, 64, 4)
     assert images[..., 3].min() == pytest.approx(1 / 3, abs=2 / 255)
@@ -446,7 +445,7 @@ def test_rgb_and_rgba_round_trips_preserve_exact_frame_count_at_awkward_rates(
     _root, snapshot = _mount(tmp_path, monkeypatch)
     saved = _save_frames(images=_frames(3, alpha=alpha), fps=fps, format=format_name)
     ref = _bound(cast(AssetRef, saved["video"]), snapshot)
-    loaded = disassemble_video(LoadVideo.execute(file=ref)["VIDEO"])
+    loaded = disassemble_video(LoadVideo.execute(file=ref)["video"])
     images = cast(np.ndarray, loaded["images"])
     assert loaded["frame_count"] == 3
     assert images.shape == (3, 64, 64, 4 if alpha else 3)
@@ -469,7 +468,7 @@ def test_late_start_bounds_video_decode_and_preserves_audio_window(
         audio=soundtrack,
     )
     ref = _bound(cast(AssetRef, saved["video"]), snapshot)
-    value = LoadVideo.execute(file=ref)["VIDEO"]
+    value = LoadVideo.execute(file=ref)["video"]
     full_audio = audio_window(disassemble_video(value)["audio"], 0, 176_400)["waveform"]
     real_open = cast(Any, av.open)
     seek_calls: list[int] = []
@@ -516,22 +515,6 @@ def test_late_start_bounds_video_decode_and_preserves_audio_window(
     # AAC requires origin decode for its stateful PNS; FLAC can seek independently.
     assert len(seek_calls) == (1 if format_name == "mp4_h264" else 2)
     assert decoded < 20
-
-
-def test_encoded_output_spools_to_disk_and_enforces_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    from dinkster_video import webm_save
-
-    monkeypatch.setattr(webm_save, "ENCODED_MEDIA_LIMIT_BYTES", 10 * 1024 * 1024)
-    spool = EncodedVideoSpool()
-    try:
-        chunk = b"x" * (1024 * 1024)
-        for _ in range(9):
-            spool.write(chunk)
-        assert cast(Any, spool)._rolled is True
-        with pytest.raises(ValueError, match="output byte limit"):
-            spool.write(chunk * 2)
-    finally:
-        spool.close()
 
 
 def test_bool_crf_is_rejected() -> None:

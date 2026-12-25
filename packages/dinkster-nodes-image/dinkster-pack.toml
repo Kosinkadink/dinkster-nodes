@@ -1,13 +1,13 @@
 [pack]
 name = "dinkster-image"
-version = "0.0.19"
-engine = ">=0.0.3,<0.1"
+version = "0.0.44"
+engine = ">=0.0.23.dev1847,!=0.0.23,<0.1"
 publisher = "dinkster"
 requires = [
     "comfy-angle==0.1.1; sys_platform != 'darwin' or platform_machine == 'arm64'",
     "numpy>=1.26",
     "opencv-contrib-python-headless>=5.0,<5.1",
-    "pillow>=10",
+    "pillow>=11.3",
     "PyOpenGL>=3.1.8,<4",
     "av>=18.1,<18.2",
     "torch",
@@ -15,8 +15,9 @@ requires = [
     "scipy",
     "kornia",
     "dinkster-inference",
+    "dinkster-pack-helpers>=0.0.19,<1",
 ]
-namespaces = ["dinkster.image"]
+namespaces = ["dinkster.image", "dinkster.pose"]
 
 [pack.sandbox]
 writable-mounts = true
@@ -28,3 +29,12 @@ api = "dinkster-api/v1"
 [pack.entry]
 nodes = "dinkster_image:NODES"
 types = "dinkster_image:register_types"
+
+[[pack.templates]]
+id = "compare-samplers"
+name = "Compare sampler results"
+description = "Compare Euler and Heun with the same seed. Inspect the decoded wipe, largest latent error and tolerance check. Set both samplers to Euler to check for an exact match."
+family = "sd15"
+tags = ["compare", "sampling", "latent"]
+models = ["v1-5-pruned-emaonly-fp16.safetensors"]
+file = "templates/compare-samplers.json"

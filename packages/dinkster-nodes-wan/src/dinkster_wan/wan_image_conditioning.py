@@ -2,52 +2,32 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping, Sequence
-from typing import Any
+from dataclasses import replace
+from typing import Any, cast
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_INT,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
+    MappingSource,
     Node,
     NodeSchema,
-    NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
+    ReplacementCase,
+    ReplacementRule,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
-
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 _CATEGORY = "model/conditioning/wan"
-
-
-def _integer(
-    name: str, default: int, minimum: int, maximum: int, step: int | None = None
-) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def _common_upscale(image: Any, width: int, height: int) -> Any:
@@ -57,54 +37,39 @@ def _common_upscale(image: Any, width: int, height: int) -> Any:
     )
 
 
-def _latent(
-    torch: Any,
-    management: Any,
-    batch_size: int,
-    channels: int,
-    length: int,
-    height: int,
-    width: int,
-) -> Any:
-    return torch.zeros(
-        (batch_size, channels, ((length - 1) // 4) + 1, height, width),
-        device=management.intermediate_device(),
-    )
-
-
 class WanImageToVideo(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
             node_type="dinkster.wan.wan_image_to_video",
             category=_CATEGORY,
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
-                InputSpec("start_image", _IMAGE, required=False),
-                InputSpec(
+                Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
+                Input("start_image", _IMAGE, required=False),
+                Input(
                     "ref_pad_image",
                     _IMAGE,
                     required=False,
-                    doc=(
+                    tooltip=(
                         "Fills the padding frames of the image conditioning with this image "
                         "instead "
                         "of gray, anchoring identity without pinning frames (SVI-style anti-drift "
                         "padding, used by models such as ID-V2V)."
                     ),
                 ),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output("latent", _LATENT, label="latent"),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-            ),
+            occupies=("gpu",),
+            display_name="Wan Image to Video",
         )
         return with_identity_replacement(schema, "WanImageToVideo")
 
@@ -125,8 +90,8 @@ class WanImageToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
-        latent = _latent(torch, management, batch_size, 16, length, height // 8, width // 8)
+        result = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
+        latent = cast(Any, result["samples"])
         if start_image is not None:
             start = _common_upscale(materialize_image(start_image)[:length], width, height)
             image = (
@@ -153,7 +118,7 @@ class WanImageToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=result)
 
 
 class WanFirstLastFrameToVideo(Node):
@@ -162,26 +127,65 @@ class WanFirstLastFrameToVideo(Node):
         schema = NodeSchema(
             node_type="dinkster.wan.wan_first_last_frame_to_video",
             category=_CATEGORY,
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec("clip_vision_start_image", _CLIP_VISION_OUTPUT, required=False),
-                InputSpec("clip_vision_end_image", _CLIP_VISION_OUTPUT, required=False),
-                InputSpec("start_image", _IMAGE, required=False),
-                InputSpec("end_image", _IMAGE, required=False),
+                Input("clip_vision_start_image", _CLIP_VISION_OUTPUT, required=False),
+                Input("clip_vision_end_image", _CLIP_VISION_OUTPUT, required=False),
+                Input("start_image", _IMAGE, required=False),
+                Input("end_image", _IMAGE, required=False),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output("latent", _LATENT, label="latent"),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
+            occupies=("gpu",),
+            display_name="Wan First Last Frame to Video",
+        )
+        schema = with_identity_replacement(schema, "WanFirstLastFrameToVideo")
+        source_body = tuple(
+            replace(row, id="clip_vision_output") if row.id == "clip_vision_start_image" else row
+            for row in schema.body
+            if isinstance(row, (Input, Output)) and row.id != "clip_vision_end_image"
+        )
+        return replace(
+            schema,
+            replacements=(
+                *schema.replacements,
+                *(
+                    ReplacementRule(
+                        from_type=source,
+                        source_body=source_body,
+                        preset_name="Wan Fun Inpaint to Video"
+                        if source == "WanFunInpaintToVideo"
+                        else "",
+                        preset_category="model/conditioning/wan/fun inpaint",
+                        preset_search_terms=("WanFunInpaintToVideo",),
+                        cases=(
+                            ReplacementCase.build(
+                                schema.node_type,
+                                inputs={
+                                    row.id: MappingSource.copy(row.id)
+                                    for row in source_body
+                                    if isinstance(row, Input) and row.id != "clip_vision_output"
+                                }
+                                | {
+                                    "clip_vision_start_image": MappingSource.copy(
+                                        "clip_vision_output"
+                                    )
+                                },
+                                outputs={name: name for name in ("positive", "negative", "latent")},
+                            ),
+                        ),
+                    )
+                    for source in ("WanFunInpaintToVideo", "dinkster.wan.wan_fun_inpaint_to_video")
+                ),
             ),
         )
-        return with_identity_replacement(schema, "WanFirstLastFrameToVideo")
 
     @classmethod
     def execute(
@@ -201,17 +205,11 @@ class WanFirstLastFrameToVideo(Node):
     ) -> Mapping[str, object]:
         initialize_inference_process()
         torch = importlib.import_module("torch")
-        management = importlib.import_module("dinkster_inference.model_management")
         spatial_scale = vae.spacial_compression_encode()
-        latent = _latent(
-            torch,
-            management,
-            batch_size,
-            vae.latent_channels,
-            length,
-            height // spatial_scale,
-            width // spatial_scale,
+        result = empty_video_latent(
+            batch_size, vae.latent_channels, length, 4, height, width, spatial_scale
         )
+        latent = cast(Any, result["samples"])
         start: Any = None
         if start_image is not None:
             start = _common_upscale(materialize_image(start_image)[:length], width, height)
@@ -256,59 +254,4 @@ class WanFirstLastFrameToVideo(Node):
             values = {"clip_vision_output": clip_vision_output}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
-
-
-class WanFunInpaintToVideo(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        schema = NodeSchema(
-            node_type="dinkster.wan.wan_fun_inpaint_to_video",
-            category="model/conditioning/wan/fun inpaint",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
-                _integer("width", 832, 16, 16384, 16),
-                _integer("height", 480, 16, 16384, 16),
-                _integer("length", 81, 1, 16384, 4),
-                _integer("batch_size", 1, 1, 4096),
-                InputSpec("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
-                InputSpec("start_image", _IMAGE, required=False),
-                InputSpec("end_image", _IMAGE, required=False),
-            ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-            ),
-        )
-        return with_identity_replacement(schema, "WanFunInpaintToVideo")
-
-    @classmethod
-    def execute(
-        cls,
-        *,
-        positive: Sequence[Sequence[Any]],
-        negative: Sequence[Sequence[Any]],
-        vae: Any,
-        width: int,
-        height: int,
-        length: int,
-        batch_size: int,
-        start_image: object | None = None,
-        end_image: object | None = None,
-        clip_vision_output: object | None = None,
-    ) -> Mapping[str, object]:
-        return WanFirstLastFrameToVideo.execute(
-            positive=positive,
-            negative=negative,
-            vae=vae,
-            width=width,
-            height=height,
-            length=length,
-            batch_size=batch_size,
-            start_image=start_image,
-            end_image=end_image,
-            clip_vision_start_image=clip_vision_output,
-        )
+        return cls.outputs(positive=positive, negative=negative, latent=result)

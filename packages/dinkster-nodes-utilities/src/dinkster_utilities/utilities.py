@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-import json
 import math
 import sys
 from collections.abc import Mapping
@@ -13,13 +11,14 @@ from dinkster_api.v1 import (
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
-    InputSpec,
+    Formula,
+    Input,
+    MirrorBinding,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
     TypeExpr,
-    report_progress,
     with_identity_replacement,
 )
 
@@ -28,20 +27,31 @@ class ComfyNumberConvert(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.comfy_number_convert",
+            node_type="dinkster.utilities.convert_number",
             display_name="Convert Number",
             category="utilities",
-            inputs=(
-                InputSpec(
+            mirror_bindings={"held": MirrorBinding("value")},
+            derived={
+                "numeric_value": Formula("float(held)"),
+                "text_value": Formula("number(strip(held))"),
+            },
+            body=(
+                Input(
                     "value",
                     TypeExpr.union(CORE_INT, CORE_FLOAT, CORE_STRING, CORE_BOOLEAN),
-                    display_name="value",
-                    force_input=True,
+                    label="value",
+                    pin_first=True,
                 ),
-            ),
-            outputs=(
-                OutputSpec("FLOAT", TypeExpr.concrete(CORE_FLOAT)),
-                OutputSpec("INT", TypeExpr.concrete(CORE_INT)),
+                Output(
+                    "FLOAT",
+                    TypeExpr.concrete(CORE_FLOAT),
+                    mirror=Formula("numeric_value if known(numeric_value) else float(text_value)"),
+                ),
+                Output(
+                    "INT",
+                    TypeExpr.concrete(CORE_INT),
+                    mirror=Formula("int(held) if known(numeric_value) else int(text_value)"),
+                ),
             ),
         )
         return with_identity_replacement(schema, "ComfyNumberConvert")
@@ -83,69 +93,24 @@ class SeedNode(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
-            node_type="dinkster.utilities.seed_node",
+            node_type="dinkster.utilities.seed",
             display_name="Seed",
             category="utilities",
-            inputs=(
-                InputSpec(
+            preview_section=False,
+            mirror_bindings={"held": MirrorBinding("seed")},
+            body=(
+                Input(
                     "seed",
                     TypeExpr.concrete(CORE_INT),
-                    widget=NumberWidget(min=0, max=sys.maxsize, control_after_generate="fixed"),
+                    widget=NumberWidget(min=0, max=sys.maxsize),
+                    after_run="fixed",
+                    seed=True,
                 ),
+                Output("seed", TypeExpr.concrete(CORE_INT), mirror=Formula("held")),
             ),
-            outputs=(OutputSpec("seed", TypeExpr.concrete(CORE_INT)),),
         )
         return with_identity_replacement(schema, "SeedNode")
 
     @classmethod
     def execute(cls, *, seed: int) -> Mapping[str, object]:
         return cls.outputs(seed=seed)
-
-
-class PreviewAny(Node):
-    @classmethod
-    def define_schema(cls) -> NodeSchema:
-        source_type = TypeExpr.variable("source_type")
-        schema = NodeSchema(
-            node_type="dinkster.utilities.preview_any",
-            display_name="Preview as Text",
-            category="utilities",
-            description="Preview any input value as text.",
-            inputs=(InputSpec("source", source_type),),
-            outputs=(
-                OutputSpec("STRING", TypeExpr.concrete(CORE_STRING), preview=True),
-                OutputSpec("source", source_type),
-            ),
-            output_node=True,
-            search_terms=(
-                "preview",
-                "preview text",
-                "show output",
-                "inspect",
-                "debug",
-                "print value",
-                "show text",
-            ),
-        )
-        return with_identity_replacement(schema, "PreviewAny")
-
-    @classmethod
-    def execute(cls, *, source: object = None) -> Mapping[str, object]:
-        torch = importlib.import_module("torch")
-        torch.set_printoptions(edgeitems=6)
-        value = "None"
-        if isinstance(source, str):
-            value = source
-        elif isinstance(source, (int, float, bool)):
-            value = str(source)
-        elif source is not None:
-            try:
-                value = json.dumps(source, indent=4, ensure_ascii=False)
-            except Exception:
-                try:
-                    value = str(source)
-                except Exception:
-                    value = "source exists, but could not be serialized."
-        torch.set_printoptions()
-        report_progress(1, 1, text=value)
-        return cls.outputs(STRING=value, source=source)

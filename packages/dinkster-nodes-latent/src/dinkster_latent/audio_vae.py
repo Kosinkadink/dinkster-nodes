@@ -7,32 +7,23 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from dinkster_api.v1 import (
-    AUDIO_TYPE,
-    CORE_INT,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    TypeExpr,
+    Output,
     initialize_inference_process,
     materialize_audio,
     materialize_latent,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.latent_description import LatentDescription
 
-_AUDIO = TypeExpr.concrete(AUDIO_TYPE)
-
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
+from .vae import decode_stream
 
 
 def _decode_audio(
@@ -40,9 +31,7 @@ def _decode_audio(
 ) -> dict[str, object]:
     initialize_inference_process()
     samples = cast("Mapping[str, Any]", materialize_latent(samples))
-    latent = samples["samples"]
-    if latent.is_nested:
-        latent = latent.unbind()[-1]
+    latent = decode_stream(samples["samples"], "audio")
 
     if tile is None:
         audio = vae.decode(latent).movedim(-1, 1)
@@ -68,8 +57,12 @@ class VAEEncodeAudio(Node):
                 display_name="VAE Encode Audio",
                 category="model/latent",
                 search_terms=("audio to latent",),
-                inputs=(InputSpec("audio", _AUDIO), InputSpec("vae", _VAE)),
-                outputs=(OutputSpec("LATENT", _LATENT),),
+                body=(
+                    Input("audio", _AUDIO),
+                    Input("vae", _VAE),
+                    Output("LATENT", _LATENT),
+                ),
+                occupies=("gpu",),
             ),
             "VAEEncodeAudio",
         )
@@ -88,7 +81,16 @@ class VAEEncodeAudio(Node):
         if vae_sample_rate != sample_rate:
             inference_audio: Any = importlib.import_module("dinkster_inference.audio")
             waveform = inference_audio.resample(waveform, sample_rate, vae_sample_rate)
-        return cls.outputs(LATENT={"samples": vae.encode(waveform.movedim(1, -1))})
+        samples = vae.encode(waveform.movedim(1, -1))
+        description: LatentDescription = {"kind": "audio"}
+        autoencoder: Any = importlib.import_module("dinkster_inference.ldm.audio.autoencoder")
+        if isinstance(vae.first_stage_model, autoencoder.AudioOobleckVAE):
+            ratio = int(vae.upscale_ratio)
+            description["temporal"] = {"axis": 2, "first": ratio, "stride": ratio}
+            description["sample_rate"] = int(
+                getattr(vae, "audio_sample_rate_output", vae_sample_rate)
+            )
+        return cls.outputs(LATENT={"samples": samples, "description": description})
 
 
 class VAEDecodeAudio(Node):
@@ -100,14 +102,21 @@ class VAEDecodeAudio(Node):
                 display_name="VAE Decode Audio",
                 category="model/latent",
                 search_terms=("latent to audio",),
-                inputs=(InputSpec("samples", _LATENT), InputSpec("vae", _VAE)),
-                outputs=(OutputSpec("AUDIO", _AUDIO),),
+                body=(
+                    Input("samples", _LATENT),
+                    Input("vae", _VAE),
+                    Output("AUDIO", _AUDIO),
+                ),
+                occupies=("gpu",),
             ),
             "VAEDecodeAudio",
         )
 
     @classmethod
     def execute(cls, *, samples: object, vae: Any) -> Mapping[str, object]:
+        native = getattr(vae, "decode_native", None)
+        if native is not None:
+            return cls.outputs(AUDIO=native(samples, "audio"))
         return cls.outputs(AUDIO=_decode_audio(vae, samples))
 
 
@@ -120,20 +129,21 @@ class VAEDecodeAudioTiled(Node):
                 display_name="VAE Decode Audio (Tiled)",
                 category="model/latent",
                 search_terms=("latent to audio",),
-                inputs=(
-                    InputSpec("samples", _LATENT),
-                    InputSpec("vae", _VAE),
-                    InputSpec(
+                body=(
+                    Input("samples", _LATENT),
+                    Input("vae", _VAE),
+                    Input(
                         "tile_size",
                         _INT,
                         default=512,
                         widget=NumberWidget(min=32, max=8192, step=8),
                     ),
-                    InputSpec(
+                    Input(
                         "overlap", _INT, default=64, widget=NumberWidget(min=0, max=1024, step=8)
                     ),
+                    Output("AUDIO", _AUDIO),
                 ),
-                outputs=(OutputSpec("AUDIO", _AUDIO),),
+                occupies=("gpu",),
             ),
             "VAEDecodeAudioTiled",
         )

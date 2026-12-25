@@ -1,4 +1,4 @@
-"""Camera measurements preserve normalized-intrinsics and geometry selection."""
+"""Camera measurements preserve pixel intrinsics and geometry selection."""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ from dinkster_vision_moge.moge import MoGeGeometryToFOV
 def test_fov_uses_first_intrinsics_and_image_height(
     axis: str, radians: float, unit: str, portable: bool
 ) -> None:
-    # Hand-derived: fx=.5 -> tan(fov_x/2)=1; fy=1 -> tan(fov_y/2)=.5.
+    # Hand-derived: width/(2*fx)=1; height/(2*fy)=.5.
     # The second camera and other geometry heights must not influence either result.
     intrinsics = torch.tensor(
-        [[[0.5, 0, 0.5], [0, 1.0, 0.5], [0, 0, 1.0]], [[4.0, 0, 0.5], [0, 8.0, 0.5], [0, 0, 1.0]]]
+        [[[5.5, 0, 5.5], [0, 7.0, 3.5], [0, 0, 1.0]], [[44.0, 0, 5.5], [0, 56.0, 3.5], [0, 0, 1.0]]]
     )
     geometry = {
         "intrinsics": intrinsics,
@@ -47,7 +47,7 @@ def test_fov_uses_first_intrinsics_and_image_height(
 @pytest.mark.parametrize("source", ("points", "depth"))
 def test_unbatched_intrinsics_and_height_fallback(source: str) -> None:
     geometry = {
-        "intrinsics": torch.tensor([[1.0, 0, 0.5], [0, 0.25, 0.5], [0, 0, 1.0]]),
+        "intrinsics": torch.tensor([[17.0, 0, 8.5], [0, 3.0, 6.0], [0, 0, 1.0]]),
         source: torch.zeros(1, 12, 17, 3) if source == "points" else torch.zeros(1, 12, 17),
     }
     result = MoGeGeometryToFOV.execute(moge_geometry=geometry, axis="vertical", unit="radians")

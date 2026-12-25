@@ -7,58 +7,33 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dinkster_api.v1 import (
-    CLIP_VISION_OUTPUT_TYPE,
-    CONDITIONING_TYPE,
-    CORE_FLOAT,
-    CORE_INT,
-    CORE_STRING,
-    IMAGE_TYPE,
-    LATENT_TYPE,
-    VAE_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
+    Output,
+    Section,
     StringWidget,
-    TypeExpr,
     initialize_inference_process,
     materialize_clip_vision_output,
     materialize_image,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.declaration_types import CLIP_VISION_OUTPUT as _CLIP_VISION_OUTPUT
+from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONING
+from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
+from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
+from dinkster_pack_helpers.declaration_types import INT as _INT
+from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
+from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.video_latent import empty_video_latent
 
 from .wan_image_conditioning import WanImageToVideo
 
-_CLIP_VISION_OUTPUT = TypeExpr.concrete(CLIP_VISION_OUTPUT_TYPE)
-
-_CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
-
-_FLOAT = TypeExpr.concrete(CORE_FLOAT)
-
-_IMAGE = TypeExpr.concrete(IMAGE_TYPE)
-
-_INT = TypeExpr.concrete(CORE_INT)
-
-_LATENT = TypeExpr.concrete(LATENT_TYPE)
-
-_STRING = TypeExpr.concrete(CORE_STRING)
-
-_VAE = TypeExpr.concrete(VAE_TYPE)
-
 _FIXED_LENGTH = 121
-
-
-def _integer(
-    name: str, default: int, minimum: int, maximum: int, step: int | None = None
-) -> InputSpec:
-    return InputSpec(
-        name,
-        _INT,
-        default=default,
-        widget=NumberWidget(min=minimum, max=maximum, step=step),
-    )
 
 
 def parse_json_tracks(tracks: str | Sequence[str]) -> list[Any]:
@@ -229,33 +204,37 @@ class WanTrackToVideo(Node):
                 "keypoint animation",
             ),
             category="model/conditioning/wan/move",
-            inputs=(
-                InputSpec("positive", _CONDITIONING),
-                InputSpec("negative", _CONDITIONING),
-                InputSpec("vae", _VAE),
-                InputSpec("tracks", _STRING, default="[]", widget=StringWidget(multiline=True)),
+            body=(
+                Input("positive", _CONDITIONING),
+                Input("negative", _CONDITIONING),
+                Input("vae", _VAE),
+                Input("tracks", _STRING, default="[]", widget=StringWidget(multiline=True)),
                 _integer("width", 832, 16, 16384, 16),
                 _integer("height", 480, 16, 16384, 16),
                 _integer("length", 81, 1, 16384, 4),
                 _integer("batch_size", 1, 1, 4096),
-                InputSpec(
-                    "temperature",
-                    _FLOAT,
-                    default=220.0,
-                    advanced=True,
-                    widget=NumberWidget(min=1.0, max=1000.0, step=0.1),
+                Input("start_image", _IMAGE),
+                Input("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
+                Section(
+                    "advanced",
+                    label="Advanced",
+                    collapsed=True,
+                    rows=(
+                        Input(
+                            "temperature",
+                            _FLOAT,
+                            default=220.0,
+                            widget=NumberWidget(min=1.0, max=1000.0, step=0.1),
+                        ),
+                        Input("topk", _INT, default=2, widget=NumberWidget(min=1, max=10)),
+                    ),
                 ),
-                InputSpec(
-                    "topk", _INT, default=2, advanced=True, widget=NumberWidget(min=1, max=10)
-                ),
-                InputSpec("start_image", _IMAGE),
-                InputSpec("clip_vision_output", _CLIP_VISION_OUTPUT, required=False),
+                Output("positive", _CONDITIONING, label="positive"),
+                Output("negative", _CONDITIONING, label="negative"),
+                Output("latent", _LATENT, label="latent"),
             ),
-            outputs=(
-                OutputSpec("positive", _CONDITIONING, display_name="positive"),
-                OutputSpec("negative", _CONDITIONING, display_name="negative"),
-                OutputSpec("latent", _LATENT, display_name="latent"),
-            ),
+            occupies=("gpu",),
+            display_name="Wan Track to Video",
         )
         return with_identity_replacement(schema, "WanTrackToVideo")
 
@@ -294,12 +273,8 @@ class WanTrackToVideo(Node):
         numpy = importlib.import_module("numpy")
         torch = importlib.import_module("torch")
         latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-        management = importlib.import_module("dinkster_inference.model_management")
         utils = importlib.import_module("dinkster_inference.utils")
-        latent = torch.zeros(
-            (batch_size, 16, ((length - 1) // 4) + 1, height // 8, width // 8),
-            device=management.intermediate_device(),
-        )
+        latent = empty_video_latent(batch_size, 16, length, 4, height, width, 8)
         if isinstance(tracks_data[0][0], dict):
             tracks_data = [tracks_data]
         processed_tracks: list[Any] = []
@@ -347,4 +322,4 @@ class WanTrackToVideo(Node):
             values = {"clip_vision_output": materialize_clip_vision_output(clip_vision_output)}
             positive = conditioning_set_values(positive, values)
             negative = conditioning_set_values(negative, values)
-        return cls.outputs(positive=positive, negative=negative, latent={"samples": latent})
+        return cls.outputs(positive=positive, negative=negative, latent=latent)

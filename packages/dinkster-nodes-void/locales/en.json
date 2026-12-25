@@ -1,19 +1,19 @@
 {
   "nodes": {
     "dinkster.void.void_inpaint_conditioning": {
-      "displayName": "VOIDInpaintConditioning"
+      "displayName": "VOID Inpaint Conditioning"
     },
     "dinkster.void.void_quadmask_preprocess": {
       "displayName": "VOID Quadmask Preprocessor"
     },
     "dinkster.void.void_sampler": {
-      "displayName": "VOIDSampler"
+      "displayName": "VOID Sampler"
     },
     "dinkster.void.void_warped_noise": {
-      "displayName": "VOIDWarpedNoise"
+      "displayName": "VOID Warped Noise"
     },
     "dinkster.void.void_warped_noise_source": {
-      "displayName": "VOIDWarpedNoiseSource"
+      "displayName": "VOID Warped Noise Source"
     }
   },
   "searchTerms": {
