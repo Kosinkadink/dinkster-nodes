@@ -25,7 +25,7 @@ from dinkster_pack_helpers import native_memory, native_ranks
 from dinkster_sampling.cfg_guiders import OptionalCFGGuider
 from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
 from dinkster_sampling.noise import seeded_noise
-from dinkster_sampling.standard_sampling import PrepareSampling
+from dinkster_sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
 
 GIB = 1 << 30
 # Bytes of the whole model, as the stand-in selection knows them.
@@ -186,9 +186,9 @@ def worker(monkeypatch):
 _PROMPT = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
 
 
-def _invocation(model, cfg):
+def _invocation(model, cfg, node_type="dinkster.sampling.k_sampler"):
     invocation = SimpleNamespace(
-        node_type="dinkster.sampling.k_sampler",
+        node_type=node_type,
         inputs={
             "model": SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: model),
             "cfg": SimpleNamespace(resolve=lambda: cfg),
@@ -420,19 +420,34 @@ def _single():
     return flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux"))
 
 
+# What K Sampler (Advanced) and Prepare Sampling are both asked.
+_REQUEST: dict[str, Any] = {
+    "noise_seed": 1,
+    "steps": 4,
+    "sampler_name": "euler",
+    "scheduler": "simple",
+    "add_noise": "enable",
+    "start_at_step": 0,
+    "end_at_step": 10_000,
+    "return_with_leftover_noise": False,
+}
+
+
 def _prepare(model, **changed):
-    request = {
-        "noise_seed": 1,
-        "steps": 4,
-        "sampler_name": "euler",
-        "scheduler": "simple",
-        "denoise": 1.0,
-        "add_noise": "enable",
-        "start_at_step": 0,
-        "end_at_step": 10_000,
-        "return_with_leftover_noise": False,
-    }
-    return PrepareSampling.execute(model=model, **(request | changed))
+    request: dict[str, Any] = {"denoise": 1.0, **_REQUEST, **changed}
+    return PrepareSampling.execute(model=model, **request)
+
+
+def _advanced(model, cfg=3.5, **changed):
+    """One K Sampler (Advanced) node given the request."""
+    return KSamplerAdvanced.execute(
+        model=model,
+        cfg=cfg,
+        positive=_PROMPT,
+        negative=_PROMPT,
+        latent_image={"samples": torch.zeros(1, 16, 8, 12)},
+        **(_REQUEST | changed),
+    )
 
 
 def _editor(model, cfg, negative=_PROMPT, **changed):
@@ -560,9 +575,36 @@ def test_the_nodes_the_editor_puts_in_place_of_k_sampler_are_refused_what_it_is(
     ],
     ids=["sampler", "steps", "uni_pc_steps", "scheduler", "denoise", "noise", "start", "end"],
 )
-def test_prepare_sampling_refuses_what_no_native_model_samples(changed, refusal):
+def test_k_sampler_advanced_and_prepare_sampling_refuse_what_no_native_model_samples(
+    changed, refusal
+):
+    """The node and the first of the nodes the editor puts in its place refuse the same
+    requests in the same words. Prepare Sampling alone has a denoise."""
     with pytest.raises(ValueError, match=refusal):
         _prepare(_single(), **changed)
+    if "denoise" not in changed:
+        with pytest.raises(ValueError, match=refusal):
+            _advanced(_single(), **changed)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{}, {"end_at_step": 4}, {"return_with_leftover_noise": True}],
+    ids=["defaults", "ends_at_last_step", "leftover_noise_past_the_end"],
+)
+def test_k_sampler_advanced_samples_a_whole_run_from_noise_in_either_form(worker, model, changed):
+    """Settings that amount to the whole schedule from noise are K Sampler's own request.
+    The node and its editor form reserve and sample it as K Sampler does."""
+    grants = {0: 40, 1: 40}
+    _sample(worker, model, 3.5, grants)
+    reserved = _sample(worker, model, 3.5, grants)
+    node = _recorded(worker)
+
+    invocation = _invocation(model, 3.5, "dinkster.sampling.k_sampler_advanced")
+    direct = (invocation, lambda: _advanced(model, **changed))
+    for call in (direct, _editor(model, 3.5, **changed)):
+        assert _sample(worker, model, 3.5, grants, call) == reserved
+        assert _recorded(worker) == node
 
 
 @pytest.mark.parametrize(

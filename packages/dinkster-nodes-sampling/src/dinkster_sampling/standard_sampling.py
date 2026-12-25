@@ -49,7 +49,7 @@ from .native_sampling import NATIVE_MAX_STEPS as _NATIVE_MAX_STEPS
 from .native_sampling import NATIVE_SAMPLERS as _NATIVE_SAMPLERS
 from .native_sampling import UNIPC as _UNIPC
 from .native_sampling import UNIPC_LIMIT as _UNIPC_LIMIT
-from .native_sampling import check_native_sampling, prepare_native, sample_native
+from .native_sampling import check_native_sampling, prepare_native, sample_native, whole_run
 from .noise import seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
@@ -159,8 +159,12 @@ class PrepareSampling(Node):
             sampler_name=sampler_name,
             scheduler=scheduler,
             denoise=denoise,
-            # The Python schedule ends at its last step whatever later step is named.
-            whole=add_noise != "disable" and start_at_step == 0 and end_at_step >= steps,
+            whole=whole_run(
+                steps,
+                add_noise=add_noise != "disable",
+                start_step=start_at_step,
+                last_step=end_at_step,
+            ),
         )
         if native is not None:
             return cls.outputs(**native)
@@ -214,10 +218,9 @@ def _sample(
             steps,
             scheduler,
             denoise,
-            whole=not disable_noise
-            and start_step is None
-            and last_step is None
-            and not force_full_denoise,
+            whole=whole_run(
+                steps, add_noise=not disable_noise, start_step=start_step, last_step=last_step
+            ),
         )
         return sample_native(
             model,

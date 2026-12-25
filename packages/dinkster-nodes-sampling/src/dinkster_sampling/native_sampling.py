@@ -28,10 +28,21 @@ _PREPARED = (
 )
 
 
+def whole_run(
+    steps: int, *, add_noise: bool, start_step: int | None, last_step: int | None
+) -> bool:
+    """Whether a request samples its whole schedule from noise.
+
+    A last step at or past the final one ends the schedule there and leaves no noise,
+    whatever was asked about leftover noise.
+    """
+    return add_noise and not start_step and (last_step is None or last_step >= steps)
+
+
 def check_native_sampling(
     sampler_name: str, steps: int, scheduler: str, denoise: float, *, whole: bool
 ) -> None:
-    """Refuse what no native model samples. `whole` is false for a partial or noiseless run."""
+    """Refuse what no native model samples. `whole` is what `whole_run` says of the request."""
     if sampler_name not in NATIVE_SAMPLERS:
         raise ValueError(f"Native sampling does not support sampler {sampler_name!r}")
     if not 1 <= steps <= NATIVE_MAX_STEPS:
