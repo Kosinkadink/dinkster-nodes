@@ -3,9 +3,11 @@
 import subprocess
 import sys
 from email.parser import BytesParser
+from importlib.metadata import version
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
 from packaging.requirements import Requirement
 
 from scripts.build_native_worker import build, managed_source
@@ -29,34 +31,42 @@ def _installed_managed_pack(tmp_path: Path, pack: str) -> Path:
     return installed
 
 
-def test_managed_flux_pack_keeps_its_nodes_and_installs_the_native_loader(tmp_path: Path) -> None:
-    installed = _installed_managed_pack(tmp_path, "flux")
+@pytest.mark.parametrize(("pack", "loader"), [("flux", "load_flux"), ("wan", "load_wan")])
+def test_a_managed_pack_keeps_its_nodes_and_installs_the_native_loader(
+    tmp_path: Path, pack: str, loader: str
+) -> None:
+    installed = _installed_managed_pack(tmp_path, pack)
     subprocess.run(
         [
             sys.executable,
             "-I",
             "-c",
             """
-import sys
+import sys, tomllib
 from importlib import import_module
 from pathlib import Path
 from dinkster_workers import load_manifest
 from dinkster_workers.doctor import prepare_catalog
-sys.path.insert(0, sys.argv[1])
-path = Path(sys.argv[1]) / 'dinkster_flux/dinkster-pack.toml'
-report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
+installed, pack, loader, models = sys.argv[1:]
+sys.path.insert(0, installed)
+path = Path(installed) / f'dinkster_{pack}/dinkster-pack.toml'
+report = prepare_catalog(path, environment={'PYTHONPATH': installed})
 assert report.ok, report.to_json()
 manifest = load_manifest(path)
-assert [d.pack for d in manifest.dependencies] == ['dinkster-models']
+required = tomllib.loads(path.read_text())['pack']['dependencies']['dinkster-models']
+assert required == '>=' + models
 module, attr = manifest.nodes_entry.split(':')
 from dinkster_models.model_selections import native_loaders
 assert native_loaders == []
 classes = getattr(import_module(module), attr)
-from dinkster_flux import NODES
-from dinkster_flux.native import load_flux
-assert classes == NODES and native_loaders == [load_flux]
+standard = import_module(f'dinkster_{pack}').NODES
+installs = getattr(import_module(f'dinkster_{pack}.native'), loader)
+assert classes == standard and native_loaders == [installs]
 """,
             str(installed),
+            pack,
+            loader,
+            version("dinkster-models"),
         ],
         check=True,
     )

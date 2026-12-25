@@ -22,7 +22,9 @@ from dinkster_inference_wire.conditioning_wire import (
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
+from dinkster_models.model_advanced import ModelSamplingSD3
 from dinkster_pack_helpers import native_memory, native_stages
+from dinkster_wan import native as wan
 
 _GIB = 1 << 30
 
@@ -559,3 +561,13 @@ def test_a_sampling_call_whose_latent_has_no_shape_is_refused_before_admission(
     ):
         pass
     assert not worker.grants
+
+
+def test_model_sampling_sd3_gives_a_native_model_its_shift_without_patching_it():
+    """A native model has no Python sampling object to patch. The node hands it the shift,
+    which its sampler passes to the runtime, and leaves the model it was given as it was."""
+    model = wan.NativeWanModel(LocalAssetRef("wan", "wan", 1, "wan"))
+    shifted = ModelSamplingSD3.execute(model=model, shift=5.0)["MODEL"]
+    assert isinstance(shifted, wan.NativeWanModel)
+    assert (model.shift, shifted.shift) == (8.0, 5.0)
+    assert replace(shifted, shift=8.0) == model

@@ -334,6 +334,10 @@ class ModelSamplingSD3(Node):
 
     @classmethod
     def execute(cls, *, model: Any, shift: float) -> Mapping[str, object]:
+        # A native model samples in the runtime, which takes the shift as a number.
+        native = getattr(model, "with_native_sampling_shift", None)
+        if native is not None:
+            return cls.outputs(MODEL=native(shift))
         return _flow_patch(model, shift, multiplier=1000)
 
 
