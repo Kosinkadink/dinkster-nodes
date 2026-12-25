@@ -150,6 +150,7 @@ from pathlib import Path
 from importlib import import_module
 from dinkster_workers import load_manifest
 from dinkster_workers.doctor import prepare_catalog
+from dinkster_workers.manifest import load_pack_blueprints
 from dinkster_workers.pack_wheel import installed_pack_manifests
 
 sys.path.insert(0, sys.argv[1])
@@ -157,6 +158,8 @@ nodes = set()
 for _, path in installed_pack_manifests(Path(sys.argv[1])):
     report = prepare_catalog(path, environment={'PYTHONPATH': sys.argv[1]})
     assert report.ok, report.to_json()
+    # K Sampler stays one node: no blueprint puts nodes these wheels lack in its place.
+    assert not load_pack_blueprints(path), path
     manifest = load_manifest(path)
     module, attr = manifest.nodes_entry.split(':')
     classes = getattr(import_module(module), attr)

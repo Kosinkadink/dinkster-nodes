@@ -31,6 +31,8 @@ from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import GUIDER as _GUIDER
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 
+from .native_sampling import native_guider
+
 
 def _inference_modules() -> tuple[Any, Any, Any, Any]:
     initialize_inference_process()
@@ -219,6 +221,9 @@ class OptionalCFGGuider(Node):
     def execute(
         cls, *, model: Any, positive: Any, cfg: float, negative: Any = None
     ) -> Mapping[str, object]:
+        native = native_guider(model, positive, negative, cfg)
+        if native is not None:
+            return cls.outputs(GUIDER=native)
         if negative is not None:
             return CFGGuider.execute(model=model, positive=positive, negative=negative, cfg=cfg)
         if model.model_options.get("disable_cfg1_optimization"):
