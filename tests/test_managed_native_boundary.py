@@ -885,15 +885,17 @@ def test_the_text_encoder_h3_runs_managed_is_served_in_a_call_that_planned_it(
 
 
 # The text encoders of the families ported after MiniMax H3 and Flux: the module of the
-# pack's native handles, its text encoder handle, the runtime class it loads and the kind
-# its plan declares the weights as.
+# pack's native handles, its text encoder handle, the runtime class it loads, the kind
+# its plan declares the weights as, and whether the runtime loads it for a caller with no
+# grant. Qwen-Image loads under a grant alone and refuses such a caller by name.
 PORTED_TEXT_ENCODERS = {
-    "wan": ("dinkster_wan.native", "NativeWanClip", "DinksterWanTextEncoder", "t5.text"),
+    "wan": ("dinkster_wan.native", "NativeWanClip", "DinksterWanTextEncoder", "t5.text", True),
     "qwen_image": (
         "dinkster_qwen.native",
         "NativeQwenImageClip",
         "DinksterQwenImageTextEncoder",
         "qwen25_vl.text",
+        False,
     ),
 }
 
@@ -905,9 +907,10 @@ def test_a_ported_text_encoder_loads_and_encodes_only_under_the_grant_of_its_own
     """A call that planned the encoder loads it on the shared pool's backend, at the
     call's grant, and encodes under that grant. The next call finds it resident and
     encodes under its own grant, not the one it was loaded under. A call the worker
-    manages that planned nothing gets no encoder, loaded or resident, and a caller outside
-    any managed call loads and encodes with no grant."""
-    module, handle, engine, kind = PORTED_TEXT_ENCODERS[family]
+    manages that planned nothing gets no encoder, loaded or resident. A caller outside any
+    managed call loads and encodes with no grant where the runtime has such a load, and
+    is refused by name, with nothing loaded, where the family loads under a grant alone."""
+    module, handle, engine, kind, loads_without_a_grant = PORTED_TEXT_ENCODERS[family]
     world = _World(monkeypatch)
     native = import_module(module)
     stages = import_module("dinkster_pack_helpers.native_stages")
@@ -918,6 +921,8 @@ def test_a_ported_text_encoder_loads_and_encodes_only_under_the_grant_of_its_own
         mapped_vmm_bytes = 0
 
         def __init__(self, backend: _Backend, path: object, grant: object = None) -> None:
+            if grant is None and not loads_without_a_grant:
+                raise RuntimeError("This model loads under a managed grant: the caller passed none")
             self.backend, self.grant = backend, grant
             loaded.append(self)
 
@@ -976,5 +981,11 @@ def test_a_ported_text_encoder_loads_and_encodes_only_under_the_grant_of_its_own
     assert loaded == [encoder] and world.opened == [backend] and len(encoded) == 2
 
     # Outside any managed call the caller is on its own: no grant to load or encode.
-    other.encode_from_tokens_scheduled("a prompt")
-    assert [made.grant for made in loaded] == [encoder.grant, None] and encoded[2:] == [None]
+    if loads_without_a_grant:
+        other.encode_from_tokens_scheduled("a prompt")
+        assert [made.grant for made in loaded] == [encoder.grant, None]
+        assert encoded[2:] == [None]
+    else:
+        with pytest.raises(RuntimeError, match="loads under a managed grant"):
+            other.encode_from_tokens_scheduled("a prompt")
+        assert loaded == [encoder] and len(encoded) == 2

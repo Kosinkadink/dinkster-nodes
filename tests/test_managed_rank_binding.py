@@ -60,6 +60,9 @@ class _Family(NamedTuple):
     # shape the pack's node returns it in.
     latent: tuple[int, ...]
     returned: tuple[int, ...]
+    # Whether the runtime loads the family for a caller with no grant. Qwen-Image loads
+    # under a grant alone and refuses such a caller by name.
+    loads_without_a_grant: bool = True
 
 
 FAMILIES = {
@@ -87,6 +90,7 @@ FAMILIES = {
         (1, 16, 8, 12),
         # A frame axis of one, as the standard sampler leaves a Qwen-Image latent.
         (1, 16, 1, 8, 12),
+        loads_without_a_grant=False,
     ),
 }
 # The family the running test samples: every control below runs once for each.
@@ -239,6 +243,10 @@ class _World:
                 self.backends = backends
                 self.managed = grant is not None
                 if grant is None:
+                    if not FAMILY.loads_without_a_grant:
+                        raise RuntimeError(
+                            "This model loads under a managed grant: the caller passed none"
+                        )
                     without_a_grant(backends)
 
             def ensure_backends(
@@ -606,6 +614,25 @@ def test_a_call_that_holds_no_lease_is_refused_where_a_grant_of_no_growth_runs(
         refused_before_anything("after its lease was released")
 
 
+def _a_direct_caller_samples(world: _World, when: str) -> bool:
+    """One sample by a caller outside any managed call, and whether it ran. Where the
+    runtime loads the family for such a caller it runs, offered its devices whole. A
+    family that loads under a grant alone is refused by the runtime, which says so, with
+    nothing sampled and no backend claimed for a caller without a grant."""
+    try:
+        world.run(3.5)
+    except REFUSAL as refused:
+        if FAMILY.loads_without_a_grant:
+            pytest.fail(f"a direct caller {when} was refused: {refused}")
+        assert "loads under a managed grant" in str(refused), refused
+        assert world.sampled == []
+        assert all(backend.claim != "ungranted" for backend in world.every)
+        return False
+    assert FAMILY.loads_without_a_grant, f"a direct caller {when} loaded with no grant"
+    assert world.asked[-1] == [CAPACITY, CAPACITY] and world.sampled == [[0, 1]]
+    return True
+
+
 @pytest.mark.parametrize(
     "opened_before_planning", [False, True], ids=["planned_first", "grants_open_first"]
 )
@@ -619,7 +646,7 @@ def test_an_engine_that_cannot_say_whether_a_call_holds_a_grant_runs_no_managed_
     nothing is sampled, whether the worker plans before it opens the call's grants or
     after it has admitted them. Work the node goes on to inside those grants is refused
     as well, before a selection is asked for. A direct caller, who plans nothing and asks
-    the engine nothing, runs on whole devices.
+    the engine nothing, runs on whole devices, where the runtime loads the family for one.
 
     With the report the same call runs, so what is refused is the engine and not the
     call."""
@@ -651,11 +678,7 @@ def test_an_engine_that_cannot_say_whether_a_call_holds_a_grant_runs_no_managed_
 
     assert world.calls_open == 0
     assert granted_bytes("ram", default=None) is None
-    try:
-        world.run(3.5)
-    except REFUSAL as refused:
-        pytest.fail(f"a direct caller was refused on an engine that reports no grant: {refused}")
-    assert world.asked[-1] == [CAPACITY, CAPACITY] and world.sampled == [[0, 1]]
+    _a_direct_caller_samples(world, "on an engine that reports no grant")
 
 
 @pytest.mark.parametrize("first", ["direct", "managed"])
@@ -669,7 +692,11 @@ def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_
     managed one runs at its own grants; neither is handed a backend the runtime holds to
     the other, and once each kind has run, a change of caller opens no further backend.
     What is not a direct caller stays refused throughout: a call reserved and not granted
-    yet, and a context copied from a managed call that has ended."""
+    yet, and a context copied from a managed call that has ended.
+
+    A family the runtime loads under a grant alone has no direct sample to alternate
+    with: each direct turn is refused by name and leaves the managed calls' backends as
+    they were, and the managed turns run as before."""
     world = _World(monkeypatch)
     grants = {0: 40 * GIB, 1: 40 * GIB}
     stale: list[contextvars.Context] = []
@@ -680,11 +707,7 @@ def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_
         managed_budgets = [
             (backend, backend.limit) for backend in world.every if backend.claim == "managed"
         ]
-        try:
-            world.run(3.5)
-        except REFUSAL as refused:
-            pytest.fail(f"a direct caller {when} was refused: {refused}")
-        assert world.asked[-1] == [CAPACITY, CAPACITY] and world.sampled == [[0, 1]]
+        _a_direct_caller_samples(world, when)
         resized = [
             (backend.device_ordinal, budget, backend.limit)
             for backend, budget in managed_budgets
@@ -719,6 +742,7 @@ def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_
             stale[-1].run(world.run, 3.5)
         assert world.sampled == [] and world.opened == [] and world.budgets == []
 
+    both_kinds = 0
     for turn in range(5):
         when = f"as sample {turn + 1} of five, {first} first"
         if (turn % 2 == 0) == (first == "direct"):
@@ -728,11 +752,14 @@ def test_a_direct_caller_between_managed_calls_samples_on_backends_no_grant_was_
         if stale:
             a_stale_context_is_refused()
         if turn == 1:
-            # One backend of each kind on each of the two devices.
-            assert len(world.every) == 4, [
-                (backend.device_ordinal, backend.claim) for backend in world.every
-            ]
-    assert len(world.every) == 4, (
+            # One backend of each kind on each of the two devices, where the family has
+            # both kinds of caller.
+            both_kinds = len(world.every)
+            if FAMILY.loads_without_a_grant:
+                assert both_kinds == 4, [
+                    (backend.device_ordinal, backend.claim) for backend in world.every
+                ]
+    assert len(world.every) == both_kinds, (
         f"a change of caller opened a backend: "
         f"{[(backend.device_ordinal, backend.claim) for backend in world.every]}"
     )
