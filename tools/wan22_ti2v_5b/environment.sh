@@ -4,13 +4,16 @@
 # stock/venv, the runtime wheel under wheels/, and dk/ for the isolated installation.
 # Reports and the inputs prepare_inputs.py writes go under EVIDENCE. INSTALLATION and
 # WHEELS name another installation root under dk/ and the folder of the wheel it is built
-# with, for a second runtime revision beside the first.
+# with, for a second runtime revision beside the first. NODES and MANAGED name another
+# checkout of the packs and the folder its managed Wan pack source is built in.
 : "${LANE:?set LANE to the lane directory}"
 : "${GPU_UUID:?set GPU_UUID to the device to run on}"
 EVIDENCE=${EVIDENCE:-$LANE/evidence/wan22-ti2v-5b}
 INPUTS=$EVIDENCE/inputs
 INSTALLATION=${INSTALLATION:-$LANE/dk/i}
 WHEELS=${WHEELS:-$LANE/wheels}
+NODES=${NODES:-$LANE/dinkster-nodes}
+MANAGED=${MANAGED:-$LANE/managed}
 MODELS=$LANE/dk/home/Dinkster/Models
 STOCK_COMMIT=$(git -C "$LANE/stock/ComfyUI" rev-parse HEAD)
 SEED=2374
