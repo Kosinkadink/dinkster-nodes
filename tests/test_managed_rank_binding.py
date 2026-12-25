@@ -245,7 +245,8 @@ class _World:
                 if grant is None:
                     if not FAMILY.loads_without_a_grant:
                         raise RuntimeError(
-                            "This model loads under a managed grant: the caller passed none"
+                            f"{FAMILY.sampler} loads only under a managed grant. Pass the "
+                            "grant of the call that declared its checkpoint."
                         )
                     without_a_grant(backends)
 
@@ -624,7 +625,7 @@ def _a_direct_caller_samples(world: _World, when: str) -> bool:
     except REFUSAL as refused:
         if FAMILY.loads_without_a_grant:
             pytest.fail(f"a direct caller {when} was refused: {refused}")
-        assert "loads under a managed grant" in str(refused), refused
+        assert f"{FAMILY.sampler} loads only under a managed grant" in str(refused), refused
         assert world.sampled == []
         assert all(backend.claim != "ungranted" for backend in world.every)
         return False

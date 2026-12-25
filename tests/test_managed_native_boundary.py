@@ -922,7 +922,10 @@ def test_a_ported_text_encoder_loads_and_encodes_only_under_the_grant_of_its_own
 
         def __init__(self, backend: _Backend, path: object, grant: object = None) -> None:
             if grant is None and not loads_without_a_grant:
-                raise RuntimeError("This model loads under a managed grant: the caller passed none")
+                raise RuntimeError(
+                    f"{engine} loads only under a managed grant. Pass the grant of the call "
+                    "that declared its checkpoint."
+                )
             self.backend, self.grant = backend, grant
             loaded.append(self)
 
@@ -986,6 +989,6 @@ def test_a_ported_text_encoder_loads_and_encodes_only_under_the_grant_of_its_own
         assert [made.grant for made in loaded] == [encoder.grant, None]
         assert encoded[2:] == [None]
     else:
-        with pytest.raises(RuntimeError, match="loads under a managed grant"):
+        with pytest.raises(RuntimeError, match=f"^{engine} loads only under a managed grant"):
             other.encode_from_tokens_scheduled("a prompt")
         assert loaded == [encoder] and len(encoded) == 2
