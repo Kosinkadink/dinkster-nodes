@@ -22,8 +22,9 @@ from dinkster_inference_wire.conditioning_wire import (
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
-from dinkster_models.model_advanced import ModelSamplingSD3
+from dinkster_models.model_advanced import ModelSamplingAuraFlow, ModelSamplingSD3
 from dinkster_pack_helpers import native_memory, native_stages
+from dinkster_qwen import native as qwen
 from dinkster_wan import native as wan
 
 _GIB = 1 << 30
@@ -571,3 +572,15 @@ def test_model_sampling_sd3_gives_a_native_model_its_shift_without_patching_it()
     assert isinstance(shifted, wan.NativeWanModel)
     assert (model.shift, shifted.shift) == (8.0, 5.0)
     assert replace(shifted, shift=8.0) == model
+
+
+def test_model_sampling_aura_flow_gives_a_native_model_its_shift_and_refuses_velocity():
+    """Qwen-Image workflows set the shift with Model Sampling AuraFlow. A native model takes
+    it as a number, and has no image-to-image velocity sampling to switch to."""
+    model = qwen.NativeQwenImageModel(LocalAssetRef("qwen", "qwen", 1, "qwen"))
+    shifted = ModelSamplingAuraFlow.execute(model=model, shift=3.1)["MODEL"]
+    assert isinstance(shifted, qwen.NativeQwenImageModel)
+    assert (model.shift, shifted.shift) == (None, 3.1)
+    assert replace(shifted, shift=None) == model
+    with pytest.raises(ValueError, match="flow sampling alone"):
+        ModelSamplingAuraFlow.execute(model=model, shift=3.1, sampling="img_to_img_velocity")

@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tomli-w==1.2.0"]
 # ///
-"""Prepare a managed MiniMax, Flux or Wan source, or isolated native worker wheels."""
+"""Prepare a managed MiniMax, Flux, Wan or Qwen source, or isolated native worker wheels."""
 
 import argparse
 import json
@@ -46,6 +46,7 @@ MANAGED = {
     "minimax": (("ApplyMiniMaxH3ControlLatent", "MiniMaxH3Continue", "MiniMaxH3Join"), "load_h3"),
     "flux": ((), "load_flux"),
     "wan": ((), "load_wan"),
+    "qwen": ((), "load_qwen_image"),
 }
 
 

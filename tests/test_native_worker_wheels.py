@@ -31,7 +31,10 @@ def _installed_managed_pack(tmp_path: Path, pack: str) -> Path:
     return installed
 
 
-@pytest.mark.parametrize(("pack", "loader"), [("flux", "load_flux"), ("wan", "load_wan")])
+@pytest.mark.parametrize(
+    ("pack", "loader"),
+    [("flux", "load_flux"), ("wan", "load_wan"), ("qwen", "load_qwen_image")],
+)
 def test_a_managed_pack_keeps_its_nodes_and_installs_the_native_loader(
     tmp_path: Path, pack: str, loader: str
 ) -> None:
