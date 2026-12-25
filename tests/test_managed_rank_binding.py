@@ -31,13 +31,16 @@ from typing import Any, NamedTuple
 import numpy
 import pytest
 import torch
-from dinkster_api.v1 import InvocationView, LocalAssetRef
+from dinkster_api.v1 import InvocationView, LocalAssetRef, comfy_resident_meta
 from dinkster_flux import native as flux
 from dinkster_memory import resident
 from dinkster_memory.reservations import granted_bytes, invocation_grants, plan_for_invocation
 from dinkster_models.device_routing import apply_model_preferences
 from dinkster_pack_helpers import native_memory, native_ranks, native_stages
 from dinkster_qwen import native as qwen
+from dinkster_sampling.cfg_guiders import OptionalCFGGuider
+from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
+from dinkster_sampling.standard_sampling import PrepareSampling
 from dinkster_wan import native as wan
 
 GIB = 1 << 30
@@ -100,6 +103,39 @@ FAMILY = FAMILIES["flux"]
 @pytest.fixture(autouse=True, params=sorted(FAMILIES))
 def _each_family(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(request.module, "FAMILY", FAMILIES[request.param])
+
+
+# The nodes a call samples through: K Sampler, or the three the editor puts in its
+# place, of which the last, Sampler Custom Advanced, is the one a worker reserves for and
+# the one that samples. Every control below runs once for each.
+ROUTES = ("k_sampler", "editor_nodes")
+ROUTE = ROUTES[0]
+
+
+@pytest.fixture(autouse=True, params=ROUTES)
+def _each_route(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(request.module, "ROUTE", request.param)
+
+
+def _editor_nodes(model: object, cfg: float, prompt: object) -> tuple[Any, Any]:
+    """What Prepare Sampling returns for the request every control makes, and the guider
+    its guider node makes of it. Neither node touches native memory."""
+    prepared = PrepareSampling.execute(
+        model=model,
+        noise_seed=1,
+        steps=4,
+        sampler_name="euler",
+        scheduler="simple",
+        denoise=1.0,
+        add_noise="enable",
+        start_at_step=0,
+        end_at_step=10_000,
+        return_with_leftover_noise=False,
+    )
+    guider = OptionalCFGGuider.execute(
+        model=prepared["prepared_model"], positive=prompt, negative=prompt, cfg=cfg
+    )["GUIDER"]
+    return prepared, guider
 
 
 # What the door raises when it refuses. A stand-in that lacks an attribute raises
@@ -166,12 +202,14 @@ class _Backend:
 
 class _Grant:
     """The runtime's grant for one call, open until the call's holds are released. As in
-    the runtime, a grant that has closed assigns no device."""
+    the runtime, a grant that has closed assigns no device, and it keeps the schedule its
+    call declared, the sampler's steps and name, to hold the call's sample to."""
 
     required = persistent = GIB
 
-    def __init__(self) -> None:
+    def __init__(self, schedule: object = None) -> None:
         self.open = True
+        self.schedule = schedule
 
     def loaded(self, model: object) -> None:
         pass
@@ -285,6 +323,11 @@ class _World:
                     )
                 elif not grant.open:
                     raise RuntimeError("The grant bound to this model has closed")
+                elif grant.schedule != (call["steps"], call["sampler"]):
+                    raise RuntimeError(
+                        f"The call declared the schedule {grant.schedule} and samples "
+                        f"{(call['steps'], call['sampler'])}"
+                    )
                 world.sampled.append([backend.device_ordinal for backend in ran])
                 dispatch(_select([backend.limit for backend in ran], call["cfg"]))
                 return memoryview(bytearray(4 * numpy.prod(shape).item())).cast("f", shape)
@@ -309,7 +352,7 @@ class _World:
 
         @contextmanager
         def managed_grant(weights: object, **call: Any) -> Any:
-            grant = _Grant()
+            grant = _Grant(call["schedule"])
             world.calls_open += 1
             try:
                 yield grant
@@ -355,6 +398,21 @@ class _World:
         with a latent of metadata `latent`."""
         model = model or self.model
         prompt = FAMILY.prompt()
+        latent_image = SimpleNamespace(meta=latent or {"shape": list(FAMILY.latent)})
+        if ROUTE == "editor_nodes":
+            _, guider = _editor_nodes(model, cfg, prompt)
+            invocation = SimpleNamespace(
+                node_type="dinkster.sampling.sampler_custom_advanced",
+                inputs={
+                    # The engine reads a guider's metadata from the value its node returned.
+                    "guider": SimpleNamespace(
+                        meta=comfy_resident_meta(guider), resolve=lambda: guider
+                    ),
+                    "latent_image": latent_image,
+                },
+            )
+            assert isinstance(invocation, InvocationView)
+            return invocation
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
@@ -362,7 +420,7 @@ class _World:
                 "cfg": SimpleNamespace(resolve=lambda: cfg),
                 "steps": SimpleNamespace(resolve=lambda: 4),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
-                "latent_image": SimpleNamespace(meta=latent or {"shape": list(FAMILY.latent)}),
+                "latent_image": latent_image,
                 "positive": SimpleNamespace(meta={}, resolve=lambda: prompt),
                 "negative": SimpleNamespace(meta={}, resolve=lambda: prompt),
             },
@@ -373,6 +431,15 @@ class _World:
     def run(self, cfg: float) -> None:
         """The node's own work: one sample of the model."""
         prompt = FAMILY.prompt()
+        if ROUTE == "editor_nodes":
+            prepared, guider = _editor_nodes(self.model, cfg, prompt)
+            output: Any = SamplerCustomAdvanced.execute(
+                guider=guider,
+                latent_image={"samples": torch.zeros(*FAMILY.latent)},
+                **{name: prepared[name] for name in ("noise", "sampler", "sigmas")},
+            )["output"]
+            assert tuple(output["samples"].shape) == FAMILY.returned
+            return
         sampled = self.model.sample_native(
             latent={"samples": torch.zeros(*FAMILY.latent)},
             positive=prompt,
@@ -849,7 +916,13 @@ def test_the_reservation_reads_the_latent_shapes_in_the_order_the_plan_names_its
         plan = native_memory.HostPlan(
             "sampler", weights, devices=2, streams=streams, text=flux_plan.text
         )
-        model = SimpleNamespace(_dinkster_reservation_plan="native", native_host_plan=lambda: plan)
+        # A native model by what the sampling nodes ask of one: it plans its own
+        # reservation and has a sample of its own, which a reservation never calls.
+        model = SimpleNamespace(
+            _dinkster_reservation_plan="native",
+            native_host_plan=lambda: plan,
+            sample_native=lambda **_: None,
+        )
         invocation = world.invocation(3.5, model=model, latent=meta)
         with ExitStack() as holds:
             plan_for_invocation(native_memory.plan_reservations, invocation, holds)
