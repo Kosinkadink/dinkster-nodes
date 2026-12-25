@@ -95,7 +95,7 @@ for attempt in ("cold", "warm"):
         step = (ticks[-1] - ticks[0]) / (len(ticks) - 1) if len(ticks) > 1 else float("nan")
         print(
             f"{attempt}: {time.perf_counter() - started:.2f} s, {step:.3f} s a step, "
-            f"{sampler.mapped_bytes_by_rank()[0] >> 20} MiB of weights on the device, "
+            f"{sampler.mapped_bytes_by_rank()[0] >> 20} MiB mapped by the sampler, "
             f"device peak {backend.peak_vmm_bytes >> 20} MiB, "
             f"latent sha256 {hashlib.sha256(latent.tobytes()).hexdigest()[:16]}",
             flush=True,
