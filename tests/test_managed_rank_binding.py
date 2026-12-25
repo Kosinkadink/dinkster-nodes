@@ -36,14 +36,68 @@ from dinkster_flux import native as flux
 from dinkster_memory import resident
 from dinkster_memory.reservations import granted_bytes, invocation_grants, plan_for_invocation
 from dinkster_models.device_routing import apply_model_preferences
-from dinkster_pack_helpers import native_memory, native_ranks
+from dinkster_pack_helpers import native_memory, native_ranks, native_stages
+from dinkster_qwen import native as qwen
+from dinkster_wan import native as wan
 
 GIB = 1 << 30
 CAPACITY = 48 * GIB
 # Bytes of the whole model, as the stand-in selection knows them.
 WHOLE = 20 * GIB
-# One plain Flux.1 prompt, as the planner reads it to describe a call's text.
-PROMPT = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
+
+
+class _Family(NamedTuple):
+    """One family a worker samples natively, as a control needs to know it."""
+
+    # The pack's module of native handles, and the handle of its diffusion model.
+    module: Any
+    model: Callable[[LocalAssetRef], Any]
+    # The runtime class the pack loads its sampler with.
+    sampler: str
+    # One plain prompt, as the planner reads it to describe a call's text.
+    prompt: Callable[[], list[list[Any]]]
+    # The latent of one sample, which the runtime returns in the same shape, and the
+    # shape the pack's node returns it in.
+    latent: tuple[int, ...]
+    returned: tuple[int, ...]
+
+
+FAMILIES = {
+    "flux": _Family(
+        flux,
+        flux.NativeFluxModel,
+        "DinksterFluxSampler",
+        lambda: [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]],
+        (1, 16, 8, 12),
+        (1, 16, 8, 12),
+    ),
+    "wan": _Family(
+        wan,
+        wan.NativeWanModel,
+        "DinksterWanSampler",
+        lambda: [[torch.zeros(1, 3, 4096), {}]],
+        (1, 48, 2, 8, 12),
+        (1, 48, 2, 8, 12),
+    ),
+    "qwen_image": _Family(
+        qwen,
+        qwen.NativeQwenImageModel,
+        "DinksterQwenImageSampler",
+        lambda: [[torch.zeros(1, 3, 3584), {}]],
+        (1, 16, 8, 12),
+        # A frame axis of one, as the standard sampler leaves a Qwen-Image latent.
+        (1, 16, 1, 8, 12),
+    ),
+}
+# The family the running test samples: every control below runs once for each.
+FAMILY = FAMILIES["flux"]
+
+
+@pytest.fixture(autouse=True, params=sorted(FAMILIES))
+def _each_family(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(request.module, "FAMILY", FAMILIES[request.param])
+
+
 # What the door raises when it refuses. A stand-in that lacks an attribute raises
 # something else, and must not count as a refusal.
 REFUSAL = (MemoryError, RuntimeError)
@@ -209,6 +263,8 @@ class _World:
                 **call: Any,
             ) -> memoryview[float]:
                 ran = call["backends"]
+                shape = FAMILY.latent
+                assert (height, width) == shape[-2:]
                 if not self.managed:
                     if grant is not None:
                         raise RuntimeError("A model loaded without a grant takes no grant")
@@ -222,9 +278,7 @@ class _World:
                     raise RuntimeError("The grant bound to this model has closed")
                 world.sampled.append([backend.device_ordinal for backend in ran])
                 dispatch(_select([backend.limit for backend in ran], call["cfg"]))
-                return memoryview(bytearray(4 * 16 * height * width)).cast(
-                    "f", (1, 16, height, width)
-                )
+                return memoryview(bytearray(4 * numpy.prod(shape).item())).cast("f", shape)
 
         def sampling_ranks(
             weights: object,
@@ -258,23 +312,26 @@ class _World:
             cuda_visible_device_count=lambda: 2,
             cuda_device_capacity=lambda ordinal: CAPACITY,
             DinksterBackend=open_backend,
-            DinksterFluxSampler=Sampler,
             sampling_ranks=sampling_ranks,
             admit_host=admit_host,
             managed_grant=managed_grant,
             host_weight_bytes_by_model=lambda models: [0] * len(models),
         )
+        # Only the sampler of the family under test exists: a pack that loaded another
+        # family's would fail on the name.
+        setattr(runtime, FAMILY.sampler, Sampler)
+        native = FAMILY.module
         modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
         monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
         monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
         pool = native_memory.NativePoolConsumer()
-        for module in (native_memory, native_ranks, flux):
+        for module in (native_memory, native_ranks, native_stages, native):
             monkeypatch.setattr(module, "native_pool", pool)
-        monkeypatch.setattr(flux, "import_module", modules.__getitem__)
-        monkeypatch.setattr(native_memory, "import_module", modules.__getitem__)
-        monkeypatch.setattr(flux, "report_log", lambda level, text, data: None)
+        for module in (native_memory, native_stages, native):
+            monkeypatch.setattr(module, "import_module", modules.__getitem__)
+        monkeypatch.setattr(native, "report_log", lambda level, text, data: None)
         self.model = apply_model_preferences(
-            flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux")), max_gpus=2
+            FAMILY.model(LocalAssetRef("model", "model", 1, "model")), max_gpus=2
         )
 
     def forget(self) -> None:
@@ -285,9 +342,10 @@ class _World:
     def invocation(
         self, cfg: float, *, model: object = None, latent: dict[str, object] | None = None
     ) -> InvocationView:
-        """A sampling call of this world's model with a 12 by 8 image latent, or of
-        `model` with a latent of metadata `latent`."""
+        """A sampling call of this world's model with its family's latent, or of `model`
+        with a latent of metadata `latent`."""
         model = model or self.model
+        prompt = FAMILY.prompt()
         invocation = SimpleNamespace(
             node_type="dinkster.sampling.k_sampler",
             inputs={
@@ -295,9 +353,9 @@ class _World:
                 "cfg": SimpleNamespace(resolve=lambda: cfg),
                 "steps": SimpleNamespace(resolve=lambda: 4),
                 "sampler_name": SimpleNamespace(resolve=lambda: "euler"),
-                "latent_image": SimpleNamespace(meta=latent or {"shape": [1, 16, 8, 12]}),
-                "positive": SimpleNamespace(meta={}, resolve=lambda: PROMPT),
-                "negative": SimpleNamespace(meta={}, resolve=lambda: PROMPT),
+                "latent_image": SimpleNamespace(meta=latent or {"shape": list(FAMILY.latent)}),
+                "positive": SimpleNamespace(meta={}, resolve=lambda: prompt),
+                "negative": SimpleNamespace(meta={}, resolve=lambda: prompt),
             },
         )
         assert isinstance(invocation, InvocationView)
@@ -305,9 +363,9 @@ class _World:
 
     def run(self, cfg: float) -> None:
         """The node's own work: one sample of the model."""
-        prompt = [[torch.zeros(1, 3, 4096), {"pooled_output": torch.zeros(1, 768)}]]
+        prompt = FAMILY.prompt()
         sampled = self.model.sample_native(
-            latent={"samples": torch.zeros(1, 16, 8, 12)},
+            latent={"samples": torch.zeros(*FAMILY.latent)},
             positive=prompt,
             negative=prompt,
             seed=1,
@@ -315,7 +373,7 @@ class _World:
             cfg=cfg,
             sampler="euler",
         )
-        assert tuple(sampled["samples"].shape) == (1, 16, 8, 12)
+        assert tuple(sampled["samples"].shape) == FAMILY.returned
 
     def sample(self, cfg: float, grants: Mapping[int, int]) -> list[int]:
         """One call as the worker runs it: reserved, granted `grants` bytes on each

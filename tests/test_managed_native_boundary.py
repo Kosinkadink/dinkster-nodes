@@ -42,6 +42,9 @@ SHARED_POOL_MODULE = "dinkster-pack-helpers/src/dinkster_pack_helpers/native_mem
 MANAGED_ENGINE_MODULES = (
     "dinkster-nodes-minimax/src/dinkster_minimax/native.py",
     "dinkster-nodes-flux/src/dinkster_flux/native.py",
+    "dinkster-nodes-qwen/src/dinkster_qwen/native.py",
+    "dinkster-nodes-wan/src/dinkster_wan/native.py",
+    "dinkster-pack-helpers/src/dinkster_pack_helpers/native_stages.py",
 )
 
 # Modules that load a native model outside managed execution and are not ported to it.
@@ -61,11 +64,24 @@ def _name(node: ast.AST) -> str | None:
     return None
 
 
+def _asks_pool(node: ast.AST) -> bool:
+    """Whether `node` is a call of ``native_pool.backends``."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "backends"
+        and _name(node.func.value) == "native_pool"
+    )
+
+
 class _Module:
     """What one source file does with the native runtime."""
 
     def __init__(self, path: Path, root: Path) -> None:
         self.path = path.relative_to(root).as_posix()
+        # The name the file is imported by: the part of its path below ``src``.
+        below_src = self.path.split("/src/", 1)[1].removesuffix(".py").removesuffix("/__init__")
+        self.dotted = below_src.replace("/", ".")
         tree = ast.parse(path.read_text("utf-8"), filename=str(path))
         # A class named only to reach a static helper, as in
         # ``runtime.DinksterDiffusionSampler.sampling_ranks(...)``, builds nothing.
@@ -73,17 +89,28 @@ class _Module:
         self.backends_opened: list[int] = []
         self.engines_built: list[tuple[int, str]] = []
         self.asks_shared_pool = False
+        # Functions of this module that ask the shared pool for backends themselves,
+        # the names this module imports from other modules, and the plain names it calls.
+        self.functions_that_ask = {
+            function.name
+            for function in tree.body
+            if isinstance(function, ast.FunctionDef) and any(map(_asks_pool, ast.walk(function)))
+        }
+        self.imported: dict[str, tuple[str, str]] = {}
+        self.called: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                for alias in node.names:
+                    self.imported[alias.asname or alias.name] = (node.module, alias.name)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                self.called.add(node.func.id)
         for node in ast.walk(tree):
             name = _name(node)
             if isinstance(node, ast.Call):
                 called = node.func
                 if _name(called) == _BACKEND_CLASS:
                     self.backends_opened.append(node.lineno)
-                if (
-                    isinstance(called, ast.Attribute)
-                    and called.attr == "backends"
-                    and _name(called.value) == "native_pool"
-                ):
+                if _asks_pool(node):
                     self.asks_shared_pool = True
             if (
                 isinstance(node, ast.Attribute | ast.Name)
@@ -96,7 +123,18 @@ class _Module:
 
 
 def _census(root: Path) -> list[_Module]:
-    return [_Module(path, root) for path in sorted(root.glob("*/src/**/*.py"))]
+    """Every source file under `root`. A module asks the shared pool when it calls
+    ``native_pool.backends`` or calls a function it imports from a module under `root`
+    that calls it: a function of the same name from anywhere else does not count, and
+    neither does an import that is never called."""
+    modules = [_Module(path, root) for path in sorted(root.glob("*/src/**/*.py"))]
+    asking = {module.dotted: module.functions_that_ask for module in modules}
+    for module in modules:
+        module.asks_shared_pool = module.asks_shared_pool or any(
+            local in module.called and name in asking.get(source, ())
+            for local, (source, name) in module.imported.items()
+        )
+    return modules
 
 
 def _backends_opened_outside_the_shared_pool(modules: list[_Module]) -> list[str]:
@@ -179,13 +217,47 @@ def test_a_new_pack_file_is_judged_like_any_other(tmp_path: Path) -> None:
         "dinkster-nodes-new/src/dinkster_new/helper.py",
         "def ranks(runtime):\n    return runtime.DinksterNewSampler.sampling_ranks(1)\n",
     )
+    # A helper every pack shares, which asks the pool for the backend it hands a load,
+    # and a function of the same name in a pack of its own, which asks no one.
+    write(
+        "dinkster-pack-helpers/src/dinkster_pack_helpers/native_stages.py",
+        "from .native_memory import native_pool\n"
+        "def resident(key, load):\n"
+        "    backends, grant = native_pool.backends(1)\n"
+        "    return load(backends[0], grant)\n",
+    )
+    write(
+        "dinkster-nodes-new/src/dinkster_new/own_stages.py",
+        "def resident(key, load):\n    return load(None, None)\n",
+    )
+    through = "    return {0}('k', lambda backend, grant: runtime.DinksterNewSampler(backend))\n"
+    write(
+        "dinkster-nodes-new/src/dinkster_new/through_helper.py",
+        "from dinkster_pack_helpers.native_stages import resident as _resident\n"
+        "def load(runtime):\n" + through.format("_resident"),
+    )
+    write(
+        "dinkster-nodes-new/src/dinkster_new/through_lookalike.py",
+        "from dinkster_new.own_stages import resident\n"
+        "def load(runtime):\n" + through.format("resident"),
+    )
+    write(
+        "dinkster-nodes-new/src/dinkster_new/helper_never_called.py",
+        "from dinkster_pack_helpers.native_stages import resident\n"
+        "def load(runtime, backend):\n"
+        "    return runtime.DinksterNewSampler(backend)\n",
+    )
     modules = _census(tmp_path)
     assert _backends_opened_outside_the_shared_pool(modules) == [
         "dinkster-nodes-new/src/dinkster_new/direct.py:3: opens a native backend itself"
     ]
+    never_asks = " in a module that never asks native_pool.backends"
     assert _engines_built_without_the_shared_pool(modules) == [
-        "dinkster-nodes-new/src/dinkster_new/direct.py:2: builds DinksterNewSampler"
-        " in a module that never asks native_pool.backends"
+        "dinkster-nodes-new/src/dinkster_new/direct.py:2: builds DinksterNewSampler" + never_asks,
+        "dinkster-nodes-new/src/dinkster_new/helper_never_called.py:3: builds DinksterNewSampler"
+        + never_asks,
+        "dinkster-nodes-new/src/dinkster_new/through_lookalike.py:3: builds DinksterNewSampler"
+        + never_asks,
     ]
 
 
