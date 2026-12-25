@@ -22,7 +22,7 @@ from dinkster_inference_wire.conditioning_wire import (
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
-from dinkster_pack_helpers import native_memory
+from dinkster_pack_helpers import native_memory, native_stages
 
 _GIB = 1 << 30
 
@@ -107,6 +107,7 @@ def worker(monkeypatch):
         cuda_device_capacity=lambda ordinal: 8 * _GIB,
         DinksterBackend=Backend,
         DinksterFluxVae=model,
+        DinksterWanVideoVae=model,
         DinksterQwen3VlEncoder=model,
         host_weight_bytes_by_model=lambda loaded: [0] * len(loaded),
     )
@@ -115,7 +116,7 @@ def worker(monkeypatch):
     def imported(name):
         return runtime if name == "dinkster_runtime" else import_module(name)
 
-    for module in (native_memory, flux, minimax):
+    for module in (native_memory, native_stages, flux, minimax):
         monkeypatch.setattr(module, "import_module", imported)
         monkeypatch.setattr(module, "native_pool", pool)
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
@@ -151,6 +152,21 @@ def _flux_decode():
     )
 
 
+def _wan_decode():
+    vae = native_stages.NativeWanVae(LocalAssetRef("vae", "vae", 1, "vae"), 48, 16)
+    samples = {"samples": torch.zeros(1, 48, 2, 3, 4)}
+    invocation = SimpleNamespace(
+        node_type="decode", inputs={"samples": SimpleNamespace(meta={"shape": [1, 48, 2, 3, 4]})}
+    )
+    declared = {"kind": "wan.video_decoder", "path": Path("vae"), "latent": [2, 3, 4]}
+    return (
+        lambda view: vae.plan_native_decode(view, "video"),
+        invocation,
+        lambda: vae.decode_native(samples, "video"),
+        declared,
+    )
+
+
 def _minimax_encode():
     clip = minimax.NativeClip(LocalAssetRef("qwen", "qwen", 1, "qwen"), None)
     handle = SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: clip)
@@ -166,7 +182,7 @@ def _minimax_encode():
     )
 
 
-@pytest.mark.parametrize("stage", [_flux_decode, _minimax_encode])
+@pytest.mark.parametrize("stage", [_flux_decode, _wan_decode, _minimax_encode])
 def test_a_native_model_loads_and_runs_only_under_the_grant_of_a_call_that_planned_it(
     worker, stage
 ):
