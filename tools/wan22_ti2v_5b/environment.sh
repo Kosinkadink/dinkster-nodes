@@ -2,11 +2,15 @@
 # Source it with LANE set to a directory that holds: Dinkster (engine checkout), harness
 # (Dinkster at the workflow benchmark revision), dinkster-nodes, stock/ComfyUI with
 # stock/venv, the runtime wheel under wheels/, and dk/ for the isolated installation.
-# Reports and the inputs prepare_inputs.py writes go under EVIDENCE.
+# Reports and the inputs prepare_inputs.py writes go under EVIDENCE. INSTALLATION and
+# WHEELS name another installation root under dk/ and the folder of the wheel it is built
+# with, for a second runtime revision beside the first.
 : "${LANE:?set LANE to the lane directory}"
 : "${GPU_UUID:?set GPU_UUID to the device to run on}"
 EVIDENCE=${EVIDENCE:-$LANE/evidence/wan22-ti2v-5b}
 INPUTS=$EVIDENCE/inputs
+INSTALLATION=${INSTALLATION:-$LANE/dk/i}
+WHEELS=${WHEELS:-$LANE/wheels}
 MODELS=$LANE/dk/home/Dinkster/Models
 STOCK_COMMIT=$(git -C "$LANE/stock/ComfyUI" rev-parse HEAD)
 SEED=2374
@@ -18,5 +22,5 @@ dkenv() {
     HOME="$LANE/dk/home" DINKSTER_HOME="$LANE/dk/home/.dinkster" \
     UV_PROJECT_ENVIRONMENT="$LANE/Dinkster/.run/bootstrap" UV_PYTHON_PREFERENCE=only-managed \
     uv run --project "$LANE/Dinkster" --locked --package dinkster-supervisor --no-dev --python 3.12 \
-    python -m dinkster_supervisor.environment --root "$LANE/dk/i" "$@"
+    python -m dinkster_supervisor.environment --root "$INSTALLATION" "$@"
 }

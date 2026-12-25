@@ -17,6 +17,6 @@ for name in models conditioning sampling latent video image utilities vision-sam
 done
 dkenv develop --source "$LANE/Dinkster" --pack-source "$LANE/managed/wan" "${packs[@]}" \
   --library-source "$N/dinkster-pack-helpers" \
-  --library-source "$(ls "$LANE"/wheels/dinkster_runtime-*.whl)" \
+  --library-source "$(ls "$WHEELS"/dinkster_runtime-*.whl)" \
   --variant linux-nvidia --variants "$LANE/dk/variants.toml" --data "$LANE/dk/store" \
   --port "${DINKSTER_PORT:-18940}" "$@"
