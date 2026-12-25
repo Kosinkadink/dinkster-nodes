@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -1103,7 +1103,7 @@ requires-dist = [{ name = "dinkster-api", specifier = "==0.0.23.dev1865" }]
 
 [[package]]
 name = "dinkster-flux"
-version = "0.0.17"
+version = "0.0.18"
 source = { editable = "packages/dinkster-nodes-flux" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1360,7 +1360,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-models"
-version = "0.0.39"
+version = "0.0.41"
 source = { editable = "packages/dinkster-nodes-models" }
 dependencies = [
     { name = "comfy-kitchen" },
@@ -1521,7 +1521,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-qwen"
-version = "0.0.13"
+version = "0.0.14"
 source = { editable = "packages/dinkster-nodes-qwen" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1992,7 +1992,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.29"
+version = "0.0.30"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },

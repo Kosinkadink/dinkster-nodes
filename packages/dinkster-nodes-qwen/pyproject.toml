@@ -1,13 +1,13 @@
 [project]
 name = "dinkster-qwen"
-version = "0.0.13"
+version = "0.0.14"
 description = "Dinkster qwen nodes"
 requires-python = ">=3.12"
 dependencies = [
     "dinkster-api",
     "dinkster-inference",
     "torch",
-    "dinkster-pack-helpers>=0.0.18,<1",
+    "dinkster-pack-helpers>=0.0.42,<1",
 ]
 
 [build-system]

@@ -21,7 +21,7 @@ from dinkster_flux import native as flux
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_models.device_routing import apply_model_preferences
-from dinkster_pack_helpers import native_memory, native_ranks
+from dinkster_pack_helpers import native_memory, native_ranks, native_stages
 from dinkster_sampling.cfg_guiders import OptionalCFGGuider
 from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
 from dinkster_sampling.noise import seeded_noise
@@ -71,7 +71,7 @@ def worker(monkeypatch):
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     pool = native_memory.NativePoolConsumer()
-    for module in (native_memory, native_ranks, flux):
+    for module in (native_memory, native_ranks, native_stages, flux):
         monkeypatch.setattr(module, "native_pool", pool)
     # `asked` is the budgets each selection was offered in GiB, `opened` every backend
     # opened and `assigned` every device a call's grant was given, with its GiB,
@@ -178,8 +178,8 @@ def worker(monkeypatch):
         host_weight_bytes_by_model=lambda models: [0] * len(models),
     )
     modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
-    monkeypatch.setattr(flux, "import_module", modules.__getitem__)
-    monkeypatch.setattr(native_memory, "import_module", modules.__getitem__)
+    for module in (native_memory, native_stages, flux):
+        monkeypatch.setattr(module, "import_module", modules.__getitem__)
     return state
 
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-
 from dinkster_api.v1 import (
     NodeSchema,
     Output,
@@ -11,6 +9,7 @@ from dinkster_api.v1 import (
 
 from .declaration_types import LATENT as _LATENT
 from .declarations import integer_input as _integer
+from .declarations import latent_runtime
 from .latent_description import LatentDescription
 
 __all__ = ["video_latent_schema", "empty_video_latent"]
@@ -57,8 +56,7 @@ def _empty_video_latent(
     *,
     reference_cells: int = 0,
 ) -> dict[str, object]:
-    torch = importlib.import_module("torch")
-    management = importlib.import_module("dinkster_inference.model_management")
+    torch, management = latent_runtime()
     cells = ((length - 1) // temporal_ratio) + 1
     latent: dict[str, object] = {
         "samples": torch.zeros(

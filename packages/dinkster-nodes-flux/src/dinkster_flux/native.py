@@ -7,8 +7,6 @@ runtime's memory pool decides what stays loaded and where.
 
 from __future__ import annotations
 
-import json
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
@@ -29,15 +27,16 @@ from dinkster_pack_helpers.conditioning import (
     single_text_conditioning,
     worker_conditioning,
 )
-from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
     sampling_devices,
 )
-
-type Asset = AssetRef | LocalAssetRef
+from dinkster_pack_helpers.native_stages import Asset, model_key, safetensors_header
+from dinkster_pack_helpers.native_stages import floats as _floats
+from dinkster_pack_helpers.native_stages import resident as _resident
+from dinkster_pack_helpers.native_stages import tensor as _tensor
 
 # ComfyUI gives a Flux.1 dev prompt this guidance when no node sets one.
 _DEFAULT_GUIDANCE = 3.5
@@ -46,48 +45,7 @@ _POOLED_WIDTH = 768
 
 
 def _key(purpose: str, *assets: Asset) -> str:
-    identities = [
-        ("verified", a.digest) if isinstance(a, AssetRef) else ("local", local_model_revision(a)[1])
-        for a in assets
-    ]
-    return json.dumps(["flux1", purpose, identities, os.getenv("DK_BACKEND")])
-
-
-def _resident(
-    key: str,
-    name: str,
-    load: Callable[[Any, Any, Any], Any],
-    *,
-    devices: tuple[int, ...] | None = None,
-) -> tuple[Any, tuple[Any, ...], Any]:
-    """Return the engine under `key`, loading it once, the backends it runs on for this
-    invocation (the first device, or those of the ordinals in `devices`) and the grant
-    this call runs it under.
-
-    An engine given `devices` is a sampler: it loads on the first of them, and adds a
-    replica on each of them it has no rank on yet. In a worker that manages memory the
-    engine loads under the call's grant, and every call on it passes that grant: an
-    engine an earlier call loaded runs for this one only under this call's own. A direct
-    caller has none.
-    """
-    runtime = import_module("dinkster_runtime")
-    backends, grant = native_pool.backends(1 if devices is None else devices)
-    engine = native_pool.obtain_model(key, lambda: load(runtime, backends[0], grant), grant)
-    if devices is not None:
-        # The primary packs each block once, and replicas copy what it kept on the host.
-        engine.ensure_backends(backends, grant)
-    native_pool.model_loaded(engine)
-    native_pool.label_model(engine, name)
-    return engine, backends, grant
-
-
-def _floats(tensor: Any) -> memoryview[float]:
-    numpy = import_module("numpy")
-    return memoryview(numpy.ascontiguousarray(tensor.detach().cpu().float().numpy()))
-
-
-def _tensor(view: memoryview[float]) -> Any:
-    return import_module("torch").from_numpy(import_module("numpy").asarray(view))
+    return model_key("flux1", purpose, *assets)
 
 
 def _prompt_tensors(value: object) -> tuple[Any, Any, float]:
@@ -292,13 +250,7 @@ class NativeFluxVae:
 
 
 def _header(asset: Asset) -> dict[str, tuple[str, list[int]]] | None:
-    """Dtype and shape of each probed tensor the file has, or None for an unreadable format."""
-    path = asset.local_path()
-    if path.suffix.lower() != ".safetensors":
-        return None
-    with import_module("safetensors").safe_open(path, framework="numpy") as weights:
-        slices = [(name, weights.get_slice(name)) for name in _PROBED if name in weights.keys()]
-        return {name: (tensor.get_dtype(), tensor.get_shape()) for name, tensor in slices}
+    return safetensors_header(asset, _PROBED)
 
 
 _CLIP_L = "text_model.encoder.layers.11.mlp.fc1.weight"
