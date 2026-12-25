@@ -138,10 +138,8 @@ jobs:
           }
           if not any(row["variant"] == "linux-cpu" for row in rows):
               raise ValueError("admission requires a published Linux CPU base")
-          if snapshot:
+          if snapshot or os.environ["EVENT"] == "workflow_dispatch":
               publication = tuple(sorted(admitted))
-          elif os.environ["EVENT"] == "workflow_dispatch":
-              publication = select_packs(root, unpublished_at="https://registry.dinkster.org")
           elif os.environ["EVENT"] == "push":
               publication = publication_selection(root, os.environ["BEFORE"])
           else:
@@ -526,102 +524,6 @@ jobs:
             dinkster-publication-*-static/
           if-no-files-found: error
           retention-days: 1
-
-  publish:
-    name: Publish official pack versions
-    needs: [checks, tests, native-publication-contracts, published-inputs, native-pack-locks, admission, disposable-publication]
-    if: >-
-      github.repository == 'Kosinkadink/dinkster-nodes' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      (github.ref == 'refs/heads/main' ||
-      (github.event_name == 'push' && github.ref == format('refs/tags/packs-node-declaration-snapshot-{0}', github.sha))) &&
-      needs.published-inputs.outputs.publication != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ fromJSON(needs.published-inputs.outputs.publication_job_minutes) }}
-    concurrency:
-      group: official-pack-publication
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: verified-admission-inputs
-          path: .admission-inputs
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: native-pack-locks-*
-          merge-multiple: true
-          path: .admission-inputs/locks
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-          activate-environment: true
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - run: uv sync --locked --all-packages
-      - name: Select affected wheels and native locks without rebuilding them
-        env:
-          PACKS: ${{ needs.published-inputs.outputs.publication }}
-        run: |
-          uv run --no-sync python - <<'PY'
-          import json
-          import os
-          import shutil
-          from pathlib import Path
-          from dinkster_registry import Lockfile
-
-          inputs = Path(".admission-inputs")
-          selected = json.loads(os.environ["PACKS"])
-          catalog = Lockfile.from_record_json((inputs / "sources/official-packs.lock").read_text())
-          packs = tuple(pack for pack in catalog.packs if pack.pack in selected)
-          if not packs or {pack.pack for pack in packs} != set(selected):
-              raise ValueError("publication selection differs from verified source wheels")
-          output = Path(".publication")
-          (output / "sources").mkdir(parents=True)
-          (output / "locks").mkdir()
-          for pack in packs:
-              archive = f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
-              shutil.copyfile(inputs / "sources" / archive, output / "sources" / archive)
-              for base in (inputs / "bases").glob("*/manifest.json"):
-                  lock = f"{pack.pack}-{pack.version}-{base.parent.name}.pack-lock.json"
-                  shutil.copyfile(inputs / "locks" / lock, output / "locks" / lock)
-          (output / "sources/official-packs.lock").write_text(Lockfile.of(packs).record_json())
-          PY
-      - name: Validate every native lock and public version without credentials
-        run: |
-          arguments=()
-          for base in .admission-inputs/bases/*/manifest.json; do arguments+=(--base-manifest "$base"); done
-          for lock in .publication/locks/*.pack-lock.json; do arguments+=(--pack-lock "$lock"); done
-          uv run --no-sync python -m scripts.publish_official_packs \
-            --release .admission-inputs/engine \
-            --sources .publication/sources "${arguments[@]}" \
-            --output .publication/preflight --check-published
-      - name: Submit own-version packs and wait for public activation
-        env:
-          DINKSTER_REGISTRY_TOKEN: ${{ secrets.DINKSTER_REGISTRY_TOKEN }}
-        run: |
-          if [ -z "$DINKSTER_REGISTRY_TOKEN" ]; then
-            echo 'Official pack submission refused: DINKSTER_REGISTRY_TOKEN is unavailable' >&2
-            exit 1
-          fi
-          arguments=()
-          for base in .admission-inputs/bases/*/manifest.json; do arguments+=(--base-manifest "$base"); done
-          for lock in .publication/locks/*.pack-lock.json; do arguments+=(--pack-lock "$lock"); done
-          timeout --kill-after=30s "${{ needs.published-inputs.outputs.publication_minutes }}m" uv run --no-sync python -m scripts.publish_official_packs \
-            --release .admission-inputs/engine \
-            --sources .publication/sources "${arguments[@]}" \
-            --output .publication/submitted --publish
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: official-publication-result
-          path: |
-            .publication/preflight
-            .publication/submitted
-          include-hidden-files: true
-          if-no-files-found: warn
 
   native-publication-contracts:
     name: Publication runtime contracts (${{ matrix.os }})

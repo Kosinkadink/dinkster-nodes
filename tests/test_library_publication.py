@@ -381,6 +381,7 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
     from tests.registry_fixtures import _serve_artifacts
 
     monkeypatch.setenv("UV_NO_INDEX", "1")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
     engine, bases = _engine_and_base(tmp_path)
     fixture = tmp_path / "fixture"
     prepare_fixture(bases, fixture)
@@ -421,6 +422,16 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
             "installLocks": locks,
         }
         files[path] = lambda path=path: json.dumps(records[path]).encode()
+
+    def static_catalog() -> bytes:
+        items = [
+            {"name": record["packName"], "version": record["version"]}
+            for path, record in records.items()
+            if path in files
+        ]
+        return json.dumps({"schemaVersion": 1, "items": items}).encode()
+
+    files["/static/packs/index.json"] = static_catalog
     requests = []
     server = _serve_artifacts(files, requests)
     endpoint = f"http://127.0.0.1:{server.server_port}"
@@ -448,8 +459,45 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
             with pytest.raises(RegistryPublishError, match="required provider is not active"):
                 candidate("missing-provider")
         with monkeypatch.context() as patch:
-            patch.delitem(files, f"/v1/packs/{CONSUMER}/versions/0.0.1")
+            consumer = f"/v1/packs/{CONSUMER}/versions/0.0.1"
+            patch.delitem(files, consumer)
             assert candidate("new") == {HELPER: "active", CONSUMER: "absent"}
+            preflight("review", "dinkster")
+            allowance = (tmp_path / "review/proposed-write.txt").read_text().strip()
+            assert allowance.startswith(f"{CONSUMER}@0.0.1#sha256:")
+
+            def submit(name: str, approved: str = "") -> None:
+                publish_official_packs(
+                    *inputs,
+                    tmp_path / name,
+                    registry=NamedRegistry("test", endpoint),
+                    write_allowance=approved,
+                )
+
+            with pytest.raises(RegistryPublishError, match="exact reviewed write allowance"):
+                submit("no-approval")
+            with pytest.raises(RegistryPublishError, match="exact reviewed write allowance"):
+                submit("wrong-pack", allowance.replace(CONSUMER, HELPER))
+            with monkeypatch.context() as drift:
+                drift.setitem(files, "/static/packs/index.json", b'{"schemaVersion":1,"items":[]}')
+                with pytest.raises(RegistryPublishError, match="API and static versions disagree"):
+                    submit("static-drift", allowance)
+            with monkeypatch.context() as drift:
+                drift.delitem(files, helper)
+                with pytest.raises(RegistryPublishError, match="exact reviewed write allowance"):
+                    submit("expanded", allowance)
+            with monkeypatch.context() as drift:
+                retained = next(key for key in files if key.startswith(helper + "/locks/"))
+                body = files[retained]
+                assert isinstance(body, bytes)
+                updated = body.replace(b"http://wheels:8000", b"http://other:8000")
+                assert updated != body
+                drift.setitem(files, retained, updated)
+                binding = records[helper]["installLocks"]["linux-cpu"]
+                drift.setitem(binding, "digest", artifact_digest(updated))
+                drift.setitem(binding, "size", len(updated))
+                with pytest.raises(RegistryPublishError, match="exact reviewed write allowance"):
+                    submit("changed-provider", allowance)
         assert candidate("matching") == {HELPER: "active", CONSUMER: "active"}
         lock = next((fixture / "locks").glob(f"{CONSUMER}-*.pack-lock.json"))
         original = lock.read_bytes()
@@ -463,6 +511,18 @@ def test_preflight_accepts_versions_published_by_the_bound_owner(
         assert len(replay) == len(records)
         assert all(row["state"] == "published" and "candidateId" not in row for row in replay)
         assert not any(path.startswith("/v1/publish/") for path, _ in requests)
+
+        def accept() -> bytes:
+            files[consumer] = json.dumps(records[consumer]).encode()
+            return json.dumps({"status": "queued", "candidateId": CONSUMER}).encode()
+
+        target = f"/v1/publish/{CONSUMER}/versions/0.0.1"
+        with monkeypatch.context() as patch:
+            patch.delitem(files, consumer)
+            patch.setitem(files, target, accept)
+            submit("approved", allowance)
+            submit("replay", allowance)
+            assert [path for path, _ in requests if path.startswith("/v1/publish/")] == [target]
         with pytest.raises(RegistryPublishError, match="published by 'u_other', not by publisher"):
             preflight("other", "u_other")
         next(iter(records.values()))["artifact"]["digest"] = "blake3:" + "0" * 64
@@ -486,6 +546,10 @@ def test_publication_stops_before_later_packs_when_activation_fails(
     from tests.registry_fixtures import _serve_artifacts, _wheel
 
     monkeypatch.setenv("UV_NO_INDEX", "1")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "Kosinkadink/dinkster-nodes")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/packs-node-declaration-snapshot-" + "a" * 40)
     engine, bases = _engine_and_base(tmp_path)
     fixture = tmp_path / "fixture"
     prepare_fixture(bases, fixture)

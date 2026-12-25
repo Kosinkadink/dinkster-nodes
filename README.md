@@ -116,9 +116,9 @@ whole report. This tool does not authenticate its inputs or authorize releases.
 
 `scripts.protected_publication.publish_main` is dormant. No workflow, CLI or
 credential is wired to it. Its integration contract is limited to ordinary
-protected `main` pushes in this repository. Keep the existing publisher for
-other events. A trusted workflow must pass direct job results and outputs
-(`needs`), never a copy from a checkout or artifact. The digest binds inputs;
+protected `main` pushes in this repository. A trusted workflow must pass direct
+job results and outputs (`needs`), never a copy from a checkout or artifact.
+The digest binds inputs;
 only the protected workflow can establish who ran the checks.
 
 Each job emits the three strings from `job_proof(job, *digests, packs=...,
@@ -159,14 +159,12 @@ Never clear an unconfirmed intent to retry: reconcile the exact ACTIVE API
 and static bytes first. If they disagree, stop. The returned `submitted`
 list distinguishes new requests from already active releases on replay.
 
-A main push publishes selected versions only after all checks, native dependency locks, selected
-wheel admission and isolated publisher/scanner checks pass. The publisher uses
-the same source wheels and native locks those jobs checked. It compares the
-selected set with existing public versions without credentials before submitting
-anything: changed bytes or install locks require a version bump. Identical public
-versions are not resubmitted. Submissions are serialized without cancellation,
-and the job waits for public activation rather than treating a queue receipt as
-acceptance. The credential is available only to the submission step.
+### CI validates packs without publishing
+
+Pushes, manual runs and snapshots have no registry submission job or registry
+credential. Release selection is diagnostic only. Native locks, installed
+admission and the isolated publisher and scanner still run. Keep submission
+disabled on rollback: restoring the old workflow also restores its writer.
 
 Publication preparation requires every declared pack dependency to have a
 matching version in the prepared source set. A partial `--pack` selection must
