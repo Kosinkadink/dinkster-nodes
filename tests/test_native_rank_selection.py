@@ -7,20 +7,25 @@ devices granted enough for the whole model run the sample, or, when none is, tho
 granted as much as the one granted the most, whatever order they are offered in.
 """
 
+import contextvars
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy
 import pytest
 import torch
-from dinkster_api.v1 import InvocationView, LocalAssetRef
+from dinkster_api.v1 import InvocationView, LocalAssetRef, comfy_resident_meta
 from dinkster_flux import native as flux
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_models.device_routing import apply_model_preferences
 from dinkster_pack_helpers import native_memory, native_ranks
+from dinkster_sampling.cfg_guiders import OptionalCFGGuider
+from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
+from dinkster_sampling.noise import seeded_noise
+from dinkster_sampling.standard_sampling import PrepareSampling
 
 GIB = 1 << 30
 # Bytes of the whole model, as the stand-in selection knows them.
@@ -72,7 +77,9 @@ def worker(monkeypatch):
     # opened and `assigned` every device a call's grant was given, with its GiB,
     # `ranks` the sampler's devices after each replica it added, `samples` the devices,
     # split and negative prompt of each sample, and `logs` each dispatch line and its data.
+    # `planned` is what each reservation told the runtime of its call.
     state = SimpleNamespace(
+        planned=[],
         asked=[],
         opened=[],
         assigned=[],
@@ -157,6 +164,7 @@ def worker(monkeypatch):
 
     @contextmanager
     def managed_grant(weights, **call):
+        state.planned.append((weights, call))
         state.grant = Grant()
         yield state.grant
 
@@ -212,6 +220,7 @@ def _run(model, cfg):
 def _forget(worker):
     """Clears what was recorded, and keeps what is resident."""
     for record in (
+        worker.planned,
         worker.asked,
         worker.opened,
         worker.assigned,
@@ -223,14 +232,14 @@ def _forget(worker):
         record.clear()
 
 
-def _sample(worker, model, cfg, grants):
+def _sample(worker, model, cfg, grants, call=None):
     """One call as the worker runs it: reserved, granted `grants` GiB on each reserved
-    device by ordinal, then sampled. Returns the ordinals it reserved."""
+    device by ordinal, then sampled. Returns the ordinals it reserved. `call` is the
+    invocation and the work of another node than K Sampler."""
+    invocation, run = call or (_invocation(model, cfg), lambda: _run(model, cfg))
     _forget(worker)
     with ExitStack() as holds:
-        requests = plan_for_invocation(
-            native_memory.plan_reservations, _invocation(model, cfg), holds
-        )
+        requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
         reserved = sorted(
             int(request.residency.rsplit(":", 1)[1])
             for request in requests
@@ -239,7 +248,7 @@ def _sample(worker, model, cfg, grants):
         with invocation_grants() as granted:
             granted["ram"] = GIB
             granted.update({f"vram:cuda:{ordinal}": grants[ordinal] * GIB for ordinal in reserved})
-            _run(model, cfg)
+            run()
     return reserved
 
 
@@ -405,3 +414,166 @@ def test_a_call_with_no_reservation_is_a_direct_caller_offered_the_devices_whole
     _run(model, 3.5)
     assert worker.asked == [[48, 48]] and worker.samples == [([0, 1], "auto", True)]
     assert worker.opened == [(0, 48), (1, 48)] and not worker.assigned
+
+
+def _single():
+    return flux.NativeFluxModel(LocalAssetRef("flux", "flux", 1, "flux"))
+
+
+def _prepare(model, **changed):
+    request = {
+        "noise_seed": 1,
+        "steps": 4,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1.0,
+        "add_noise": "enable",
+        "start_at_step": 0,
+        "end_at_step": 10_000,
+        "return_with_leftover_noise": False,
+    }
+    return PrepareSampling.execute(model=model, **(request | changed))
+
+
+def _editor(model, cfg, negative=_PROMPT, **changed):
+    """The call `_invocation` and `_run` make, as the three nodes the editor puts in
+    place of K Sampler make it: the invocation of the last of them, which is the one
+    the worker reserves for, and its work."""
+    prepared = _prepare(model, **changed)
+    guider = OptionalCFGGuider.execute(
+        model=prepared["prepared_model"], positive=_PROMPT, negative=negative, cfg=cfg
+    )["GUIDER"]
+    invocation = SimpleNamespace(
+        node_type="dinkster.sampling.sampler_custom_advanced",
+        inputs={
+            # The engine reads a guider's metadata from the value its node returned.
+            "guider": SimpleNamespace(meta=comfy_resident_meta(guider), resolve=lambda: guider),
+            "latent_image": SimpleNamespace(meta={"shape": [1, 16, 8, 12]}),
+        },
+    )
+    assert isinstance(invocation, InvocationView)
+
+    def run(**rewired):
+        wires = {name: prepared[name] for name in ("noise", "sampler", "sigmas")} | rewired
+        sampled = SamplerCustomAdvanced.execute(
+            guider=guider, latent_image={"samples": torch.zeros(1, 16, 8, 12)}, **wires
+        )
+        output: Any = sampled["output"]
+        assert tuple(output["samples"].shape) == (1, 16, 8, 12)
+        assert sampled["denoised_output"] is output
+
+    return invocation, run
+
+
+def _recorded(worker):
+    return [
+        list(record)
+        for record in (
+            worker.planned,
+            worker.asked,
+            worker.opened,
+            worker.assigned,
+            worker.samples,
+            worker.logs,
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cfg", "negative", "sampled_cfg"),
+    [(3.5, _PROMPT, 3.5), (1.0, _PROMPT, 1.0), (3.5, None, 1.0)],
+    ids=["guided", "cfg_one", "no_negative"],
+)
+def test_the_nodes_the_editor_puts_in_place_of_k_sampler_reserve_and_sample_as_it_does(
+    worker, model, cfg, negative, sampled_cfg
+):
+    """Prepare Sampling and the guider touch no native memory. Sampler Custom Advanced
+    tells the runtime the same weights, schedule, text and latent as K Sampler does,
+    reserves the same devices and samples on them under its own grant. Without a
+    negative prompt the sample is one prediction a step, whatever CFG is set."""
+    grants = {0: 40, 1: 40}
+    _sample(worker, model, 3.5, grants)
+    reserved = _sample(worker, model, sampled_cfg, grants)
+    node = _recorded(worker)
+    assert node[0][0][1]["schedule"] == (4, "euler")
+
+    _forget(worker)
+    with invocation_grants():
+        call = _editor(model, cfg, negative)
+    assert not any(_recorded(worker))
+
+    assert _sample(worker, model, sampled_cfg, grants, call) == reserved
+    assert _recorded(worker) == node
+
+
+def test_the_nodes_the_editor_puts_in_place_of_k_sampler_are_refused_what_it_is(worker, model):
+    """The last of the three nodes is the native call. It runs only when the worker
+    planned it and while it holds its grant, and only with the noise, sampler and
+    sigmas Prepare Sampling made for it: the runtime would sample none that differ."""
+    admitted = {"ram": GIB, "vram:cuda:0": 40 * GIB, "vram:cuda:1": 40 * GIB}
+    invocation, run = _editor(model, 3.5)
+    with invocation_grants() as granted:
+        granted.update(admitted)
+        with pytest.raises(MemoryError, match="planned no native"):
+            run()
+    with ExitStack() as holds:
+        plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+        _forget(worker)
+        with pytest.raises(MemoryError, match="holds no grant"):
+            run()
+        with invocation_grants() as granted:
+            granted.update(admitted)
+            rewired = (
+                {"sigmas": torch.linspace(1, 0, 5)},
+                {"noise": seeded_noise(2, True)},
+                {"sampler": _prepare(model, sampler_name="heun")["sampler"]},
+            )
+            for changed in rewired:
+                with pytest.raises(ValueError, match="unchanged"):
+                    run(**changed)
+            assert not (worker.asked or worker.opened or worker.assigned or worker.samples)
+            run()
+            assert worker.samples == [([0, 1], "auto", True)]
+            stale = contextvars.copy_context()
+            _forget(worker)
+    # A context copied from the call is refused once the call has ended.
+    with pytest.raises(MemoryError, match="planned no native"):
+        stale.run(run)
+    assert not (worker.asked or worker.opened or worker.assigned or worker.samples)
+    # A native model that Prepare Sampling did not prepare carries no request.
+    with pytest.raises(ValueError, match="one Prepare Sampling node"):
+        OptionalCFGGuider.execute(model=model, positive=_PROMPT, cfg=3.5)
+
+
+@pytest.mark.parametrize(
+    ("changed", "refusal"),
+    [
+        # The runtime would sample this one as Euler.
+        ({"sampler_name": "euler_ancestral"}, "does not support sampler 'euler_ancestral'"),
+        ({"steps": 1001}, "1 to 1000 steps"),
+        ({"sampler_name": "uni_pc", "steps": 1000}, "at most 999 steps"),
+        ({"scheduler": "normal"}, "simple schedule"),
+        ({"denoise": 0.5}, "full denoise from noise"),
+        ({"add_noise": "disable"}, "full denoise from noise"),
+        ({"start_at_step": 1}, "full denoise from noise"),
+        ({"end_at_step": 3}, "full denoise from noise"),
+    ],
+    ids=["sampler", "steps", "uni_pc_steps", "scheduler", "denoise", "noise", "start", "end"],
+)
+def test_prepare_sampling_refuses_what_no_native_model_samples(changed, refusal):
+    with pytest.raises(ValueError, match=refusal):
+        _prepare(_single(), **changed)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"sampler_name": "uni_pc"}, {"sampler_name": "uni_pc", "steps": 999}, {"end_at_step": 4}],
+    ids=["uni_pc", "uni_pc_longest", "ends_at_last_step"],
+)
+def test_prepare_sampling_carries_a_whole_simple_schedule_to_the_runtime(worker, changed):
+    request = {"steps": 4, "sampler_name": "euler"} | changed
+    invocation, _ = _editor(_single(), 1.0, **changed)
+    with ExitStack() as holds:
+        plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+    ((_, told),) = worker.planned
+    assert told["schedule"] == (request["steps"], request["sampler_name"])

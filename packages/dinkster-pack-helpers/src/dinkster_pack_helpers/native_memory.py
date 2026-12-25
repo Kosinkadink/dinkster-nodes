@@ -80,6 +80,26 @@ class HostPlanned(Protocol):
     def native_host_plan(self) -> HostPlan: ...
 
 
+class SamplingCall(HostPlanned, Protocol):
+    """One native sampling call, held by the guider Sampler Custom Advanced runs: what
+    K Sampler reads from its own inputs."""
+
+    @property
+    def steps(self) -> int: ...
+
+    @property
+    def sampler(self) -> str: ...
+
+    @property
+    def cfg(self) -> float: ...
+
+    @property
+    def positive(self) -> object: ...
+
+    @property
+    def negative(self) -> object: ...
+
+
 class ManagedGrant(Protocol):
     """The runtime's grant for one call: its host admission, the weights it declared and
     the devices it is given. The runtime loads and runs a model under it only while it
@@ -741,20 +761,35 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         "dinkster.conditioning.clip_text_encode": "clip",
         "dinkster.sampling.k_sampler": "model",
         "dinkster.sampling.k_sampler_advanced": "model",
+        # The last of the nodes the editor puts in place of K Sampler.
+        "dinkster.sampling.sampler_custom_advanced": "guider",
     }.get(invocation.node_type)
     if name is None or name not in invocation.inputs:
         return ()
     if invocation.inputs[name].meta.get("reservationPlan") is None:
         return ()
-    plan = cast(HostPlanned, invocation.inputs[name].resolve()).native_host_plan()
+    handle = invocation.inputs[name].resolve()
+    plan = cast(HostPlanned, handle).native_host_plan()
     if name == "clip":
         extra = 0
         if plan.companion is not None and not default_pool().pin_for_invocation(plan.companion[0]):
             extra = plan.companion[1]
         return native_pool.requests(plan.key, plan.weights, extra_ram=extra)
-    cfg = invocation.inputs["cfg"].resolve() if "negative" in invocation.inputs else 1.0
-    steps = invocation.inputs["steps"].resolve()
-    sampler = invocation.inputs["sampler_name"].resolve()
+    if name == "guider":
+        # The guider holds the call its node and Prepare Sampling were given.
+        call = cast(SamplingCall, handle)
+        cfg, steps, sampler = call.cfg, call.steps, call.sampler
+
+        def text(role: str) -> object:
+            return getattr(call, role)
+    else:
+        cfg = invocation.inputs["cfg"].resolve() if "negative" in invocation.inputs else 1.0
+        steps = invocation.inputs["steps"].resolve()
+        sampler = invocation.inputs["sampler_name"].resolve()
+
+        def text(role: str) -> object:
+            return invocation.inputs[role].resolve()
+
     if not isinstance(cfg, (float, int)) or type(steps) is not int or not isinstance(sampler, str):
         raise ValueError("Invalid native sampling plan")
     # The call samples from this latent and no other: the runtime holds it to the shape
@@ -780,7 +815,7 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     # Each stream the sampler runs is described once, from the value itself. At CFG one
     # the sampler receives no negative stream, whatever is wired.
     roles = ("positive",) if cfg == 1 else ("positive", "negative")
-    streams = {role: plan.text(invocation.inputs[role].resolve()) for role in roles}
+    streams = {role: plan.text(text(role)) for role in roles}
     return native_pool.requests(
         plan.key,
         plan.weights,

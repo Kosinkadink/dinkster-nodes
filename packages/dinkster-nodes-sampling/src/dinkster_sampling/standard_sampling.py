@@ -45,16 +45,17 @@ from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .native_sampling import NATIVE_MAX_STEPS as _NATIVE_MAX_STEPS
+from .native_sampling import NATIVE_SAMPLERS as _NATIVE_SAMPLERS
+from .native_sampling import UNIPC as _UNIPC
+from .native_sampling import UNIPC_LIMIT as _UNIPC_LIMIT
+from .native_sampling import check_native_sampling, prepare_native, sample_native
 from .noise import seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES
 from .sigma_schedulers import SCHEDULER_NAMES
 
 _NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
-_UNIPC = ("uni_pc", "uni_pc_bh2")
-_NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", *_UNIPC)
-_NATIVE_MAX_STEPS = 1000
-_UNIPC_LIMIT = "UniPC needs an extra scheduler interval. Choose at most 999 steps."
 
 _PROFILES = (
     ModelProfile(
@@ -151,6 +152,18 @@ class PrepareSampling(Node):
         end_at_step: int,
         return_with_leftover_noise: bool,
     ) -> Mapping[str, object]:
+        native = prepare_native(
+            model,
+            seed=noise_seed,
+            steps=steps,
+            sampler_name=sampler_name,
+            scheduler=scheduler,
+            denoise=denoise,
+            # The Python schedule ends at its last step whatever later step is named.
+            whole=add_noise != "disable" and start_at_step == 0 and end_at_step >= steps,
+        )
+        if native is not None:
+            return cls.outputs(**native)
         initialize_inference_process()
         samplers = importlib.import_module("dinkster_inference.samplers")
         model = prepare_sampling_model(model)
@@ -195,40 +208,27 @@ def _sample(
     last_step: int | None,
     force_full_denoise: bool,
 ) -> Mapping[str, object]:
-    native = getattr(model, "sample_native", None)
-    if native is not None:
-        if sampler_name not in _NATIVE_SAMPLERS:
-            raise ValueError(f"Native sampling does not support sampler {sampler_name!r}")
-        if not 1 <= steps <= _NATIVE_MAX_STEPS:
-            raise ValueError(f"Native sampling requires 1 to {_NATIVE_MAX_STEPS} steps")
-        if sampler_name in _UNIPC and steps == _NATIVE_MAX_STEPS:
-            raise ValueError(_UNIPC_LIMIT)
-        if (
-            scheduler != "simple"
-            or denoise != 1
-            or disable_noise
-            or start_step is not None
-            or last_step is not None
-            or force_full_denoise
-        ):
-            raise ValueError(
-                "Native sampling requires a simple schedule and full denoise from noise"
-            )
-        with sampling_callback() as callback:
-
-            def progress(step: int, total: int) -> None:
-                callback(step, None, None, total)
-
-            return native(
-                latent=latent_image,
-                positive=positive,
-                negative=negative,
-                seed=seed,
-                steps=steps,
-                cfg=cfg,
-                sampler=sampler_name,
-                progress=progress,
-            )
+    if getattr(model, "sample_native", None) is not None:
+        check_native_sampling(
+            sampler_name,
+            steps,
+            scheduler,
+            denoise,
+            whole=not disable_noise
+            and start_step is None
+            and last_step is None
+            and not force_full_denoise,
+        )
+        return sample_native(
+            model,
+            latent=latent_image,
+            positive=positive,
+            negative=negative,
+            seed=seed,
+            steps=steps,
+            cfg=cfg,
+            sampler=sampler_name,
+        )
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")

@@ -31,6 +31,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .native_sampling import NativeGuider
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -209,11 +210,19 @@ class SamplerCustomAdvanced(Node):
     def execute(
         cls, *, noise: Any, guider: Any, sampler: Any, sigmas: Any, latent_image: object
     ) -> Mapping[str, object]:
+        needed = needed_outputs()
+        if isinstance(guider, NativeGuider):
+            sampled = guider.sample(
+                noise=noise, sampler=sampler, sigmas=sigmas, latent_image=latent_image
+            )
+            if needed is None or "denoised_output" in needed:
+                # A whole run ends denoised.
+                return cls.outputs(output=sampled, denoised_output=sampled)
+            return cls.outputs(output=sampled)
         initialize_inference_process()
         latent, public_samples, samples, noise_mask = _prepare_latent(
             guider.model_patcher, latent_image
         )
-        needed = needed_outputs()
         x0_output: dict[str, object] | None = (
             {} if needed is None or "denoised_output" in needed else None
         )
