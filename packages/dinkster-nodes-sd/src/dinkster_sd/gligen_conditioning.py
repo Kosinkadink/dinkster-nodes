@@ -11,15 +11,15 @@ from dinkster_api.v1 import (
     CORE_INT,
     CORE_STRING,
     GLIGEN_TYPE,
-    InputSpec,
+    Input,
     Node,
     NodeSchema,
     NumberWidget,
-    OutputSpec,
-    StringWidget,
+    Output,
     TypeExpr,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.prompt_widget import EMBEDDING_PROMPT
 
 
 class GLIGENTextBoxApply(Node):
@@ -29,17 +29,17 @@ class GLIGENTextBoxApply(Node):
             node_type="dinkster.sd.gligen_text_box_apply",
             display_name="Apply GLIGEN Text Box",
             category="model/conditioning/gligen",
-            inputs=(
-                InputSpec("conditioning_to", TypeExpr.concrete(CONDITIONING_TYPE)),
-                InputSpec("clip", TypeExpr.concrete(CLIP_TYPE)),
-                InputSpec("gligen_textbox_model", TypeExpr.concrete(GLIGEN_TYPE)),
-                InputSpec(
+            body=(
+                Input("conditioning_to", TypeExpr.concrete(CONDITIONING_TYPE)),
+                Input("clip", TypeExpr.concrete(CLIP_TYPE)),
+                Input("gligen_textbox_model", TypeExpr.concrete(GLIGEN_TYPE)),
+                Input(
                     "text",
                     TypeExpr.concrete(CORE_STRING),
-                    widget=StringWidget(multiline=True, dynamic_prompts=True),
+                    widget=EMBEDDING_PROMPT,
                 ),
                 *(
-                    InputSpec(
+                    Input(
                         name,
                         TypeExpr.concrete(CORE_INT),
                         default=default,
@@ -52,8 +52,9 @@ class GLIGENTextBoxApply(Node):
                         ("y", 0, 0),
                     )
                 ),
+                Output("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),
             ),
-            outputs=(OutputSpec("CONDITIONING", TypeExpr.concrete(CONDITIONING_TYPE)),),
+            occupies=("gpu",),
         )
         return with_identity_replacement(schema, "GLIGENTextBoxApply")
 

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import re
-from typing import Any, cast
+from collections.abc import Mapping
 
 import pytest
-from dinkster_api.v1 import schema_to_wire
+from dinkster_api.v1 import (
+    Item,
+    Members,
+)
 from dinkster_text.text import (
     CaseConverter,
-    ConvertArrayToString,
-    ConvertDictionaryToString,
+    ConvertToText,
     JsonExtractString,
     RegexExtract,
     RegexMatch,
@@ -26,35 +28,18 @@ from dinkster_text.text import (
 )
 
 
-def test_format_wire_preserves_optional_named_values() -> None:
-    interface = cast(
-        list[dict[str, Any]], schema_to_wire(StringFormat.define_schema())["interface"]
-    )
-    assert [item["id"] for item in interface] == ["values", "f_string", "STRING"]
-    family, text, output = interface
-    assert family["role"] == "inputFamily"
-    assert family["required"] is True
-    assert family["minMembers"] == 0
-    assert family["memberNames"] == list("abcdefghijklmnopqrstuvwxyz")
-    assert family["template"] == [
-        {"role": "input", "id": "value", "required": False, "type": {"kind": "wildcard"}}
-    ]
-    assert text["role"] == "input"
-    assert text["required"] is True
-    assert text["type"] == {"kind": "concrete", "types": ["STRING"]}
-    assert text["default"] == "{a}"
-    assert output["role"] == "output"
-    assert output["type"] == {"kind": "concrete", "types": ["STRING"]}
+def _members(values: Mapping[str, object]) -> Members[Item]:
+    return Members(Item(key, value) for key, value in values.items())
 
 
 def test_format_uses_python_formatting() -> None:
     assert StringFormat.execute(
-        values={"a": {"name": "Ada"}, "b": 3.14159, "c": [7, 11]},
+        values=_members({"a": {"name": "Ada"}, "b": 3.14159, "c": [7, 11]}),
         f_string="{a[name]!r}: {b:.2f} / {c[1]:04d}",
     ) == {"STRING": "'Ada': 3.14 / 0011"}
-    assert StringFormat.execute(values={}, f_string="{{empty}}") == {"STRING": "{empty}"}
+    assert StringFormat.execute(values=_members({}), f_string="{{empty}}") == {"STRING": "{empty}"}
     with pytest.raises(KeyError):
-        StringFormat.execute(values={}, f_string="{a}")
+        StringFormat.execute(values=_members({}), f_string="{a}")
 
 
 def test_text_operations_preserve_order_and_python_slicing() -> None:
@@ -221,10 +206,16 @@ def test_json_extract_uses_first_valid_object(text: str, key: str, expected: str
     assert JsonExtractString.execute(json_string=text, key=key) == {"STRING": expected}
 
 
-def test_json_serialization_retains_unicode_order_and_indent() -> None:
-    assert ConvertDictionaryToString.execute(dictionary={"z": "\u00e9", "a": 2}) == {
-        "STRING": '{\n  "z": "\u00e9",\n  "a": 2\n}'
+def test_text_conversion_retains_digits_switches_and_json_formatting() -> None:
+    assert ConvertToText.execute(value='quoted "text"\n') == {"text": 'quoted "text"\n'}
+    assert ConvertToText.execute(value=True) == {"text": "on"}
+    assert ConvertToText.execute(value=False) == {"text": "off"}
+    assert ConvertToText.execute(value=1234567890123456789) == {"text": "1234567890123456789"}
+    assert ConvertToText.execute(value=1.25e-8) == {"text": "0.0000000125"}
+    assert ConvertToText.execute(value=-1.25e20) == {"text": "-125000000000000000000"}
+    assert ConvertToText.execute(value={"z": "\u00e9", "a": 2}) == {
+        "text": '{\n  "z": "\u00e9",\n  "a": 2\n}'
     }
-    assert ConvertArrayToString.execute(array=["\u00e9", {"b": False}], indent=0) == {
-        "STRING": '["\u00e9", {"b": false}]'
+    assert ConvertToText.execute(value=["\u00e9", {"b": False}], indent=0) == {
+        "text": '["\u00e9", {"b": false}]'
     }

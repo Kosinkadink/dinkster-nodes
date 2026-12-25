@@ -1,15 +1,15 @@
 [project]
 name = "dinkster-conditioning"
-version = "0.0.10"
+version = "0.0.21"
 description = "First-party Dinkster conditioning nodes"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api",
+    "dinkster-api>=0.0.23.dev1882,!=0.0.23,<0.1",
     "torch",
     "safetensors",
     "dinkster-inference",
     "dinkster-latent>=0.0.1,<1",
-    "dinkster-pack-helpers>=0.0.2,<1",
+    "dinkster-pack-helpers>=0.0.26,<1",
 ]
 
 [build-system]

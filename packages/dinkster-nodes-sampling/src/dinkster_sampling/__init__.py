@@ -1,6 +1,8 @@
 """First-party sampling nodes."""
 
 from dinkster_api.v1 import inference_nodes
+from dinkster_pack_helpers.native_memory import consumers as consumers
+from dinkster_pack_helpers.native_memory import plan_reservations as plan_reservations
 
 from .advanced_samplers import (
     SamplerEulerCFGpp,
@@ -28,6 +30,7 @@ from .cfg_guiders import (
     CFGOverride,
     DualCFGGuider,
     DualModelGuider,
+    OptionalCFGGuider,
 )
 from .custom_sampling import (
     SamplerCustom,
@@ -49,7 +52,6 @@ from .noise_guidance import (
     TemporalScoreRescaling,
 )
 from .perpneg import (
-    PerpNeg,
     PerpNegGuider,
 )
 from .sampler_factories import (
@@ -88,6 +90,7 @@ from .sigma_schedulers import (
 from .standard_sampling import (
     KSampler,
     KSamplerAdvanced,
+    PrepareSampling,
 )
 from .video_guidance import (
     VideoLinearCFGGuidance,
@@ -101,6 +104,7 @@ NODES = (
     SkipLayerGuidanceDiTSimple,
     KSampler,
     KSamplerAdvanced,
+    PrepareSampling,
     SamplerCustom,
     SamplerCustomAdvanced,
     AlignYourStepsScheduler,
@@ -108,6 +112,7 @@ NODES = (
     OptimalStepsScheduler,
     CFGGuider,
     BasicGuider,
+    OptionalCFGGuider,
     DualCFGGuider,
     DualModelGuider,
     CFGOverride,
@@ -118,7 +123,6 @@ NODES = (
     Mahiro,
     NAGuidance,
     RenormCFG,
-    PerpNeg,
     PerpNegGuider,
     VideoLinearCFGGuidance,
     VideoTriangleCFGGuidance,

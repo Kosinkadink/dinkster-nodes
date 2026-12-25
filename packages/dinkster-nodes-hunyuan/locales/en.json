@@ -13,31 +13,31 @@
       "displayName": "Empty Hunyuan Video 1.5 Latent"
     },
     "dinkster.hunyuan.empty_latent_hunyuan3_dv2": {
-      "displayName": "Empty Hunyuan 3D v2 Latent"
+      "displayName": "Empty Hunyuan 3D V2 Latent"
     },
     "dinkster.hunyuan.hunyuan3_dv2_conditioning": {
-      "displayName": "Hunyuan3Dv2Conditioning"
+      "displayName": "Hunyuan 3D V2 Conditioning"
     },
     "dinkster.hunyuan.hunyuan3_dv2_conditioning_multi_view": {
-      "displayName": "Hunyuan3Dv2ConditioningMultiView"
+      "displayName": "Hunyuan 3D V2 Conditioning Multi View"
     },
     "dinkster.hunyuan.hunyuan_image_to_video": {
-      "displayName": "HunyuanImageToVideo"
+      "displayName": "Hunyuan Image to Video"
     },
     "dinkster.hunyuan.hunyuan_refiner_latent": {
       "displayName": "Hunyuan Latent Refiner"
     },
     "dinkster.hunyuan.hunyuan_video15_image_to_video": {
-      "displayName": "HunyuanVideo15ImageToVideo"
+      "displayName": "Hunyuan Video 1.5 Image to Video"
     },
     "dinkster.hunyuan.hunyuan_video15_latent_upscale_with_model": {
-      "displayName": "Hunyuan Video 1.5 Latent Upscale With Model"
+      "displayName": "Hunyuan Video 1.5 Latent Upscale with Model"
     },
     "dinkster.hunyuan.hunyuan_video15_super_resolution": {
       "displayName": "Hunyuan Video 1.5 Super Resolution"
     },
     "dinkster.hunyuan.text_encode_hunyuan_video_image_to_video": {
-      "displayName": "TextEncodeHunyuanVideo_ImageToVideo"
+      "displayName": "Text Encode Hunyuan Video Image to Video"
     },
     "dinkster.hunyuan.vae_decode_hunyuan3_d": {
       "displayName": "Hunyuan 3D VAE Decode"

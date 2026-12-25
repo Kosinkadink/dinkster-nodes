@@ -21,8 +21,8 @@ from typing import cast
 
 import numpy as np
 import pytest
-from dinkster_audio.audio_combine import AudioConcat, AudioMerge, JoinAudioChannels
-from dinkster_audio.audio_effects import AudioEqualizer3Band, TrimAudioDuration
+from dinkster_audio.audio_combine import AudioMerge, JoinAudioChannels
+from dinkster_audio.audio_effects import AudioEqualizer3Band
 from dinkster_audio.audio_transform import AudioAdjustVolume, SplitAudioChannels
 
 _GOLDENS = json.loads(
@@ -67,15 +67,6 @@ def test_goldens_are_pinned_to_the_audited_revision() -> None:
     assert _GOLDENS["revision"] == "e20d433a4966dcc88fa5abbae6ace824cb78b263"
 
 
-@pytest.mark.parametrize("name", _cases("trim"))
-def test_trim_matches_pinned_bytes_exactly(name: str) -> None:
-    case = _GOLDENS["cases"][name]
-    result = TrimAudioDuration.execute(
-        audio=_fixture(case["source"]), start_index=case["start"], duration=case["duration"]
-    )
-    _assert_bit_exact(result["AUDIO"], case["output"])
-
-
 def test_split_matches_pinned_bytes_exactly() -> None:
     case = _GOLDENS["cases"]["split_stereo"]
     result = SplitAudioChannels.execute(audio=_fixture(case["source"]))
@@ -89,17 +80,6 @@ def test_join_matches_pinned_bytes_exactly() -> None:
         audio_left=_fixture(case["left"]), audio_right=_fixture(case["right"])
     )
     _assert_bit_exact(result["audio"], case["output"])
-
-
-@pytest.mark.parametrize("name", _cases("concat"))
-def test_concat_matches_pinned_bytes_exactly(name: str) -> None:
-    case = _GOLDENS["cases"][name]
-    result = AudioConcat.execute(
-        audio1=_fixture(case["audio1"]),
-        audio2=_fixture(case["audio2"]),
-        direction=case["direction"],
-    )
-    _assert_bit_exact(result["AUDIO"], case["output"])
 
 
 @pytest.mark.parametrize("name", _cases("merge"))

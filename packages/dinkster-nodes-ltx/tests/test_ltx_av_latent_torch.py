@@ -16,12 +16,25 @@ def _latent(samples: object, **metadata: object) -> dict[str, object]:
 
 def test_concat_and_separate_preserve_explicit_roles_metadata_and_values(monkeypatch) -> None:
     monkeypatch.setattr("dinkster_ltx.ltx_av_latent.initialize_inference_process", lambda: None)
-    video = torch.arange(12, dtype=torch.float64).reshape(1, 2, 2, 3)
+    video = torch.arange(24, dtype=torch.float64).reshape(1, 2, 2, 2, 3)
     audio = torch.arange(8, dtype=torch.float32).reshape(1, 2, 4)
     video_mask = torch.zeros_like(video)
+    video_metadata = {
+        "description": {"kind": "video", "temporal": {"axis": 2, "first": 1, "stride": 4}},
+        "picture_frames": 5,
+        "frame_count_latent": 2,
+        "downscale_ratio_spacial": 8,
+    }
+    audio_metadata = {
+        "description": {"kind": "audio", "temporal": {"axis": 2, "first": 2048, "stride": 2048}},
+        "type": "audio",
+        "downscale_ratio_temporal": 2048,
+    }
     output = LTXVConcatAVLatent.execute(
-        video_latent=_latent(video, noise_mask=video_mask, owner="video", shared="video"),
-        audio_latent=_latent(audio, owner="audio", shared="audio"),
+        video_latent=_latent(
+            video, noise_mask=video_mask, owner="video", shared="video", **video_metadata
+        ),
+        audio_latent=_latent(audio, owner="audio", shared="audio", **audio_metadata),
     )["LATENT"]
     streams = output["samples"]
     assert type(streams) is MultiStreamLatent
@@ -38,6 +51,13 @@ def test_concat_and_separate_preserve_explicit_roles_metadata_and_values(monkeyp
     assert split["AUDIO_LATENT"]["samples"] is audio
     assert split["VIDEO_LATENT"]["noise_mask"] is masks.by_role("video")
     assert split["AUDIO_LATENT"]["noise_mask"] is masks.by_role("audio")
+    for role, metadata in (("VIDEO_LATENT", video_metadata), ("AUDIO_LATENT", audio_metadata)):
+        for key, value in metadata.items():
+            assert split[role][key] == value
+    assert "type" not in split["VIDEO_LATENT"]
+    assert "downscale_ratio_temporal" not in split["VIDEO_LATENT"]
+    assert "picture_frames" not in split["AUDIO_LATENT"]
+    assert "downscale_ratio_spacial" not in split["AUDIO_LATENT"]
 
 
 def test_concat_replaces_audio_by_role_and_pads_mask_tail(monkeypatch) -> None:
