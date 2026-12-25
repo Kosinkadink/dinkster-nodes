@@ -882,3 +882,99 @@ def test_the_text_encoder_h3_runs_managed_is_served_in_a_call_that_planned_it(
         clip.encode_from_tokens_scheduled([1, 2, 3])
         (backend,) = world.opened
         assert [encoder.backend for encoder in loaded] == [backend] and backend.limit == GRANT
+
+
+# The text encoders of the families ported after MiniMax H3 and Flux: the module of the
+# pack's native handles, its text encoder handle, the runtime class it loads and the kind
+# its plan declares the weights as.
+PORTED_TEXT_ENCODERS = {
+    "wan": ("dinkster_wan.native", "NativeWanClip", "DinksterWanTextEncoder", "t5.text"),
+    "qwen_image": (
+        "dinkster_qwen.native",
+        "NativeQwenImageClip",
+        "DinksterQwenImageTextEncoder",
+        "qwen25_vl.text",
+    ),
+}
+
+
+@pytest.mark.parametrize("family", sorted(PORTED_TEXT_ENCODERS))
+def test_a_ported_text_encoder_loads_and_encodes_only_under_the_grant_of_its_own_call(
+    monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
+    """A call that planned the encoder loads it on the shared pool's backend, at the
+    call's grant, and encodes under that grant. The next call finds it resident and
+    encodes under its own grant, not the one it was loaded under. A call the worker
+    manages that planned nothing gets no encoder, loaded or resident, and a caller outside
+    any managed call loads and encodes with no grant."""
+    module, handle, engine, kind = PORTED_TEXT_ENCODERS[family]
+    world = _World(monkeypatch)
+    native = import_module(module)
+    stages = import_module("dinkster_pack_helpers.native_stages")
+    loaded: list[Any] = []
+    encoded: list[object] = []
+
+    class Encoder:
+        mapped_vmm_bytes = 0
+
+        def __init__(self, backend: _Backend, path: object, grant: object = None) -> None:
+            self.backend, self.grant = backend, grant
+            loaded.append(self)
+
+        def encode(self, text: str, grant: object = None) -> memoryview[float]:
+            encoded.append(grant)
+            return memoryview(bytes(24)).cast("f", (2, 3))
+
+    setattr(world.runtime, engine, Encoder)
+    world.runtime.host_weight_bytes_by_model = lambda models: [0] * len(models)
+
+    def imported(name: str) -> object:
+        return world.runtime if name == "dinkster_runtime" else import_module(name)
+
+    for patched in (native, stages):
+        monkeypatch.setattr(patched, "import_module", imported)
+        monkeypatch.setattr(patched, "native_pool", world.pool)
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+
+    def call(clip: Any, *, planned: bool = True) -> InvocationView:
+        meta = {"reservationPlan": "native"} if planned else {}
+        invocation = SimpleNamespace(
+            node_type="dinkster.conditioning.clip_text_encode",
+            inputs={"clip": SimpleNamespace(meta=meta, resolve=lambda: clip)},
+        )
+        assert isinstance(invocation, InvocationView)
+        return invocation
+
+    clip = getattr(native, handle)(LocalAssetRef("text", "text", 1, "text"))
+    with _invocation(call(clip)) as requests:
+        assert [request.residency for request in requests] == ["ram", "vram:cuda:0"]
+        assert [item["kind"] for item in world.admitted[-1]["weights"]] == [kind]
+        ((states, _),) = clip.encode_from_tokens_scheduled("a prompt")
+        assert tuple(states.shape) == (1, 2, 3)
+        (backend,) = world.opened
+        (encoder,) = loaded
+        assert encoder.backend is backend and backend.limit == GRANT
+        assert encoder.grant is not None and encoded == [encoder.grant]
+
+    # Resident, and run by the next call under that call's own grant.
+    backend.limit = 1
+    with _invocation(call(clip)):
+        clip.encode_from_tokens_scheduled("another prompt")
+        assert backend.limit == GRANT
+    assert loaded == [encoder] and world.opened == [backend]
+    assert encoded[1] is not None and encoded[1] is not encoded[0]
+
+    # A call the worker manages that planned nothing: the resident encoder does not run
+    # for it, and an encoder of another file is not loaded for it.
+    other = getattr(native, handle)(LocalAssetRef("other", "other", 1, "other"))
+    for unplanned in (clip, other):
+        with _invocation(call(unplanned, planned=False)) as requests:
+            assert not requests
+            with pytest.raises(REFUSAL):
+                unplanned.encode_from_tokens_scheduled("a prompt")
+    assert loaded == [encoder] and world.opened == [backend] and len(encoded) == 2
+
+    # Outside any managed call the caller is on its own: no grant to load or encode.
+    other.encode_from_tokens_scheduled("a prompt")
+    assert [made.grant for made in loaded] == [encoder.grant, None] and encoded[2:] == [None]
