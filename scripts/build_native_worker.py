@@ -104,7 +104,8 @@ def build(output: Path) -> None:
         project["version"] += "+native"
         project["classifiers"] = ["Private :: Do Not Upload"]
         versions[name] = f"{project['name']}=={project['version']}"
-        requirements = ["dinkster-api>=0.0.21,<0.1"]
+        [api] = [dep for dep in project["dependencies"] if dep.startswith("dinkster-api>")]
+        requirements = [api]
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
             package = stage / "src" / module

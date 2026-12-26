@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-conditioning"
-version = "0.0.21"
-engine = ">=0.0.23.dev1882,!=0.0.23,<0.1"
+version = "0.0.22"
+engine = ">=0.0.25,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.conditioning"]
-requires = ["torch", "safetensors", "dinkster-inference", "dinkster-pack-helpers>=0.0.26,<1"]
+requires = ["torch", "safetensors", "dinkster-inference", "dinkster-pack-helpers>=0.0.43,<1"]
 
 [pack.dependencies]
 dinkster-latent = ">=0.0.1,<1"
