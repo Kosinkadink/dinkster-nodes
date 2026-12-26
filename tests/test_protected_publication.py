@@ -16,6 +16,7 @@ from scripts import protected_publication as publisher
 from scripts.check_native_candidates import native_evidence
 from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
 from scripts.prepare_stable_selection import prepare_selection
+from scripts.stable_jobs import review
 from tests.registry_fixtures import _serve_artifacts
 from tests.test_library_publication import _engine_and_base
 
@@ -335,6 +336,31 @@ def test_protected_main_push(
             needs = _needs(bundle, independent)
             proposal = publisher.publish_main(root, bundle, needs, None, journal)["proposal"]
             assert proposal.startswith(f"{CONSUMER}@0.0.1#sha256:")
+            jobs = {}
+            for name, evidence in needs.items():
+                prefix = (
+                    "stable-"
+                    if name
+                    in {"admission-prepare", "disposable-publication", "disposable-probe-inputs"}
+                    else ""
+                )
+                jobs[prefix + name.replace("/", "-")] = dict(
+                    result=evidence["result"], outputs={"proof": json.dumps(evidence["outputs"])}
+                )
+            jobs["admission-2"] = dict(result="skipped", outputs={})
+            for empty in ("", "   "):
+                with pytest.raises(ValueError, match="missing reviewed allowance"):
+                    review(root, bundle, jobs, empty)
+            with pytest.raises(RegistryPublishError, match="exact reviewed"):
+                review(root, bundle, jobs, proposal + "0")
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="missing"):
+                patch.setitem(jobs, "admission-1", jobs["admission-2"])
+                review(root, bundle, jobs, proposal)
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+                patch.setenv("GITHUB_RUN_ATTEMPT", "2")
+                review(root, bundle, jobs, proposal)
+            checked = review(root, bundle, jobs, proposal)
+            assert checked["remaining"] == [CONSUMER] and not checked["submitted"]
             with pytest.raises(RegistryPublishError, match="exact reviewed"):
                 publisher.publish_main(
                     root, bundle, needs, registry, journal, allowance=proposal + "0"

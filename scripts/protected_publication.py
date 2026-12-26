@@ -1,4 +1,4 @@
-"""Ordinary main push publication policy. No workflow or CLI enables this path."""
+"""Ordinary main push publication policy. CI can only inspect the selection."""
 
 from __future__ import annotations
 
@@ -380,6 +380,54 @@ def record_intent(intent: Path, identity: dict) -> None:
     _sync_directory(intent.parent)
 
 
+def _preflight(
+    bundle: Path, result: dict, pending: list[str], maps: Path, allowance: str | None
+) -> tuple[list[str], dict, str | None]:
+    inputs = bundle / "inputs"
+    selected = bundle / "selected"
+    sources = selected / "sources"
+    rows = publish_official_packs(
+        inputs / "engine",
+        sources,
+        sorted(inputs.glob("bases/*/manifest.json")),
+        sorted(selected.glob("locks/*.pack-lock.json")),
+        maps,
+        preflight_registry=REGISTRY,
+        candidate_releases=frozenset(pending),
+    )
+    remaining = _readback(rows, sources, _read(bundle / "previous.json"), pending)
+    if qualification_digest(bundle) != result["qualification"]:
+        raise ValueError("qualification changed during preflight")
+    identities = {
+        str(r["pack"]): {k: str(r[k]) for k in ("pack", "version", "artifactDigest")}
+        | {"bindings": content_digest(Path(str(r["locks"])))}
+        for r in rows
+    }
+    proposal = None
+    if len(pending) == 1:
+        name = pending[0]
+        identity = json.dumps([REGISTRY, result["engineRelease"], identities], sort_keys=True)
+        digest = hashlib.sha256(identity.encode()).hexdigest()
+        proposal = f"{name}@{identities[name]['version']}#sha256:{digest}"
+    if allowance is not None and allowance != proposal:
+        raise RegistryPublishError("expected one exact reviewed release")
+    if remaining and remaining != pending[-len(remaining) :]:
+        raise RegistryPublishError("active releases are not a provider-first prefix")
+    return remaining, identities, proposal
+
+
+def review_main(root: Path, bundle: Path, needs: dict, allowance: str) -> dict:
+    """Compare public bytes only. This is neither writer authorization nor journal recovery."""
+    if not allowance or not allowance.strip():
+        raise ValueError("missing reviewed allowance")
+    result, pending = _qualify(root, bundle, needs)
+    with tempfile.TemporaryDirectory() as directory:
+        remaining, _, proposal = _preflight(
+            bundle, result, pending, Path(directory) / "maps", allowance
+        )
+    return result | {"submitted": [], "proposal": proposal, "remaining": remaining}
+
+
 def publish_main(
     root: Path,
     bundle: Path,
@@ -394,48 +442,20 @@ def publish_main(
         raise ValueError("unexpected official registry")
     with publication_writer(journal, reconcile=True) as intent:
         result, pending = _qualify(root, bundle, needs)
-        previous = _read(bundle / "previous.json")
         inputs = bundle / "inputs"
-        selected = bundle / "selected"
-        sources = selected / "sources"
+        sources = bundle / "selected/sources"
         submitted = []
         while True:
             with tempfile.TemporaryDirectory() as directory:
-                rows = publish_official_packs(
-                    inputs / "engine",
-                    sources,
-                    sorted(inputs.glob("bases/*/manifest.json")),
-                    sorted(selected.glob("locks/*.pack-lock.json")),
-                    Path(directory) / "maps",
-                    preflight_registry=REGISTRY,
-                    candidate_releases=frozenset(pending),
+                remaining, identities, proposal = _preflight(
+                    bundle, result, pending, Path(directory) / "maps", allowance
                 )
-                remaining = _readback(rows, sources, previous, pending)
-                if qualification_digest(bundle) != result["qualification"]:
-                    raise ValueError("qualification changed during preflight")
-                identities = {
-                    str(r["pack"]): {k: str(r[k]) for k in ("pack", "version", "artifactDigest")}
-                    | {"bindings": content_digest(Path(str(r["locks"])))}
-                    for r in rows
-                }
-                proposal = None
-                if len(pending) == 1:
-                    name = pending[0]
-                    identity = json.dumps(
-                        [REGISTRY, result["engineRelease"], identities], sort_keys=True
-                    )
-                    digest = hashlib.sha256(identity.encode()).hexdigest()
-                    proposal = f"{name}@{identities[name]['version']}#sha256:{digest}"
-                if allowance is not None and allowance != proposal:
-                    raise RegistryPublishError("expected one exact reviewed release")
                 for name, identity in identities.items():
                     confirmed = journal / f"{name}-{identity['version']}.active.json"
                     if _record_exists(confirmed) and (
                         name in remaining or _read(confirmed) != identity
                     ):
                         raise RegistryPublishError(f"{name}: confirmed release changed or vanished")
-                if remaining and remaining != pending[-len(remaining) :]:
-                    raise RegistryPublishError("active releases are not a provider-first prefix")
                 if _record_exists(intent):
                     prior = _read(intent)
                     if identities.get(prior["pack"]) != prior or prior["pack"] in remaining:

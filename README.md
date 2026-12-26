@@ -116,12 +116,18 @@ the exit status nonzero but preserves eligible names in independent groups.
 Failed shared checks or incomplete or inconsistent evidence invalidate the
 whole report. This tool does not authenticate its inputs or authorize releases.
 
-`scripts.protected_publication.publish_main` is dormant. No workflow, CLI or
-credential is wired to it. Its integration contract is limited to ordinary
-protected `main` pushes in this repository. A trusted workflow must pass direct
-job results and outputs (`needs`), never a copy from a checkout or artifact.
-The digest binds inputs;
-only the protected workflow can establish who ran the checks.
+`stable-review` is an inspection job, not a writer. With no
+`STABLE_REVIEW_ALLOWANCE` repository variable, ordinary pushes only run stock
+checks. A nonempty reviewed allowance enables comparison on an ordinary
+protected `main` push. The hosted comparison accepts no credential or journal
+and requires the exact proposal. It never derives approval from its own output.
+Manual runs, snapshots, other branches and pull requests cannot run it.
+
+`scripts.stable_jobs` takes each platform conclusion and JSON `proof` directly
+from `needs`. Only unoccupied admission jobs may be skipped. Re-run the whole
+workflow after a failed check: a partial retry mixes attempts and must fail.
+Native failures stay red even when a separate group can be inspected. The
+probe index uses the retained installation so a held candidate cannot poison it.
 
 Each job emits the three strings from `job_proof(job, *digests, packs=...,
 conflict=...)` after checking the indicated inputs. Use `qualification_digest`
@@ -162,8 +168,14 @@ every matrix job before emitting `outputs.outcome`: `complete` on success or
 packs. Any other failure, missing proof or failed shared check stops all writes.
 Keep the aggregate red when the result contains `failed: true`.
 
-Every writer, including manual and snapshot paths, must hold `publication_writer`
-from preflight through ACTIVE readback inside the existing concurrency group.
+Keep the writer outside Actions. Never attach a hosted runner to the journal.
+One fenced host with an operator-owned persistent disk suffices if it is the
+only path to the writer. The hosted comparison cannot authorize a write or
+clear an intent. Repeat preflight under the guard. Before any
+future submission, preserve the original bundle, event, direct results, head,
+run and attempt on that disk. Short-lived CI artifacts cannot provide recovery.
+Every writer must hold `publication_writer` from preflight through ACTIVE
+readback inside the `official-pack-publication` concurrency group.
 Use one operator-controlled POSIX journal with a `registry` file naming the
 endpoint, coherent exclusive mkdir/create, atomic rename and durable file and
 directory fsync. Never initialize it on a runner. A stale `publishing` guard
