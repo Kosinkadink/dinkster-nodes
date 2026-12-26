@@ -52,12 +52,41 @@ uv pip check --python env
 env/bin/python ordinary_install_check.py
 ```
 
+## Engine-built installation on the staged engine 0.0.26
+
+`ordinary_install_results/engine-0.0.26-linux-cpu.json` is the same check inside
+an installation the engine's own code built, on Linux (WSL 2, Ubuntu 24.04), from
+a staged, unreleased engine bundle built from Dinkster
+83a0c69a70325b1222fe6d9f4f24cfe2d91e27e2 (release manifest
+sha256:c19406ed293f3bba66dcc14bc66089e6364cb996f7c5e06e13bb3f54c82a1274, version
+0.0.26). The scripts are in `engine_built_install/`, in order:
+
+1. `02_engine.sh`: `scripts.prepare_admission_engine` lets the supervisor build
+   the engine on its published Linux CPU base
+   (sha256:e0ffc1560fce24fab06d8e4ff2de0ce6cdc7f7d5f16b618168fe254f2bf561a4).
+2. `04_prepare.sh`: `scripts.check_default_pack_admission --candidate-base
+   <main> --prepare-output` builds `dinkster-minimax` 0.0.41 from the checkout,
+   resolves its dependency lock against that engine and binds the default
+   catalog (34 packs read from the public registry, three from the checkout).
+3. `05_pack_path.sh`: `dinkster_workers` provisions the pack environment from the
+   lock; the check runs with that environment's Python.
+4. `06_runtime_rows.sh`: the dinkster-inference fork test with the rows produced
+   by the Rust selector, against the library that environment imports.
+
+Result: pruning works. The pack is imported from its own provisioned environment
+and dinkster-inference 0.1.21 from the engine generation; the kept rows are the
+same as on Windows. Nothing was written to the registry.
+
+Not covered there:
+
+- The scanner's jailed executable probe (`03_admission.sh` stops at it): the WSL
+  distribution has no bubblewrap, and it was not installed.
+- Selected pack tests: the repository keeps none for `dinkster-minimax`.
+- Sampling. The Linux CPU base runs no model.
+
 ## What an ordinary install still has to show
 
-1. The same check inside an installation the engine built itself: a released
-   engine whose base installs dinkster-inference 0.1.21 or later, with
-   `dinkster-minimax` 0.0.41 installed by the engine from wheels that are not in
-   the public registry.
-2. One GPU run there with pruning off and at 0.7 (`node_path_gpu.py` in this
-   directory, or the saved graphs in `workflows/`), comparing row counts with the
-   recorded 27,110 and 15,067.
+1. The same on a released engine, once one installs dinkster-inference 0.1.21.
+2. One GPU run in such an installation with pruning off and at 0.7
+   (`node_path_gpu.py` in this directory, or the saved graphs in `workflows/`),
+   comparing row counts with the recorded 27,110 and 15,067.
