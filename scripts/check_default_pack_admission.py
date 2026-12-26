@@ -194,6 +194,7 @@ def check_defaults(
     runtime: Path,
     candidate_base: str | None = None,
     candidate_sources: Path | None = None,
+    stable_selection: Path | None = None,
     published_sources: Path | None = None,
     prepare_output: Path | None = None,
     prepared_sources: Path | None = None,
@@ -211,7 +212,13 @@ def check_defaults(
     if (
         sum(
             value is not None
-            for value in (candidate_base, candidate_sources, published_sources, prepared_sources)
+            for value in (
+                candidate_base,
+                candidate_sources,
+                stable_selection,
+                published_sources,
+                prepared_sources,
+            )
         )
         > 1
     ):
@@ -255,8 +262,12 @@ def check_defaults(
                     pack.pack: PackLock.read(prepared_sources / "pack-locks" / f"{pack.pack}.json")
                     for pack in selected.packs
                 }
-        elif candidate_base is not None or candidate_sources is not None:
-            output = candidate_sources
+        elif (
+            candidate_base is not None
+            or candidate_sources is not None
+            or stable_selection is not None
+        ):
+            output = stable_selection / "sources" if stable_selection else candidate_sources
             if candidate_sources is not None and (
                 json.loads((candidate_sources / "engine.json").read_text()) != engine_context
             ):
@@ -280,10 +291,10 @@ def check_defaults(
                     )
             if output is not None:
                 selected = Lockfile.from_record_json((output / "official-packs.lock").read_text())
-                if not selected.packs or any(
-                    pack.source != f"git:Kosinkadink/dinkster-nodes@{head}"
-                    for pack in selected.packs
-                ):
+                origins = {f"git:Kosinkadink/dinkster-nodes@{head}"}
+                if stable_selection:
+                    origins.add(f"registry:{registry.endpoint}")
+                if not selected.packs or any(pack.source not in origins for pack in selected.packs):
                     raise ValueError("candidate sources do not match the pack checkout")
                 for pack in selected.packs:
                     archive = output / (
@@ -294,8 +305,9 @@ def check_defaults(
                         raise ValueError(f"candidate source digest mismatch: {pack.pack}")
                     pack_archive_path(artifacts, pack.artifact_digest).write_bytes(data)
                     if generation_python is not None:
+                        directory = stable_selection / "locks" if stable_selection else output
                         locks[pack.pack] = PackLock.read(
-                            output / f"{pack.pack}-{pack.version}-{variant}.pack-lock.json"
+                            directory / f"{pack.pack}-{pack.version}-{variant}.pack-lock.json"
                         )
         elif published_sources is not None:
             published = Lockfile.from_record_json(published_sources.read_text())
@@ -340,7 +352,7 @@ def check_defaults(
                     else registry_source_lock(release, archive, engine_version=engine_version)
                 )
             selected = Lockfile.of(entries)
-        if prepared_sources is not None:
+        if prepared_sources is not None or stable_selection is not None:
             if missing := set(minimums) - {pack.pack for pack in selected.packs}:
                 raise ValueError(f"prepared sources omit defaults: {sorted(missing)}")
             catalog = selected
@@ -538,7 +550,7 @@ def check_defaults(
                     {"pack": name, "version": pack.version, "artifactDigest": pack.artifact_digest}
                 )
         with admission_timing("defaults", "selected-tests"):
-            run_selected_tests(
+            executed = run_selected_tests(
                 root,
                 catalog,
                 artifacts,
@@ -547,7 +559,7 @@ def check_defaults(
                 variant=variant,
                 test_packs=test_packs,
             )
-        return {"engineVersion": engine_version, "packs": results}
+        return {"engineVersion": engine_version, "packs": results, "tested": executed}
 
 
 if __name__ == "__main__":
@@ -558,6 +570,7 @@ if __name__ == "__main__":
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--candidate-base")
     selection.add_argument("--candidate-sources", type=Path)
+    selection.add_argument("--stable-selection", type=Path)
     selection.add_argument("--published-sources", type=Path)
     selection.add_argument("--prepared-sources", type=Path)
     parser.add_argument("--prepare-output", type=Path)
@@ -572,6 +585,7 @@ if __name__ == "__main__":
                 engine_identity=args.engine_identity,
                 candidate_base=args.candidate_base,
                 candidate_sources=args.candidate_sources,
+                stable_selection=args.stable_selection,
                 published_sources=args.published_sources,
                 prepare_output=args.prepare_output,
                 prepared_sources=args.prepared_sources,

@@ -195,7 +195,7 @@ def run_selected_tests(
     locks: Mapping[str, PackLock],
     variant: str,
     test_packs: tuple[str, ...] = (),
-) -> None:
+) -> list[str]:
     """Test only the scanner's verified selection through a disposable checkout layout."""
     if sys.platform != "linux":
         raise RuntimeError("selected pack admission tests require the Linux CI environment")
@@ -460,6 +460,7 @@ raise SystemExit(bool(errors))
             ),
             flush=True,
         )
+        executed = []
         for pack in catalog.packs:
             if pack.pack in libraries:
                 continue
@@ -503,6 +504,8 @@ raise SystemExit(bool(errors))
                     env=child_env,
                     check=True,
                 )
+            executed.append(pack.pack)
+        return executed
 
 
 if __name__ == "__main__":
