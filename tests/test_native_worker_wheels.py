@@ -18,7 +18,7 @@ def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path
     source = tmp_path / "managed"
     managed_source(source)
     manifest = load_manifest(source / "dinkster-pack.toml")
-    assert {"torch", "dinkster-inference", "dinkster-runtime[text]==0.1.7"} <= set(
+    assert {"torch", "dinkster-inference", "dinkster-runtime[text]==0.1.6"} <= set(
         manifest.requires_for("cuda")
     )
     wheel = tmp_path / wheel_filename(manifest)
@@ -84,7 +84,7 @@ def test_native_wheels_supply_text_runtime_and_only_native_catalogs(tmp_path: Pa
             dependencies.update(Requirement(r) for r in headers.get_all("Requires-Dist", []))
             archive.extractall(installed)
     assert not {r.name for r in dependencies} & {"torch", "dinkster-inference"}
-    assert Requirement("dinkster-runtime[text]==0.1.7") in dependencies
+    assert Requirement("dinkster-runtime[text]==0.1.6") in dependencies
 
     # Import in a fresh process: pytest has already imported the full catalogs.
     subprocess.run(
