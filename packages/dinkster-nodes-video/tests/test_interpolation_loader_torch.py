@@ -29,15 +29,15 @@ def _reference_state(kind: str) -> dict[str, torch.Tensor]:
     }
 
 
-def _reference_film(state: dict[str, torch.Tensor]) -> Any:
+def _reference_model(kind: str, state: dict[str, torch.Tensor]) -> Any:
     metadata = json.loads((_FIXTURES / "reference.json").read_text())
-    # Keep the archived numerical fixture intact even though FILM now uses a runtime oracle.
+    # Keep the archived numerical fixture intact alongside the runtime comparison.
     assert hashlib.sha256((_FIXTURES / "outputs.npz").read_bytes()).hexdigest() == (
         "776e1d72ebff058a994eb8682a6242809bdd6030c472bd4028eadec8bd370e52"
     )
-    path = _FIXTURES / "film_net.py.txt"
+    path = _FIXTURES / ("film_net.py.txt" if kind == "film" else "ifnet.py.txt")
     source = path.read_bytes()
-    assert hashlib.sha256(source).hexdigest() == metadata["models"]["film"]["source_sha256"]
+    assert hashlib.sha256(source).hexdigest() == metadata["models"][kind]["source_sha256"]
     tree = ast.parse(source, filename=str(path))
     # Only the operations provider changes; the frozen reference arithmetic is untouched.
     tree.body = [
@@ -52,7 +52,11 @@ def _reference_film(state: dict[str, torch.Tensor]) -> Any:
     ]
     scope: dict[str, Any] = {"ops": torch.nn}
     exec(compile(tree, str(path), "exec"), scope)
-    model = scope["FILMNet"]()
+    model = (
+        scope["FILMNet"]()
+        if kind == "film"
+        else scope["IFNet"](*scope["detect_rife_config"](state))
+    )
     model.load_state_dict(state)
     return model.eval()
 
@@ -104,15 +108,11 @@ def test_real_checkpoint_loads_exact_weights_and_configuration(
     ):
         images = torch.from_numpy(fixture["images"])
         output = result.model(images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375)
-        if kind == "film":
-            # Float32 convolution accumulation varies across CPU backends. Compare the
-            # independent fixed-source model on this backend, retaining bit equality.
-            reference = _reference_film(expected)
-            expected_output = reference(
-                images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375
-            )
-        else:
-            expected_output = torch.from_numpy(fixture[architecture])
+        # Run the independent frozen arithmetic on this backend, retaining bit equality.
+        reference = _reference_model(architecture, expected)
+        expected_output = reference(
+            images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375
+        )
         torch.testing.assert_close(output, expected_output, rtol=0, atol=0)
     assert digest_file(path) == digest
     if kind != "film":
