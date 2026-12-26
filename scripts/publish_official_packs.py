@@ -39,7 +39,7 @@ from packaging.utils import canonicalize_name
 from dinkster.registries import NamedRegistry, RegistryPublishError, publish_release
 from scripts.base_manifest import read_base_manifest
 from scripts.build_official_packs import library_metadata
-from scripts.select_official_packs import published_versions
+from scripts.select_official_packs import published_versions, require_library_target
 from tools.upstream_node_prerequisites import verify_pack_prerequisites
 
 # Principals the registry records as publishing versions of publisher "dinkster": the
@@ -258,6 +258,10 @@ def publish_official_packs(
                 if (lock.pack, lock.variant) != required[name]:
                     raise ValueError(
                         f"official publication dependency lock identity mismatch: {name}"
+                    )
+                if pack.pack in libraries:
+                    require_library_target(
+                        pack.pack, pack.version, lock.engine, libraries[pack.pack], engine
                     )
                 if not SpecifierSet(lock.requires_python).contains(
                     base["python"], prereleases=True

@@ -41,7 +41,7 @@ def _range(root: Path, inputs: Path, independent: bool, missing: bool) -> tuple[
     library = root / "packages/helpers"
     shutil.copytree(inputs / "library", library)
     with (library / "pyproject.toml").open("a") as stream:
-        stream.write("\n[tool.dinkster]\nofficial-library = true\n")
+        stream.write('\n[tool.dinkster]\nofficial-library = true\nengine = ">=0.0.2,<0.1"\n')
     consumer = root / "packages/dinkster-nodes-consumer"
     shutil.copytree(inputs / "pack", consumer)
     (consumer / "pyproject.toml").write_text(f'[project]\nname = "{CONSUMER}"\nversion = "0.0.1"\n')
@@ -301,6 +301,58 @@ def _registry(inputs: Path):
     for name in (HELPER, CONSUMER):
         files[f"/v1/publish/{name}/versions/0.0.1"] = lambda name=name: submit(name)
     return files, submissions, activate
+
+
+def test_staged_and_retained_library_use_target_wheel_and_lock(tmp_path: Path) -> None:
+    from dinkster_registry import LockedPack
+    from dinkster_workers.pack_lock import PackLock
+
+    from scripts.prepare_stable_selection import retain
+    from scripts.publish_official_packs import publish_official_packs
+    from tests.registry_fixtures import _wheel
+
+    engine, bases = _engine_and_base(tmp_path)
+    target = json.loads((engine / "release-manifest.json").read_bytes())
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    lock = locks / f"{HELPER}-0.0.1-linux-cpu.pack-lock.json"
+    for label, floor, api in (
+        ("engine", ">=0.0.4", ">=0.0.4"),
+        ("api", ">=0.0.3", ">=0.0.5"),
+        ("compatible", ">=0.0.3", "==0.0.4"),
+    ):
+        requires = (f"dinkster-api{api}",)
+        wheel = _wheel(sources, HELPER, "0.0.1", "helpers", "", requires=requires)
+        digest = artifact_digest((sources / wheel.filename).read_bytes())
+        entry = LockedPack(HELPER, "0.0.1", digest, "dinkster", ())
+        (sources / "official-packs.lock").write_text(Lockfile.of([entry]).record_json())
+        PackLock(HELPER, "linux-cpu", ">=3.12", requires, (), (), engine=floor).write(lock)
+        files, submissions, activate = _registry(tmp_path)
+        activate(HELPER)
+        server = _serve_artifacts(files, [])
+        registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
+        selected = tmp_path / label
+        (selected / "sources").mkdir(parents=True)
+        (selected / "locks").mkdir()
+        try:
+            args = engine, sources, list(bases.glob("*/manifest.json")), [lock], selected / "maps"
+            if label == "compatible":
+                assert publish_official_packs(*args)
+                assert (
+                    retain(registry, selected, {HELPER: "0.0.1"}, target)[0].artifact_digest
+                    == digest
+                )
+            else:
+                reason = "declares engine" if label == "engine" else "requires dinkster-api"
+                with pytest.raises(ValueError, match=reason):
+                    publish_official_packs(*args)
+                with pytest.raises(ValueError, match=reason):
+                    retain(registry, selected, {HELPER: "0.0.1"}, target)
+            assert not submissions
+        finally:
+            server.shutdown()
 
 
 @pytest.mark.parametrize(

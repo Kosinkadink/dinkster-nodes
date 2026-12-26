@@ -17,7 +17,7 @@ from dinkster_schema import PackCompatibility, validate_name
 from dinkster_workers import load_manifest
 from dinkster_workers.manifest import PackDependency
 from packaging.requirements import Requirement
-from packaging.utils import canonicalize_name
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 from scripts.build_official_packs import is_official_pack_manifest, official_library
 
@@ -93,6 +93,35 @@ class UnmetRequirement(ValueError):
     """A declared requirement cannot be satisfied by this target catalog."""
 
 
+def require_target_api(name: str, requirement: Requirement, engine: dict) -> None:
+    """The workspace API wheel can have a different version from the engine."""
+    if requirement.url or requirement.extras or requirement.marker:
+        raise ValueError(f"{name}: engine API requirements must be unconditional version ranges")
+    wheels = [
+        row["name"]
+        for row in engine["artifacts"]
+        if row["name"].endswith(".whl") and parse_wheel_filename(row["name"])[0] == "dinkster-api"
+    ]
+    if len(wheels) != 1 or wheels[0] not in engine.get("workspaceWheels", wheels):
+        raise ValueError("target engine must select exactly one dinkster-api wheel")
+    version = parse_wheel_filename(wheels[0])[1]
+    if not requirement.specifier.contains(version, prereleases=True):
+        raise UnmetRequirement(f"{name} requires {requirement}; target API provides {version}")
+
+
+def require_library_target(
+    name: str, version: str, engine_range: str | None, requirements: tuple[str, ...], engine: dict
+) -> None:
+    # A retained library may be older than the checkout. Its native lock carries
+    # the engine range; the wheel itself carries the API requirements.
+    if not engine_range:
+        raise ValueError(f"{name}: missing library engine range")
+    PackCompatibility(version, engine_range).require_engine(name, engine["version"])
+    for requirement in map(Requirement, requirements):
+        if canonicalize_name(requirement.name) == "dinkster-api":
+            require_target_api(name, requirement, engine)
+
+
 @dataclass(frozen=True)
 class CandidateGroups:
     releases: tuple[tuple[str, ...], ...]
@@ -139,6 +168,9 @@ class CandidateGroups:
             if engine is not None:
                 for requirement in self.shared_wheels.get(name, ()):
                     provider = canonicalize_name(requirement.name)
+                    if provider == "dinkster-api":
+                        require_target_api(name, requirement, engine)
+                        continue
                     for variant, selection in sorted(engine["dependencies"].items()):
                         versions = [
                             w["version"] for w in selection["wheels"] if w["name"] == provider
@@ -298,6 +330,9 @@ def _catalog(root: Path):
                         raise ValueError("official library duplicates a pack identity")
                     libraries.add(library)
                     packs[library] = (path.parent, path.parent, version)
+                    compatibility[library] = PackCompatibility(
+                        version, project["tool"]["dinkster"].get("engine", "")
+                    )
                     dependencies[library] = []
                     requirements[library] = project["project"].get("dependencies", [])
                 continue
@@ -329,12 +364,10 @@ def _catalog(root: Path):
             provider = canonicalize_name(requirement.name)
             if provider in libraries or provider == "dinkster-pack-helpers":
                 dependencies[name].append(PackDependency(provider, str(requirement.specifier)))
-            # Conditional requirements belong to the native resolver, not the planning host.
-            if requirement.marker is None and provider in {
-                "dinkster-inference",
-                "comfy-kitchen",
-                "comfy-aimdo",
-            }:
+            # The API is unconditional. Other markers belong to the native resolver.
+            if requirement.marker is not None and provider != "dinkster-api":
+                continue
+            if provider in {"dinkster-api", "dinkster-inference", "comfy-kitchen", "comfy-aimdo"}:
                 shared_wheels.setdefault(name, []).append(requirement)
     return head, tracked, packs, libraries, dependencies, compatibility, shared_wheels
 

@@ -22,7 +22,7 @@ from packaging.utils import parse_wheel_filename
 from packaging.version import Version
 
 from scripts.build_official_packs import build, library_metadata
-from scripts.select_official_packs import UnmetRequirement, candidate_groups
+from scripts.select_official_packs import UnmetRequirement, candidate_groups, require_library_target
 
 
 def publication_target(root: Path) -> str:
@@ -115,9 +115,9 @@ def prepare_inputs(
             rows.append({"variant": variant, "runner": runner, "engineIdentity": identity})
         sources = work / "sources"
         build(root, sources, packs=compatible)
-        catalog = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
-        versions = {pack.pack: pack.version for pack in catalog.packs}
-        for pack in catalog.packs:
+        built = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
+        versions = {pack.pack: pack.version for pack in built.packs}
+        for pack in built.packs:
             archive = sources / (
                 f"{pack.pack.replace('-', '_').replace('.', '_')}-{pack.version}-py3-none-any.whl"
             )
@@ -128,9 +128,12 @@ def prepare_inputs(
                     Path(name).name == "dinkster-pack.toml" for name in wheel.namelist()
                 )
             if library:
-                name, version, _ = library_metadata(archive)
+                name, version, requirements = library_metadata(archive)
                 if (name, version) != (pack.pack, pack.version) or pack.claims:
                     raise ValueError(f"publication library identity mismatch: {pack.pack}")
+                require_library_target(
+                    name, version, catalog.compatibility[name].engine, requirements, engine
+                )
                 continue
             tree = unpack_artifact(archive, work / "admission" / pack.pack, pack.artifact_digest)
             manifest = load_manifest(pack_manifest_path(tree))

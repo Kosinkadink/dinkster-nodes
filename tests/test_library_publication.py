@@ -15,7 +15,12 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
     from dinkster_workers.manifest import ManifestError
 
     from scripts import check_release_candidates as routing
-    from scripts.select_official_packs import publication_plan, publication_selection
+    from scripts.select_official_packs import (
+        UnmetRequirement,
+        candidate_groups,
+        publication_plan,
+        publication_selection,
+    )
 
     def git(*args: str) -> str:
         return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
@@ -141,6 +146,30 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
     with pytest.raises(ValueError, match="identities differ"):
         route("ambiguous")
     assert not checked
+
+    manifest.write_text(original)
+    helper = tmp_path / "packages/helpers"
+    helper.mkdir()
+    (helper / "pyproject.toml").write_text(
+        '[project]\nname = "helpers"\nversion = "1.0"\ndependencies = ["dinkster-api>=0.4"]\n'
+        '[tool.dinkster]\nofficial-library = true\nengine = ">=0.3"\n'
+    )
+    pack("image", "1.1", 'helpers = ">=1"')
+    snapshot()
+    catalog = candidate_groups(tmp_path, base)
+    target = {"version": "0.3", "artifacts": [{"name": "dinkster_api-0.4-py3-none-any.whl"}]}
+    for name in ("helpers", "video"):
+        assert "helpers" in catalog.providers({name}, target)
+        with pytest.raises(UnmetRequirement, match="helpers@1.0 declares engine"):
+            catalog.providers({name}, dict(target, version="0.2"))
+        with pytest.raises(UnmetRequirement, match="helpers requires dinkster-api"):
+            catalog.providers(
+                {name},
+                dict(
+                    target, version="0.5", artifacts=[{"name": "dinkster_api-0.3-py3-none-any.whl"}]
+                ),
+            )
+    assert catalog.providers({"broken"}, dict(target, version="0.2")) == ("broken",)
 
 
 @pytest.mark.parametrize("version", ["0.0.7.dev1053", "0.0.7", "0.0.7.dev4+g" + "a" * 40])
@@ -582,7 +611,7 @@ def test_publication_stops_before_later_packs_when_activation_fails(
             )
         ).record_json()
     )
-    PackLock(independent, "linux-cpu", ">=3.12", (), (), ()).write(
+    PackLock(independent, "linux-cpu", ">=3.12", (), (), (), engine=">=0.0.2").write(
         fixture / "locks" / f"{independent}-0.0.1-linux-cpu.pack-lock.json"
     )
     submissions = []

@@ -11,6 +11,7 @@ from pathlib import Path
 from dinkster_registry import LockedPack, Lockfile, artifact_digest
 from dinkster_schema.units import MEBIBYTE
 from dinkster_supervisor.environment_state import content_digest
+from dinkster_workers.pack_lock import PackLock
 
 from dinkster.installer import http_registry_fetcher
 from dinkster.registries import (
@@ -20,10 +21,11 @@ from dinkster.registries import (
     resolve_release,
 )
 from scripts import protected_publication
+from scripts.build_official_packs import library_metadata
 from scripts.check_candidate_receipts import _read
 from scripts.check_default_pack_admission import check_defaults
 from scripts.check_disposable_publication import check_publication
-from scripts.select_official_packs import candidate_groups
+from scripts.select_official_packs import candidate_groups, require_library_target
 from scripts.stage_publication_probe_index import stage_runtime
 
 
@@ -48,6 +50,11 @@ def retain(
         if artifact_digest(data) != pack.artifact_digest:
             raise ValueError(f"{name}: retained archive changed")
         archive.write_bytes(data)
+        requirements = None
+        if row["library"]:
+            library, release, requirements = library_metadata(archive)
+            if (library, release) != (name, version) or pack.claims:
+                raise ValueError(f"{name}: retained library identity mismatch")
         for variant, binding in bindings.items():
             digest = binding["digest"]
             if (
@@ -60,6 +67,11 @@ def retain(
             body = index.lock_bytes(
                 public, "/static/" + binding["url"], digest, binding["size"], timeout=60
             )
+            if requirements is not None:
+                lock = PackLock.from_json(body)
+                if (lock.pack, lock.variant) != (name, variant):
+                    raise ValueError(f"{name}: retained library lock identity mismatch")
+                require_library_target(name, version, lock.engine, requirements, engine)
             (selected / "locks" / f"{name}-{version}-{variant}.pack-lock.json").write_bytes(body)
         if row["library"]:
             return pack
