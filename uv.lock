@@ -863,6 +863,11 @@ wheels = [
     { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster-0.0.24-py3-none-any.whl", hash = "sha256:9a00daab7d1342677a9f717e2ea3293935d5eefd7d6e75e535f08436c26c04cc" },
 ]
 
+[package.optional-dependencies]
+inference = [
+    { name = "dinkster-inference" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.10" },
@@ -1207,7 +1212,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-inference"
-version = "0.1.19.dev6409"
+version = "0.1.19.dev6412"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "comfy-aimdo" },
@@ -1232,7 +1237,7 @@ dependencies = [
     { name = "trimesh" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0b/a5/8a74552ea71798305d83fb67a5aa018bb5a33e716b34f9e3417641913e1a/dinkster_inference-0.1.19.dev6409-py3-none-any.whl", hash = "sha256:898ad9817ebcaff46279ec284c17982c201bc6f0b89850ae002d618d16c91e76", size = 10619286, upload-time = "2026-12-20T11:57:56.93Z" },
+    { url = "https://files.pythonhosted.org/packages/13/a8/c5aa19523356d4452c6263dc99c1b26ee0e4e1bd80c0a534230b4a52803b/dinkster_inference-0.1.19.dev6412-py3-none-any.whl", hash = "sha256:fed18b45c197eb9c5c3ea67789c6f6b865458cb49d5c6b39db92e95d52fe7b61", size = 10620796, upload-time = "2026-12-21T02:01:11.625Z" },
 ]
 
 [[package]]
@@ -1405,9 +1410,8 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "dinkster" },
+    { name = "dinkster", extra = ["inference"] },
     { name = "dinkster-engine" },
-    { name = "dinkster-inference" },
     { name = "dinkster-supervisor" },
     { name = "hypothesis" },
     { name = "numba" },
@@ -1429,9 +1433,8 @@ native-worker = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "dinkster", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster-0.0.24-py3-none-any.whl" },
+    { name = "dinkster", extras = ["inference"], url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster-0.0.24-py3-none-any.whl" },
     { name = "dinkster-engine", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster_engine-0.0.24-py3-none-any.whl" },
-    { name = "dinkster-inference", specifier = "==0.1.19.dev6409" },
     { name = "dinkster-supervisor", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster_supervisor-0.0.19-py3-none-any.whl" },
     { name = "hypothesis", specifier = ">=6" },
     { name = "numba", specifier = ">=0.67" },

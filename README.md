@@ -1,9 +1,11 @@
 # dinkster-nodes
 
 First-party Dinkster node packs and their shared helper library. The development
-lock installs matching engine, API and supervisor release wheels. Publication
-and upstream compatibility checks use the same release pinned under
-`tool.dinkster.published` in `pyproject.toml`.
+lock installs matching engine, API and supervisor release wheels. The engine's
+`dinkster[inference]` extra selects the inference version for CI. When updating
+the published engine URLs, run `uv lock` and commit the result. Publication
+checks every engine variant against the locked inference wheel and the
+platform wheels for Kitchen and AIMDO before building packs.
 
 ## Development
 
