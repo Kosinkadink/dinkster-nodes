@@ -149,13 +149,50 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
         np.concatenate((video, v[:, :, 2:]), axis=2), np.concatenate((audio, a[..., 8:]), axis=3)
     )
     assert "noise_mask" not in result
-    for data in (v, a):
-        data.flat[0] += 1
-        with pytest.raises(ValueError, match="prefix differs"):
-            MiniMaxH3Join.execute(
-                previous=source, continuation={**target, "samples": streams(v, a)}
-            )
-        data.flat[0] -= 1
+    # Reuse all 22 frames of the carried clip, which has 36 rather than 37 ticks.
+    full = MiniMaxH3Continue.execute(previous=target, length=39, overlap=22)["LATENT"]
+    assert isinstance(full, dict)
+    extended = MiniMaxH3Join.execute(previous=source, continuations=[target, full])["LATENT"]
+    assert isinstance(extended, dict)
+    assert extended["stream_metadata"]["video"]["picture_frames"] == 56
+    assert extended["samples"].streams[1][1].shape == (1, 32, 2, 93)
+    # The next carry rounds up instead. Lock all 66 ticks, including the first.
+    longer = MiniMaxH3Continue.execute(previous=full, length=39, overlap=22)["LATENT"]
+    assert isinstance(longer, dict)
+    whole = MiniMaxH3Continue.execute(previous=longer, length=56, overlap=39)["LATENT"]
+    assert isinstance(whole, dict)
+    mask = whole["noise_mask"].streams[1][1]
+    np.testing.assert_array_equal(np.frombuffer(mask.data, "f"), [0] * 66 + [1] * 28)
+    chain = [target, full, longer, whole]
+    final = MiniMaxH3Join.execute(previous=source, continuations=chain)["LATENT"]
+    assert isinstance(final, dict)
+    assert final["samples"].streams[1][1].shape == (1, 32, 2, 150)
+    # Repeat carries only the most recent sample. At 40 Hz, 17 new frames
+    # alternate between 28 and 29 ticks depending on the absolute endpoint.
+    clips = [target]
+    for _ in range(5):
+        next_clip = MiniMaxH3Continue.execute(previous=clips[-1], length=22, overlap=5)["LATENT"]
+        decoded = decode_latent(encode_latent(next_clip))
+        assert isinstance(decoded, dict)
+        clips.append(decoded)
+    joined = MiniMaxH3Join.execute(previous=source, continuations=clips)["LATENT"]
+    assert isinstance(joined, dict)
+    assert joined["stream_metadata"]["video"]["picture_frames"] == 124
+    assert joined["samples"].streams[0][1].shape == (1, 24, 37, 2, 4)
+    assert joined["samples"].streams[1][1].shape == (1, 32, 2, 207)
+    assert MiniMaxH3Join.execute(previous=source, continuations=[])["LATENT"] == source
+    # A sampler may return the locked values one rounding step away.
+    v[:, :, :2] = np.nextafter(v[:, :, :2], np.float32(np.inf))
+    a[..., :8] = np.nextafter(a[..., :8], np.float32(np.inf))
+    rounded = MiniMaxH3Join.execute(
+        previous=source, continuation={**target, "samples": streams(v, a)}
+    )["LATENT"]
+    assert rounded == result
+    for data in (video, audio):
+        data.flat[-1] += 1
+        with pytest.raises(ValueError, match="does not start from the previous clip"):
+            MiniMaxH3Join.execute(previous={"samples": streams(video, audio)}, continuation=target)
+        data.flat[-1] -= 1
 
 
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
