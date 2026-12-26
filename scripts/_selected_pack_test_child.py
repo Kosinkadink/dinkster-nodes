@@ -139,10 +139,11 @@ def main() -> int:
             if not report.ok:
                 raise RuntimeError(f"selected {name} runtime catalog refused: {report.to_json()}")
     # Importlib collection isolates duplicate test names; sibling helpers still need search paths.
-    for directory in dict.fromkeys(str(Path(test).resolve().parent) for test in config["tests"]):
+    files = list(dict.fromkeys(test.partition("::")[0] for test in config["tests"]))
+    for directory in dict.fromkeys(str(Path(test).resolve().parent) for test in files):
         sys.path.append(directory)
     with admission_timing(identity, "available-imports"):
-        select_available_tests(config["tests"] if shard is None else [], config["modules"])
+        select_available_tests(files if shard is None else [], config["modules"])
 
     if nodeid is None and shard is None and len(config["tests"]) > 1:
         # Each serial pytest process keeps its inline plugin state; catalogs run only once.

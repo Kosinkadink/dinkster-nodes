@@ -64,6 +64,21 @@ _SUITES = {
         "tests/test_audio_*.py",
         "tests/test_media_*.py",
     ),
+    "dinkster-audio-models": (
+        "tests/first_party_runtime/test_audio_latent_torch.py::test_ordinary_manifest_creates_audio_latents_twice",
+        "tests/test_comfy_conditioning_nodes.py::test_audio_timing_and_video_percentage_area_preserve_sources",
+    ),
+    "dinkster-cosmos": ("tests/test_comfy_cosmos_conditioning_nodes.py",),
+    "dinkster-minimax": (
+        "tests/first_party_runtime/test_minimax_h3_continuation_torch.py",
+        "tests/first_party_runtime/test_minimax_h3_reference_torch.py",
+    ),
+    "dinkster-qwen": tuple(
+        "tests/test_comfy_reference_conditioning_nodes.py::"
+        f"test_model_encoder_authored_images_are_optional_in_native_graphs[{state}-TextEncodeQwenImage21]"
+        for state in ("absent", "unconnected", "sparse")
+    ),
+    "dinkster-nvidia-rtx": ("tests/test_nvidia_rtx.py",),
     "dinkster-video": (
         "packages/dinkster-nodes-video/tests/test_*.py",
         "tests/test_video_*.py",
@@ -205,7 +220,10 @@ def run_selected_tests(
         raise ValueError(f"selected packs have no standalone test suite: {sorted(unknown)}")
     if not catalog.packs:
         raise ValueError("selected pack tests require a nonempty catalog")
-    if missing := set(test_packs) - {pack.pack for pack in catalog.packs}:
+    nodes = {pack.pack for pack in catalog.packs} - libraries.keys()
+    if not nodes:
+        raise ValueError("selected pack tests require at least one node pack")
+    if missing := set(test_packs) - nodes:
         raise ValueError(f"requested test packs are not in the selected catalog: {sorted(missing)}")
     if missing := {pack.pack for pack in catalog.packs} - locks.keys():
         raise ValueError(f"selected tests require dependency locks: {sorted(missing)}")
@@ -468,14 +486,13 @@ raise SystemExit(bool(errors))
                 continue
             tests = sorted(
                 {
-                    str(path.relative_to(checkout))
-                    for pattern in _SUITES[pack.pack]
+                    path.relative_to(checkout).as_posix() + separator + case
+                    for pattern, separator, case in (s.partition("::") for s in _SUITES[pack.pack])
                     for path in checkout.glob(pattern)
                 }
             )
             if not tests:
-                print(f"No kept behavioral tests for {pack.pack}@{pack.version}", flush=True)
-                continue
+                raise ValueError(f"No behavioral tests for {pack.pack}@{pack.version}")
             print(f"Testing {pack.pack}@{pack.version} {pack.artifact_digest}", flush=True)
             config = work / "test-selection.json"
             config.write_text(
