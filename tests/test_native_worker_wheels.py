@@ -48,7 +48,9 @@ english = next(json.loads(c.data) for c in manifest.locale_catalogs if c.locale 
 assert set(english['nodes']) == {cls.schema().node_type for cls in classes}
 from dinkster_minimax import NODES, LoadNativeMiniMaxH3, MiniMaxH3ImageToVideo
 from dinkster_minimax import DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio
+from dinkster_minimax import MiniMaxH3Continue, MiniMaxH3Join
 assert set(NODES) < set(classes)
+assert {MiniMaxH3Continue, MiniMaxH3Join} <= set(NODES)
 assert set(classes).isdisjoint({LoadNativeMiniMaxH3, DecodeMiniMaxH3Video, DecodeMiniMaxH3Audio})
 inputs = MiniMaxH3ImageToVideo.schema().inputs
 vaes = {i.id: i.required for i in inputs if i.id.endswith('vae')}
@@ -114,6 +116,7 @@ for _, path in installed_pack_manifests(Path(sys.argv[1])):
     nodes.update(cls.__name__ for cls in classes)
 assert {'LoadNativeMiniMaxH3', 'CLIPTextEncode', 'KSampler', 'LoraLoaderModelOnly'} <= nodes
 assert {'DecodeMiniMaxH3Audio', 'DecodeMiniMaxH3Video'} <= nodes
+assert {'MiniMaxH3Continue', 'MiniMaxH3Join'} <= nodes
 assert 'MiniMaxMusic3TextEncode' not in nodes
 from dinkster_sampling import KSampler
 widgets = {i.id: i.widget for i in KSampler.schema().inputs}

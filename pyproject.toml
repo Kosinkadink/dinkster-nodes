@@ -32,8 +32,7 @@ members = ["packages/*"]
 [dependency-groups]
 native-worker = ["dinkster>=0.0.21"]
 dev = [
-    "dinkster>=0.0.2",
-    "dinkster-inference==0.1.19.dev6409",
+    "dinkster[inference]>=0.0.2",
     "dinkster-engine",
     "dinkster-supervisor>=0.0.3",
     "pytest>=8",

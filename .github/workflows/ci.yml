@@ -20,7 +20,7 @@ jobs:
     outputs:
       publication_inputs_changed: ${{ steps.changes.outputs.publication_inputs_changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -58,9 +58,10 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"publication_inputs_changed={'true' if changed else 'false'}\n")
           PY
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -90,7 +91,7 @@ jobs:
       publication_minutes: ${{ steps.inputs.outputs.publication_minutes }}
       publication_job_minutes: ${{ steps.inputs.outputs.publication_job_minutes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -101,9 +102,10 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = "refs/tags/packs-node-declaration-snapshot-$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/feature/node-declaration
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -153,7 +155,7 @@ jobs:
               print(f"publication_minutes={publication_minutes}", file=stream)
               print(f"publication_job_minutes={publication_minutes + 5}", file=stream)
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: verified-admission-inputs
           path: .admission-inputs
@@ -179,18 +181,19 @@ jobs:
             throw 'Git Bash is required for the native pack lock build'
           }
           $bashDirectory >> $env:GITHUB_PATH
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           # Match the scanner installer; uv 0.14 rejects ROCm's amdclang++ entry point.
           version: "0.12.8"
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -216,7 +219,7 @@ jobs:
             --base-manifest ".admission-inputs/bases/$VARIANT/manifest.json" \
             --output native-pack-locks --engine-identity "$ENGINE_IDENTITY" \
             --runtime admission-runtime
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: native-pack-locks-${{ matrix.variant }}
           path: native-pack-locks
@@ -236,20 +239,21 @@ jobs:
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: native-pack-locks-linux-cpu
           path: .admission-inputs/sources
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -282,7 +286,7 @@ jobs:
               raise ValueError("admission requires behavioral test groups")
           print("groups=" + json.dumps(groups))
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: selected-wheel-admission-sources
           path: admission-sources
@@ -309,21 +313,22 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: "1"
       PYOPENGL_PLATFORM: egl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: selected-wheel-admission-sources
           path: admission-sources
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -369,13 +374,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out the pinned registry service
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: Kosinkadink/dinkster-registry-service
           ref: 0bb77e30c15d3561b2ec414094e61a9149c3214d
           persist-credentials: false
           path: .disposable-registry-source
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
@@ -389,7 +394,7 @@ jobs:
           RUN uv pip install --python /app/.venv/bin/python --torch-backend cpu /engine/*.whl dinkster-token-verifier==0.1.2
           DOCKER
           docker save dinkster-disposable-registry:local dinkster-disposable-publisher:local > disposable-images.tar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: disposable-registry-images
           path: disposable-images.tar
@@ -403,16 +408,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -424,7 +430,7 @@ jobs:
           uv run --no-sync python -m scripts.check_publication_controls prepare \
             --bases .admission-inputs/bases --engine .admission-inputs/engine \
             --output .publication-controls
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: disposable-probe-index
           path: .probe-index
@@ -432,7 +438,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: disposable-publication-controls
           path: .publication-controls
@@ -449,33 +455,34 @@ jobs:
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: native-pack-locks-*
           merge-multiple: true
           path: .admission-inputs/locks
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: disposable-probe-index
           path: .probe-index
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: disposable-registry-images
           path: .disposable-images
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: disposable-publication-controls
           path: .publication-controls
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -506,7 +513,7 @@ jobs:
             --inputs .admission-inputs --package-index .probe-index --runtime .disposable-runtime \
             --service-image dinkster-disposable-registry:local \
             --publisher-image dinkster-disposable-publisher:local > disposable-publication.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: disposable-publication-result
@@ -538,12 +545,13 @@ jobs:
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
@@ -581,12 +589,13 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: "1"
       PYOPENGL_PLATFORM: egl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages

@@ -86,6 +86,25 @@ def job_proof(job: str, *digests: str, packs: tuple[str, ...] = (), conflict: bo
     }
 
 
+def validation_shards(bundle: Path) -> list[list[str]]:
+    """Test every affected node pack, including reverse consumers, on the full selection."""
+    groups = _read(bundle / "plan.json")["groups"]
+    required = {name for group in groups.values() for name in group["validation"]}
+    sources = bundle / "selected/sources"
+    names = []
+    for pack in Lockfile.from_record_json((sources / "official-packs.lock").read_text()).packs:
+        if pack.pack not in required:
+            continue
+        with zipfile.ZipFile(
+            sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
+        ) as wheel:
+            if any(Path(path).name == "dinkster-pack.toml" for path in wheel.namelist()):
+                names.append(pack.pack)
+    if not names:
+        raise ValueError("missing installed tests")
+    return admission_groups(names)
+
+
 def _check_jobs(bundle: Path, needs: dict, digest: str) -> None:
     inputs = qualification_digest(bundle / "inputs")
     expected = {
@@ -114,17 +133,7 @@ def _check_jobs(bundle: Path, needs: dict, digest: str) -> None:
         directory = bundle / "native" / variant
         conflict = any("error" in row for row in _read(directory / "results.json"))
         expected[job] = job_proof(job, inputs, qualification_digest(directory), conflict=conflict)
-    sources = bundle / "selected/sources"
-    names = []
-    for pack in Lockfile.from_record_json((sources / "official-packs.lock").read_text()).packs:
-        with zipfile.ZipFile(
-            sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
-        ) as wheel:
-            if any(Path(path).name == "dinkster-pack.toml" for path in wheel.namelist()):
-                names.append(pack.pack)
-    if not names:
-        raise ValueError("missing installed tests")
-    for index, packs in enumerate(admission_groups(names), 1):
+    for index, packs in enumerate(validation_shards(bundle), 1):
         job = f"admission/{index}"
         expected[job] = job_proof(job, digest, packs=tuple(packs))
     if needs.keys() != expected.keys():
@@ -151,7 +160,19 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
     _check_jobs(bundle, needs, digest)
 
     native = bundle / "native"
-    result = check_receipts(root, before, bundle / "inputs", native, bundle / "gates.json")
+    # Gate verdicts come from the direct job proofs, never an uploaded pass flag.
+    gates = _read(bundle / "plan.json")
+    if gates.keys() != {"head", "before", "engineRelease", "native", "groups"}:
+        raise ValueError("unexpected publication plan fields")
+    gates["shared"] = dict(sources="pass", contracts="pass", tests="pass")
+    for group in gates["groups"].values():
+        if group.keys() != {"validation", "unpublished"}:
+            raise ValueError("unexpected group plan fields")
+        group.update(providers="pass", preflight="pass", scanner="pass", installed="pass")
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "gates.json"
+        path.write_text(json.dumps(gates))
+        result = check_receipts(root, before, bundle / "inputs", native, path)
     catalog = candidate_groups(root, before)
     selected = bundle / "selected"
     packs = Lockfile.from_record_json((selected / "sources/official-packs.lock").read_text()).packs
@@ -168,7 +189,10 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
             # Never classify those, or a conflict in a shared provider, as independent.
             if catalog.shared or not errors.keys() <= result["native"].keys():
                 raise ValueError("shared or unattributed failure")
-            for error in errors.values():
+            for variant, error in errors.items():
+                # Some Windows runtimes decode uv's UTF-8 diagnostics as ANSI.
+                if variant.startswith("win-") and "\u00c3\u2014" in error:
+                    error = error.encode("cp1252").decode("utf-8")
                 conflict = re.fullmatch(
                     r"pack ([a-z0-9-]+) dependency conflict: (?:\u00d7 |error: )"
                     r"No solution found when resolving dependencies:?\s+"
@@ -190,6 +214,10 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
                 bundle / "inputs/sources" / wheel
             ).read_bytes():
                 raise ValueError("qualified wheel changed")
+            # Retained dependencies use the immutable ACTIVE bindings checked by
+            # both preflight and static readback, not a fresh resolution today.
+            if name not in group["eligible"]:
+                continue
             for variant in result["native"]:
                 filename = f"{name}-{version}-{variant}.pack-lock.json"
                 if (selected / "locks" / filename).read_bytes() != (
@@ -353,7 +381,13 @@ def record_intent(intent: Path, identity: dict) -> None:
 
 
 def publish_main(
-    root: Path, bundle: Path, needs: dict, registry: NamedRegistry | None, journal: Path
+    root: Path,
+    bundle: Path,
+    needs: dict,
+    registry: NamedRegistry | None,
+    journal: Path,
+    *,
+    allowance: str | None = None,
 ) -> dict:
     """Without a registry credential object, inspect only. Never advance recovery state."""
     if registry is not None and registry.endpoint != REGISTRY:
@@ -384,6 +418,16 @@ def publish_main(
                     | {"bindings": content_digest(Path(str(r["locks"])))}
                     for r in rows
                 }
+                proposal = None
+                if len(pending) == 1:
+                    name = pending[0]
+                    identity = json.dumps(
+                        [REGISTRY, result["engineRelease"], identities], sort_keys=True
+                    )
+                    digest = hashlib.sha256(identity.encode()).hexdigest()
+                    proposal = f"{name}@{identities[name]['version']}#sha256:{digest}"
+                if allowance is not None and allowance != proposal:
+                    raise RegistryPublishError("expected one exact reviewed release")
                 for name, identity in identities.items():
                     confirmed = journal / f"{name}-{identity['version']}.active.json"
                     if _record_exists(confirmed) and (
@@ -402,6 +446,7 @@ def publish_main(
                 if registry is None:
                     return result | {
                         "submitted": [],
+                        "proposal": proposal,
                         "active": pending[: len(pending) - len(remaining)],
                         "remaining": remaining,
                     }
