@@ -225,6 +225,18 @@ jobs:
           path: native-pack-locks
           if-no-files-found: error
           retention-days: 1
+      - name: Resolve disposable Video alongside broken MiniMax
+        env:
+          VARIANT: ${{ matrix.variant }}
+          ENGINE_IDENTITY: ${{ matrix.engineIdentity }}
+        run: uv run --no-sync python -m scripts.disposable_video
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: isolated-${{ matrix.variant }}
+          path: isolated
+          if-no-files-found: error
+          retention-days: 2
 
   admission-prepare:
     name: Immutable selected-wheel admission sources
