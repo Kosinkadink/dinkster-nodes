@@ -1,0 +1,63 @@
+# Checking MiniMax H3 reference pruning in an installed environment
+
+`ordinary_install_check.py` runs with the Python of an installed Dinkster
+environment, on the CPU, without model weights. It reports the installed versions
+and whether pruning works or is refused there, and exits 0 when the environment
+behaves as its dinkster-inference version should:
+
+- dinkster-inference 0.1.21 or later has the selector: `CodecOPSD` puts the ratio
+  on the video reference only, and the installed library packs fewer reference
+  rows, each at its dense position.
+- An earlier dinkster-inference has no selector: `CodecOPSD` with a video
+  reference stops with "The installed dinkster-inference cannot prune MiniMax H3
+  references"; `none`, an absent input, ratio 0 and picture references run.
+
+The text encoder and VAE are stand-ins. The check shows that the installed pack
+and the installed library agree on pruning. It does not sample a video.
+
+## Results in `ordinary_install_results/`
+
+Both environments were built on Windows from wheels only, nothing editable, with
+`dinkster-minimax` 0.0.41 built from dinkster-nodes
+d7779ea9f5fcaab29610517c5ea8cbf1f9e36ce1. Neither is an engine-managed install and
+nothing was published to the registry.
+
+| Environment | Engine and inference | Result |
+| --- | --- | --- |
+| `inference-0.1.21.json` | Engine wheels built from Dinkster 83a0c69a70325b1222fe6d9f4f24cfe2d91e27e2 (pull request 2103), third-party packages from its `uv.lock` with hashes: dinkster-inference 0.1.21, comfy-kitchen 0.2.43, comfy-aimdo 0.6.2 | Pruning works: 14 of 48 reference rows kept at 0.7, kept rows at their dense positions |
+| `published-engine-0.0.24.json` | Published Dinkster v0.0.24 wheels and dinkster-inference 0.1.19.dev6412, as the dinkster-nodes lock at that commit fixes them | Pruning is refused with the explicit error; everything else runs |
+
+In the first environment the installed `reference_pruning.py` is byte-identical to
+dinkster-inference 23c0b8024ff908ecf01b4eb82d3f0ce9d2c23db7, and that commit's
+`tests-unit/minimax_reference_pruning_test.py` with the rows produced by the Rust
+selector passes 30 of 30 against the installed wheel.
+
+## Building the environments
+
+```sh
+# engine side, in a checkout of Kosinkadink/Dinkster at the commit under test
+uv export --frozen --no-dev --extra inference --no-emit-workspace -o engine-requirements.txt
+uv build --all-packages --wheel -o wheels/engine
+
+# pack side, in a checkout of Kosinkadink/dinkster-nodes at the commit under test
+for pack in dinkster-minimax dinkster-models dinkster-pack-helpers; do
+  uv build --package "$pack" --wheel -o wheels/packs
+done
+
+uv venv env
+uv pip install --python env --require-hashes -r engine-requirements.txt
+uv pip install --python env --no-index --find-links wheels/engine --find-links wheels/packs \
+  "dinkster[inference]" dinkster-minimax
+uv pip check --python env
+env/bin/python ordinary_install_check.py
+```
+
+## What an ordinary install still has to show
+
+1. The same check inside an installation the engine built itself: a released
+   engine whose base installs dinkster-inference 0.1.21 or later, with
+   `dinkster-minimax` 0.0.41 installed by the engine from wheels that are not in
+   the public registry.
+2. One GPU run there with pruning off and at 0.7 (`node_path_gpu.py` in this
+   directory, or the saved graphs in `workflows/`), comparing row counts with the
+   recorded 27,110 and 15,067.

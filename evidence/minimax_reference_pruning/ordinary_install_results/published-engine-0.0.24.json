@@ -1,0 +1,68 @@
+{
+  "python": "3.14.10",
+  "packages": {
+    "dinkster": {
+      "version": "0.0.24",
+      "editable": false
+    },
+    "dinkster-api": {
+      "version": "0.0.24",
+      "editable": false
+    },
+    "dinkster-engine": {
+      "version": "0.0.24",
+      "editable": false
+    },
+    "dinkster-inference": {
+      "version": "0.1.19.dev6412",
+      "editable": false
+    },
+    "dinkster-minimax": {
+      "version": "0.0.41",
+      "editable": false
+    },
+    "dinkster-models": {
+      "version": "0.0.39",
+      "editable": false
+    },
+    "dinkster-pack-helpers": {
+      "version": "0.0.34",
+      "editable": false
+    },
+    "comfy-kitchen": {
+      "version": "0.2.44",
+      "editable": false
+    },
+    "comfy-aimdo": {
+      "version": "0.6.2",
+      "editable": false
+    },
+    "torch": {
+      "version": "2.15.0+cpu",
+      "editable": false
+    }
+  },
+  "dinkster_minimax_path": "C:\\Users\\kosin\\comfy-vibe-station\\lanes\\minimax-reference-pruning-2374\\ordinary-install\\env-published-engine-0.0.24\\Lib\\site-packages\\dinkster_minimax",
+  "dinkster_inference_path": "C:\\Users\\kosin\\comfy-vibe-station\\lanes\\minimax-reference-pruning-2374\\ordinary-install\\env-published-engine-0.0.24\\Lib\\site-packages\\dinkster_inference",
+  "cuda_available": false,
+  "selector_module_present": false,
+  "off": {
+    "kinds": [
+      "image",
+      "video"
+    ],
+    "ratio_keys": [
+      0,
+      0,
+      0
+    ]
+  },
+  "codec_opsd_pictures_only": [
+    null
+  ],
+  "codec_opsd_video": {
+    "refused": "The installed dinkster-inference cannot prune MiniMax H3 references"
+  },
+  "outcome": "pruning is refused in this environment",
+  "failures": []
+}
