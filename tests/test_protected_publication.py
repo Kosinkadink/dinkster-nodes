@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import replace
@@ -374,6 +375,13 @@ def test_protected_main_push(
     registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(publisher, "REGISTRY", registry.endpoint)
     (journal / "registry").write_text(registry.endpoint)
+
+    if os.name == "nt":
+        # Only the loopback journal lacks POSIX directory fsync. Keep real file fsync and rename.
+        def check_guarded_directory(directory: Path) -> None:
+            assert directory.samefile(journal) and (directory / "publishing").is_dir()
+
+        monkeypatch.setattr(publisher, "_sync_directory", check_guarded_directory)
 
     def run():
         return publisher.publish_main(root, bundle, needs, registry, journal)

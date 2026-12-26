@@ -472,32 +472,32 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  disposable-publication:
-    name: Isolated standalone publisher and scanner
-    needs: [published-inputs, native-pack-locks, disposable-registry-image, disposable-probe-inputs]
+  disposable-controls:
+    name: Isolated publisher controls
+    needs: &disposable-inputs [published-inputs, native-pack-locks, disposable-registry-image, disposable-probe-inputs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
+    env: &disposable-env
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
     steps:
-      - uses: actions/checkout@v5
+      - &publisher-checkout
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - &publisher-sources
+        uses: actions/download-artifact@v7
         with:
           name: verified-admission-inputs
           path: .admission-inputs
-      - uses: actions/download-artifact@v7
+      - &publisher-locks
+        uses: actions/download-artifact@v7
         with:
           pattern: native-pack-locks-*
           merge-multiple: true
           path: .admission-inputs/locks
-      - uses: actions/download-artifact@v7
-        with:
-          name: disposable-probe-index
-          path: .probe-index
-      - uses: actions/download-artifact@v7
+      - &publisher-images
+        uses: actions/download-artifact@v7
         with:
           name: disposable-registry-images
           path: .disposable-images
@@ -505,14 +505,17 @@ jobs:
         with:
           name: disposable-publication-controls
           path: .publication-controls
-      - uses: astral-sh/setup-uv@v7
+      - &publisher-uv
+        uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - run: uv sync --locked --all-packages
-      - name: Stage the verified scanner runtime before network isolation
+      - &publisher-sync
+        run: uv sync --locked --all-packages
+      - &publisher-runtime
+        name: Stage the verified scanner runtime before network isolation
         run: |
           uv run --no-sync python - <<'PY'
           from pathlib import Path
@@ -525,7 +528,8 @@ jobs:
               sources=Path(".admission-inputs/sources").resolve(),
           )
           PY
-      - name: Load the immutable images without pulling
+      - &publisher-load
+        name: Load the immutable images without pulling
         run: docker load --input .disposable-images/disposable-images.tar
       - name: Check ordering, replay, incompatible dependency and missing API export refusal
         run: |
@@ -533,6 +537,36 @@ jobs:
             --fixtures .publication-controls --runtime .disposable-runtime \
             --service-image dinkster-disposable-registry:local \
             --publisher-image dinkster-disposable-publisher:local > disposable-controls.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: disposable-controls-result
+          path: |
+            disposable-controls.json
+            disposable-scanner.log
+            dinkster-publication-*-static/
+          if-no-files-found: error
+          retention-days: 1
+
+  disposable-candidates:
+    name: Isolated candidate publication and replay
+    needs: *disposable-inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: *disposable-env
+    steps:
+      - *publisher-checkout
+      - *publisher-sources
+      - *publisher-locks
+      - *publisher-images
+      - uses: actions/download-artifact@v7
+        with:
+          name: disposable-probe-index
+          path: .probe-index
+      - *publisher-uv
+      - *publisher-sync
+      - *publisher-runtime
+      - *publisher-load
       - name: Publish candidate wheels only inside the isolated disposable registry
         run: |
           uv run --no-sync python -m scripts.check_disposable_publication \
@@ -544,12 +578,30 @@ jobs:
         with:
           name: disposable-publication-result
           path: |
-            disposable-controls.json
             disposable-publication.json
             disposable-scanner.log
             dinkster-publication-*-static/
           if-no-files-found: error
           retention-days: 1
+
+  disposable-publication:
+    name: Isolated standalone publisher and scanner
+    needs: [checks, published-inputs, disposable-controls, disposable-candidates]
+    # A skipped input job is intentional only after the change detector succeeds.
+    if: always() && (needs.checks.result != 'success' || needs.published-inputs.result != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require both isolated jobs to succeed
+        env:
+          INPUTS: ${{ needs.published-inputs.result }}
+          CONTROLS: ${{ needs.disposable-controls.result }}
+          CANDIDATES: ${{ needs.disposable-candidates.result }}
+        run: |
+          echo "inputs=$INPUTS controls=$CONTROLS candidates=$CANDIDATES"
+          test "$INPUTS" = success
+          test "$CONTROLS" = success
+          test "$CANDIDATES" = success
 
   native-publication-contracts-windows-latest:
     name: Publication runtime contracts (windows-latest)
