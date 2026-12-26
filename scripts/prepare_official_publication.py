@@ -57,10 +57,22 @@ def prepare_inputs(
         selections = engine.get("dependencies")
         if not isinstance(selections, dict) or not selections:
             raise ValueError("published engine must select dependency bases")
+        packages = tomllib.loads((root / "uv.lock").read_text())["package"]
+        shared = ("dinkster-inference", "comfy-kitchen", "comfy-aimdo")
+        locked = {}
+        for name in shared:
+            [package] = [p for p in packages if p["name"] == name]
+            locked[name] = package["version"], {w["hash"] for w in package["wheels"]}
+        if len(locked["dinkster-inference"][1]) != 1:
+            raise ValueError("node CI must select one inference wheel")
         rows = []
         for variant, selection in sorted(selections.items()):
             if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", variant) is None:
                 raise ValueError("engine dependency variant must be canonical")
+            for name, (version, hashes) in locked.items():
+                [wheel] = [w for w in selection["wheels"] if w["name"] == name]
+                if wheel["version"] != version or "sha256:" + wheel["sha256"] not in hashes:
+                    raise ValueError(f"{variant} {name} differs from the node CI lock")
             base_id = digest(selection["base"])
             index = json.loads(
                 read_metadata("https://releases.dinkster.org", f"base/{variant}/index.json")
