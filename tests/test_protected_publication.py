@@ -15,6 +15,7 @@ from dinkster.registries import NamedRegistry, RegistryPublishError
 from scripts import protected_publication as publisher
 from scripts.check_native_candidates import native_evidence
 from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
+from scripts.prepare_stable_selection import prepare_selection
 from tests.registry_fixtures import _serve_artifacts
 from tests.test_library_publication import _engine_and_base
 
@@ -159,20 +160,15 @@ def _bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool):
     checks = dict(
         validation=sorted(order),
         unpublished=pending,
-        providers="pass",
-        preflight="pass",
-        scanner="pass",
-        installed="pass",
     )
     gates = dict(
         head=head,
         before=before,
         engineRelease=identity,
-        shared=dict(sources="pass", contracts="pass", tests="pass"),
         native={variant: content_digest(report)},
         groups={group.name: checks},
     )
-    (bundle / "gates.json").write_text(json.dumps(gates))
+    (bundle / "plan.json").write_text(json.dumps(gates))
     previous = (
         {HELPER: "0.0.1", CONSUMER: None, OTHER: None} if independent else dict.fromkeys(order)
     )
@@ -318,18 +314,35 @@ def test_protected_main_push(
             for error in ("network unavailable", rows[1]["error"].replace(OTHER, HELPER)):
                 report.write_text(json.dumps([rows[0], rows[1] | {"error": error}]))
                 changed = gates | {"native": {"linux-cpu": content_digest(report)}}
-                (bundle / "gates.json").write_text(json.dumps(changed))
+                (bundle / "plan.json").write_text(json.dumps(changed))
                 needs = _needs(bundle, independent)
                 with pytest.raises(ValueError, match="unknown native failure"):
                     run()
             assert not requests
             report.write_bytes(valid)
-            (bundle / "gates.json").write_text(json.dumps(gates))
+            (bundle / "plan.json").write_text(json.dumps(gates))
             needs = _needs(bundle, independent)
             with pytest.raises(RegistryPublishError, match="required provider is not active"):
                 run()
             activate(HELPER)
-            result = run()
+            (bundle / "selected").rename(tmp_path / "fresh")
+            plan = prepare_selection(root, str(gates["before"]), bundle)
+            assert plan["groups"] == gates["groups"]
+            retained = next((bundle / "selected/locks").glob(f"{HELPER}-*.json"))
+            assert retained.read_bytes() == next(
+                value for path, value in files.items() if path.startswith("/static/locks/")
+            )
+            needs = _needs(bundle, independent)
+            proposal = publisher.publish_main(root, bundle, needs, None, journal)["proposal"]
+            assert proposal.startswith(f"{CONSUMER}@0.0.1#sha256:")
+            with pytest.raises(RegistryPublishError, match="exact reviewed"):
+                publisher.publish_main(
+                    root, bundle, needs, registry, journal, allowance=proposal + "0"
+                )
+            assert not submissions
+            result = publisher.publish_main(
+                root, bundle, needs, registry, journal, allowance=proposal
+            )
             assert result["failed"] and result["submitted"] == submissions == [CONSUMER]
             assert not run()["submitted"]
             return

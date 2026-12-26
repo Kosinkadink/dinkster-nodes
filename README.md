@@ -140,10 +140,23 @@ map. Never use a matrix's last output or aggregate success as shard evidence.
 | `admission-prepare`, `disposable-publication` | Entire immutable bundle |
 | `admission/<one-based group>` | Entire bundle and `packs` in admission order |
 
-The bundle includes the directories above, the offline `gates.json`,
-`previous.json` mapping every catalog identity to its active version or null,
-and `selected/{sources,locks}` for the complete resulting installation. Include
-retained versions of held groups. The trusted native collector must account for
+Run `python -m scripts.prepare_stable_selection --before <push-base> --bundle
+<directory>` after collecting verified inputs and native candidate results.
+It writes `plan.json` without verdicts, `previous.json` mapping every catalog
+identity to its active version or null, and `selected/{sources,locks}` for
+the complete resulting installation. Retain the static wheels and exact lock
+bytes of unchanged packs and held releases. Never substitute fresh resolutions
+for retained bindings. Only new releases use the native candidate locks.
+
+On the immutable bundle, `scripts.prepare_stable_selection.scan_selection`
+stages the selected dependencies before network isolation and checks each
+validation wheel on first submission and replay. Run `admission_proof` for
+each one-based shard printed by preparation. It admits the affected packs
+against the full installation, including retained providers and consumers.
+An absent suite is not a passing test. Send each returned proof through that
+job's own outputs. The publisher derives the offline gates from the verified
+jobs and checks the effective installation again against public API and
+static bytes under the writer guard. The trusted native collector must account for
 every matrix job before emitting `outputs.outcome`: `complete` on success or
 `dependency-conflict` only for isolated unsatisfiable requirements in changed
 packs. Any other failure, missing proof or failed shared check stops all writes.
@@ -160,6 +173,15 @@ it takes the guard but never submits or changes the durable records.
 Never clear an unconfirmed intent to retry: reconcile the exact ACTIVE API
 and static bytes first. If they disagree, stop. The returned `submitted`
 list distinguishes new requests from already active releases on replay.
+
+When exactly one new release qualifies, inspection returns a `proposal`
+binding its name and version to the endpoint, engine, every selected archive
+and every effective binding. An exact-one writer must pass the reviewed
+string as `allowance` (an empty string fails closed). Only a separately
+authorized routine writer omits `allowance`. Both use `publish_main` with the
+same protected push, original bundle, direct results and journal. Do not
+regenerate a plan to resume a partial release. A rejected submission leaves
+an intent for operator reconciliation. Never fall back to the batch CLI.
 
 ### CI validates packs without publishing
 
