@@ -126,6 +126,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          REVIEW_BEFORE: ${{ needs.checks.outputs.proof != '' && github.event.before || '' }}
         run: |
           uv run --no-sync python - <<'PY'
           import json
@@ -142,7 +143,8 @@ jobs:
               raise ValueError("admission requires official sources")
           snapshot = os.environ["GITHUB_REF"].startswith("refs/tags/packs-node-declaration-snapshot-")
           declaration = snapshot or os.environ.get("GITHUB_BASE_REF") == "feature/node-declaration"
-          rows = prepare_inputs(root, output, list(packs), defaults_only=declaration)
+          rows = prepare_inputs(root, output, list(packs), defaults_only=declaration,
+                                review_before=os.environ["REVIEW_BEFORE"] or None)
           admitted = {
               pack.pack for pack in Lockfile.from_record_json(
                   (output / "sources/official-packs.lock").read_text()

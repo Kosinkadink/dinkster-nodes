@@ -9,43 +9,52 @@ import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from dinkster_registry import Lockfile, artifact_digest, unpack_artifact
 from dinkster_supervisor.environment_artifacts import validate_dependency_base, validate_manifest
 from dinkster_supervisor.environment_channels import engine_publication_names
 from dinkster_supervisor.environment_downloads import fetch_artifact, read_metadata
-from dinkster_supervisor.environment_state import content_digest, digest, relative_file
+from dinkster_supervisor.environment_state import digest, relative_file
 from dinkster_workers import load_manifest
 from dinkster_workers.pack_wheel import pack_manifest_path
+from packaging.utils import parse_wheel_filename
+from packaging.version import Version
 
 from scripts.build_official_packs import build, library_metadata
+from scripts.select_official_packs import UnmetRequirement, candidate_groups
+
+
+def publication_target(root: Path) -> str:
+    project = tomllib.loads((root / "pyproject.toml").read_text())
+    return digest(project["tool"]["dinkster"]["published"]["engine-release"])
 
 
 def prepare_inputs(
-    root: Path, output: Path, packs: list[str], *, defaults_only: bool = False
+    root: Path,
+    output: Path,
+    packs: list[str],
+    *,
+    defaults_only: bool = False,
+    review_before: str | None = None,
 ) -> list[dict[str, str]]:
     """Publication must use the released engine, never the development checkout."""
-    project = tomllib.loads((root / "pyproject.toml").read_text())
-    pin = unquote(project["tool"]["dinkster"]["published"]["dinkster"]["url"])
-    match = re.fullmatch(
-        r"https://github.com/Kosinkadink/Dinkster/releases/download/([^/]+)/"
-        r"dinkster-[^/]+-py3-none-any.whl",
-        pin,
-    )
-    if match is None:
-        raise ValueError("publication requires a commit-bound published engine pin")
-    tag = match[1]
+    identity = publication_target(root)
     if output.exists():
         raise ValueError("publication output must be a new directory")
     with tempfile.TemporaryDirectory(prefix="pack-publication-", dir=output.parent) as temporary:
         work = Path(temporary) / "prepared"
         work.mkdir()
-        engine = published_engine(work, tag)
-        if pin.rsplit("/", 1)[1] not in {row["name"] for row in engine["artifacts"]}:
-            raise ValueError("pinned engine wheel is absent from the published manifest")
+        engine = published_engine(work, identity)
         if defaults_only:
-            with zipfile.ZipFile(work / "engine" / pin.rsplit("/", 1)[1]) as wheel:
+            [filename] = [
+                row["name"]
+                for row in engine["artifacts"]
+                if row["name"].endswith(".whl")
+                and parse_wheel_filename(row["name"])[:2]
+                == ("dinkster", Version(engine["version"]))
+            ]
+            with zipfile.ZipFile(work / "engine" / filename) as wheel:
                 defaults = tomllib.loads(wheel.read("dinkster/default-packs.toml").decode())[
                     "packs"
                 ]
@@ -53,26 +62,27 @@ def prepare_inputs(
             if len(defaults) != 36 or not selected <= set(packs):
                 raise ValueError("snapshot requires all 36 engine defaults and the helper library")
             packs = sorted(selected)
-        identity = content_digest(work / "engine/release-manifest.json")
         selections = engine.get("dependencies")
         if not isinstance(selections, dict) or not selections:
             raise ValueError("published engine must select dependency bases")
-        packages = tomllib.loads((root / "uv.lock").read_text())["package"]
-        shared = ("dinkster-inference", "comfy-kitchen", "comfy-aimdo")
-        locked = {}
-        for name in shared:
-            [package] = [p for p in packages if p["name"] == name]
-            locked[name] = package["version"], {w["hash"] for w in package["wheels"]}
-        if len(locked["dinkster-inference"][1]) != 1:
-            raise ValueError("node CI must select one inference wheel")
+        catalog = candidate_groups(root, review_before if review_before is not None else "0" * 40)
+        compatible = []
+        for pack in packs:
+            if pack not in catalog.versions:
+                raise ValueError(f"unknown publication pack: {pack}")
+            try:
+                catalog.providers({pack}, engine)
+            except UnmetRequirement:
+                if catalog.shared or defaults_only:
+                    raise
+                continue
+            compatible.append(pack)
+        if not compatible:
+            raise ValueError("no compatible publication sources")
         rows = []
         for variant, selection in sorted(selections.items()):
             if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", variant) is None:
                 raise ValueError("engine dependency variant must be canonical")
-            for name, (version, hashes) in locked.items():
-                [wheel] = [w for w in selection["wheels"] if w["name"] == name]
-                if wheel["version"] != version or "sha256:" + wheel["sha256"] not in hashes:
-                    raise ValueError(f"{variant} {name} differs from the node CI lock")
             base_id = digest(selection["base"])
             index = json.loads(
                 read_metadata("https://releases.dinkster.org", f"base/{variant}/index.json")
@@ -104,7 +114,7 @@ def prepare_inputs(
             }[base["platform"]["os"]]
             rows.append({"variant": variant, "runner": runner, "engineIdentity": identity})
         sources = work / "sources"
-        build(root, sources, packs=packs)
+        build(root, sources, packs=compatible)
         catalog = Lockfile.from_record_json((sources / "official-packs.lock").read_text())
         versions = {pack.pack: pack.version for pack in catalog.packs}
         for pack in catalog.packs:
@@ -139,33 +149,19 @@ def prepare_inputs(
     return rows
 
 
-def published_engine(work: Path, tag: str) -> dict:
+def published_engine(work: Path, identity: str) -> dict:
     """Verify indexed manifest bytes and artifacts against the pinned release identity."""
     index = json.loads(read_metadata("https://releases.dinkster.org", "engine/index.json"))
     if not isinstance(index, list) or any(not isinstance(row, dict) for row in index):
         raise ValueError("engine index must contain release objects")
-    channel = "stable" if tag.startswith("v") else "main"
-    matches = []
-    for row in index:
-        identity = digest(f"sha256:{row.get('sha256')}")
-        candidate_tag = (
-            engine_publication_names(row, identity, channel)[1]
-            if row.get("label") is not None
-            else f"main-{row['commit']}"
-        )
-        if candidate_tag == tag:
-            matches.append(row)
+    matches = [row for row in index if row.get("sha256") == digest(identity)[7:]]
     if len(matches) != 1:
-        raise ValueError("engine index must identify one published release for the pinned tag")
+        raise ValueError("engine index must identify one published release for the pinned digest")
     selected = matches[0]
     commit = selected["commit"]
-    identity = digest(f"sha256:{selected.get('sha256')}")
-    name, expected_tag = (
-        engine_publication_names(selected, identity, channel)
-        if selected.get("label") is not None
-        else (identity[7:], f"main-{commit}")
-    )
-    if expected_tag != tag or selected.get("path") != f"engine/{name}":
+    channel = "main" if Version(selected["version"]).is_prerelease else "stable"
+    name, tag = engine_publication_names(selected, identity, channel)
+    if selected.get("path") != f"engine/{name}":
         raise ValueError("engine publication differs from the workspace pin")
     data = read_metadata("https://releases.dinkster.org", f"engine/{name}/release-manifest.json")
     engine: dict = validate_manifest(data, identity, None)

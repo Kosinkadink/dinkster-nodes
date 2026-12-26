@@ -13,7 +13,7 @@ from graphlib import TopologicalSorter
 from pathlib import Path, PurePosixPath
 
 from dinkster_registry import validate_version
-from dinkster_schema import validate_name
+from dinkster_schema import PackCompatibility, validate_name
 from dinkster_workers import load_manifest
 from dinkster_workers.manifest import PackDependency
 from packaging.requirements import Requirement
@@ -89,14 +89,20 @@ def _shared_inputs(
     return old_lock != new_lock
 
 
+class UnmetRequirement(ValueError):
+    """A declared requirement cannot be satisfied by this target catalog."""
+
+
 @dataclass(frozen=True)
 class CandidateGroups:
     releases: tuple[tuple[str, ...], ...]
     shared: bool
     versions: dict[str, str]
     dependencies: dict[str, list[PackDependency]]
+    compatibility: dict[str, PackCompatibility]
+    shared_wheels: dict[str, list[Requirement]]
 
-    def plan(self, pack: str | None = None) -> PublicationPlan:
+    def plan(self, pack: str | None = None, *, engine: dict | None = None) -> PublicationPlan:
         groups = self.releases
         if pack is not None:
             groups = tuple(group for group in groups if pack in group)
@@ -116,31 +122,55 @@ class CandidateGroups:
                 - impacted
             ):
                 impacted.update(consumers)
+        return PublicationPlan(groups, self.providers(impacted, engine))
+
+    def providers(self, impacted: set[str], engine: dict | None) -> tuple[str, ...]:
         pending = sorted(impacted)
         graph: dict[str, list[str]] = {}
         while pending:
             name = pending.pop()
             if name in graph:
                 continue
+            if engine is not None and name in self.compatibility:
+                try:
+                    self.compatibility[name].require_engine(name, engine["version"])
+                except ValueError as exc:
+                    raise UnmetRequirement(str(exc)) from exc
+            if engine is not None:
+                for requirement in self.shared_wheels.get(name, ()):
+                    provider = canonicalize_name(requirement.name)
+                    for variant, selection in sorted(engine["dependencies"].items()):
+                        versions = [
+                            w["version"] for w in selection["wheels"] if w["name"] == provider
+                        ]
+                        if len(versions) > 1:
+                            raise ValueError(f"{variant}: ambiguous {provider} selection")
+                        if not versions or not requirement.specifier.contains(
+                            versions[0], prereleases=True
+                        ):
+                            raise UnmetRequirement(
+                                f"{name} requires {requirement}; {variant} provides "
+                                f"{versions[0] if versions else 'no matching wheel'}"
+                            )
             graph[name] = []
             for dep in self.dependencies[name]:
                 provider = self.versions.get(dep.pack)
                 if provider is None or not dep.accepts(provider):
-                    raise ValueError(
+                    raise UnmetRequirement(
                         f"{name} requires {dep.pack}{dep.version}; "
                         f"found {provider or 'no matching pack'}"
                     )
                 graph[name].append(dep.pack)
                 pending.append(dep.pack)
         TopologicalSorter(graph).prepare()
-        return PublicationPlan(groups, tuple(sorted(graph)))
+        return tuple(sorted(graph))
 
 
 def candidate_groups(root: Path, before: str) -> CandidateGroups:
     """Read the complete catalog before resolving dependencies within each group."""
     if re.fullmatch(r"[0-9a-f]{40}", before) is None:
         raise ValueError("publication base must be a full Git commit identity")
-    head, tracked, packs, libraries, dependencies = _catalog(root)
+    head, tracked, packs, libraries, dependencies, compatibility, shared_wheels = _catalog(root)
     # A new branch has no release delta. Inventory and validation still cover everything.
     changed = (
         set()
@@ -167,7 +197,14 @@ def candidate_groups(root: Path, before: str) -> CandidateGroups:
         groups = [group for group in groups if group not in coupled]
         groups.append([provider for group in coupled for provider in group] + [name])
     shared = bool(changed & libraries) or _shared_inputs(root, before, head, projects)
-    return CandidateGroups(tuple(sorted(map(tuple, groups))), shared, versions, dependencies)
+    return CandidateGroups(
+        tuple(sorted(map(tuple, groups))),
+        shared,
+        versions,
+        dependencies,
+        compatibility,
+        shared_wheels,
+    )
 
 
 def publication_plan(root: Path, before: str, *, pack: str | None = None) -> PublicationPlan:
@@ -176,7 +213,7 @@ def publication_plan(root: Path, before: str, *, pack: str | None = None) -> Pub
 
 def publication_selection(root: Path, before: str) -> tuple[str, ...]:
     return tuple(
-        sorted(name for group in publication_plan(root, before).releases for name in group)
+        sorted(name for group in candidate_groups(root, before).releases for name in group)
     )
 
 
@@ -200,7 +237,7 @@ def select_packs(
         raise ValueError("version changes require a push base")
     if before is not None and re.fullmatch(r"[0-9a-f]{40}", before) is None:
         raise ValueError("push base must be a full Git commit identity")
-    head, tracked, packs, libraries, _ = _catalog(root)
+    head, tracked, packs, libraries, *_ = _catalog(root)
     if unpublished_at is not None:
         published = published_versions(unpublished_at, set(packs))
         return tuple(
@@ -234,6 +271,7 @@ def _catalog(root: Path):
     packs = {}
     libraries = set()
     dependencies: dict[str, list[PackDependency]] = {}
+    compatibility = {}
     requirements = {}
     projects = {}
     with tempfile.TemporaryDirectory(prefix="official-pack-selection-") as directory:
@@ -276,6 +314,7 @@ def _catalog(root: Path):
             source = vision / "src" / manifest.nodes_entry.partition(":")[0].replace(".", "/")
             packs[manifest.name] = (path.parent, source, manifest.compatibility.version)
             dependencies[manifest.name] = list(manifest.dependencies)
+            compatibility[manifest.name] = manifest.compatibility
             requirements[manifest.name] = manifest.requires
     identities = {
         directory: (name, version)
@@ -284,12 +323,20 @@ def _catalog(root: Path):
     }
     if identities != projects:
         raise ValueError("official pack manifest and project identities differ")
+    shared_wheels: dict[str, list[Requirement]] = {}
     for name, values in requirements.items():
         for requirement in map(Requirement, values):
             provider = canonicalize_name(requirement.name)
             if provider in libraries or provider == "dinkster-pack-helpers":
                 dependencies[name].append(PackDependency(provider, str(requirement.specifier)))
-    return head, tracked, packs, libraries, dependencies
+            # Conditional requirements belong to the native resolver, not the planning host.
+            if requirement.marker is None and provider in {
+                "dinkster-inference",
+                "comfy-kitchen",
+                "comfy-aimdo",
+            }:
+                shared_wheels.setdefault(name, []).append(requirement)
+    return head, tracked, packs, libraries, dependencies, compatibility, shared_wheels
 
 
 def _changed(

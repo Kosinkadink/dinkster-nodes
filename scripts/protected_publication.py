@@ -29,6 +29,7 @@ from dinkster.registries import (
 )
 from scripts.check_candidate_receipts import _read, check_receipts
 from scripts.check_default_pack_admission import admission_groups
+from scripts.prepare_official_publication import publication_target
 from scripts.publish_official_packs import _wait_active, publish_official_packs
 from scripts.select_official_packs import candidate_groups
 
@@ -162,6 +163,8 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
     native = bundle / "native"
     # Gate verdicts come from the direct job proofs, never an uploaded pass flag.
     gates = _read(bundle / "plan.json")
+    if gates["engineRelease"] != publication_target(root):
+        raise ValueError("plan differs from the pinned publication target")
     if gates.keys() != {"head", "before", "engineRelease", "native", "groups"}:
         raise ValueError("unexpected publication plan fields")
     gates["shared"] = dict(sources="pass", contracts="pass", tests="pass")
@@ -189,6 +192,9 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
             # Never classify those, or a conflict in a shared provider, as independent.
             if catalog.shared or not errors.keys() <= result["native"].keys():
                 raise ValueError("shared or unattributed failure")
+            if "unmetRequirement" in group:
+                failed.update(releases)
+                continue
             for variant, error in errors.items():
                 # Some Windows runtimes decode uv's UTF-8 diagnostics as ANSI.
                 if variant.startswith("win-") and "\u00c3\u2014" in error:

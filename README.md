@@ -3,9 +3,11 @@
 First-party Dinkster node packs and their shared helper library. The development
 lock installs matching engine, API and supervisor release wheels. The engine's
 `dinkster[inference]` extra selects the inference version for CI. When updating
-the published engine URLs, run `uv lock` and commit the result. Publication
-checks every engine variant against the locked inference wheel and the
-platform wheels for Kitchen and AIMDO before building packs.
+the development URLs, run `uv lock` and commit the result. Package-only test
+wheels do not select a managed release. Set `tool.dinkster.published.engine-release`
+to the SHA256 identity of one indexed engine manifest. That manifest pins the
+admission artifacts, including each variant's inference, Kitchen and AIMDO wheels.
+The `dinkster-api` URL in the same table is for upstream proposal provenance.
 
 ## Development
 
@@ -217,7 +219,11 @@ disabled on rollback: restoring the old workflow also restores its writer.
 Publication preparation requires every declared pack dependency to have a
 matching version in the prepared source set. A partial `--pack` selection must
 include its providers; the normal full-catalog workflow supplies them together.
-Every pack must also admit the pinned published engine.
+Every pack must also admit the pinned published engine. For an independent
+Stable review, prepare compatible sources and report unmet requirements on
+the affected groups. Native jobs and the reviewer evaluate the same committed
+provider graph and target manifest. Every variant must agree on the rejection.
+Shared changes still require the entire catalog to pass.
 
 This repository is the only publisher of these packs. The engine does not
 publish them; the two repositories must never publish the same pack name

@@ -64,6 +64,7 @@ def run_groups(
     check: Callable[[PublicationPlan, Path], dict[str, object]],
     *,
     first: str | None = None,
+    engine: dict | None = None,
 ) -> list[dict[str, object]]:
     # Catalog errors are global. Never infer independence from a partial manifest graph.
     catalog = candidate_groups(root, before)
@@ -80,7 +81,7 @@ def run_groups(
         key = "shared" if catalog.shared else batch[0][0]
         row: dict[str, object] = {"releases": batch, "directory": key}
         try:
-            plan = catalog.plan(None if catalog.shared else key)
+            plan = catalog.plan(None if catalog.shared else key, engine=engine)
             row["validation"] = plan.validation
             row.update(check(plan, output / key))
         except (

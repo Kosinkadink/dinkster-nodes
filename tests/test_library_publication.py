@@ -147,7 +147,7 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
 def test_published_engine_uses_indexed_provenance_not_a_local_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
-    from scripts.prepare_official_publication import published_engine
+    from scripts.prepare_official_publication import publication_target, published_engine
 
     payload = b"verified engine constraints\n"
     manifest = {
@@ -175,18 +175,26 @@ def test_published_engine_uses_indexed_provenance_not_a_local_version(
         return json.dumps([row]).encode() if path == "engine/index.json" else data
 
     def artifact(mirrors, filename, destination, digest, size):
+        assert mirrors == (f"https://github.com/Kosinkadink/Dinkster/releases/download/{tag}",)
         assert hashlib.sha256(payload).hexdigest() == digest
         assert len(payload) == size
         destination.write_bytes(payload)
 
     monkeypatch.setattr("scripts.prepare_official_publication.read_metadata", metadata)
     monkeypatch.setattr("scripts.prepare_official_publication.fetch_artifact", artifact)
-    assert published_engine(tmp_path, tag) == manifest
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.uv.sources]\ndinkster = { url = "https://example.org/package-only.whl" }\n'
+        f'[tool.dinkster.published]\nengine-release = "sha256:{sha}"\n'
+    )
+    target = publication_target(tmp_path)
+    with pytest.raises(ValueError, match="pinned digest"):
+        published_engine(tmp_path, "sha256:" + "0" * 64)
+    assert published_engine(tmp_path, target) == manifest
     assert (tmp_path / "engine/constraints.txt").read_bytes() == payload
     assert (tmp_path / "engine/release-manifest.json").read_bytes() == data
     row["commit"] = "b" * 40
     with pytest.raises(ValueError, match="published engine identity mismatch"):
-        published_engine(tmp_path, tag)
+        published_engine(tmp_path, target)
 
 
 def _engine_and_base(tmp_path: Path) -> tuple[Path, Path]:
@@ -261,6 +269,8 @@ def test_receipts_keep_independent_success_but_reject_incomplete_evidence(
         False,
         dict.fromkeys([CONSUMER, HELPER, other], "0.0.1"),
         {CONSUMER: [PackDependency(HELPER, ">=0.0.1")], HELPER: [], other: []},
+        {},
+        {},
     )
     monkeypatch.setattr(receipts, "candidate_groups", lambda *_: catalog)
     engine, bases = _engine_and_base(tmp_path)
