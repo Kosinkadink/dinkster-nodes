@@ -4,6 +4,7 @@ import importlib
 import math
 from collections.abc import Generator, Mapping
 from contextlib import closing
+from importlib.util import find_spec
 from itertools import islice
 from typing import Any, cast
 
@@ -45,8 +46,6 @@ from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image
 
 from .minimax_h3_latent import empty_av_latent
 from .native import (
-    MIXED_WORKER,
-    NATIVE_WORKER,
     Asset,
     NativeClip,
     guide_pixels,
@@ -181,33 +180,28 @@ class MiniMaxH3ReferenceToVideo(Node):
                     default="match",
                     widget=ComboWidget(("match", "max")),
                 ),
-                *(
-                    (
-                        Choice(
-                            "reference_optimization",
-                            default="none",
-                            options=(
-                                Option("none", rows=()),
-                                Option(
-                                    "CodecOPSD",
-                                    rows=(
-                                        Input(
-                                            "prune_ratio",
-                                            TypeExpr.concrete(CORE_FLOAT),
-                                            default=0.7,
-                                            widget=NumberWidget(min=0.0, max=0.95, step=0.01),
-                                            tooltip=(
-                                                "Rust only. Remove redundant video reference "
-                                                "tokens. This can change the result."
-                                            ),
-                                        ),
+                Choice(
+                    "reference_optimization",
+                    default="none",
+                    options=(
+                        Option("none", rows=()),
+                        Option(
+                            "CodecOPSD",
+                            rows=(
+                                Input(
+                                    "prune_ratio",
+                                    TypeExpr.concrete(CORE_FLOAT),
+                                    default=0.7,
+                                    widget=NumberWidget(min=0.0, max=0.95, step=0.01),
+                                    tooltip=(
+                                        "Higher ratios remove more video reference tokens, "
+                                        "speeding up generation but potentially reproducing "
+                                        "parts of the reference footage."
                                     ),
                                 ),
                             ),
                         ),
-                    )
-                    if NATIVE_WORKER or MIXED_WORKER
-                    else ()
+                    ),
                 ),
                 *tuple(
                     Group(
@@ -259,6 +253,9 @@ class MiniMaxH3ReferenceToVideo(Node):
     ) -> Mapping[str, object]:
         latent, frame_count = empty_av_latent(width, height, length)
         native_vae = video_asset(vae, native_vae)
+        ratio = 0.0
+        if reference_optimization is not None and reference_optimization.key == "CodecOPSD":
+            ratio = float(cast(float, reference_optimization["prune_ratio"]))
         if native_vae is not None or audio_latent is not None or isinstance(clip, NativeClip):
             if (
                 not isinstance(clip, NativeClip)
@@ -296,12 +293,17 @@ class MiniMaxH3ReferenceToVideo(Node):
             for member in ref_videos:
                 if member.value is not None:
                     pictures.append(_video_pixels(member.value, frame_count))
-            ratio = 0.0
-            if reference_optimization is not None and reference_optimization.key == "CodecOPSD":
-                ratio = float(cast(float, reference_optimization["prune_ratio"]))
             positive = reference_prompt(clip, native_vae, prompt, pictures, audio, ratio)
             return cls.outputs(positive=positive, LATENT=latent)
         initialize_inference_process()
+        if (
+            ratio
+            and vae is not None
+            and any(m.value is not None for m in ref_videos)
+            and find_spec("dinkster_inference.ldm.minimax.reference_pruning") is None
+        ):
+            # An older library would ignore the ratio and sample every row of the video blocks.
+            raise ValueError("The installed dinkster-inference cannot prune MiniMax H3 references")
         items: list[dict[str, Any]] = []
         blocks: list[dict[str, Any]] = []
         for member in ref_images:
@@ -359,6 +361,8 @@ class MiniMaxH3ReferenceToVideo(Node):
                     "ref_audio_t": audio_count,
                     "latent": video_latent,
                     "audio_latent": audio_latent,
+                    # The model keeps every row of a block without a ratio.
+                    **({"sparse_prune_ratio": ratio} if ratio else {}),
                 }
             )
         for member in ref_audios:
