@@ -168,15 +168,27 @@ every matrix job before emitting `outputs.outcome`: `complete` on success or
 packs. Any other failure, missing proof or failed shared check stops all writes.
 Keep the aggregate red when the result contains `failed: true`.
 
-Keep the writer outside Actions. Never attach a hosted runner to the journal.
-One fenced host with an operator-owned persistent disk suffices if it is the
-only path to the writer. The hosted comparison cannot authorize a write or
-clear an intent. Repeat preflight under the guard. Before any
-future submission, preserve the original bundle, event, direct results, head,
-run and attempt on that disk. Short-lived CI artifacts cannot provide recovery.
-Every writer must hold `publication_writer` from preflight through ACTIVE
-readback inside the `official-pack-publication` concurrency group.
-Use one operator-controlled POSIX journal with a `registry` file naming the
+Keep Actions hosted and submission disabled. The hosted comparison cannot
+authorize a write or clear an intent. A public version lookup returns 404 for
+both a missing release and a private candidate. Candidate status requires the
+ID returned by submission. If that response is lost, posting identical bytes
+after rejection creates another candidate. Never retry on a 404.
+
+For a sole hosted writer, keep the `official-pack-publication` concurrency
+group and move the durable guard into Registry before enabling submission.
+The existing PostgreSQL store can enforce one outstanding publisher intent.
+Reserve it before submission, binding the exact allowance, bundle digest,
+push, run and attempt. Preserve the original bundle and direct evidence in
+private storage. Link the candidate ID to the intent in the same transaction
+that queues it. An authenticated lookup by intent must recover that ID even
+after rejection. Require exact ACTIVE API and static readback before closing
+the intent; stop for operator review on ambiguity. These operations are not
+available in the current API. Keep database and object-store access confined
+to Registry. Short-lived CI artifacts cannot provide recovery.
+
+The existing `publish_main` implementation still requires `publication_writer`
+from preflight through ACTIVE readback. It uses an operator-controlled POSIX
+journal with a `registry` file naming the
 endpoint, coherent exclusive mkdir/create, atomic rename and durable file and
 directory fsync. Never initialize it on a runner. A stale `publishing` guard
 requires operator review. Only the reconciling publisher may enter with an
