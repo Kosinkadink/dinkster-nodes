@@ -131,6 +131,7 @@ def prepare_fixture(
                 requirements,
                 ("http://wheels:8000/simple/",),
                 packages,
+                engine=">=0.0.2,<0.1" if entry.pack == HELPER else None,
             ).write(locks / f"{entry.pack}-{entry.version}-{base['variant']}.pack-lock.json")
     index = output / "index"
     simple = index / "simple" / HELPER

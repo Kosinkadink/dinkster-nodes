@@ -17,13 +17,14 @@ from scripts import protected_publication as publisher
 from scripts.check_native_candidates import native_evidence
 from scripts.check_publication_controls import CONSUMER, HELPER, prepare_fixture
 from scripts.prepare_stable_selection import prepare_selection
+from scripts.stable_jobs import review
 from tests.registry_fixtures import _serve_artifacts
 from tests.test_library_publication import _engine_and_base
 
 OTHER = "dinkster-other"
 
 
-def _range(root: Path, inputs: Path, independent: bool) -> tuple[str, str]:
+def _range(root: Path, inputs: Path, independent: bool, missing: bool) -> tuple[str, str]:
     def git(*args: str, data: bytes | None = None) -> str:
         return subprocess.check_output(["git", *args], cwd=root, input=data).decode().strip()
 
@@ -34,10 +35,14 @@ def _range(root: Path, inputs: Path, independent: bool) -> tuple[str, str]:
     )
     root.mkdir()
     git("init", "-q")
+    target = content_digest(inputs / "engine/release-manifest.json")
+    (root / "pyproject.toml").write_text(
+        f'[tool.dinkster.published]\nengine-release = "{target}"\n'
+    )
     library = root / "packages/helpers"
     shutil.copytree(inputs / "library", library)
     with (library / "pyproject.toml").open("a") as stream:
-        stream.write("\n[tool.dinkster]\nofficial-library = true\n")
+        stream.write('\n[tool.dinkster]\nofficial-library = true\nengine = ">=0.0.2,<0.1"\n')
     consumer = root / "packages/dinkster-nodes-consumer"
     shutil.copytree(inputs / "pack", consumer)
     (consumer / "pyproject.toml").write_text(f'[project]\nname = "{CONSUMER}"\nversion = "0.0.1"\n')
@@ -48,6 +53,9 @@ def _range(root: Path, inputs: Path, independent: bool) -> tuple[str, str]:
             (sibling / filename).write_text(
                 (consumer / filename).read_text().replace(CONSUMER, OTHER)
             )
+        if missing:
+            with (sibling / "dinkster-pack.toml").open("a") as stream:
+                stream.write('\n[pack.dependencies]\nmissing = ">=1"\n')
     git("add", ".")
     head_tree = git("write-tree")
     for directory in (sibling if independent else library, consumer):
@@ -73,14 +81,14 @@ def _range(root: Path, inputs: Path, independent: bool) -> tuple[str, str]:
     return before, head
 
 
-def _bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool):
+def _bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool, missing: bool):
     monkeypatch.setenv("UV_NO_INDEX", "1")
     engine, bases = _engine_and_base(tmp_path)
     root, bundle, journal = (tmp_path / p for p in ("repo", "bundle", "journal"))
     journal.mkdir()
     inputs = bundle / "inputs"
     prepare_fixture(bases, inputs, engine=engine)
-    before, head = _range(root, inputs, independent)
+    before, head = _range(root, inputs, independent, missing)
     event = tmp_path / "event.json"
     event.write_text(
         json.dumps(
@@ -156,6 +164,12 @@ def _bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool):
                     "  cause: you require numpy<1 and numpy>=1.26, which are incompatible"
                 ),
             )
+        )
+    if missing:
+        rows[1] = dict(
+            directory=OTHER,
+            releases=[[OTHER]],
+            error=f"{OTHER} requires missing>=1; found no matching pack",
         )
     report.write_text(json.dumps(rows))
     checks = dict(
@@ -290,13 +304,69 @@ def _registry(inputs: Path):
     return files, submissions, activate
 
 
+def test_staged_and_retained_library_use_target_wheel_and_lock(tmp_path: Path) -> None:
+    from dinkster_registry import LockedPack
+    from dinkster_workers.pack_lock import PackLock
+
+    from scripts.prepare_stable_selection import retain
+    from scripts.publish_official_packs import publish_official_packs
+    from tests.registry_fixtures import _wheel
+
+    engine, bases = _engine_and_base(tmp_path)
+    target = json.loads((engine / "release-manifest.json").read_bytes())
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    lock = locks / f"{HELPER}-0.0.1-linux-cpu.pack-lock.json"
+    for label, floor, api in (
+        ("engine", ">=0.0.4", ">=0.0.4"),
+        ("api", ">=0.0.3", ">=0.0.5"),
+        ("compatible", ">=0.0.3", "==0.0.4"),
+    ):
+        requires = (f"dinkster-api{api}",)
+        wheel = _wheel(sources, HELPER, "0.0.1", "helpers", "", requires=requires)
+        digest = artifact_digest((sources / wheel.filename).read_bytes())
+        entry = LockedPack(HELPER, "0.0.1", digest, "dinkster", ())
+        (sources / "official-packs.lock").write_text(Lockfile.of([entry]).record_json())
+        PackLock(HELPER, "linux-cpu", ">=3.12", requires, (), (), engine=floor).write(lock)
+        files, submissions, activate = _registry(tmp_path)
+        activate(HELPER)
+        server = _serve_artifacts(files, [])
+        registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
+        selected = tmp_path / label
+        (selected / "sources").mkdir(parents=True)
+        (selected / "locks").mkdir()
+        try:
+            args = engine, sources, list(bases.glob("*/manifest.json")), [lock], selected / "maps"
+            if label == "compatible":
+                assert publish_official_packs(*args)
+                assert (
+                    retain(registry, selected, {HELPER: "0.0.1"}, target)[0].artifact_digest
+                    == digest
+                )
+            else:
+                reason = "declares engine" if label == "engine" else "requires dinkster-api"
+                with pytest.raises(ValueError, match=reason):
+                    publish_official_packs(*args)
+                with pytest.raises(ValueError, match=reason):
+                    retain(registry, selected, {HELPER: "0.0.1"}, target)
+            assert not submissions
+        finally:
+            server.shutdown()
+
+
 @pytest.mark.parametrize(
-    "independent", [False, True], ids=["coupled-recovery", "independent-conflict"]
+    ("independent", "missing"),
+    [(False, False), (True, False), (True, True)],
+    ids=["coupled-recovery", "independent-conflict", "missing-provider"],
 )
 def test_protected_main_push(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool, missing: bool
 ) -> None:
-    root, bundle, journal, report, gates, rows = _bundle(tmp_path, monkeypatch, independent)
+    root, bundle, journal, report, gates, rows = _bundle(
+        tmp_path, monkeypatch, independent, missing
+    )
     needs = _needs(bundle, independent)
     files, submissions, activate = _registry(bundle / "inputs")
     requests = []
@@ -324,7 +394,9 @@ def test_protected_main_push(
                 changed = gates | {"native": {"linux-cpu": content_digest(report)}}
                 (bundle / "plan.json").write_text(json.dumps(changed))
                 needs = _needs(bundle, independent)
-                with pytest.raises(ValueError, match="unknown native failure"):
+                with pytest.raises(
+                    ValueError, match="requires missing" if missing else "unknown native failure"
+                ):
                     run()
             assert not requests
             report.write_bytes(valid)
@@ -343,6 +415,31 @@ def test_protected_main_push(
             needs = _needs(bundle, independent)
             proposal = publisher.publish_main(root, bundle, needs, None, journal)["proposal"]
             assert proposal.startswith(f"{CONSUMER}@0.0.1#sha256:")
+            jobs = {}
+            for name, evidence in needs.items():
+                prefix = (
+                    "stable-"
+                    if name
+                    in {"admission-prepare", "disposable-publication", "disposable-probe-inputs"}
+                    else ""
+                )
+                jobs[prefix + name.replace("/", "-")] = dict(
+                    result=evidence["result"], outputs={"proof": json.dumps(evidence["outputs"])}
+                )
+            jobs["admission-2"] = dict(result="skipped", outputs={})
+            for empty in ("", "   "):
+                with pytest.raises(ValueError, match="missing reviewed allowance"):
+                    review(root, bundle, jobs, empty)
+            with pytest.raises(RegistryPublishError, match="exact reviewed"):
+                review(root, bundle, jobs, proposal + "0")
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="missing"):
+                patch.setitem(jobs, "admission-1", jobs["admission-2"])
+                review(root, bundle, jobs, proposal)
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+                patch.setenv("GITHUB_RUN_ATTEMPT", "2")
+                review(root, bundle, jobs, proposal)
+            checked = review(root, bundle, jobs, proposal)
+            assert checked["remaining"] == [CONSUMER] and not checked["submitted"]
             with pytest.raises(RegistryPublishError, match="exact reviewed"):
                 publisher.publish_main(
                     root, bundle, needs, registry, journal, allowance=proposal + "0"
