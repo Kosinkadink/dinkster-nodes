@@ -23,7 +23,7 @@ from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
 from dinkster_models.model_advanced import ModelSamplingAuraFlow, ModelSamplingSD3
-from dinkster_pack_helpers import native_memory, native_stages
+from dinkster_pack_helpers import native_memory, native_ranks, native_stages
 from dinkster_qwen import native as qwen
 from dinkster_wan import native as wan
 
@@ -122,6 +122,7 @@ def worker(monkeypatch):
     for module in (native_memory, native_stages, flux, minimax):
         monkeypatch.setattr(module, "import_module", imported)
         monkeypatch.setattr(module, "native_pool", pool)
+    monkeypatch.setattr(native_ranks, "native_pool", pool)
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))

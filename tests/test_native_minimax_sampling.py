@@ -100,8 +100,9 @@ def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(mon
     rows = np.arange(2 * 5120, dtype="f").reshape(2, 5120)
     encoder = SimpleNamespace(encode_buffer=lambda ids, grant: memoryview(rows))
     monkeypatch.setattr(native, "MIXED_WORKER", True)
-    monkeypatch.setattr(native, "_engine", lambda *_: (encoder, None))
+    monkeypatch.setattr(native.NativeClip, "resident", lambda *_: (encoder, None))
     monkeypatch.setattr(native.native_pool, "use_devices", lambda _: nullcontext())
+    monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     clip = native.NativeClip(LocalAssetRef("clip", "model/text-encoder", 1, "clip"), None)
     # The bundled tokenizer returns ids, not an encoding.
     tokenizer = SimpleNamespace(encode=lambda text, *, add_special_tokens: [7, 11] if text else [])

@@ -42,6 +42,20 @@ from dinkster_api.v1 import (
 type Weights = Sequence[Mapping[str, object]]
 
 
+class OfferedRanks(NamedTuple):
+    """The devices a sample or a text encoder runs on, by ordinal in the order of its
+    ranks or parts, its split, and why the requested split or some offered devices are
+    not used."""
+
+    devices: tuple[int, ...]
+    split: str
+    reason: str
+
+    @property
+    def ranks(self) -> int:
+        return len(self.devices)
+
+
 @dataclass(frozen=True)
 class TextStream:
     """One conditioning input of a native sampling call, as its sampler is handed it."""
@@ -74,6 +88,9 @@ class HostPlan:
     companion: tuple[str, int] | None = None
     # Describes one conditioning input of a sampling call from the value itself.
     text: Callable[[object], TextStream] | None = None
+    # How a text encoder is laid out: the method it loads with as the split, and its
+    # devices. The sampler's devices are chosen for each sample instead.
+    encoder: OfferedRanks = OfferedRanks((0,), "single", "")
 
 
 class HostPlanned(Protocol):
@@ -710,19 +727,6 @@ def native_runtime() -> Any:
     return import_module("dinkster_runtime")
 
 
-class OfferedRanks(NamedTuple):
-    """The devices a sample runs on, by ordinal in rank order, its split, and why the
-    requested split or some offered devices are not used."""
-
-    devices: tuple[int, ...]
-    split: str
-    reason: str
-
-    @property
-    def ranks(self) -> int:
-        return len(self.devices)
-
-
 def offered_ranks(
     plan: HostPlan,
     steps: int,
@@ -774,7 +778,9 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
         extra = 0
         if plan.companion is not None and not default_pool().pin_for_invocation(plan.companion[0]):
             extra = plan.companion[1]
-        return native_pool.requests(plan.key, plan.weights, extra_ram=extra)
+        return native_pool.requests(
+            plan.key, plan.weights, devices=plan.encoder.devices, extra_ram=extra
+        )
     if name == "guider":
         # The guider holds the call its node and Prepare Sampling were given.
         call = cast(SamplingCall, handle)
