@@ -19,6 +19,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    StringWidget,
     initialize_inference_process,
     with_identity_replacement,
 )
@@ -27,6 +28,7 @@ from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
@@ -173,16 +175,77 @@ def apply_model_preferences(
     return multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
 
 
+def _strategy_controls(*, encoder: bool) -> tuple[Input, ...]:
+    explicit = "strategy != 'auto'" if encoder else "strategy != 'single'"
+    return (
+        Input(
+            "policy",
+            _COMBO,
+            default="prefer",
+            visible=Formula(explicit if encoder else "strategy != 'single' and strategy != 'auto'"),
+            widget=ComboWidget(
+                (ComboOption("prefer", "Prefer"), ComboOption("require", "Require"))
+            ),
+            tooltip="Prefer allows fallback. Require stops if the strategy cannot run.",
+        ),
+        Input(
+            "gpu_count",
+            _COMBO,
+            label="GPU count",
+            default="auto",
+            visible=Formula(explicit),
+            widget=ComboWidget(
+                (
+                    ComboOption("auto", "Automatic"),
+                    ComboOption("limit", "Up to"),
+                    ComboOption("exact", "Exactly"),
+                )
+            ),
+            tooltip="Exactly fixes the GPU count even if the strategy can fall back.",
+        ),
+        Input(
+            "max_gpus",
+            _INT,
+            label="GPUs",
+            default=2,
+            widget=NumberWidget(min=1, max=8, step=1),
+            visible=Formula(f"{explicit} and gpu_count != 'auto'"),
+        ),
+    )
+
+
+def _strategy_request(
+    value: Any, strategy: str, policy: str, gpu_count: str, max_gpus: int
+) -> tuple[int | None, str]:
+    if strategy == "single":
+        strategy, policy, gpu_count, max_gpus = "auto", "prefer", "exact", 1
+    limit = None if gpu_count == "auto" else max_gpus
+    if limit is not None and not 1 <= limit <= 8:
+        raise ValueError("GPU count must be between 1 and 8.")
+    required = strategy != "auto" and policy == "require"
+    if required or gpu_count == "exact":
+        if not device_hints_enabled():
+            raise ValueError("Device hints are disabled. Cannot enforce GPU execution settings.")
+        if not callable(getattr(value, "with_execution_preferences", None)):
+            raise ValueError("This backend cannot enforce the requested GPU strategy or count.")
+    if required:
+        strategy = f"require:{strategy}"
+    if gpu_count == "exact":
+        strategy = f"exact:{limit}:{strategy}"
+    return limit, strategy
+
+
 class ExecutionPreferences(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         automatic = ComboOption("auto", "Automatic")
         approximate = Formula("allow_approximate")
+        manual = "strategy == 'weights' and gpu_count == 'exact' and placement == 'manual'"
         return NodeSchema(
             node_type="dinkster.models.execution_preferences",
             display_name="Execution Preferences",
             category="model",
-            description="Suggest how to run this branch. The runner may ignore preferences.",
+            description="Choose how the sampler runs this branch and whether it may fall back.",
             search_terms=("multigpu", "attention", "backend"),
             body=(
                 Input("model", _MODEL),
@@ -197,29 +260,15 @@ class ExecutionPreferences(Node):
                     tooltip="A loaded model keeps its backend if the runner cannot switch it.",
                 ),
                 Input(
-                    "gpu_count",
-                    _COMBO,
-                    label="GPU count",
-                    default="auto",
-                    widget=ComboWidget((automatic, ComboOption("limit", "Limit"))),
-                ),
-                Input(
-                    "max_gpus",
-                    _INT,
-                    label="up to",
-                    default=2,
-                    widget=NumberWidget(min=1, step=1),
-                    visible=Formula("gpu_count == 'limit'"),
-                    tooltip="The runner may use fewer GPUs.",
-                ),
-                Input(
                     "strategy",
                     _COMBO,
-                    label="multi-GPU mode",
+                    label="strategy",
                     default="auto",
                     widget=ComboWidget(
                         (
                             automatic,
+                            ComboOption("single", "Single GPU"),
+                            ComboOption("weights", "Split weights"),
                             ComboOption("guidance", "Split CFG"),
                             ComboOption("window", "Context windows"),
                             ComboOption("sequence", "Ulysses"),
@@ -229,9 +278,37 @@ class ExecutionPreferences(Node):
                     tooltip=(
                         "Automatic uses active windows first, then splits positive and negative "
                         "predictions when CFG needs both. Ulysses splits attention heads. "
-                        "Ring attention passes keys and values between GPUs. Both require a full "
-                        "clip without controls on the Rust MiniMax backend."
+                        "Ring attention passes keys and values between GPUs. For manual weight "
+                        "placement, choose an exact GPU count of two or more."
                     ),
+                ),
+                *_strategy_controls(encoder=False),
+                Input(
+                    "placement",
+                    _COMBO,
+                    default="auto",
+                    widget=ComboWidget((automatic, ComboOption("manual", "Manual"))),
+                    visible=Formula(
+                        "strategy == 'weights' and gpu_count == 'exact' and max_gpus >= 2"
+                    ),
+                ),
+                Input(
+                    "first_share",
+                    _INT,
+                    label="first GPU",
+                    default=50,
+                    widget=NumberWidget(min=5, max=95, step=5, display="slider", unit="%"),
+                    visible=Formula(f"{manual} and max_gpus == 2"),
+                    tooltip="The second GPU takes the rest. Shares round to whole blocks.",
+                ),
+                Input(
+                    "shares",
+                    _STRING,
+                    label="GPU shares",
+                    default="50,30,20",
+                    widget=StringWidget(multiline=False),
+                    visible=Formula(f"{manual} and max_gpus > 2"),
+                    tooltip="Enter one positive integer per GPU, separated by commas.",
                 ),
                 Input(
                     "allow_approximate", _BOOLEAN, label="allow approximate methods", default=False
@@ -274,19 +351,41 @@ class ExecutionPreferences(Node):
         gpu_count: str = "auto",
         max_gpus: int = 2,
         strategy: str = "auto",
+        policy: str = "prefer",
+        placement: str = "auto",
+        first_share: int = 50,
+        shares: str = "50,30,20",
         allow_approximate: bool = False,
         attention: str = "default",
         transfer: str = "uncompressed",
     ) -> Mapping[str, object]:
+        if (
+            strategy == "weights"
+            and gpu_count == "exact"
+            and placement == "manual"
+            and max_gpus >= 2
+        ):
+            if max_gpus == 2:
+                if not 5 <= first_share <= 95:
+                    raise ValueError("The first GPU share must be between 5 and 95 percent.")
+                shares = f"{first_share},{100 - first_share}"
+            parts = [part.strip() for part in shares.split(",")]
+            if len(parts) != max_gpus or not all(
+                part.isascii() and part.isdecimal() and int(part) > 0 for part in parts
+            ):
+                raise ValueError(
+                    f"Enter {max_gpus} positive integer GPU shares separated by commas."
+                )
+            strategy = "weights:" + ",".join(parts)
+        if strategy == "ring" and allow_approximate and transfer == "fp8":
+            strategy = "ring_fp8"
+        limit, strategy = _strategy_request(model, strategy, policy, gpu_count, max_gpus)
         if not device_hints_enabled():
             return cls.outputs(MODEL=model)
         native = hasattr(model, "with_execution_preferences")
         loaded = "rust" if native else "python"
         if backend not in ("auto", loaded):
             logging.info("Keeping the loaded %s model; this runner cannot switch backends.", loaded)
-        if strategy == "ring" and allow_approximate and transfer == "fp8":
-            strategy = "ring_fp8"
-        limit = max_gpus if gpu_count == "limit" else None
         method = attention if allow_approximate and attention == "comfy_kitchen_int8" else None
         return cls.outputs(
             MODEL=apply_model_preferences(
@@ -379,7 +478,26 @@ class SelectCLIPDevice(Node):
                 category="advanced/multigpu",
                 body=(
                     Input("clip", _CLIP),
-                    _device_input("devices.gpu"),
+                    Input(
+                        "strategy",
+                        _COMBO,
+                        default="auto",
+                        widget=ComboWidget(
+                            (
+                                ComboOption("auto", "Automatic"),
+                                ComboOption("pp", "Pipeline"),
+                                ComboOption("tp", "Tensor parallel"),
+                            )
+                        ),
+                    ),
+                    Input(
+                        "device",
+                        _COMBO,
+                        default="default",
+                        widget=ComboWidget(options=NamedList("devices.gpu")),
+                        visible=Formula("strategy == 'auto'"),
+                    ),
+                    *_strategy_controls(encoder=True),
                     Output("CLIP", _CLIP),
                 ),
                 occupies=("gpu",),
@@ -388,7 +506,25 @@ class SelectCLIPDevice(Node):
         )
 
     @classmethod
-    def execute(cls, *, clip: Any, device: str = "default") -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        clip: Any,
+        device: str = "default",
+        strategy: str = "auto",
+        policy: str = "prefer",
+        gpu_count: str = "auto",
+        max_gpus: int = 2,
+    ) -> Mapping[str, object]:
+        if strategy != "auto":
+            limit, request = _strategy_request(clip, strategy, policy, gpu_count, max_gpus)
+            prefer = getattr(clip, "with_execution_preferences", None)
+            if not device_hints_enabled() or prefer is None:
+                logging.info(
+                    "Cannot apply %s on this encoder. Keeping its current device.", strategy
+                )
+                return cls.outputs(CLIP=clip)
+            return cls.outputs(CLIP=prefer(max_gpus=limit, strategy=request))
         if not device_hints_enabled() or not hasattr(clip, "clone"):
             return cls.outputs(CLIP=clip)
         routed = clip.clone()

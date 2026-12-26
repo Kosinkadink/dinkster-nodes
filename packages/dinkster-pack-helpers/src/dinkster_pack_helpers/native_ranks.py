@@ -18,6 +18,7 @@ from .native_memory import (
 
 _SPLITS = {
     "single": "single GPU",
+    "weights": "split weights",
     "window": "context windows",
     "guidance": "split CFG",
     "sequence": "Ulysses",
@@ -87,9 +88,13 @@ def describe_dispatch(offered: int, requested: str, chosen: Any, actual: Any) ->
     and the reason alone. ``chosen`` is what `sampling_devices` returned for the call."""
     reason = _reasons(actual.reason, chosen.reason)
     why = reason
-    if requested not in ("auto", actual.split):
+    # Dispatch names the method without the count, policy or block proportions.
+    if requested.startswith("exact:"):
+        requested = requested.split(":", 2)[2]
+    method = requested.removeprefix("require:").partition(":")[0]
+    if method not in ("auto", actual.split):
         # The sample runs another split than the one asked for, so say it is a fallback.
-        asked = f"fallback for requested {requested}"
+        asked = f"fallback for requested {method}"
         why = f"{asked}: {reason}" if reason else asked
     text = f"{actual.ranks} of {offered} allowed GPUs, {_SPLITS[actual.split]}"
     return (f"{text} ({why})" if why else text), reason
