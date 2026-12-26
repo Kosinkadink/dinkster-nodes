@@ -28,6 +28,10 @@ it is put somewhere else.
   place.
 - **A node that uses the GPU:** declares `occupies=("gpu",)` and is added to
   `EXPECTED_GPU_NODE_TYPES` in `tests/test_gpu_occupies_contract.py`.
+- **A pack that plans reservations:** names `[pack.entry] consumers` and returns
+  the helper library's `native_memory.consumers()` from it, so the engine sees the
+  shared native pool change during that pack's calls.
+  `tests/test_native_pool_reporting.py` fails a planning pack that does not.
 - **Tests:** one pack's behavior in `packages/<pack>/tests`; rules that hold
   across packs in the root `tests/`.
 

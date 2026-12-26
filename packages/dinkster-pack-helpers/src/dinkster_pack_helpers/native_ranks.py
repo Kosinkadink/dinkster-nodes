@@ -1,0 +1,95 @@
+"""The devices a native sample runs on, as the runtime chooses them."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from dinkster_api.v1 import report_log
+
+from .native_memory import (
+    HostPlan,
+    OfferedRanks,
+    native_pool,
+    native_runtime,
+    offered_ranks,
+    reserved_devices,
+)
+
+_SPLITS = {
+    "single": "single GPU",
+    "window": "context windows",
+    "guidance": "split CFG",
+    "sequence": "Ulysses",
+    "ring": "Ring attention (BF16 transfer)",
+    "ring_fp8": "Ring attention (FP8 transfer)",
+}
+
+
+def _reasons(*reasons: str) -> str:
+    # Each choice repeats the reasons that still hold for the devices it was offered.
+    return "; ".join(
+        dict.fromkeys(part for reason in reasons for part in reason.split("; ") if part)
+    )
+
+
+def allowed_devices(current: int, max_gpus: int | None, unlimited: bool) -> int:
+    """The most devices a native model may use after Execution Preferences.
+
+    ``max_gpus`` is the node's limit, if it sets one. Without a limit, ``unlimited``
+    allows every device the worker sees; otherwise the model keeps ``current``.
+    """
+    if max_gpus is None and not unlimited:
+        return current
+    if max_gpus is not None and max_gpus <= 1:
+        return 1
+    visible = native_runtime().cuda_visible_device_count()
+    if visible >= 2:
+        return visible if max_gpus is None else min(visible, max_gpus)
+    if max_gpus is not None:
+        report_log("info", "Ignoring GPU split: the worker has fewer than two CUDA devices.")
+    return 1
+
+
+def sampling_devices(
+    plan: HostPlan, steps: int, cfg: float, shapes: Sequence[Sequence[int]]
+) -> OfferedRanks:
+    """The runtime's choice of devices and split for a sample of ``plan``.
+
+    A direct call is offered the model's devices whole. A call the worker manages is
+    offered the devices it reserved at what each was granted, so a device that was
+    granted too little to help is left out and never opened, whichever ordinal it has,
+    and the sample runs on the ones that can hold the model. A device that holds bytes
+    the call can reuse is offered at those bytes even when it was granted no growth.
+    The reason covers both the reservation's choice and this one.
+    """
+    reserved = reserved_devices()
+    whole = offered_ranks(plan, steps, cfg, shapes)
+    if reserved is None:
+        return whole
+
+    def granted(ordinal: int) -> int:
+        limit = native_pool.device_limit(ordinal)
+        if limit is None:
+            # Only a direct caller is offered a device whole, and it reserved none.
+            raise MemoryError(f"This call holds no grant for vram:cuda:{ordinal}")
+        return limit
+
+    budgets = {ordinal: granted(ordinal) for ordinal in reserved}
+    if not any(budgets.values()):
+        raise MemoryError("No native memory was granted on a device reserved for this call")
+    chosen = offered_ranks(plan, steps, cfg, shapes, budgets)
+    return chosen._replace(reason=_reasons(chosen.reason, whole.reason))
+
+
+def describe_dispatch(offered: int, requested: str, chosen: Any, actual: Any) -> tuple[str, str]:
+    """A sentence part saying what ``actual``, the sampler's dispatch, runs on and why,
+    and the reason alone. ``chosen`` is what `sampling_devices` returned for the call."""
+    reason = _reasons(actual.reason, chosen.reason)
+    why = reason
+    if requested not in ("auto", actual.split):
+        # The sample runs another split than the one asked for, so say it is a fallback.
+        asked = f"fallback for requested {requested}"
+        why = f"{asked}: {reason}" if reason else asked
+    text = f"{actual.ranks} of {offered} allowed GPUs, {_SPLITS[actual.split]}"
+    return (f"{text} ({why})" if why else text), reason

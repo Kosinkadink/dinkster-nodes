@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["tomli-w==1.2.0"]
 # ///
-"""Prepare a managed MiniMax source or isolated native worker wheels."""
+"""Prepare a managed MiniMax, Flux, Wan or Qwen source, or isolated native worker wheels."""
 
 import argparse
 import json
@@ -15,7 +15,7 @@ from pathlib import Path
 import tomli_w
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
-RUNTIME = "dinkster-runtime[text]==0.1.6"
+RUNTIME = "dinkster-runtime[text]==0.1.7"
 CATALOGS = {
     "models": {
         "ExecutionPreferences": "execution_preferences",
@@ -41,21 +41,33 @@ CATALOGS = {
 }
 
 
-def managed_source(output: Path) -> None:
+# Nodes each managed pack adds to its ordinary catalog, and the loader it installs.
+MANAGED = {
+    "minimax": (("ApplyMiniMaxH3ControlLatent",), "load_h3"),
+    "flux": ((), "load_flux"),
+    "wan": ((), "load_wan"),
+    "qwen": ((), "load_qwen_image"),
+}
+
+
+def managed_source(output: Path, pack: str = "minimax") -> None:
     """Keep all ordinary nodes and pin the runtime in the managed pack lock."""
-    source = PACKAGES / "dinkster-nodes-minimax"
+    source = PACKAGES / f"dinkster-nodes-{pack}"
+    module = f"dinkster_{pack}"
+    additional, loader = MANAGED[pack]
     output.mkdir()
     shutil.copytree(source / "src", output / "src", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(source / "locales", output / "locales")
-    shutil.copytree(source / "templates", output / "templates")
-    english = output / "locales/en.json"
-    locale = json.loads(english.read_bytes())
-    extras = json.loads((source / "native-en.json").read_bytes())
-    additional = ("ApplyMiniMaxH3ControlLatent",)
-    for name in additional:
-        key = f"dinkster.minimax.{CATALOGS['minimax'][name]}"
-        locale["nodes"][key] = extras[key]
-    english.write_text(json.dumps(locale))
+    if (source / "templates").is_dir():
+        shutil.copytree(source / "templates", output / "templates")
+    if additional:
+        english = output / "locales/en.json"
+        locale = json.loads(english.read_bytes())
+        extras = json.loads((source / "native-en.json").read_bytes())
+        for name in additional:
+            key = f"dinkster.{pack}.{CATALOGS[pack][name]}"
+            locale["nodes"][key] = extras[key]
+        english.write_text(json.dumps(locale))
     config = tomllib.loads((source / "pyproject.toml").read_text())
     config["project"]["dependencies"].append(RUNTIME)
     config["project"]["classifiers"] = ["Private :: Do Not Upload"]
@@ -63,14 +75,20 @@ def managed_source(output: Path) -> None:
     (output / "pyproject.toml").write_text(tomli_w.dumps(config))
     manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())
     manifest["pack"]["requires"].append(RUNTIME)
-    manifest["pack"]["entry"]["nodes"] = "dinkster_minimax.managed_catalog:NODES"
+    manifest["pack"]["entry"]["nodes"] = f"{module}.managed_catalog:NODES"
+    # The catalog installs its loader in the models pack's loader nodes.
+    models = tomllib.loads((PACKAGES / "dinkster-nodes-models/dinkster-pack.toml").read_text())
+    manifest["pack"].setdefault("dependencies", {})["dinkster-models"] = (
+        f">={models['pack']['version']}"
+    )
     (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
-    (output / "src/dinkster_minimax/managed_catalog.py").write_text(
+    names = "".join(f", {name}" for name in additional)
+    (output / f"src/{module}/managed_catalog.py").write_text(
         "from dinkster_models.model_selections import native_loaders\n"
-        f"from . import NODES as STANDARD, {', '.join(additional)}\n"
-        "from .native import load_h3\n"
-        "native_loaders.append(load_h3)\n"
-        f"NODES = STANDARD + ({', '.join(additional)},)\n"
+        f"from . import NODES as STANDARD{names}\n"
+        f"from .native import {loader}\n"
+        f"native_loaders.append({loader})\n"
+        f"NODES = STANDARD + ({names.removeprefix(', ')}{',' if additional else ''})\n"
     )
 
 
@@ -88,7 +106,8 @@ def build(output: Path) -> None:
         project["version"] += "+native"
         project["classifiers"] = ["Private :: Do Not Upload"]
         versions[name] = f"{project['name']}=={project['version']}"
-        requirements = ["dinkster-api>=0.0.21,<0.1"]
+        [api] = [dep for dep in project["dependencies"] if dep.startswith("dinkster-api>")]
+        requirements = [api]
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
             package = stage / "src" / module
@@ -148,5 +167,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--managed-source", action="store_true", help=managed_source.__doc__)
+    parser.add_argument(
+        "--pack", choices=tuple(MANAGED), default="minimax", help="The managed source's pack."
+    )
     args = parser.parse_args()
-    (managed_source if args.managed_source else build)(args.output.resolve())
+    if args.managed_source:
+        managed_source(args.output.resolve(), args.pack)
+    else:
+        build(args.output.resolve())

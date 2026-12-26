@@ -334,6 +334,10 @@ class ModelSamplingSD3(Node):
 
     @classmethod
     def execute(cls, *, model: Any, shift: float) -> Mapping[str, object]:
+        # A native model samples in the runtime, which takes the shift as a number.
+        native = getattr(model, "with_native_sampling_shift", None)
+        if native is not None:
+            return cls.outputs(MODEL=native(shift))
         return _flow_patch(model, shift, multiplier=1000)
 
 
@@ -392,6 +396,12 @@ class ModelSamplingAuraFlow(Node):
 
     @classmethod
     def execute(cls, *, model: Any, shift: float, sampling: str = "flow") -> Mapping[str, object]:
+        # A native model samples in the runtime, which takes the shift as a number.
+        native = getattr(model, "with_native_sampling_shift", None)
+        if native is not None:
+            if sampling != "flow":
+                raise ValueError("A native model samples with flow sampling alone")
+            return cls.outputs(MODEL=native(shift))
         return _flow_patch(model, shift, multiplier=1.0, velocity=sampling == "img_to_img_velocity")
 
 

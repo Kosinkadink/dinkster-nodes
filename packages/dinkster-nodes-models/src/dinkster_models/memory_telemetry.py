@@ -96,6 +96,8 @@ def vram_telemetry_snapshot() -> Mapping[str, MeasuredMemory]:
     ROCm uses torch's CUDA namespace. CPU-only and MPS runtimes have no
     separately measurable accelerator capacity and return no device rows.
     """
+    if os.environ.get("DINKSTER_ACCELERATOR") == "cpu":
+        return {}
     try:
         torch = importlib.import_module("torch")
     except Exception:

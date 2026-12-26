@@ -1,10 +1,10 @@
 [pack]
 name = "dinkster-sampling"
-version = "0.0.33"
-engine = ">=0.0.23.dev1837,!=0.0.23,<0.1"
+version = "0.0.35"
+engine = ">=0.0.25,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.sampling"]
-requires = ["torch", "numpy", "tqdm", "dinkster-inference", "dinkster-pack-helpers>=0.0.34,<1"]
+requires = ["torch", "numpy", "tqdm", "dinkster-inference", "dinkster-pack-helpers>=0.0.43,<1"]
 
 [pack.sandbox]
 gpu = true
@@ -32,8 +32,6 @@ boundary_outputs = ["LATENT"]
 id = "k-sampler"
 name = "KSampler"
 replaces = "dinkster.sampling.k_sampler"
-# Both the managed H3 control node and the isolated loader use native models.
-unless_nodes = ["dinkster.minimax.apply_h3_control_latent", "dinkster.minimax.load_native_h3"]
 file = "blueprints/k-sampler.json"
 tags = ["K Sampler", "sampling", "denoise", "txt2img", "img2img"]
 boundary_inputs = ["MODEL", "CONDITIONING", "LATENT"]

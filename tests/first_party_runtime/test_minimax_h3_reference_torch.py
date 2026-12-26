@@ -30,10 +30,17 @@ class _Clip:
 
 
 def test_reference_videos_pair_with_soundtracks_by_position() -> None:
+    class VideoVae:
+        def encode(self, pixels: torch.Tensor) -> torch.Tensor:
+            count, height, width, channels = pixels.shape
+            assert (count, channels) == (5, 3)
+            return torch.zeros(1, 24, 2, height // 16, width // 16)
+
     clip = _Clip()
     soundtrack = {"waveform": torch.zeros(1, 1, 8), "sample_rate": 8}
-    MiniMaxH3ReferenceToVideo.execute(
+    result: Any = MiniMaxH3ReferenceToVideo.execute(
         clip=clip,
+        vae=VideoVae(),
         prompt="p",
         width=64,
         height=64,
@@ -42,7 +49,8 @@ def test_reference_videos_pair_with_soundtracks_by_position() -> None:
         ref_videos=Members(
             (
                 Item("ref_video_1", torch.rand(5, 32, 32, 3)),
-                Item("ref_video_0", torch.rand(5, 32, 64, 3)),
+                # ComfyUI rounds the canvas before comparing its area to the source.
+                Item("ref_video_0", torch.zeros(1, 1, 1, 3).expand(5, 712, 1424, 3)),
             )
         ),
         # The soundtrack's key names the second video, but its position is the first.
@@ -51,6 +59,8 @@ def test_reference_videos_pair_with_soundtracks_by_position() -> None:
     )
     assert [item["type"] for item in clip.items] == ["audio", "video", "video"]
     assert tuple(clip.items[1]["data"].shape[1:3]) == (32, 32)
+    blocks = result["positive"][0][1]["minimax_refs"]
+    assert [(b["latent_h"], b["latent_w"]) for b in blocks] == [(2, 2), (44, 90)]
 
 
 def test_image_conditioning_reports_a_picture_without_an_info_vae() -> None:

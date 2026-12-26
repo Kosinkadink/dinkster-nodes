@@ -1,10 +1,10 @@
 [project]
 name = "dinkster-pack-helpers"
-version = "0.0.34"
+version = "0.0.43"
 description = "Shared conditioning, model asset and latent helpers for node packs"
 requires-python = ">=3.12"
 dependencies = [
-    "dinkster-api>=0.0.21,<0.1",
+    "dinkster-api>=0.0.25,<0.1",
     "dinkster-inference",
     "numpy>=1.26",
     "pillow>=10",
@@ -20,4 +20,4 @@ packages = ["src/dinkster_pack_helpers"]
 
 [tool.dinkster]
 official-library = true
-engine = ">=0.0.21,<0.1"
+engine = ">=0.0.25,<0.1"

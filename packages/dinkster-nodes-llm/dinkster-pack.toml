@@ -1,11 +1,11 @@
 [pack]
 name = "dinkster-llm"
-version = "0.0.14"
-engine = ">=0.0.23.dev1854,!=0.0.23,<0.1"
+version = "0.0.16"
+engine = ">=0.0.25,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.llm"]
 type-namespaces = ["MODEL_STATE"]
-requires = ["dinkster-pack-helpers>=0.0.26,<1", "torch"]
+requires = ["dinkster-pack-helpers>=0.0.43,<1", "torch"]
 
 [pack.sandbox]
 gpu = true

@@ -1,4 +1,9 @@
-"""Worker-local accounting for native storage, without owning model lifetimes."""
+"""Worker-local accounting for native storage, without owning model lifetimes.
+
+A node names the native weights a call runs. The runtime reads what they need on the
+host from their checkpoints and decides which host copies to keep; no byte count for
+host memory is worked out here.
+"""
 
 from __future__ import annotations
 
@@ -10,13 +15,16 @@ import threading
 import weakref
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib import import_module
-from typing import Any, Protocol, cast
+from importlib.metadata import version
+from typing import Any, NamedTuple, Protocol, cast
 
+from dinkster_api import v1 as engine_api
 from dinkster_api.v1 import (
+    FullReleaseResult,
     InvocationView,
     PressureSignal,
     ReservationRequest,
@@ -28,47 +36,192 @@ from dinkster_api.v1 import (
     obtain_resident,
 )
 
-from .conditioning import single_text_conditioning
+# Native weights a call runs, as the runtime names them: each item has a "kind" such
+# as "minimax_h3.diffusion", its checkpoint "path" and what that kind needs to know of
+# the call. The runtime reads every size from the checkpoints.
+type Weights = Sequence[Mapping[str, object]]
 
 
 @dataclass(frozen=True)
-class _NativePlan:
-    devices: int
+class TextStream:
+    """One conditioning input of a native sampling call, as its sampler is handed it."""
+
+    # What the runtime is told of the stream: the exact "shape" of its text, the "dtype"
+    # its caller holds the text in, and what else the family's sampler copies with it.
+    # The runtime works out its own copies from these.
+    facts: Mapping[str, object]
+    # Bytes of the copies Python makes of the stream before the runtime reads it. They
+    # are the caller's own data and are counted apart from the runtime's copies.
+    python_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class HostPlan:
+    """What a native model handle runs, for nodes that only know it as CLIP or MODEL."""
+
+    key: str
+    weights: Weights
+    devices: int = 1
+    # A checkpoint shared by handles that differ only in private adapter factors.
+    checkpoint: str | None = None
+    # Options the runtime uses to choose how many of the devices sample.
+    sampling: Mapping[str, object] | None = None
+    # Roles of the sampled latent's streams in the model's order, for a latent with
+    # several. The runtime reads the sample's size from their shapes.
+    streams: tuple[str, ...] = ()
+    # A Python object the call loads beside the weights unless it is already resident,
+    # by its resident key and its bytes. The runtime holds no weights for it.
+    companion: tuple[str, int] | None = None
+    # Describes one conditioning input of a sampling call from the value itself.
+    text: Callable[[object], TextStream] | None = None
+
+
+class HostPlanned(Protocol):
+    def native_host_plan(self) -> HostPlan: ...
+
+
+class SamplingCall(HostPlanned, Protocol):
+    """One native sampling call, held by the guider Sampler Custom Advanced runs: what
+    K Sampler reads from its own inputs."""
+
+    @property
+    def steps(self) -> int: ...
+
+    @property
+    def sampler(self) -> str: ...
+
+    @property
+    def cfg(self) -> float: ...
+
+    @property
+    def positive(self) -> object: ...
+
+    @property
+    def negative(self) -> object: ...
+
+
+class ManagedGrant(Protocol):
+    """The runtime's grant for one call: its host admission, the weights it declared and
+    the devices it is given. The runtime loads and runs a model under it only while it
+    is open, and only on those devices."""
+
+    required: int
     persistent: int
-    fixed: int
-    projection: int
-    scratch: int
+
+    def loaded(self, model: object) -> None: ...
+
+    def assign(self, backend: Any, nbytes: int) -> int: ...
+
+
+# Devices in runner order: a count names the first of them, a sequence their ordinals.
+type Devices = int | Sequence[int]
+
+
+def _ordinals(devices: Devices) -> tuple[int, ...]:
+    return tuple(range(devices)) if isinstance(devices, int) else tuple(devices)
+
+
+@dataclass
+class _NativePlan:
+    # Ordinals of the devices reserved for the call.
+    devices: tuple[int, ...]
     initial: dict[int, int]
+    backends: dict[int, NativeBackend]
+    grant: ManagedGrant
+    # False once the call the plan was made for has ended.
+    live: bool = True
 
 
 _layout: ContextVar[_NativePlan | None] = ContextVar("native_layout", default=None)
 
 
 @contextmanager
-def _staging_plan(plan: _NativePlan) -> Generator[None, None, None]:
+def _device_plan(plan: _NativePlan) -> Generator[None, None, None]:
     token = _layout.set(plan)
     try:
         yield
     finally:
+        plan.live = False
         _layout.reset(token)
 
 
-def planned_device_count() -> int | None:
-    """Number of devices in runner order reserved for this call, or None for direct calls."""
+def _plan() -> _NativePlan | None:
+    """The native plan of the call running in this context.
+
+    A thread or task a call started keeps a copy of its context, and with it the plan,
+    after the call has ended. The plan's grant is closed by then and its backends are
+    other calls' to budget, so a plan that has ended is no plan.
+    """
     plan = _layout.get()
+    return plan if plan is not None and plan.live else None
+
+
+def _grant_report() -> Callable[[], bool]:
+    """The engine's report of whether the call running here holds a grant.
+
+    Only a call the worker manages asks for it. An engine build without the report
+    cannot tell a call that reserved devices and was not admitted from an admitted one,
+    and nothing here stands in for it: such an install is refused by name, first when a
+    call is planned, before anything is admitted, opened or sampled.
+    """
+    report = getattr(engine_api, "has_grant", None)
+    if report is None:
+        raise RuntimeError(
+            f"The installed Dinkster engine (dinkster-api {version('dinkster-api')}) "
+            "does not report whether a call holds a memory grant "
+            "(dinkster_api.v1.has_grant), so a worker that manages memory cannot plan "
+            "or run native models with it. Install the engine build these packs are "
+            "paired with"
+        )
+    return cast("Callable[[], bool]", report)
+
+
+def _call_plan() -> _NativePlan | None:
+    """The plan of the call a worker that manages memory is running, or None for a
+    direct caller.
+
+    A managed call has both a plan and grants. One without the other is refused before
+    a backend is opened or resized: a call that planned no native weights must not run
+    on device memory the pool happens to hold, and a call that reserved devices and was
+    not admitted yet, or whose lease has ended, must not be handed them whole as a
+    direct caller is.
+    """
+    plan = _layout.get()
+    if plan is None and granted_bytes("ram", default=None) is None:
+        return None
+    if plan is None or not plan.live:
+        raise MemoryError(
+            "This worker manages memory and the call planned no native weights, "
+            "so no native model can be loaded or run for it"
+        )
+    if not _grant_report()():
+        raise MemoryError(
+            "This call reserved native memory and holds no grant for it, "
+            "so no native model can be loaded or run for it"
+        )
+    return plan
+
+
+def reserved_devices() -> tuple[int, ...] | None:
+    """Ordinals of the devices reserved for this call, or None for a direct caller."""
+    plan = _call_plan()
     return plan.devices if plan is not None else None
 
 
-def staging_budget() -> tuple[int | None, int | None]:
-    grant = granted_bytes("ram", default=None)
-    if grant is None:
-        return None, None
-    layout = _layout.get()
-    if layout is None:
-        raise MemoryError("Missing native host allocation plan")
-    if grant >= layout.persistent + layout.projection:
-        return grant - layout.persistent, None
-    return layout.projection, grant - layout.fixed - layout.projection - layout.scratch
+def refuse_unported(what: str) -> None:
+    """Refuse a native model that runs under no grant in a call the worker manages.
+
+    Such a model opens a backend of its own, and the runtime holds none of its loads or
+    runs to a grant, so a managed call would run it on memory nothing planned. A call is
+    the worker's from the moment it reserves native memory, before the worker admits it,
+    and a context copied from it stays the worker's once the call has ended. A direct
+    caller is not refused.
+    """
+    if granted_bytes("ram", default=None) is not None or _layout.get() is not None:
+        raise MemoryError(
+            f"{what} does not run under a memory grant, so a call the worker manages "
+            "cannot load or run it"
+        )
 
 
 class NativeBackend(Protocol):
@@ -134,10 +287,10 @@ class NativePoolConsumer:
         return reclaim
 
     @contextmanager
-    def use_devices(self, count: int) -> Generator[None, None, None]:
+    def use_devices(self, using: Devices) -> Generator[None, None, None]:
         # A node can refill its entire budget between kernels. A competing
         # worker cannot take those pages until this node stops using its grant.
-        devices = tuple(f"vram:cuda:{i}" for i in range(count))
+        devices = tuple(f"vram:cuda:{i}" for i in _ordinals(using))
         with self._reclaim_lock, self._lock:
             self._active.update(devices)
             peer = device_reclaimer()
@@ -225,6 +378,34 @@ class NativePoolConsumer:
         with self._lock:
             self._models[key, checkpoint] = model
 
+    def obtain_model(
+        self,
+        key: str,
+        load: Callable[[], Any],
+        grant: ManagedGrant | None,
+        *,
+        checkpoint: str | None = None,
+    ) -> Any:
+        # The runtime keeps a handle to one kind of caller for its entire lifetime: one
+        # loaded under a grant runs each call under the grant that call passes, and one
+        # loaded without takes none. Only the checkpoint backing can be shared across
+        # that boundary.
+        if grant is None:
+            key = f"direct:{key}"
+        model = obtain_resident(key, load, ram_bytes=lambda _: 0)
+        self.track_model(key, model, checkpoint=checkpoint)
+        return model
+
+    def model_loaded(self, model: object) -> None:
+        """Tell this call's admission what ``model`` holds on the host now.
+
+        The runtime then stops keeping room for bytes the call has already allocated,
+        and can give that room to host copies that save a later read.
+        """
+        plan = _plan()
+        if plan is not None:
+            plan.grant.loaded(model)
+
     def _pin_weights(self, key: str, checkpoint: str | None = None) -> object | None:
         pool = default_pool()
         if pool.pin_for_invocation(key):
@@ -260,32 +441,55 @@ class NativePoolConsumer:
         return context[1].idle_context_bytes(ordinal) if context else 0
 
     def device_budget(self, ordinal: int) -> int | None:
+        """The bytes this call may map on device ``ordinal``, or None for a direct
+        caller. A device the call can map nothing on is refused."""
+        limit = self.device_limit(ordinal)
+        if limit == 0:
+            raise MemoryError(f"No native memory available on vram:cuda:{ordinal}")
+        return limit
+
+    def device_limit(self, ordinal: int) -> int | None:
+        """``device_budget`` for a caller that chooses among its devices: zero for a
+        device that was granted no growth and holds nothing the call can reuse."""
         device = f"vram:cuda:{ordinal}"
         grant = granted_bytes(device, default=None)
         if grant is None:
             return None
         # Admission can trim idle pages. Snapshot after admission, before any
         # stage spends the grant, so later stages cannot count those bytes again.
-        plan = _layout.get()
+        plan = _plan()
         if plan is None:
             held = self._reusable(ordinal)
         else:
-            if not 0 <= ordinal < plan.devices:
+            if ordinal not in plan.devices:
                 raise MemoryError(f"Device outside the native allocation plan: {device}")
             if ordinal not in plan.initial:
                 plan.initial[ordinal] = self._reusable(ordinal)
             held = plan.initial[ordinal]
-        limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
-        if not limit:
-            raise MemoryError(f"No native memory available on {device}")
-        return limit
+        return min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
 
-    def backends(self, count: int) -> tuple[tuple[Any, ...], bool]:
-        """Apply this invocation's grants even when the model is already resident."""
+    def backends(self, devices: Devices) -> tuple[tuple[Any, ...], ManagedGrant | None]:
+        """Open ``devices`` in the order given and apply this invocation's grants to
+        them, even when the model is already resident.
+
+        Also returns the call's grant when the worker manages the call, and None for a
+        direct caller. A managed call loads and binds every model with the grant, and
+        its backends are given to the grant with their budgets, so the runtime refuses
+        loads that carry no grant on them. Managed backends read weights from their
+        checkpoint a block at a time, and the runtime keeps a host copy of a block while
+        the host has memory for it.
+
+        A managed call needs both its plan and its grants (``_call_plan``): without
+        either it is refused here, before a backend is opened or resized.
+        """
         runtime = import_module("dinkster_runtime")
-        staging, cache = staging_budget()
+        plan = _call_plan()
+        grant = plan.grant if plan is not None else None
 
         def acquire(ordinal: int) -> Any:
+            # Text and frame encoders in a reference node spend one grant.
+            if plan is not None and ordinal in plan.backends:
+                return plan.backends[ordinal]
             limit = self.device_budget(ordinal)
 
             def create() -> Any:
@@ -297,85 +501,79 @@ class NativePoolConsumer:
                 return backend
 
             backend = obtain_resident(
-                json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal]),
+                json.dumps(["native_backend", os.getenv("DK_BACKEND"), ordinal, grant is not None]),
                 create,
                 ram_bytes=lambda _: 0,
             )
             if limit is not None:
-                backend.resize_budget(limit)
-                # Every rank stages blocks, but only the primary fills a partial cache.
-                backend.set_host_staging(staging, 0 if ordinal and cache is not None else cache)
-            self.track(backend, shared=True)
+                if grant is None:
+                    backend.resize_budget(limit)
+                else:
+                    grant.assign(backend, limit)
+                if plan is not None:
+                    plan.backends[ordinal] = backend
+            self.track(backend, shared=grant is not None)
             return backend
 
-        return tuple(acquire(i) for i in range(count)), cache is not None
+        return tuple(acquire(ordinal) for ordinal in _ordinals(devices)), grant
 
     def requests(
         self,
         key: str,
-        size: int,
-        devices: int,
-        extra_ram: int,
-        schedule: tuple[int, str] | None,
-        largest: int,
-        blocks: int,
-        scratch: int,
-        repeated: bool,
+        weights: Weights,
         *,
-        vision_key: str | None = None,
+        devices: Devices = 1,
+        extra_ram: int = 0,
+        schedule: tuple[int, str] | None = None,
         checkpoint: str | None = None,
-        factor_bytes: int = 0,
+        vision_key: str | None = None,
+        conditioning: Mapping[str, object] | None = None,
+        latent: object = None,
     ) -> tuple[ReservationRequest, ...]:
+        """Reserve what running ``weights`` on ``devices`` requires.
+
+        The runtime works out the host bytes from the checkpoints and from the copies
+        the host already has. ``extra_ram`` is the caller's own data that the call
+        copies to the host, and ``schedule`` the sampler's steps and name.
+        ``conditioning`` describes what a sampling call is given, stream by stream. The
+        runtime works out the copies its sampler makes of them, so their bytes are no
+        part of ``extra_ram``. ``latent`` is the shape of the latent a sampling call
+        starts from, or of each of its streams by role. The runtime refuses the call a
+        sample of another schedule or from another latent.
+
+        An engine that cannot report a call's grant is refused here (``_grant_report``),
+        before the runtime opens a grant for the call.
+        """
+        _grant_report()
         model = self._pin_weights(key, checkpoint)
-        working_set = size
-        if model is not None and factor_bytes:
-            sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
-            size -= min(factor_bytes, hold_for_invocation(sampler.hold_factors(model, devices)))
-        elif model is None and checkpoint is not None:
+        # Only this handle's ranks hold its adapter factors.
+        factors = () if model is None else (model,)
+        if model is None and checkpoint is not None:
             model = self._pin_sibling(key, checkpoint)
         encoder = self._pin_weights(vision_key) if vision_key is not None else None
-        reclaimable = 0
-        # Only this invocation's weights can refill RAM. Idle arenas on a
-        # grant-managed backend park without restoring missing host copies.
-        fixed = size - blocks
-        temporary = 0
-        rows = 0
-        if schedule is not None:
-            sampler = import_module("dinkster_runtime").DinksterDiffusionSampler
-            ram, temporary, rows = hold_for_invocation(
-                sampler.hold_schedule(model, *schedule, size, extra_ram)
+        runtime = import_module("dinkster_runtime")
+        ordinals = _ordinals(devices)
+        # The grant is the call's host admission and names the weights it may load.
+        grant: ManagedGrant = hold_for_invocation(
+            runtime.managed_grant(
+                [dict(item) for item in weights],
+                models=tuple(m for m in (model, encoder) if m is not None),
+                factors=factors,
+                ranks=len(ordinals),
+                extra=extra_ram,
+                schedule=schedule,
+                vision=encoder is not None,
+                conditioning=conditioning,
+                latent=latent,
             )
-            fixed += rows
-        else:
-            fixed += extra_ram
-            held = 0
-            if encoder is not None or model is not None:
-                runtime = import_module("dinkster_runtime")
-                models = tuple(m for m in (model, encoder) if m is not None)
-                weights = hold_for_invocation(ExitStack())
-                held = weights.enter_context(
-                    runtime.hold_host_weights(models, vision=True)
-                    if encoder is not None
-                    else runtime.hold_host_weights(models)
-                )
-                # A partial cache must be able to yield space for missing blocks.
-                # Keep its eviction preference, but never credit unpinned bytes.
-                if repeated and size - held > fixed + devices * scratch:
-                    weights.close()
-                    reclaimable, held = held, 0
-            ram = max(0, size - held) + extra_ram
-        projection = largest if temporary else 0
-        persistent = ram - temporary
-        # Ranks share retained blocks but each can stage a different missing block.
-        required = min(persistent, fixed + devices * scratch) + projection
-        plan = _NativePlan(devices, persistent, fixed, projection, devices * scratch, {})
-        hold_for_invocation(_staging_plan(plan))
-        # Prefer repeated denoising passes over retaining an idle encoder.
-        # A single text pass can stream without displacing the denoiser.
-        reusable = max(0, working_set + rows - persistent) + reclaimable if repeated else None
-        requests = [ReservationRequest("ram", ram, minimum_bytes=required, reusable_bytes=reusable)]
-        capacity = import_module("dinkster_runtime").cuda_device_capacity
-        for ordinal in range(devices):
+        )
+        hold_for_invocation(_device_plan(_NativePlan(ordinals, {}, {}, grant)))
+        working_set = grant.persistent
+        # The call must be able to allocate this much. Host copies beyond it belong to
+        # the runtime, which keeps them while the host has memory and sheds them here.
+        requests = [ReservationRequest("ram", grant.required)]
+        capacity = runtime.cuda_device_capacity
+        for ordinal in ordinals:
             device = f"vram:cuda:{ordinal}"
             held = self._reusable(ordinal)
             total = capacity(ordinal)
@@ -452,6 +650,27 @@ class NativePoolConsumer:
     def footprint(self, device: str) -> int:
         return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
 
+    async def full_release(self) -> FullReleaseResult:
+        return await asyncio.to_thread(self._full_release)
+
+    def _full_release(self) -> FullReleaseResult:
+        with self._reclaim_lock:
+            if any(self._active.values()):
+                return FullReleaseResult("busy")
+            # The resident pool owns live models. Only trim idle native pages;
+            # CUDA can retain its context after all model storage is gone.
+            for (physical, _), pool in self._pools().items():
+                if pool.backend is not None and pool.nbytes:
+                    self._trim(pool.backend, physical, pool.nbytes)
+            self._refresh_mappings()
+            return FullReleaseResult("complete")
+
+    @staticmethod
+    def _trim(backend: NativeBackend, physical: str, size: int) -> int:
+        if physical == "ram":
+            return backend.release_host_ram(size)
+        return backend.reclaim_vram(size)
+
     async def shed(self, pressure: PressureSignal) -> int:
         # Item-targeted requests belong to the resident pool's reference gates.
         if pressure.items is not None or pressure.bytes_needed <= 0:
@@ -472,10 +691,7 @@ class NativePoolConsumer:
                     continue
                 before = self.footprint(pressure.device)
                 remaining = pressure.bytes_needed - credited
-                if physical == "ram":
-                    reported = pool.backend.release_host_ram(remaining)
-                else:
-                    reported = pool.backend.reclaim_vram(remaining)
+                reported = self._trim(pool.backend, physical, remaining)
                 # Concurrent allocation can reduce the observed drop; unrelated
                 # release can increase it. Neither may inflate our reclaim credit.
                 after = self.footprint(pressure.device)
@@ -489,103 +705,129 @@ class NativePoolConsumer:
 native_pool = NativePoolConsumer()
 
 
+def native_runtime() -> Any:
+    """The runtime module, imported on first use so that packs load without it."""
+    return import_module("dinkster_runtime")
+
+
+class OfferedRanks(NamedTuple):
+    """The devices a sample runs on, by ordinal in rank order, its split, and why the
+    requested split or some offered devices are not used."""
+
+    devices: tuple[int, ...]
+    split: str
+    reason: str
+
+    @property
+    def ranks(self) -> int:
+        return len(self.devices)
+
+
+def offered_ranks(
+    plan: HostPlan,
+    steps: int,
+    cfg: float,
+    shapes: Sequence[Sequence[int]],
+    budgets: Mapping[int, int] | None = None,
+) -> OfferedRanks:
+    """The runtime's choice of devices and split for a sample of ``plan``.
+
+    ``budgets`` are the bytes each offered device may map, by ordinal. Without them
+    each of the model's devices is offered whole, as before any is reserved. The same
+    devices are chosen whatever order they are offered in.
+    """
+    runtime = native_runtime()
+    if budgets is None:
+        budgets = {
+            ordinal: runtime.cuda_device_capacity(ordinal) for ordinal in range(plan.devices)
+        }
+    ordinals = sorted(budgets)
+    chosen = runtime.sampling_ranks(
+        [dict(item) for item in plan.weights],
+        [budgets[ordinal] for ordinal in ordinals],
+        steps,
+        cfg,
+        shapes,
+        ordinals=ordinals,
+        **(plan.sampling or {}),
+    )
+    # Places among the offered devices, in rank order.
+    places: Sequence[int] = chosen.devices
+    return OfferedRanks(tuple(ordinals[place] for place in places), chosen.split, chosen.reason)
+
+
 def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, ...]:
     name = {
         "dinkster.conditioning.clip_text_encode": "clip",
         "dinkster.sampling.k_sampler": "model",
         "dinkster.sampling.k_sampler_advanced": "model",
+        # The last of the nodes the editor puts in place of K Sampler.
+        "dinkster.sampling.sampler_custom_advanced": "guider",
     }.get(invocation.node_type)
     if name is None or name not in invocation.inputs:
         return ()
-    plan = invocation.inputs[name].meta.get("reservationPlan")
-    if plan is None:
+    if invocation.inputs[name].meta.get("reservationPlan") is None:
         return ()
-    if not isinstance(plan, (list, tuple)) or len(cast(Sequence[object], plan)) not in (8, 11):
-        raise ValueError("Invalid native memory plan")
-    key, size, devices, extra, detail, largest, blocks, scratch, *factors = cast(
-        Sequence[object], plan
-    )
-    per_rank, control_bytes, checkpoint = factors if factors else (0, 0, None)
-    if (
-        not isinstance(key, str)
-        or (checkpoint is not None and not isinstance(checkpoint, str))
-        or type(per_rank) is not int
-        or per_rank < 0
-        or type(control_bytes) is not int
-        or control_bytes < 0
-        or (name == "clip" and factors)
-        or type(size) is not int
-        or size <= 0
-        or type(devices) is not int
-        or devices < 1
-        or (name == "clip" and devices != 1)
-        or type(extra) is not int
-        or extra < 0
-        or type(largest) is not int
-        or not 0 <= largest <= extra
-        or type(blocks) is not int
-        or type(scratch) is not int
-        or not 0 < scratch <= blocks <= size
-        or (name == "model" and bool(extra) != bool(largest))
-    ):
-        raise ValueError("Invalid native memory plan")
-    schedule = None
+    handle = invocation.inputs[name].resolve()
+    plan = cast(HostPlanned, handle).native_host_plan()
     if name == "clip":
-        if not isinstance(detail, str):
-            raise ValueError("Missing native tokenizer key")
-        if default_pool().pin_for_invocation(detail):
-            extra = 0
+        extra = 0
+        if plan.companion is not None and not default_pool().pin_for_invocation(plan.companion[0]):
+            extra = plan.companion[1]
+        return native_pool.requests(plan.key, plan.weights, extra_ram=extra)
+    if name == "guider":
+        # The guider holds the call its node and Prepare Sampling were given.
+        call = cast(SamplingCall, handle)
+        cfg, steps, sampler = call.cfg, call.steps, call.sampler
+
+        def text(role: str) -> object:
+            return getattr(call, role)
     else:
         cfg = invocation.inputs["cfg"].resolve() if "negative" in invocation.inputs else 1.0
         steps = invocation.inputs["steps"].resolve()
-        if (
-            not isinstance(cfg, (float, int))
-            or type(steps) is not int
-            or not isinstance(detail, dict)
-        ):
-            raise ValueError("Invalid native sampling plan")
-        if devices > 1:
-            shapes = invocation.inputs["latent_image"].meta.get("stream_shapes")
-            if not isinstance(shapes, Mapping) or not shapes:
-                raise ValueError("Missing native latent stream shapes")
-            runtime = import_module("dinkster_runtime")
-            # Older model packs supply only the window specification.
-            options = cast(dict[str, object], detail)
-            if "windows" not in options:
-                options = {"windows": options}
-            devices = runtime.DinksterDiffusionSampler.sampling_ranks(
-                devices, steps, cfg, **options, **shapes
-            )
-        size += devices * (per_rank + control_bytes)
-        if extra:
-            sampler = invocation.inputs["sampler_name"].resolve()
-            if not isinstance(sampler, str):
-                raise ValueError("Invalid native sampling schedule")
-            schedule = (steps, sampler)
-        # The native sampler copies each active text stream into the host pool.
-        for stream in ("positive",) if cfg == 1 else ("positive", "negative"):
-            source = invocation.inputs[stream]
-            nbytes = source.meta.get("storage_bytes")
-            if nbytes is None:
-                # Resident Torch conditioning has no serialized size. The sampler
-                # imports its text as float32 regardless of the encoder dtype.
-                text, _ = single_text_conditioning(source.resolve())
-                nbytes = text.numel() * 4
-            if type(nbytes) is not int or nbytes <= 0:
-                raise ValueError("Missing native conditioning size")
-            size += nbytes
+        sampler = invocation.inputs["sampler_name"].resolve()
+
+        def text(role: str) -> object:
+            return invocation.inputs[role].resolve()
+
+    if not isinstance(cfg, (float, int)) or type(steps) is not int or not isinstance(sampler, str):
+        raise ValueError("Invalid native sampling plan")
+    # The call samples from this latent and no other: the runtime holds it to the shape
+    # of each of the model's streams by role, or of the one tensor of a latent that has
+    # no streams.
+    meta = invocation.inputs["latent_image"].meta
+    latent: object = meta.get("shape")
+    shapes: list[object] = [latent]
+    if plan.streams:
+        found = meta.get("stream_shapes")
+        streams: Mapping[str, object] = (
+            cast("Mapping[str, object]", found) if isinstance(found, Mapping) else {}
+        )
+        by_role = {role: streams.get(role) for role in plan.streams}
+        latent, shapes = by_role, list(by_role.values())
+    if not all(isinstance(shape, list) for shape in shapes):
+        raise ValueError("Missing native latent shapes")
+    devices: tuple[int, ...] = (0,)
+    if plan.devices > 1:
+        devices = offered_ranks(plan, steps, cfg, cast("list[list[int]]", shapes)).devices
+    if plan.text is None:
+        raise ValueError("Missing native conditioning description")
+    # Each stream the sampler runs is described once, from the value itself. At CFG one
+    # the sampler receives no negative stream, whatever is wired.
+    roles = ("positive",) if cfg == 1 else ("positive", "negative")
+    streams = {role: plan.text(text(role)) for role in roles}
     return native_pool.requests(
-        key,
-        size,
-        devices,
-        extra,
-        schedule,
-        largest,
-        blocks,
-        scratch,
-        name == "model",
-        checkpoint=checkpoint,
-        factor_bytes=devices * per_rank,
+        plan.key,
+        plan.weights,
+        devices=devices,
+        extra_ram=sum(stream.python_bytes for stream in streams.values()),
+        schedule=(steps, sampler),
+        checkpoint=plan.checkpoint,
+        conditioning={
+            "cfg": float(cfg),
+            **{role: dict(stream.facts) for role, stream in streams.items()},
+        },
+        latent=latent,
     )
 
 
