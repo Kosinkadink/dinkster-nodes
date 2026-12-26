@@ -57,9 +57,9 @@
           "type": "dinkster.models.vae_loader",
           "values": {
             "vae_name": {
-              "digest": "blake3:2ee6ea136bb5b5be69487d6c3593361e7a4bb26aa49a9b87a315e6888ece93eb",
+              "digest": "blake3:cedd846dfd83a76b6e57a1407a4f607bfabd558973cbd2ff6902d65030249c6b",
               "name": "minimax_h3_video_vae_int8_convrot.safetensors",
-              "size": 3171670912,
+              "size": 2811065184,
               "mediaType": "application/octet-stream",
               "virtualPath": ""
             }
