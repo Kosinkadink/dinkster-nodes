@@ -63,6 +63,7 @@ from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
+    EncoderExecution,
     allowed_devices,
     describe_dispatch,
     sampling_devices,
@@ -129,7 +130,7 @@ def _runtime_takes_video_references() -> bool:
 
 def _engine(
     asset: Asset,
-    purpose: Literal["encoder", "diffusion", "frame", "video", "audio"],
+    purpose: Literal["diffusion", "frame", "video", "audio"],
     *,
     devices: tuple[int, ...] = (0,),
     adapters: Adapters = (),
@@ -154,8 +155,6 @@ def _engine(
             return runtime.DinksterMiniMaxAudioVaeDecoder(backends[0], path)
         if purpose == "frame":
             return runtime.DinksterMiniMaxFrameEncoder(backends[0], path, grant=grant)
-        if purpose == "encoder":
-            return runtime.DinksterQwen3VlEncoder(backends[0], path, grant=grant)
         # A managed load packs one block at a time. The primary packs first, so the
         # replicas copy what it kept on the host and never pack the same block again.
         return runtime.DinksterDiffusionSampler(
@@ -173,7 +172,6 @@ def _engine(
     native_pool.model_loaded(engine)
     role = {
         "diffusion": "Diffusion",
-        "encoder": "Text encoder",
         "frame": "Frame encoder",
         "video": "Video VAE",
         "audio": "Audio VAE",
@@ -392,16 +390,15 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
     if not isinstance(clip, NativeClip):
         raise ValueError("Expected a native MiniMax H3 encoder")
     extra = 0 if default_pool().pin_for_invocation(clip.tokenizer_key) else clip.tokenizer_size
-    encoder = {"kind": "qwen3_vl.text", "path": clip.weights.local_path()}
     if frame is None or asset is None:
-        return native_pool.requests(_key("encoder", clip.weights), [encoder], extra_ram=extra)
+        plan = clip.native_host_plan()
+        return native_pool.requests(
+            plan.key, plan.weights, devices=plan.encoder.devices, extra_ram=extra
+        )
     # The encoder, its vision tower and the VAE load in sequence.
-    vision = {"kind": "qwen3_vl.vision", "path": clip.weights.local_path()}
+    plan = clip.native_host_plan(vision=True)
     return native_pool.requests(
-        _key("frame", asset),
-        [frame, encoder, vision],
-        extra_ram=extra,
-        vision_key=_key("encoder", clip.weights),
+        _key("frame", asset), [frame, *plan.weights], extra_ram=extra, vision_key=plan.key
     )
 
 
@@ -523,6 +520,12 @@ def _bundled_tokenizer() -> Any:
 class NativeClip:
     weights: Asset
     tokenizer: Asset | None
+    execution: EncoderExecution = EncoderExecution()
+
+    def with_execution_preferences(
+        self, *, max_gpus: int | None, strategy: str | None
+    ) -> NativeClip:
+        return replace(self, execution=self.execution.prefer(max_gpus, strategy))
 
     @property
     def tokenizer_key(self) -> str:
@@ -541,11 +544,36 @@ class NativeClip:
     # Tells the engine that this handle plans its own invocations.
     _dinkster_reservation_plan = "native"
 
-    def native_host_plan(self) -> HostPlan:
-        return HostPlan(
+    def native_host_plan(self, *, vision: bool = False) -> HostPlan:
+        """The plan of the encoder for a text prompt, or with its `vision` tower for a
+        prompt with pictures. Those it reads whole, beside the frame encoder on the
+        first device."""
+        path = self.weights.local_path()
+        weights = [{"kind": "qwen3_vl.text", "path": path}]
+        if vision:
+            weights.append({"kind": "qwen3_vl.vision", "path": path})
+        plan = self.execution.plan(
             _key("encoder", self.weights),
-            ({"kind": "qwen3_vl.text", "path": self.weights.local_path()},),
+            tuple(weights),
             companion=(self.tokenizer_key, self.tokenizer_size),
+        )
+        if vision and plan.encoder.devices != (0,):
+            raise ValueError(
+                "A MiniMax H3 prompt with pictures runs the text encoder beside the frame "
+                f"encoder on GPU 0, and its Execution Preferences put it on GPU "
+                f"{plan.encoder.devices[0]}. Give this node a text encoder without them"
+            )
+        return plan
+
+    def resident(self, plan: HostPlan) -> tuple[Any, Any]:
+        """The encoder of `plan` and the grant this call runs it under."""
+        path = self.weights.local_path()
+        return self.execution.resident(
+            plan,
+            f"Text encoder: {self.weights.name}",
+            lambda runtime, where, grant, method: runtime.DinksterQwen3VlEncoder(
+                where, path, grant=grant, **method
+            ),
         )
 
     def tokenize(self, prompt: str) -> list[int]:
@@ -568,8 +596,9 @@ class NativeClip:
         return (encoded.ids if self.tokenizer is not None else encoded) or [151643]
 
     def encode_from_tokens_scheduled(self, tokens: list[int]) -> ConditioningCarrier | list[Any]:
-        with native_pool.use_devices(1):
-            encoder, grant = _engine(self.weights, "encoder")
+        plan = self.native_host_plan()
+        with native_pool.use_devices(plan.encoder.devices):
+            encoder, grant = self.resident(plan)
             encoded = encoder.encode_buffer(tokens, grant=grant)
         if MIXED_WORKER:
             # Ordinary conditioning nodes and Python samplers consume tensor pairs.
@@ -704,8 +733,9 @@ def _encode_pictures(
     if not frames:
         return _native_text(clip.encode_from_tokens_scheduled(tokens)), []
     assert vae is not None
+    plan = clip.native_host_plan(vision=True)
     with native_pool.use_devices(1):
-        encoder, grant = _engine(clip.weights, "encoder")
+        encoder, grant = clip.resident(plan)
         encoded = encoder.encode_images_buffer(
             tokens, list(_tags(len(tokens), tuple(spans))), images, grant=grant
         )

@@ -30,7 +30,7 @@ import pytest
 from dinkster_api.v1 import InvocationView, LocalAssetRef
 from dinkster_memory import resident
 from dinkster_memory.reservations import granted_bytes, invocation_grants, plan_for_invocation
-from dinkster_pack_helpers import native_memory
+from dinkster_pack_helpers import native_memory, native_ranks
 
 PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 
@@ -338,6 +338,7 @@ class _World:
         self.obtain_resident = obtain_resident
         monkeypatch.setattr(native_memory, "import_module", lambda name: runtime)
         monkeypatch.setattr(native_memory, "native_pool", self.pool)
+        monkeypatch.setattr(native_ranks, "native_pool", self.pool)
         monkeypatch.setattr(native_memory, "default_pool", lambda: pins)
         monkeypatch.setattr(native_memory, "obtain_resident", obtain_resident)
 

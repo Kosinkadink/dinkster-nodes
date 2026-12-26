@@ -28,6 +28,7 @@ from dinkster_pack_helpers.conditioning import (
 )
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
+    EncoderExecution,
     allowed_devices,
     describe_dispatch,
     sampling_devices,
@@ -77,12 +78,18 @@ class NativeQwenImageClip:
     """The Qwen2.5-VL language model as Qwen-Image's text encoder."""
 
     weights: Asset
+    execution: EncoderExecution = EncoderExecution()
 
     # Tells the engine that this handle plans its own invocations.
     _dinkster_reservation_plan = "native"
 
+    def with_execution_preferences(
+        self, *, max_gpus: int | None, strategy: str | None
+    ) -> NativeQwenImageClip:
+        return replace(self, execution=self.execution.prefer(max_gpus, strategy))
+
     def native_host_plan(self) -> HostPlan:
-        return HostPlan(
+        return self.execution.plan(
             model_key(_FAMILY, "text", self.weights),
             ({"kind": "qwen25_vl.text", "path": self.weights.local_path()},),
         )
@@ -95,12 +102,13 @@ class NativeQwenImageClip:
 
     def encode_from_tokens_scheduled(self, tokens: str) -> list[list[Any]]:
         path = self.weights.local_path()
-        with native_pool.use_devices(1):
-            encoder, _, grant = resident(
-                self.native_host_plan().key,
+        plan = self.native_host_plan()
+        with native_pool.use_devices(plan.encoder.devices):
+            encoder, grant = self.execution.resident(
+                plan,
                 f"Text encoder: {self.weights.name}",
-                lambda runtime, backend, grant: runtime.DinksterQwenImageTextEncoder(
-                    backend, path, grant=grant
+                lambda runtime, where, grant, method: runtime.DinksterQwenImageTextEncoder(
+                    where, path, grant=grant, **method
                 ),
             )
             states = encoder.encode(tokens, grant=grant)

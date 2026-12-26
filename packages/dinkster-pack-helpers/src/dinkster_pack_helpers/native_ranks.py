@@ -1,8 +1,10 @@
-"""The devices a native sample runs on, as the runtime chooses them."""
+"""The devices a native sample or text encoder runs on, as the runtime chooses them."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from dinkster_api.v1 import report_log
@@ -10,6 +12,7 @@ from dinkster_api.v1 import report_log
 from .native_memory import (
     HostPlan,
     OfferedRanks,
+    Weights,
     native_pool,
     native_runtime,
     offered_ranks,
@@ -98,3 +101,109 @@ def describe_dispatch(offered: int, requested: str, chosen: Any, actual: Any) ->
         why = f"{asked}: {reason}" if reason else asked
     text = f"{actual.ranks} of {offered} allowed GPUs, {_SPLITS[actual.split]}"
     return (f"{text} ({why})" if why else text), reason
+
+
+_ENCODER_METHODS = {"single": "whole", "pp": "pipeline", "tp": "tensor parallel"}
+
+
+@dataclass(frozen=True)
+class EncoderExecution:
+    """What Execution Preferences asks of a native text encoder: the most devices it may
+    be laid out on, and the strategy, in the runtime's words (``auto``, ``pp`` or ``tp``,
+    ``require:`` before a split that must not fall back, ``exact:N:`` before either for a
+    device count that must be met).
+
+    The runtime chooses the layout and refuses what it cannot run as asked. Without
+    preferences the encoder runs whole on the first device and the runtime is not asked.
+    """
+
+    devices: int = 1
+    strategy: str = "auto"
+
+    def prefer(self, max_gpus: int | None, strategy: str | None) -> EncoderExecution:
+        # Resolve once so the reservation plan and the encode see the same ceiling.
+        devices = allowed_devices(self.devices, max_gpus, unlimited=strategy is not None)
+        return replace(self, devices=devices, strategy=strategy or self.strategy)
+
+    def layout(self, weights: Weights) -> OfferedRanks:
+        """The runtime's choice of method and devices for the encoder that runs
+        ``weights``: the method as the split, and the devices by ordinal in the order
+        of its parts.
+
+        The allowed devices are offered whole, when the call is planned and when it
+        runs, so both make the same choice. What a managed call is granted on a device
+        decides how much of the encoder stays there, not its layout: a call that
+        declared tensor parallel ranks can load nothing else.
+        """
+        if self == EncoderExecution():
+            return HostPlan.encoder
+        runtime = native_runtime()
+        choose = getattr(runtime, "text_encoder_ranks", None)
+        if choose is None:
+            raise RuntimeError(
+                "The installed dinkster-runtime cannot lay out a text encoder. Install the "
+                "runtime these packs are paired with, or give the text encoder no "
+                "Execution Preferences"
+            )
+        budgets = [runtime.cuda_device_capacity(ordinal) for ordinal in range(self.devices)]
+        chosen = choose([dict(item) for item in weights], budgets, strategy=self.strategy)
+        return OfferedRanks(tuple(chosen.devices), chosen.split, chosen.reason)
+
+    def plan(self, key: str, weights: Weights, **rest: Any) -> HostPlan:
+        """The host plan of the encoder that runs ``weights``, laid out as the runtime
+        chooses. An encoder that is not whole on the first device is kept under a key
+        of its own, and tensor parallel ranks are declared with the weights."""
+        layout = self.layout(weights)
+        if layout.split == "tp":
+            weights = tuple({**item, "tp_ranks": layout.ranks} for item in weights)
+        if layout[:2] != ((0,), "single"):
+            key = json.dumps([key, layout.split, layout.devices])
+        return HostPlan(key, weights, encoder=layout, **rest)
+
+    def resident(
+        self, plan: HostPlan, name: str, load: Callable[[Any, Any, Any, dict[str, str]], Any]
+    ) -> tuple[Any, Any]:
+        """Return the encoder of ``plan``, loading it once as the plan lays it out, and
+        the grant this call runs it under.
+
+        ``load`` is given the runtime, where the encoder loads, the grant and the
+        keywords that name its layout to the runtime: a backend and none for a whole
+        encoder, and for a split one the backends in the order of its parts and its
+        ``method``. An encoder with preferences logs what it runs on, and why when that
+        is not what was asked.
+        """
+        layout = plan.encoder
+        backends, grant = native_pool.backends(layout.devices)
+
+        def loaded() -> Any:
+            if layout.split == "single":
+                return load(native_runtime(), backends[0], grant, {})
+            return load(native_runtime(), backends, grant, {"method": layout.split})
+
+        engine = native_pool.obtain_model(plan.key, loaded, grant)
+        native_pool.model_loaded(engine)
+        native_pool.label_model(engine, name)
+        if self != EncoderExecution():
+            report_log(
+                "info",
+                f"{name} runs {self.describe(layout)}.",
+                data={
+                    "deviceOrdinals": list(layout.devices),
+                    "preferredSplit": self.strategy,
+                    "actualSplit": layout.split,
+                    "reason": layout.reason,
+                },
+            )
+        return engine, grant
+
+    def describe(self, layout: OfferedRanks) -> str:
+        """A sentence part saying what the encoder laid out as ``layout`` runs on, and
+        why when that is not the split or every device that was asked for."""
+        gpus = " and ".join(f"GPU {ordinal}" for ordinal in layout.devices)
+        text = f"{_ENCODER_METHODS[layout.split]} on {gpus}"
+        asked = self.strategy.rsplit(":", 1)[-1]
+        why = layout.reason
+        if asked not in ("auto", layout.split):
+            # The encoder runs another method than the one asked for: say it is a fallback.
+            why = ": ".join(filter(None, (f"fallback for requested {asked}", why)))
+        return f"{text} ({why})" if why else text

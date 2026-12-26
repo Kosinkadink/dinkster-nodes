@@ -5,6 +5,10 @@ the engine's own grants (`invocation_grants`). The runtime is a stand-in whose c
 follows `select_ranks` in dinkster-runtime for a model without a sequence split: the
 devices granted enough for the whole model run the sample, or, when none is, those
 granted as much as the one granted the most, whatever order they are offered in.
+
+A text encoder with Execution Preferences is laid out by the runtime too. The stand-in
+follows `select_encoder` for an encoder every device holds: a Qwen language model alone
+runs the split it is asked for on every device, and any other encoder runs whole.
 """
 
 import contextvars
@@ -20,8 +24,10 @@ from dinkster_api.v1 import InvocationView, LocalAssetRef, comfy_resident_meta
 from dinkster_flux import native as flux
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
+from dinkster_minimax import native as minimax
 from dinkster_models.device_routing import apply_model_preferences
 from dinkster_pack_helpers import native_memory, native_ranks, native_stages
+from dinkster_qwen import native as qwen
 from dinkster_sampling.cfg_guiders import OptionalCFGGuider
 from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
 from dinkster_sampling.noise import seeded_noise
@@ -32,6 +38,7 @@ GIB = 1 << 30
 WHOLE = 20 * GIB
 ONE = "each step needs one prediction"
 NO_SPLIT = "this model has no sequence split"
+NO_PIPELINE = "this encoder has no pipeline in the runtime"
 
 
 def _small(ordinal):
@@ -71,13 +78,15 @@ def worker(monkeypatch):
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     pool = native_memory.NativePoolConsumer()
-    for module in (native_memory, native_ranks, native_stages, flux):
+    for module in (native_memory, native_ranks, native_stages, flux, qwen, minimax):
         monkeypatch.setattr(module, "native_pool", pool)
     # `asked` is the budgets each selection was offered in GiB, `opened` every backend
     # opened and `assigned` every device a call's grant was given, with its GiB,
     # `ranks` the sampler's devices after each replica it added, `samples` the devices,
     # split and negative prompt of each sample, and `logs` each dispatch line and its data.
-    # `planned` is what each reservation told the runtime of its call.
+    # `planned` is what each reservation told the runtime of its call. `laid_out` is what
+    # each text encoder layout was asked of the runtime, `encoders` the devices and
+    # method each encoder loaded with, and `notes` what the encoders logged.
     state = SimpleNamespace(
         planned=[],
         asked=[],
@@ -87,8 +96,14 @@ def worker(monkeypatch):
         samples=[],
         logs=[],
         loaded=[],
+        laid_out=[],
+        encoders=[],
+        notes=[],
         backends={},
         grant=None,
+    )
+    monkeypatch.setattr(
+        native_ranks, "report_log", lambda level, text, data: state.notes.append((text, data))
     )
     monkeypatch.setattr(
         flux, "report_log", lambda level, text, data: state.logs.append((text, data))
@@ -156,6 +171,33 @@ def worker(monkeypatch):
             dispatch(taken)
             return memoryview(bytearray(4 * 16 * height * width)).cast("f", (1, 16, height, width))
 
+    class Encoder:
+        def __init__(self, where, *paths, grant, **layout):
+            assert grant is state.grant
+            self.backends = where if isinstance(where, tuple) else (where,)
+            self.pooled = len(paths) == 2
+            state.encoders.append(([b.device_ordinal for b in self.backends], layout))
+
+        def mapped_bytes_by_rank(self):
+            return [0] * len(self.backends)
+
+        def encode(self, text, *, grant):
+            assert grant is state.grant, "each call encodes under the grant it passes itself"
+            states = memoryview(bytearray(4 * 3 * 8)).cast("f", (3, 8))
+            return (states, memoryview(bytearray(4 * 8)).cast("f")) if self.pooled else states
+
+    def text_encoder_ranks(weights, budgets, *, strategy):
+        kinds = [w["kind"] for w in weights]
+        state.laid_out.append((kinds, [budget // GIB for budget in budgets], strategy))
+        asked = strategy.rsplit(":", 1)[-1]
+        if asked == "auto":
+            return _Ranks(1, "single", "", (0,))
+        if kinds in (["qwen25_vl.text"], ["qwen3_vl.text"]) and len(budgets) > 1:
+            return _Ranks(len(budgets), asked, "", tuple(range(len(budgets))))
+        if strategy.startswith("require:"):
+            raise RuntimeError(NO_PIPELINE)
+        return _Ranks(1, "single", NO_PIPELINE, (0,))
+
     def sampling_ranks(weights, budgets, steps, cfg, shapes, *, strategy, ordinals):
         assert [w["kind"] for w in weights] == ["flux1.diffusion"] and steps == 4
         assert [list(shape) for shape in shapes] == [[1, 16, 8, 12]]
@@ -173,12 +215,15 @@ def worker(monkeypatch):
         cuda_device_capacity=lambda ordinal: 48 * GIB,
         DinksterBackend=Backend,
         DinksterFluxSampler=Sampler,
+        DinksterFluxTextEncoder=Encoder,
+        DinksterQwenImageTextEncoder=Encoder,
         sampling_ranks=sampling_ranks,
+        text_encoder_ranks=text_encoder_ranks,
         managed_grant=managed_grant,
         host_weight_bytes_by_model=lambda models: [0] * len(models),
     )
     modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
-    for module in (native_memory, native_stages, flux):
+    for module in (native_memory, native_stages, flux, qwen):
         monkeypatch.setattr(module, "import_module", modules.__getitem__)
     return state
 
@@ -228,6 +273,9 @@ def _forget(worker):
         worker.samples,
         worker.logs,
         worker.loaded,
+        worker.laid_out,
+        worker.encoders,
+        worker.notes,
     ):
         record.clear()
 
@@ -619,3 +667,82 @@ def test_prepare_sampling_carries_a_whole_simple_schedule_to_the_runtime(worker,
         plan_for_invocation(native_memory.plan_reservations, invocation, holds)
     ((_, told),) = worker.planned
     assert told["schedule"] == (request["steps"], request["sampler_name"])
+
+
+def _encode(clip):
+    """CLIP Text Encode with `clip`: the invocation and the node's own work."""
+    handle = SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: clip)
+    invocation = SimpleNamespace(
+        node_type="dinkster.conditioning.clip_text_encode", inputs={"clip": handle}
+    )
+    assert isinstance(invocation, InvocationView)
+    return invocation, lambda: clip.encode_from_tokens_scheduled("a prompt")
+
+
+@pytest.mark.parametrize("method", ["pp", "tp"])
+def test_a_text_encoder_loads_as_the_split_its_preferences_ask_for(worker, method):
+    """The call reserves the device of every part and declares the layout it loads. The
+    same file without preferences is another encoder, whole on the first device."""
+    whole = qwen.NativeQwenImageClip(LocalAssetRef("text", "text", 1, "text"))
+    split = whole.with_execution_preferences(max_gpus=2, strategy=method)
+    grants = {0: 40, 1: 30}
+
+    assert _sample(worker, None, None, grants, _encode(split)) == [0, 1]
+    # Offered whole to plan the reservation, and again to load: both choose alike.
+    assert worker.laid_out == [(["qwen25_vl.text"], [48, 48], method)] * 2
+    ((weights, told),) = worker.planned
+    assert told["ranks"] == 2
+    assert [w.get("tp_ranks") for w in weights] == [2 if method == "tp" else None]
+    assert worker.assigned == [(0, 40), (1, 30)]
+    assert worker.encoders == [([0, 1], {"method": method})]
+    words = {"pp": "pipeline", "tp": "tensor parallel"}[method]
+    text, data = worker.notes[0]
+    assert text == f"Text encoder: text runs {words} on GPU 0 and GPU 1."
+    assert (data["deviceOrdinals"], data["actualSplit"]) == ([0, 1], method)
+
+    # Encoding again loads nothing.
+    _sample(worker, None, None, grants, _encode(split))
+    assert not worker.encoders and not worker.opened
+
+    # Without preferences the runtime is not asked, and the encoder says nothing.
+    assert _sample(worker, None, None, grants, _encode(whole)) == [0]
+    assert worker.encoders == [([0], {})] and worker.assigned == [(0, 40)]
+    assert not worker.laid_out and not worker.notes
+    assert "tp_ranks" not in worker.planned[0][0][0]
+
+
+def test_an_encoder_without_the_split_runs_whole_and_says_why_or_refuses(worker):
+    clip_l, t5 = (LocalAssetRef(name, name, 1, name) for name in ("clip", "t5"))
+    clip = flux.NativeFluxClip(clip_l, t5)
+    preferred = clip.with_execution_preferences(max_gpus=2, strategy="pp")
+    assert _sample(worker, None, None, {0: 40, 1: 40}, _encode(preferred)) == [0]
+    assert worker.laid_out[0] == (["clip.text", "t5.text"], [48, 48], "pp")
+    assert worker.encoders == [([0], {})]
+    text, data = worker.notes[0]
+    assert text == (
+        f"Text encoders: clip, t5 runs whole on GPU 0 (fallback for requested pp: {NO_PIPELINE})."
+    )
+    assert (data["preferredSplit"], data["actualSplit"]) == ("pp", "single")
+
+    # A required split is refused before anything is reserved or opened.
+    required = clip.with_execution_preferences(max_gpus=2, strategy="require:pp")
+    with pytest.raises(RuntimeError, match=NO_PIPELINE):
+        _sample(worker, None, None, {0: 40, 1: 40}, _encode(required))
+    assert not (worker.planned or worker.opened or worker.encoders)
+
+
+def test_a_minimax_prompt_with_pictures_keeps_its_encoder_whole(worker):
+    """The encoder reads pictures with its vision tower, which has no split: the
+    preferred split of its text prompts falls back, and a required one is refused."""
+    clip = minimax.NativeClip(LocalAssetRef("qwen", "qwen", 1, "qwen"), None)
+    preferred = clip.with_execution_preferences(max_gpus=2, strategy="pp")
+    text, pictures = preferred.native_host_plan(), preferred.native_host_plan(vision=True)
+    assert text.encoder[:2] == ((0, 1), "pp")
+    assert pictures.encoder == ((0,), "single", NO_PIPELINE)
+    assert [w["kind"] for w in pictures.weights] == ["qwen3_vl.text", "qwen3_vl.vision"]
+    # The whole encoder is the one a clip without preferences loads.
+    assert pictures.key == clip.native_host_plan().key != text.key
+
+    required = clip.with_execution_preferences(max_gpus=2, strategy="require:pp")
+    with pytest.raises(RuntimeError, match=NO_PIPELINE):
+        required.native_host_plan(vision=True)

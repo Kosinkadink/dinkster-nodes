@@ -29,6 +29,7 @@ from dinkster_pack_helpers.conditioning import (
 )
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
+    EncoderExecution,
     allowed_devices,
     describe_dispatch,
     sampling_devices,
@@ -88,12 +89,18 @@ def _text_stream(value: object) -> TextStream:
 class NativeFluxClip:
     clip_l: Asset
     t5xxl: Asset
+    execution: EncoderExecution = EncoderExecution()
 
     # Tells the engine that this handle plans its own invocations.
     _dinkster_reservation_plan = "native"
 
+    def with_execution_preferences(
+        self, *, max_gpus: int | None, strategy: str | None
+    ) -> NativeFluxClip:
+        return replace(self, execution=self.execution.prefer(max_gpus, strategy))
+
     def native_host_plan(self) -> HostPlan:
-        return HostPlan(
+        return self.execution.plan(
             _key("text", self.clip_l, self.t5xxl),
             (
                 {"kind": "clip.text", "path": self.clip_l.local_path()},
@@ -107,11 +114,12 @@ class NativeFluxClip:
 
     def encode_from_tokens_scheduled(self, tokens: str) -> list[list[Any]]:
         clip_l, t5xxl = self.clip_l.local_path(), self.t5xxl.local_path()
-        with native_pool.use_devices(1):
-            encoder, _, grant = _resident(
-                self.native_host_plan().key,
+        plan = self.native_host_plan()
+        with native_pool.use_devices(plan.encoder.devices):
+            encoder, grant = self.execution.resident(
+                plan,
                 f"Text encoders: {self.clip_l.name}, {self.t5xxl.name}",
-                lambda runtime, backend, grant: runtime.DinksterFluxTextEncoder(
+                lambda runtime, backend, grant, _: runtime.DinksterFluxTextEncoder(
                     backend, clip_l, t5xxl, grant=grant
                 ),
             )
