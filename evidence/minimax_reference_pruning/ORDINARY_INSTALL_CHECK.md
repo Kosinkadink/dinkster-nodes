@@ -77,6 +77,14 @@ Result: pruning works. The pack is imported from its own provisioned environment
 and dinkster-inference 0.1.21 from the engine generation; the kept rows are the
 same as on Windows. Nothing was written to the registry.
 
+`10_landed_engine.sh` repeats all of it in one run against the staged bundle of
+landed Dinkster main 09b3c6af2f133a53140d376844bd84a3d68d8d24 (release manifest
+sha256:c386b277c5c231ff68c526404bb1323f4664bc40f2e7f192378af21cdc60cdb2, engine
+0.0.26, supervisor 0.0.20) with dinkster-nodes
+a52b5a076db35b57b497f83b70ff522f0921cc5d. The result,
+`ordinary_install_results/engine-09b3c6af-linux-cpu.json`, is the same: pruning
+works, and the pack wheel and the kept rows are byte-identical to the first run.
+
 Not covered there:
 
 - The scanner's jailed executable probe (`03_admission.sh` stops at it): the WSL

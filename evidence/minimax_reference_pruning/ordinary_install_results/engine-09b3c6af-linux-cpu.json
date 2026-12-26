@@ -1,0 +1,93 @@
+{
+  "python": "3.14.10",
+  "packages": {
+    "dinkster": {
+      "version": "0.0.26",
+      "editable": false
+    },
+    "dinkster-api": {
+      "version": "0.0.26",
+      "editable": false
+    },
+    "dinkster-engine": {
+      "version": "0.0.26",
+      "editable": false
+    },
+    "dinkster-inference": {
+      "version": "0.1.21",
+      "editable": false
+    },
+    "dinkster-minimax": {
+      "version": "0.0.41",
+      "editable": false
+    },
+    "dinkster-models": {
+      "version": "0.0.39",
+      "editable": false
+    },
+    "dinkster-pack-helpers": {
+      "version": "0.0.34",
+      "editable": false
+    },
+    "comfy-kitchen": {
+      "version": "0.2.43",
+      "editable": false
+    },
+    "comfy-aimdo": {
+      "version": "0.6.2",
+      "editable": false
+    },
+    "torch": {
+      "version": "2.14.1+cpu",
+      "editable": false
+    }
+  },
+  "dinkster_minimax_path": "/home/kosin/lanes/minimax-reference-pruning-2374/landed-09b3c6af/pack-path/packs/dinkster-minimax/lib/python3.14/site-packages/dinkster_minimax",
+  "dinkster_inference_path": "/home/kosin/lanes/minimax-reference-pruning-2374/landed-09b3c6af/admission-runtime/generation/python/lib/python3.14/site-packages/dinkster_inference",
+  "cuda_available": false,
+  "selector_module_present": true,
+  "selector_module_sha256": "8023f3f5500a23274e69ebc4dcc0502a1eb6f19a06035c5ae68f4b74aa328c88",
+  "off": {
+    "kinds": [
+      "image",
+      "video"
+    ],
+    "ratio_keys": [
+      0,
+      0,
+      0
+    ]
+  },
+  "codec_opsd_pictures_only": [
+    null
+  ],
+  "codec_opsd_video": {
+    "ratios_from_images": [
+      null,
+      0.7
+    ],
+    "ratios_from_video": [
+      null,
+      0.7
+    ]
+  },
+  "library": {
+    "reference_latent_shape": [
+      1,
+      24,
+      2,
+      8,
+      12
+    ],
+    "dense_reference_rows": 48,
+    "kept_reference_rows": 14,
+    "expected_kept_rows": 14,
+    "dense_sequence_rows": 226,
+    "pruned_sequence_rows": 192,
+    "segment_kinds_unchanged": true,
+    "kept_rows_keep_dense_positions": true,
+    "kept_rows_sha256": "fbcd8b573994e7a5b5adb4b2c48246bbb0b91f28deef700a40cbe8ceefbf248b"
+  },
+  "outcome": "pruning works in this environment",
+  "failures": []
+}
