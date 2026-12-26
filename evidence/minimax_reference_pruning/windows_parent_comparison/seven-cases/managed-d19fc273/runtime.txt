@@ -1,0 +1,7 @@
+python 3.14.10
+platform Windows-11-10.0.26300-SP0
+torch 2.15.0+cpu
+numpy 2.5.4
+pillow 13.0.0
+cpu AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD
+threads 12

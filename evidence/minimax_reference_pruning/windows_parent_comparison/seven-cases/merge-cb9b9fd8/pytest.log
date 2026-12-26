@@ -1,0 +1,566 @@
+WER HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting DontShowUI='unavailable: [WinError 2] The system cannot find the file specified'
+WER HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting Disabled='unavailable: [WinError 2] The system cannot find the file specified'
+WER HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps DumpFolder='unavailable: [WinError 2] The system cannot find the file specified'
+WER HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps DumpCount='unavailable: [WinError 2] The system cannot find the file specified'
+WER HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps DumpType='unavailable: [WinError 2] The system cannot find the file specified'
+FFFFFFF                                                                  [100%]
+================================== FAILURES ===================================
+_________________ test_protected_main_push[coupled-recovery] __________________
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_protected_main_push_coupl0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001D0F7B06520>
+independent = False
+
+    @pytest.mark.parametrize(
+        "independent", [False, True], ids=["coupled-recovery", "independent-conflict"]
+    )
+    def test_protected_main_push(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool
+    ) -> None:
+        root, bundle, journal, report, gates, rows = _bundle(tmp_path, monkeypatch, independent)
+        needs = _needs(bundle, independent)
+        files, submissions, activate = _registry(bundle / "inputs")
+        requests = []
+        order = [HELPER, CONSUMER]
+        server = _serve_artifacts(files, requests)
+        registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setattr(publisher, "REGISTRY", registry.endpoint)
+        (journal / "registry").write_text(registry.endpoint)
+    
+        def run():
+            return publisher.publish_main(root, bundle, needs, registry, journal)
+    
+        try:
+            if independent:
+                valid = report.read_bytes()
+                for error in ("network unavailable", rows[1]["error"].replace(OTHER, HELPER)):
+                    report.write_text(json.dumps([rows[0], rows[1] | {"error": error}]))
+                    changed = gates | {"native": {"linux-cpu": content_digest(report)}}
+                    (bundle / "plan.json").write_text(json.dumps(changed))
+                    needs = _needs(bundle, independent)
+                    with pytest.raises(ValueError, match="unknown native failure"):
+                        run()
+                assert not requests
+                report.write_bytes(valid)
+                (bundle / "plan.json").write_text(json.dumps(gates))
+                needs = _needs(bundle, independent)
+                with pytest.raises(RegistryPublishError, match="required provider is not active"):
+                    run()
+                activate(HELPER)
+                (bundle / "selected").rename(tmp_path / "fresh")
+                plan = prepare_selection(root, str(gates["before"]), bundle)
+                assert plan["groups"] == gates["groups"]
+                retained = next((bundle / "selected/locks").glob(f"{HELPER}-*.json"))
+                assert retained.read_bytes() == next(
+                    value for path, value in files.items() if path.startswith("/static/locks/")
+                )
+                needs = _needs(bundle, independent)
+                proposal = publisher.publish_main(root, bundle, needs, None, journal)["proposal"]
+                assert proposal.startswith(f"{CONSUMER}@0.0.1#sha256:")
+                with pytest.raises(RegistryPublishError, match="exact reviewed"):
+                    publisher.publish_main(
+                        root, bundle, needs, registry, journal, allowance=proposal + "0"
+                    )
+                assert not submissions
+                result = publisher.publish_main(
+                    root, bundle, needs, registry, journal, allowance=proposal
+                )
+                assert result["failed"] and result["submitted"] == submissions == [CONSUMER]
+                assert not run()["submitted"]
+                return
+            for key, value in (
+                ("EVENT_NAME", "workflow_dispatch"),
+                ("REF", "refs/tags/test"),
+                ("REF_PROTECTED", "false"),
+                ("WORKFLOW_SHA", "f" * 40),
+                ("RUN_ID", "818"),
+                ("RUN_ATTEMPT", "2"),
+            ):
+                with monkeypatch.context() as patch, pytest.raises(ValueError):
+                    patch.setenv("GITHUB_" + key, value)
+                    run()
+            for job in tuple(needs):
+                with monkeypatch.context() as patch, pytest.raises(ValueError, match="missing"):
+                    patch.delitem(needs, job)
+                    run()
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="contradicts"):
+                patch.setitem(needs["tests/root/1"], "result", "cancelled")
+                run()
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="contradicts"):
+                patch.setitem(needs["native-pack-locks/linux-cpu"], "result", "failure")
+                run()
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+                patch.setitem(needs, "tests/root/1", needs["tests/root/2"])
+                run()
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match="different run"):
+                patch.setitem(
+                    needs["admission/1"],
+                    "outputs",
+                    publisher.job_proof(
+                        "admission/1", publisher.qualification_digest(bundle), packs=(OTHER,)
+                    ),
+                )
+                run()
+            original = report.read_bytes()
+            report.write_bytes(original + b" ")
+            with pytest.raises(ValueError, match="different run"):
+                run()
+            report.write_bytes(original)
+            with publisher.publication_writer(journal), pytest.raises(FileExistsError):
+                run()
+            assert not requests
+            with pytest.raises(RegistryPublishError, match="malformed receipt"):
+>               run()
+
+tests\test_protected_publication.py:391: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_protected_publication.py:309: in run
+    return publisher.publish_main(root, bundle, needs, registry, journal)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\protected_publication.py:457: in publish_main
+    record_intent(intent, identities[name])
+scripts\protected_publication.py:380: in record_intent
+    _sync_directory(intent.parent)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+directory = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_protected_main_push_coupl0/journal')
+
+    def _sync_directory(directory: Path) -> None:
+>       fd = os.open(directory, os.O_RDONLY)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       PermissionError: [Errno 13] Permission denied: 'C:\\Users\\kosin\\AppData\\Local\\Temp\\pytest-of-kosin\\pytest-1084\\test_protected_main_push_coupl0\\journal'
+
+scripts\protected_publication.py:343: PermissionError
+---------------------------- Captured stdout call -----------------------------
+# This file was autogenerated by uv via the following command:
+#    uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --torch-backend cpu --format pylock.toml --output-file C:\Users\kosin\AppData\Local\Temp\pytest-of-kosin\pytest-1084\test_protected_main_push_coupl0\bundle\inputs\index\pylock.toml C:\Users\kosin\AppData\Local\Temp\pytest-of-kosin\pytest-1084\test_protected_main_push_coupl0\bundle\inputs\index\requirements.in
+lock-version = "1.0"
+created-by = "uv"
+requires-python = ">=3.12"
+
+[[packages]]
+name = "dinkster-dry-run-helpers"
+version = "0.0.1"
+wheels = [{ url = "file:///C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_protected_main_push_coupl0/bundle/inputs/sources/dinkster_dry_run_helpers-0.0.1-py3-none-any.whl", hashes = { sha256 = "8638e6f2dfe78819e3babb4907dd2f0c1b6eef0d07210cc30a4143ad4493eff0" } }]
+---------------------------- Captured stderr call -----------------------------
+Building wheel...
+Successfully built C:\Users\kosin\AppData\Local\Temp\pytest-of-kosin\pytest-1084\test_protected_main_push_coupl0\bundle\inputs\sources\dinkster_dry_run_helpers-0.0.1-py3-none-any.whl
+Resolved 1 package in 208ms
+_______________ test_protected_main_push[independent-conflict] ________________
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_protected_main_push_indep0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001D0F7D40DE0>
+independent = True
+
+    @pytest.mark.parametrize(
+        "independent", [False, True], ids=["coupled-recovery", "independent-conflict"]
+    )
+    def test_protected_main_push(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, independent: bool
+    ) -> None:
+        root, bundle, journal, report, gates, rows = _bundle(tmp_path, monkeypatch, independent)
+        needs = _needs(bundle, independent)
+        files, submissions, activate = _registry(bundle / "inputs")
+        requests = []
+        order = [HELPER, CONSUMER]
+        server = _serve_artifacts(files, requests)
+        registry = NamedRegistry("local", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setattr(publisher, "REGISTRY", registry.endpoint)
+        (journal / "registry").write_text(registry.endpoint)
+    
+        def run():
+            return publisher.publish_main(root, bundle, needs, registry, journal)
+    
+        try:
+            if independent:
+                valid = report.read_bytes()
+                for error in ("network unavailable", rows[1]["error"].replace(OTHER, HELPER)):
+                    report.write_text(json.dumps([rows[0], rows[1] | {"error": error}]))
+                    changed = gates | {"native": {"linux-cpu": content_digest(report)}}
+                    (bundle / "plan.json").write_text(json.dumps(changed))
+                    needs = _needs(bundle, independent)
+                    with pytest.raises(ValueError, match="unknown native failure"):
+                        run()
+                assert not requests
+                report.write_bytes(valid)
+                (bundle / "plan.json").write_text(json.dumps(gates))
+                needs = _needs(bundle, independent)
+                with pytest.raises(RegistryPublishError, match="required provider is not active"):
+                    run()
+                activate(HELPER)
+                (bundle / "selected").rename(tmp_path / "fresh")
+                plan = prepare_selection(root, str(gates["before"]), bundle)
+                assert plan["groups"] == gates["groups"]
+                retained = next((bundle / "selected/locks").glob(f"{HELPER}-*.json"))
+                assert retained.read_bytes() == next(
+                    value for path, value in files.items() if path.startswith("/static/locks/")
+                )
+                needs = _needs(bundle, independent)
+                proposal = publisher.publish_main(root, bundle, needs, None, journal)["proposal"]
+                assert proposal.startswith(f"{CONSUMER}@0.0.1#sha256:")
+                with pytest.raises(RegistryPublishError, match="exact reviewed"):
+                    publisher.publish_main(
+                        root, bundle, needs, registry, journal, allowance=proposal + "0"
+                    )
+                assert not submissions
+>               result = publisher.publish_main(
+                    root, bundle, needs, registry, journal, allowance=proposal
+                )
+
+tests\test_protected_publication.py:343: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\protected_publication.py:457: in publish_main
+    record_intent(intent, identities[name])
+scripts\protected_publication.py:380: in record_intent
+    _sync_directory(intent.parent)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+directory = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_protected_main_push_indep0/journal')
+
+    def _sync_directory(directory: Path) -> None:
+>       fd = os.open(directory, os.O_RDONLY)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       PermissionError: [Errno 13] Permission denied: 'C:\\Users\\kosin\\AppData\\Local\\Temp\\pytest-of-kosin\\pytest-1084\\test_protected_main_push_indep0\\journal'
+
+scripts\protected_publication.py:343: PermissionError
+---------------------------- Captured stdout call -----------------------------
+# This file was autogenerated by uv via the following command:
+#    uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --torch-backend cpu --format pylock.toml --output-file C:\Users\kosin\AppData\Local\Temp\pytest-of-kosin\pytest-1084\test_protected_main_push_indep0\bundle\inputs\index\pylock.toml C:\Users\kosin\AppData\Local\Temp\pytest-of-kosin\pytest-1084\test_protected_main_push_indep0\bundle\inputs\index\requirements.in
+lock-version = "1.0"
+created-by = "uv"
+requires-python = ">=3.12"
+
+[[packages]]
+name = "dinkster-dry-run-helpers"
+version = "0.0.1"
+wheels = [{ url = "file:///C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_protected_main_push_indep0/bundle/inputs/sources/dinkster_dry_run_helpers-0.0.1-py3-none-any.whl", hashes = { sha256 = "8638e6f2dfe78819e3babb4907dd2f0c1b6eef0d07210cc30a4143ad4493eff0" } }]
+---------------------------- Captured stderr call -----------------------------
+Building wheel...
+Successfully built C:\Users\kosin\AppData\Local\Temp\pytest-of-kosin\pytest-1084\test_protected_main_push_indep0\bundle\inputs\sources\dinkster_dry_run_helpers-0.0.1-py3-none-any.whl
+Resolved 1 package in 77ms
+_ test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels _
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_single_and_folder_loads_b0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001D0F7BA4E50>
+
+    def test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dinkster_image.ported import image_file_tools
+    
+        monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 6 * 1024**2)
+        for name in ("a.png", "b.png"):
+            Image.new("RGBA", (384, 216), (12, 34, 56, 77)).save(tmp_path / name)
+        table = _mount(tmp_path, monkeypatch)
+        single = LoadImage.execute(image=table.ref("mounts/images/a.png"))
+        listed = LoadImages.execute(place="mounts/images", limit=1)["load_as"]
+        batch = Record("batch", {})
+        grouped = LoadImages.execute(place="mounts/images", limit=1, load_as=batch)["load_as"]
+        for images, masks in (
+            (single["images"], single["mask"]),
+            (listed["images"][0], listed["masks"][0]),
+            (grouped["images"], grouped["masks"]),
+        ):
+            torch.testing.assert_close(images[0, -1, -1], torch.tensor([12, 34, 56, 77]) / 255)
+            assert masks[0, -1, -1].item() == pytest.approx(1 - 77 / 255)
+        with pytest.raises(ValueError, match="batch exceeds"):
+            LoadImages.execute(place="mounts/images", load_as=batch)
+    
+        monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 256 * 1024)
+        frames = [Image.new("RGB", (32, 16), (index * 7, 41, 97)) for index in range(24)]
+        for name, count in (("short.gif", 2), ("long.gif", 24)):
+            frames[0].save(tmp_path / name, save_all=True, append_images=frames[1:count], duration=100)
+        table.scan("images")
+        short = LoadImage.execute(image=table.ref("mounts/images/short.gif"))["images"]
+>       assert short.shape[:3] == (2, 16, 32)
+E       assert torch.Size([4, 16, 32]) == (2, 16, 32)
+E         
+E         At index 0 diff: 4 != 2
+E         Use -v to get more diff
+
+packages\dinkster-nodes-image\tests\test_image_files.py:349: AssertionError
+______ test_real_checkpoint_loads_exact_weights_and_configuration[film] _______
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_real_checkpoint_loads_exa0')
+kind = 'film', mkldnn_enabled = True
+
+    @pytest.mark.parametrize(
+        ("kind", "mkldnn_enabled"),
+        (("film", True), ("film", False), ("rife", True), ("raw-rife", True)),
+        ids=("film", "film-native", "rife", "raw-rife"),
+    )
+    def test_real_checkpoint_loads_exact_weights_and_configuration(
+        tmp_path: Path, kind: str, mkldnn_enabled: bool
+    ) -> None:
+        initialize_inference_process()
+        from dinkster_inference.model_patcher import CoreModelPatcher
+    
+        architecture = "film" if kind == "film" else "rife"
+        expected = _reference_state(architecture)
+        stored = expected
+        if kind == "raw-rife":
+            stored = {
+                "module." + key.replace("blocks.", "block"): value for key, value in expected.items()
+            }
+            stored["module.teacher.discarded"] = torch.tensor([73.0])
+            stored["module.caltime.discarded"] = torch.tensor([-19.0])
+        path = tmp_path / "interpolation.safetensors"
+        save_file(stored, path)
+        digest = digest_file(path)
+        asset = AssetRef(digest, path.name, path.stat().st_size, resolver=_Resolver(path))
+        result = FrameInterpolationModelLoader.execute(model_name=asset)["INTERP_MODEL"]
+        assert isinstance(result, CoreModelPatcher)
+        assert not result.model.training
+        assert result.model.get_dtype() == torch.float32
+        actual = result.model.state_dict()
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+        with (
+            np.load(_FIXTURES / "outputs.npz") as fixture,
+            torch.inference_mode(),
+            torch.backends.mkldnn.flags(enabled=mkldnn_enabled),
+        ):
+            images = torch.from_numpy(fixture["images"])
+            output = result.model(images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375)
+            if kind == "film":
+                # Float32 convolution accumulation varies across CPU backends. Compare the
+                # independent fixed-source model on this backend, retaining bit equality.
+>               reference = _reference_film(expected)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+packages\dinkster-nodes-video\tests\test_interpolation_loader_torch.py:110: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+state = {'extract.extract_sublevels.convs.0.0.conv.weight': tensor([[[[-2.6877e-03,  1.7999e-03, -9.4746e-04],
+          [-2.3...  3.3407e-03, -2.1672e-05,  9.2346e-04,  6.1926e-04,
+        -9.3543e-04,  5.9206e-03,  1.2177e-03, -2.1534e-03]), ...}
+
+    def _reference_film(state: dict[str, torch.Tensor]) -> Any:
+        metadata = json.loads((_FIXTURES / "reference.json").read_text())
+        # Keep the archived numerical fixture intact even though FILM now uses a runtime oracle.
+        assert hashlib.sha256((_FIXTURES / "outputs.npz").read_bytes()).hexdigest() == (
+            "776e1d72ebff058a994eb8682a6242809bdd6030c472bd4028eadec8bd370e52"
+        )
+        path = _FIXTURES / "film_net.py.txt"
+        source = path.read_bytes()
+>       assert hashlib.sha256(source).hexdigest() == metadata["models"]["film"]["source_sha256"]
+E       AssertionError: assert '5778ec1b687f...1112d2f142ff5' == 'e4efa6666846...184bc037c4ab1'
+E         
+E         - e4efa6666846cecb5dc83cb4668410b37b6c4ffae6b08e48b74184bc037c4ab1
+E         + 5778ec1b687f7201e2d7fdd454b3ce3ad12227e45a1cf81f1261112d2f142ff5
+
+packages\dinkster-nodes-video\tests\test_interpolation_loader_torch.py:40: AssertionError
+___ test_real_checkpoint_loads_exact_weights_and_configuration[film-native] ___
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_real_checkpoint_loads_exa1')
+kind = 'film', mkldnn_enabled = False
+
+    @pytest.mark.parametrize(
+        ("kind", "mkldnn_enabled"),
+        (("film", True), ("film", False), ("rife", True), ("raw-rife", True)),
+        ids=("film", "film-native", "rife", "raw-rife"),
+    )
+    def test_real_checkpoint_loads_exact_weights_and_configuration(
+        tmp_path: Path, kind: str, mkldnn_enabled: bool
+    ) -> None:
+        initialize_inference_process()
+        from dinkster_inference.model_patcher import CoreModelPatcher
+    
+        architecture = "film" if kind == "film" else "rife"
+        expected = _reference_state(architecture)
+        stored = expected
+        if kind == "raw-rife":
+            stored = {
+                "module." + key.replace("blocks.", "block"): value for key, value in expected.items()
+            }
+            stored["module.teacher.discarded"] = torch.tensor([73.0])
+            stored["module.caltime.discarded"] = torch.tensor([-19.0])
+        path = tmp_path / "interpolation.safetensors"
+        save_file(stored, path)
+        digest = digest_file(path)
+        asset = AssetRef(digest, path.name, path.stat().st_size, resolver=_Resolver(path))
+        result = FrameInterpolationModelLoader.execute(model_name=asset)["INTERP_MODEL"]
+        assert isinstance(result, CoreModelPatcher)
+        assert not result.model.training
+        assert result.model.get_dtype() == torch.float32
+        actual = result.model.state_dict()
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+        with (
+            np.load(_FIXTURES / "outputs.npz") as fixture,
+            torch.inference_mode(),
+            torch.backends.mkldnn.flags(enabled=mkldnn_enabled),
+        ):
+            images = torch.from_numpy(fixture["images"])
+            output = result.model(images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375)
+            if kind == "film":
+                # Float32 convolution accumulation varies across CPU backends. Compare the
+                # independent fixed-source model on this backend, retaining bit equality.
+>               reference = _reference_film(expected)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+packages\dinkster-nodes-video\tests\test_interpolation_loader_torch.py:110: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+state = {'extract.extract_sublevels.convs.0.0.conv.weight': tensor([[[[-2.6877e-03,  1.7999e-03, -9.4746e-04],
+          [-2.3...  3.3407e-03, -2.1672e-05,  9.2346e-04,  6.1926e-04,
+        -9.3543e-04,  5.9206e-03,  1.2177e-03, -2.1534e-03]), ...}
+
+    def _reference_film(state: dict[str, torch.Tensor]) -> Any:
+        metadata = json.loads((_FIXTURES / "reference.json").read_text())
+        # Keep the archived numerical fixture intact even though FILM now uses a runtime oracle.
+        assert hashlib.sha256((_FIXTURES / "outputs.npz").read_bytes()).hexdigest() == (
+            "776e1d72ebff058a994eb8682a6242809bdd6030c472bd4028eadec8bd370e52"
+        )
+        path = _FIXTURES / "film_net.py.txt"
+        source = path.read_bytes()
+>       assert hashlib.sha256(source).hexdigest() == metadata["models"]["film"]["source_sha256"]
+E       AssertionError: assert '5778ec1b687f...1112d2f142ff5' == 'e4efa6666846...184bc037c4ab1'
+E         
+E         - e4efa6666846cecb5dc83cb4668410b37b6c4ffae6b08e48b74184bc037c4ab1
+E         + 5778ec1b687f7201e2d7fdd454b3ce3ad12227e45a1cf81f1261112d2f142ff5
+
+packages\dinkster-nodes-video\tests\test_interpolation_loader_torch.py:40: AssertionError
+______ test_real_checkpoint_loads_exact_weights_and_configuration[rife] _______
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_real_checkpoint_loads_exa2')
+kind = 'rife', mkldnn_enabled = True
+
+    @pytest.mark.parametrize(
+        ("kind", "mkldnn_enabled"),
+        (("film", True), ("film", False), ("rife", True), ("raw-rife", True)),
+        ids=("film", "film-native", "rife", "raw-rife"),
+    )
+    def test_real_checkpoint_loads_exact_weights_and_configuration(
+        tmp_path: Path, kind: str, mkldnn_enabled: bool
+    ) -> None:
+        initialize_inference_process()
+        from dinkster_inference.model_patcher import CoreModelPatcher
+    
+        architecture = "film" if kind == "film" else "rife"
+        expected = _reference_state(architecture)
+        stored = expected
+        if kind == "raw-rife":
+            stored = {
+                "module." + key.replace("blocks.", "block"): value for key, value in expected.items()
+            }
+            stored["module.teacher.discarded"] = torch.tensor([73.0])
+            stored["module.caltime.discarded"] = torch.tensor([-19.0])
+        path = tmp_path / "interpolation.safetensors"
+        save_file(stored, path)
+        digest = digest_file(path)
+        asset = AssetRef(digest, path.name, path.stat().st_size, resolver=_Resolver(path))
+        result = FrameInterpolationModelLoader.execute(model_name=asset)["INTERP_MODEL"]
+        assert isinstance(result, CoreModelPatcher)
+        assert not result.model.training
+        assert result.model.get_dtype() == torch.float32
+        actual = result.model.state_dict()
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+        with (
+            np.load(_FIXTURES / "outputs.npz") as fixture,
+            torch.inference_mode(),
+            torch.backends.mkldnn.flags(enabled=mkldnn_enabled),
+        ):
+            images = torch.from_numpy(fixture["images"])
+            output = result.model(images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375)
+            if kind == "film":
+                # Float32 convolution accumulation varies across CPU backends. Compare the
+                # independent fixed-source model on this backend, retaining bit equality.
+                reference = _reference_film(expected)
+                expected_output = reference(
+                    images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375
+                )
+            else:
+                expected_output = torch.from_numpy(fixture[architecture])
+>           torch.testing.assert_close(output, expected_output, rtol=0, atol=0)
+E           AssertionError: Tensor-likes are not equal!
+E           
+E           Mismatched elements: 4470 / 12288 (36.4%)
+E           Greatest absolute difference: 8.940696716308594e-08 at index (0, 1, 53, 63)
+E           Greatest relative difference: 3.544884918937896e-07 at index (0, 1, 0, 10)
+
+packages\dinkster-nodes-video\tests\test_interpolation_loader_torch.py:116: AssertionError
+____ test_real_checkpoint_loads_exact_weights_and_configuration[raw-rife] _____
+
+tmp_path = WindowsPath('C:/Users/kosin/AppData/Local/Temp/pytest-of-kosin/pytest-1084/test_real_checkpoint_loads_exa3')
+kind = 'raw-rife', mkldnn_enabled = True
+
+    @pytest.mark.parametrize(
+        ("kind", "mkldnn_enabled"),
+        (("film", True), ("film", False), ("rife", True), ("raw-rife", True)),
+        ids=("film", "film-native", "rife", "raw-rife"),
+    )
+    def test_real_checkpoint_loads_exact_weights_and_configuration(
+        tmp_path: Path, kind: str, mkldnn_enabled: bool
+    ) -> None:
+        initialize_inference_process()
+        from dinkster_inference.model_patcher import CoreModelPatcher
+    
+        architecture = "film" if kind == "film" else "rife"
+        expected = _reference_state(architecture)
+        stored = expected
+        if kind == "raw-rife":
+            stored = {
+                "module." + key.replace("blocks.", "block"): value for key, value in expected.items()
+            }
+            stored["module.teacher.discarded"] = torch.tensor([73.0])
+            stored["module.caltime.discarded"] = torch.tensor([-19.0])
+        path = tmp_path / "interpolation.safetensors"
+        save_file(stored, path)
+        digest = digest_file(path)
+        asset = AssetRef(digest, path.name, path.stat().st_size, resolver=_Resolver(path))
+        result = FrameInterpolationModelLoader.execute(model_name=asset)["INTERP_MODEL"]
+        assert isinstance(result, CoreModelPatcher)
+        assert not result.model.training
+        assert result.model.get_dtype() == torch.float32
+        actual = result.model.state_dict()
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+        with (
+            np.load(_FIXTURES / "outputs.npz") as fixture,
+            torch.inference_mode(),
+            torch.backends.mkldnn.flags(enabled=mkldnn_enabled),
+        ):
+            images = torch.from_numpy(fixture["images"])
+            output = result.model(images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375)
+            if kind == "film":
+                # Float32 convolution accumulation varies across CPU backends. Compare the
+                # independent fixed-source model on this backend, retaining bit equality.
+                reference = _reference_film(expected)
+                expected_output = reference(
+                    images[:1].movedim(-1, 1), images[1:2].movedim(-1, 1), timestep=0.375
+                )
+            else:
+                expected_output = torch.from_numpy(fixture[architecture])
+>           torch.testing.assert_close(output, expected_output, rtol=0, atol=0)
+E           AssertionError: Tensor-likes are not equal!
+E           
+E           Mismatched elements: 4470 / 12288 (36.4%)
+E           Greatest absolute difference: 8.940696716308594e-08 at index (0, 1, 53, 63)
+E           Greatest relative difference: 3.544884918937896e-07 at index (0, 1, 0, 10)
+
+packages\dinkster-nodes-video\tests\test_interpolation_loader_torch.py:116: AssertionError
+============================== warnings summary ===============================
+packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[film]
+packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[film-native]
+packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[rife]
+packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[raw-rife]
+  C:\Users\kosin\comfy-vibe-station\lanes\minimax-reference-pruning-2374\dinkster-nodes\.venv\Lib\site-packages\torch\backends\mkldnn\__init__.py:96: UserWarning: TF32 acceleration on top of oneDNN is available for Intel GPUs. The current Torch version does not have Intel GPU Support. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\Context.cpp:299.)
+    torch._C._set_onednn_allow_tf32(_allow_tf32)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_protected_publication.py::test_protected_main_push[coupled-recovery]
+FAILED tests/test_protected_publication.py::test_protected_main_push[independent-conflict]
+FAILED packages/dinkster-nodes-image/tests/test_image_files.py::test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels
+FAILED packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[film]
+FAILED packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[film-native]
+FAILED packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[rife]
+FAILED packages/dinkster-nodes-video/tests/test_interpolation_loader_torch.py::test_real_checkpoint_loads_exact_weights_and_configuration[raw-rife]
+7 failed, 4 warnings in 13.03s
+pytest_exit=1
