@@ -82,7 +82,14 @@ def test_device_routing_required_inputs_and_cold_discovery() -> None:
     expected = {
         "dinkster.models.multi_gpu_work_units": ("model", "max_gpus"),
         "dinkster.models.select_model_device": ("model", "device"),
-        "dinkster.models.select_clip_device": ("clip", "device"),
+        "dinkster.models.select_clip_device": (
+            "clip",
+            "strategy",
+            "device",
+            "policy",
+            "gpu_count",
+            "max_gpus",
+        ),
         "dinkster.models.select_vae_device": ("vae", "device"),
     }
     assert {node.schema().node_type for node in DEVICE_ROUTING_NODES} == set(expected)
@@ -104,6 +111,10 @@ def test_disabled_device_hints_pass_through_without_loading_a_backend(
     assert device_routing.SelectModelDevice.execute(model=value, device="gpu:1")["MODEL"] is value
     assert device_routing.SelectCLIPDevice.execute(clip=value, device="cpu")["CLIP"] is value
     assert device_routing.SelectVAEDevice.execute(vae=value, device="gpu:1")["VAE"] is value
+    with pytest.raises(ValueError, match="disabled"):
+        device_routing.ExecutionPreferences.execute(model=value, strategy="ring", policy="require")
+    with pytest.raises(ValueError, match="disabled"):
+        device_routing.SelectCLIPDevice.execute(clip=value, strategy="tp", gpu_count="exact")
 
 
 def test_attention_schema_discovery_never_requests_torch_or_inference() -> None:
