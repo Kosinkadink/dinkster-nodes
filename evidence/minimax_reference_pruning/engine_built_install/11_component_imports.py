@@ -8,7 +8,6 @@ as one os.pathsep-joined line for PYTHONPATH and the result of each import.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
