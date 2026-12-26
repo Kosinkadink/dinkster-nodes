@@ -9,6 +9,7 @@ from dinkster_api.v1 import (
     MODEL_PATCH_TYPE,
     MODEL_TYPE,
     VAE_TYPE,
+    VIDEO_TYPE,
     TypeRegistry,
     comfy_resident_meta,
     default_pool,
@@ -17,6 +18,7 @@ from dinkster_api.v1 import (
     register_audio_value_type,
     register_media_types,
     register_resident_type,
+    register_video_value_type,
     resolver_from_env,
 )
 from dinkster_inference_wire.conditioning_wire import register_conditioning_type
@@ -74,6 +76,8 @@ def register_types(registry: TypeRegistry) -> None:
         register_asset_type(registry, resolver_from_env())
     if AUDIO_TYPE not in registry:
         register_audio_value_type(registry, AUDIO_TYPE, resolver_from_env())
+    if VIDEO_TYPE not in registry:
+        register_video_value_type(registry, VIDEO_TYPE, resolver_from_env())
     if CONDITIONING_TYPE not in registry:
         register_conditioning_type(registry, resident_table=default_pool())
     for type_id in (CLIP_TYPE, MODEL_TYPE, MODEL_PATCH_TYPE, VAE_TYPE, LATENT_UPSCALE_MODEL_TYPE):
