@@ -47,7 +47,9 @@ def build_locks(
         raise ValueError("pack locks require a published Dinkster engine")
     validate_dependency_base(engine.get("dependencies", {}).get(variant), base)
     system = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}[platform.system()]
-    if base["platform"]["os"] != system:
+    machine = platform.machine().lower()
+    arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
+    if base["platform"] != {"os": system, "arch": arch}:
         raise ValueError("pack locks must be resolved on the selected base's native host")
     if output.exists():
         raise ValueError("pack lock output must be a new directory")

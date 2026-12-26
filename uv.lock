@@ -1171,7 +1171,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-image"
-version = "0.0.44"
+version = "0.0.45"
 source = { editable = "packages/dinkster-nodes-image" }
 dependencies = [
     { name = "av" },
@@ -1200,7 +1200,8 @@ requires-dist = [
     { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
     { name = "kornia" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-contrib-python-headless", specifier = ">=5.0,<5.1" },
+    { name = "opencv-contrib-python-headless", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'", specifier = ">=5.0,<5.1" },
+    { name = "opencv-contrib-python-headless", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'", specifier = ">=5.0,<5.2" },
     { name = "pillow", specifier = ">=11.3" },
     { name = "pyopengl", specifier = ">=3.1.8,<4" },
     { name = "scipy" },
