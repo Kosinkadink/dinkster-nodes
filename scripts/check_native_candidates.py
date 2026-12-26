@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from dinkster_registry import Lockfile
+from dinkster_supervisor.environment_artifacts import validate_manifest
 from dinkster_supervisor.environment_state import content_digest
 
 from scripts.build_official_packs import build
@@ -55,7 +56,10 @@ def native_candidates(
         variant = json.loads(manifest.read_bytes())["variant"]
         return native_evidence(variant, sources / "official-packs.lock", locks)
 
-    return run_groups(root, before, output, resolve, first=first)
+    engine = validate_manifest(
+        (release / "release-manifest.json").read_bytes(), engine_identity, None
+    )
+    return run_groups(root, before, output, resolve, first=first, engine=engine)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ dinkster-supervisor = { url = "https://github.com/Kosinkadink/Dinkster/releases/
 
 # Registry publication requires an indexed engine release, not just wheels.
 [tool.dinkster.published]
-dinkster = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster-0.0.24-py3-none-any.whl" }
+engine-release = "sha256:f4ba1777bbc20e6f133d05bfa1d06f92ed7b39d21db60843007952c4c24408ff"
 dinkster-api = { url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.24/dinkster_api-0.0.24-py3-none-any.whl" }
 
 [tool.uv.workspace]

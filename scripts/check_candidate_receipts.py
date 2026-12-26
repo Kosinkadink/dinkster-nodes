@@ -13,7 +13,7 @@ from dinkster_workers.provision import ProvisionError
 
 from scripts.check_native_candidates import native_evidence
 from scripts.publish_official_packs import publish_official_packs
-from scripts.select_official_packs import PublicationPlan, candidate_groups
+from scripts.select_official_packs import PublicationPlan, UnmetRequirement, candidate_groups
 
 
 def _read(path: Path):
@@ -95,11 +95,12 @@ def check_receipts(root: Path, before: str, inputs: Path, native: Path, gates: P
         receipt = {"releases": releases, "eligible": [], "errors": errors}
         receipts.append(receipt)
         try:
-            plan = catalog.plan(None if catalog.shared else key)
-        except ValueError as exc:
+            plan = catalog.plan(None if catalog.shared else key, engine=engine)
+        except UnmetRequirement as exc:
             if all(
                 row.get("error") == str(exc) and "validation" not in row for row in rows.values()
             ):
+                receipt["unmetRequirement"] = str(exc)
                 continue
             raise
         if any(row.get("validation") != list(plan.validation) for row in rows.values()):

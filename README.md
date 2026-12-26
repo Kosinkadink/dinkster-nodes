@@ -3,9 +3,11 @@
 First-party Dinkster node packs and their shared helper library. The development
 lock installs matching engine, API and supervisor release wheels. The engine's
 `dinkster[inference]` extra selects the inference version for CI. When updating
-the published engine URLs, run `uv lock` and commit the result. Publication
-checks every engine variant against the locked inference wheel and the
-platform wheels for Kitchen and AIMDO before building packs.
+the development URLs, run `uv lock` and commit the result. Package-only test
+wheels do not select a managed release. Set `tool.dinkster.published.engine-release`
+to the SHA256 identity of one indexed engine manifest. That manifest pins the
+admission artifacts, including each variant's inference, Kitchen and AIMDO wheels.
+The `dinkster-api` URL in the same table is for upstream proposal provenance.
 
 ## Development
 
@@ -116,12 +118,18 @@ the exit status nonzero but preserves eligible names in independent groups.
 Failed shared checks or incomplete or inconsistent evidence invalidate the
 whole report. This tool does not authenticate its inputs or authorize releases.
 
-`scripts.protected_publication.publish_main` is dormant. No workflow, CLI or
-credential is wired to it. Its integration contract is limited to ordinary
-protected `main` pushes in this repository. A trusted workflow must pass direct
-job results and outputs (`needs`), never a copy from a checkout or artifact.
-The digest binds inputs;
-only the protected workflow can establish who ran the checks.
+`stable-review` is an inspection job, not a writer. With no
+`STABLE_REVIEW_ALLOWANCE` repository variable, ordinary pushes only run stock
+checks. A nonempty reviewed allowance enables comparison on an ordinary
+protected `main` push. The hosted comparison accepts no credential or journal
+and requires the exact proposal. It never derives approval from its own output.
+Manual runs, snapshots, other branches and pull requests cannot run it.
+
+`scripts.stable_jobs` takes each platform conclusion and JSON `proof` directly
+from `needs`. Only unoccupied admission jobs may be skipped. Re-run the whole
+workflow after a failed check: a partial retry mixes attempts and must fail.
+Native failures stay red even when a separate group can be inspected. The
+probe index uses the retained installation so a held candidate cannot poison it.
 
 Each job emits the three strings from `job_proof(job, *digests, packs=...,
 conflict=...)` after checking the indicated inputs. Use `qualification_digest`
@@ -162,9 +170,27 @@ every matrix job before emitting `outputs.outcome`: `complete` on success or
 packs. Any other failure, missing proof or failed shared check stops all writes.
 Keep the aggregate red when the result contains `failed: true`.
 
-Every writer, including manual and snapshot paths, must hold `publication_writer`
-from preflight through ACTIVE readback inside the existing concurrency group.
-Use one operator-controlled POSIX journal with a `registry` file naming the
+Keep Actions hosted and submission disabled. The hosted comparison cannot
+authorize a write or clear an intent. A public version lookup returns 404 for
+both a missing release and a private candidate. Candidate status requires the
+ID returned by submission. If that response is lost, posting identical bytes
+after rejection creates another candidate. Never retry on a 404.
+
+For a sole hosted writer, keep the `official-pack-publication` concurrency
+group and move the durable guard into Registry before enabling submission.
+The existing PostgreSQL store can enforce one outstanding publisher intent.
+Reserve it before submission, binding the exact allowance, bundle digest,
+push, run and attempt. Preserve the original bundle and direct evidence in
+private storage. Link the candidate ID to the intent in the same transaction
+that queues it. An authenticated lookup by intent must recover that ID even
+after rejection. Require exact ACTIVE API and static readback before closing
+the intent; stop for operator review on ambiguity. These operations are not
+available in the current API. Keep database and object-store access confined
+to Registry. Short-lived CI artifacts cannot provide recovery.
+
+The existing `publish_main` implementation still requires `publication_writer`
+from preflight through ACTIVE readback. It uses an operator-controlled POSIX
+journal with a `registry` file naming the
 endpoint, coherent exclusive mkdir/create, atomic rename and durable file and
 directory fsync. Never initialize it on a runner. A stale `publishing` guard
 requires operator review. Only the reconciling publisher may enter with an
@@ -193,7 +219,11 @@ disabled on rollback: restoring the old workflow also restores its writer.
 Publication preparation requires every declared pack dependency to have a
 matching version in the prepared source set. A partial `--pack` selection must
 include its providers; the normal full-catalog workflow supplies them together.
-Every pack must also admit the pinned published engine.
+Every pack must also admit the pinned published engine. For an independent
+Stable review, prepare compatible sources and report unmet requirements on
+the affected groups. Native jobs and the reviewer evaluate the same committed
+provider graph and target manifest. Every variant must agree on the rejection.
+Shared changes still require the entire catalog to pass.
 
 This repository is the only publisher of these packs. The engine does not
 publish them; the two repositories must never publish the same pack name

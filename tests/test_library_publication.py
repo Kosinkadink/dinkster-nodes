@@ -15,7 +15,12 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
     from dinkster_workers.manifest import ManifestError
 
     from scripts import check_release_candidates as routing
-    from scripts.select_official_packs import publication_plan, publication_selection
+    from scripts.select_official_packs import (
+        UnmetRequirement,
+        candidate_groups,
+        publication_plan,
+        publication_selection,
+    )
 
     def git(*args: str) -> str:
         return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
@@ -142,12 +147,36 @@ def test_release_roots_are_distinct_from_installed_validation_inputs(
         route("ambiguous")
     assert not checked
 
+    manifest.write_text(original)
+    helper = tmp_path / "packages/helpers"
+    helper.mkdir()
+    (helper / "pyproject.toml").write_text(
+        '[project]\nname = "helpers"\nversion = "1.0"\ndependencies = ["dinkster-api>=0.4"]\n'
+        '[tool.dinkster]\nofficial-library = true\nengine = ">=0.3"\n'
+    )
+    pack("image", "1.1", 'helpers = ">=1"')
+    snapshot()
+    catalog = candidate_groups(tmp_path, base)
+    target = {"version": "0.3", "artifacts": [{"name": "dinkster_api-0.4-py3-none-any.whl"}]}
+    for name in ("helpers", "video"):
+        assert "helpers" in catalog.providers({name}, target)
+        with pytest.raises(UnmetRequirement, match="helpers@1.0 declares engine"):
+            catalog.providers({name}, dict(target, version="0.2"))
+        with pytest.raises(UnmetRequirement, match="helpers requires dinkster-api"):
+            catalog.providers(
+                {name},
+                dict(
+                    target, version="0.5", artifacts=[{"name": "dinkster_api-0.3-py3-none-any.whl"}]
+                ),
+            )
+    assert catalog.providers({"broken"}, dict(target, version="0.2")) == ("broken",)
+
 
 @pytest.mark.parametrize("version", ["0.0.7.dev1053", "0.0.7", "0.0.7.dev4+g" + "a" * 40])
 def test_published_engine_uses_indexed_provenance_not_a_local_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
-    from scripts.prepare_official_publication import published_engine
+    from scripts.prepare_official_publication import publication_target, published_engine
 
     payload = b"verified engine constraints\n"
     manifest = {
@@ -175,18 +204,26 @@ def test_published_engine_uses_indexed_provenance_not_a_local_version(
         return json.dumps([row]).encode() if path == "engine/index.json" else data
 
     def artifact(mirrors, filename, destination, digest, size):
+        assert mirrors == (f"https://github.com/Kosinkadink/Dinkster/releases/download/{tag}",)
         assert hashlib.sha256(payload).hexdigest() == digest
         assert len(payload) == size
         destination.write_bytes(payload)
 
     monkeypatch.setattr("scripts.prepare_official_publication.read_metadata", metadata)
     monkeypatch.setattr("scripts.prepare_official_publication.fetch_artifact", artifact)
-    assert published_engine(tmp_path, tag) == manifest
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.uv.sources]\ndinkster = { url = "https://example.org/package-only.whl" }\n'
+        f'[tool.dinkster.published]\nengine-release = "sha256:{sha}"\n'
+    )
+    target = publication_target(tmp_path)
+    with pytest.raises(ValueError, match="pinned digest"):
+        published_engine(tmp_path, "sha256:" + "0" * 64)
+    assert published_engine(tmp_path, target) == manifest
     assert (tmp_path / "engine/constraints.txt").read_bytes() == payload
     assert (tmp_path / "engine/release-manifest.json").read_bytes() == data
     row["commit"] = "b" * 40
     with pytest.raises(ValueError, match="published engine identity mismatch"):
-        published_engine(tmp_path, tag)
+        published_engine(tmp_path, target)
 
 
 def _engine_and_base(tmp_path: Path) -> tuple[Path, Path]:
@@ -261,6 +298,8 @@ def test_receipts_keep_independent_success_but_reject_incomplete_evidence(
         False,
         dict.fromkeys([CONSUMER, HELPER, other], "0.0.1"),
         {CONSUMER: [PackDependency(HELPER, ">=0.0.1")], HELPER: [], other: []},
+        {},
+        {},
     )
     monkeypatch.setattr(receipts, "candidate_groups", lambda *_: catalog)
     engine, bases = _engine_and_base(tmp_path)
@@ -572,7 +611,7 @@ def test_publication_stops_before_later_packs_when_activation_fails(
             )
         ).record_json()
     )
-    PackLock(independent, "linux-cpu", ">=3.12", (), (), ()).write(
+    PackLock(independent, "linux-cpu", ">=3.12", (), (), (), engine=">=0.0.2").write(
         fixture / "locks" / f"{independent}-0.0.1-linux-cpu.pack-lock.json"
     )
     submissions = []

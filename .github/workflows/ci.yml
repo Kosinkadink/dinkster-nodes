@@ -19,8 +19,10 @@ jobs:
     timeout-minutes: 10
     outputs:
       publication_inputs_changed: ${{ steps.changes.outputs.publication_inputs_changed }}
+      proof: ${{ steps.stable.outputs.proof }}
     steps:
-      - uses: actions/checkout@v5
+      - &checkout
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -58,7 +60,8 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"publication_inputs_changed={'true' if changed else 'false'}\n")
           PY
-      - uses: astral-sh/setup-uv@v7
+      - &uv
+        uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
           activate-environment: true
@@ -69,6 +72,14 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pyright
       - run: uv run --no-sync pyright --pythonplatform Windows
+      - &prove
+        id: stable
+        if: &review-push >-
+          github.repository == 'Kosinkadink/dinkster-nodes' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && github.ref_protected &&
+          !github.event.created && !github.event.deleted && !github.event.forced &&
+          vars.STABLE_REVIEW_ALLOWANCE != ''
+        run: uv run --no-sync python -m scripts.stable_jobs
 
   published-inputs:
     name: Verified published sources
@@ -90,6 +101,7 @@ jobs:
       publication: ${{ steps.inputs.outputs.publication }}
       publication_minutes: ${{ steps.inputs.outputs.publication_minutes }}
       publication_job_minutes: ${{ steps.inputs.outputs.publication_job_minutes }}
+      proof: ${{ steps.stable.outputs.proof }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -114,6 +126,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          REVIEW_BEFORE: ${{ needs.checks.outputs.proof != '' && github.event.before || '' }}
         run: |
           uv run --no-sync python - <<'PY'
           import json
@@ -130,7 +143,8 @@ jobs:
               raise ValueError("admission requires official sources")
           snapshot = os.environ["GITHUB_REF"].startswith("refs/tags/packs-node-declaration-snapshot-")
           declaration = snapshot or os.environ.get("GITHUB_BASE_REF") == "feature/node-declaration"
-          rows = prepare_inputs(root, output, list(packs), defaults_only=declaration)
+          rows = prepare_inputs(root, output, list(packs), defaults_only=declaration,
+                                review_before=os.environ["REVIEW_BEFORE"] or None)
           admitted = {
               pack.pack for pack in Lockfile.from_record_json(
                   (output / "sources/official-packs.lock").read_text()
@@ -162,6 +176,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+      - *prove
 
   native-pack-locks:
     name: Published runtime dependency locks (${{ matrix.variant }})
@@ -172,7 +187,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.published-inputs.outputs.matrix) }}
     steps:
-      - name: Expose Git Bash on Windows
+      - &git-bash
+        name: Expose Git Bash on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -303,7 +319,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.admission-prepare.outputs.groups) }}
-    env:
+    env: &admission-env
       ATEN_CPU_CAPABILITY: avx2
       ONEDNN_MAX_CPU_ISA: AVX2
       CUDA_VISIBLE_DEVICES: ""
@@ -372,7 +388,10 @@ jobs:
     needs: published-inputs
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs: &proof
+      proof: ${{ steps.stable.outputs.proof }}
     steps:
+      - *checkout
       - name: Check out the pinned registry service
         uses: actions/checkout@v5
         with:
@@ -401,6 +420,13 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
+      - *uv
+      - if: *review-push
+        run: |
+          uv sync --locked --all-packages
+          mkdir -p stable-bundle/disposable-registry-image
+          mv disposable-images.tar stable-bundle/disposable-registry-image/
+      - *prove
 
   disposable-probe-inputs:
     name: Stage isolated publisher dependencies and controls
@@ -577,26 +603,23 @@ jobs:
           test "$CONTROLS" = success
           test "$CANDIDATES" = success
 
-  native-publication-contracts:
-    name: Publication runtime contracts (${{ matrix.os }})
+  native-publication-contracts-windows-latest:
+    name: Publication runtime contracts (windows-latest)
     needs: checks
-    if: >-
+    if: &contracts >-
       github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.checks.outputs.publication_inputs_changed == 'true')
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    env:
+    outputs: *proof
+    env: &contract-env
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
-    steps:
+    steps: &contract-steps
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -611,36 +634,32 @@ jobs:
         run: >-
           uv run --no-sync pytest -q tests/test_library_publication.py
           tests/test_default_pack_admission.py tests/test_admission_libraries.py --timeout=180
+      - *prove
 
-  tests:
-    name: CPU ${{ matrix.suite }} tests (${{ matrix.shard }}/2)
+  native-publication-contracts-macos-latest:
+    name: Publication runtime contracts (macos-latest)
+    needs: checks
+    if: *contracts
+    runs-on: macos-latest
+    timeout-minutes: 15
+    outputs: *proof
+    env: *contract-env
+    steps: *contract-steps
+
+  tests-root-1:
+    name: CPU root tests (1/2)
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: root
-            shard: 1
-            renderer: true
-          - suite: root
-            shard: 2
-            renderer: false
-          - suite: packages
-            shard: 1
-            renderer: false
-          - suite: packages
-            shard: 2
-            renderer: false
-    env:
+    outputs: *proof
+    env: &test-env
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
       LIBGL_ALWAYS_SOFTWARE: "1"
       PYOPENGL_PLATFORM: egl
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -652,7 +671,7 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
       - name: Install the CPU software shader renderer
-        if: matrix.renderer
+        if: github.job == 'tests-root-1'
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
             -o Acquire::https::Timeout=30 update
@@ -662,13 +681,294 @@ jobs:
           lvp=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -n "$lvp"
           echo "VK_ICD_FILENAMES=$lvp" >> "$GITHUB_ENV"
-      - name: Run root tests
-        if: matrix.suite == 'root'
-        run: >-
-          uv run --no-sync pytest -q tests --timeout=180
-          -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/2
-      - name: Run package tests in a single pytest process
-        if: matrix.suite == 'packages'
-        run: >-
-          uv run --no-sync pytest -q packages/dinkster-nodes-*/tests --timeout=180
-          -p tools.pytest_file_shard --file-shard ${{ matrix.shard }}/2
+      - name: Run the assigned test shard
+        run: |
+          case "$GITHUB_JOB" in
+            tests-root-*) set -- tests ;;
+            tests-packages-*) set -- packages/dinkster-nodes-*/tests ;;
+            *) exit 1 ;;
+          esac
+          uv run --no-sync pytest -q "$@" --timeout=180 \
+            -p tools.pytest_file_shard --file-shard "${GITHUB_JOB##*-}/2"
+      - *prove
+
+  tests-root-2:
+    name: CPU root tests (2/2)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *proof
+    env: *test-env
+    steps: *test-steps
+
+  tests-packages-1:
+    name: CPU packages tests (1/2)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *proof
+    env: *test-env
+    steps: *test-steps
+
+  tests-packages-2:
+    name: CPU packages tests (2/2)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs: *proof
+    env: *test-env
+    steps: *test-steps
+
+  # Matrix jobs expose a combined result. Give every native variant its own
+  # conclusion so a known conflict cannot mask a different shard's failure.
+  native-pack-locks-linux-cpu: &linux-native
+    needs: published-inputs
+    if: *review-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: &native-proof
+      proof: ${{ steps.upload.outcome == 'success' && steps.stable.outputs.proof || '' }}
+    steps: &native-steps
+      - *git-bash
+      - *checkout
+      - &inputs
+        uses: actions/download-artifact@v7
+        with:
+          name: verified-admission-inputs
+          path: stable-bundle/inputs
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.12.8"
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv sync --locked --all-packages
+      - *prove
+      - id: upload
+        uses: actions/upload-artifact@v6
+        with:
+          name: stable-native-${{ github.run_attempt }}-${{ github.job }}
+          path: stable-bundle/native
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Preserve isolated resolver failures in the job conclusion
+        if: fromJSON(steps.stable.outputs.proof).outcome == 'dependency-conflict'
+        run: exit 1
+
+  native-pack-locks-linux-amd: *linux-native
+  native-pack-locks-linux-intel: *linux-native
+  native-pack-locks-linux-nvidia: *linux-native
+  native-pack-locks-mac-arm64:
+    needs: published-inputs
+    if: *review-push
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs: *native-proof
+    steps: *native-steps
+  native-pack-locks-win-cpu: &windows-native
+    needs: published-inputs
+    if: *review-push
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs: *native-proof
+    steps: *native-steps
+  native-pack-locks-win-amd: *windows-native
+  native-pack-locks-win-intel: *windows-native
+  native-pack-locks-win-nvidia: *windows-native
+  native-pack-locks-win-nvidia-cu126: *windows-native
+
+  stable-disposable-probe-inputs:
+    needs:
+      - published-inputs
+      - disposable-registry-image
+      - native-pack-locks-linux-cpu
+      - native-pack-locks-linux-amd
+      - native-pack-locks-linux-intel
+      - native-pack-locks-linux-nvidia
+      - native-pack-locks-mac-arm64
+      - native-pack-locks-win-cpu
+      - native-pack-locks-win-amd
+      - native-pack-locks-win-intel
+      - native-pack-locks-win-nvidia
+      - native-pack-locks-win-nvidia-cu126
+    if: >-
+      !cancelled() && needs.published-inputs.outputs.proof != '' &&
+      needs.disposable-registry-image.result == 'success' && !contains(needs.*.result, 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    steps:
+      - *checkout
+      - *inputs
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: stable-native-${{ github.run_attempt }}-*
+          path: stable-bundle/native
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: disposable-registry-images
+          path: stable-bundle/disposable-registry-image
+      - *uv
+      - run: uv sync --locked --all-packages
+      - *prove
+      - uses: actions/upload-artifact@v6
+        with:
+          name: stable-bundle-${{ github.run_attempt }}
+          path: stable-bundle
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  stable-admission-prepare:
+    needs: stable-disposable-probe-inputs
+    if: ${{ !cancelled() && needs.stable-disposable-probe-inputs.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      count: ${{ steps.stable.outputs.count }}
+      proof: ${{ steps.stable.outputs.proof }}
+    steps:
+      - *checkout
+      - &bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: stable-bundle-${{ github.run_attempt }}
+          path: stable-bundle
+      - *uv
+      - run: uv sync --locked --all-packages
+      - *prove
+
+  stable-disposable-publication:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *contract-env
+    steps:
+      - *checkout
+      - *bundle
+      - *uv
+      - run: uv sync --locked --all-packages
+      - run: docker load --input stable-bundle/disposable-registry-image/disposable-images.tar
+      - *prove
+
+  admission-1:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: &admit
+      - *checkout
+      - *bundle
+      - *uv
+      - run: uv sync --locked --all-packages
+      - run: bash scripts/setup_probe_jail.sh
+      - run: |
+          sudo apt-get install -y --no-install-recommends libegl1 libgles2 libvulkan1 mesa-vulkan-drivers
+          lvp=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -n "$lvp"
+          echo "VK_ICD_FILENAMES=$lvp" >> "$GITHUB_ENV"
+      - *prove
+  admission-2:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 2 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: *admit
+  admission-3:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 3 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: *admit
+  admission-4:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 4 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: *admit
+  admission-5:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 5 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: *admit
+  admission-6:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 6 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: *admit
+  admission-7:
+    needs: stable-admission-prepare
+    if: ${{ !cancelled() && needs.stable-admission-prepare.outputs.count >= 7 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs: *proof
+    env: *admission-env
+    steps: *admit
+
+  stable-review:
+    needs:
+      - checks
+      - tests-root-1
+      - tests-root-2
+      - tests-packages-1
+      - tests-packages-2
+      - native-publication-contracts-windows-latest
+      - native-publication-contracts-macos-latest
+      - published-inputs
+      - disposable-registry-image
+      - native-pack-locks-linux-cpu
+      - native-pack-locks-linux-amd
+      - native-pack-locks-linux-intel
+      - native-pack-locks-linux-nvidia
+      - native-pack-locks-mac-arm64
+      - native-pack-locks-win-cpu
+      - native-pack-locks-win-amd
+      - native-pack-locks-win-intel
+      - native-pack-locks-win-nvidia
+      - native-pack-locks-win-nvidia-cu126
+      - stable-disposable-probe-inputs
+      - stable-admission-prepare
+      - stable-disposable-publication
+      - admission-1
+      - admission-2
+      - admission-3
+      - admission-4
+      - admission-5
+      - admission-6
+      - admission-7
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && needs.checks.outputs.proof != '' && vars.STABLE_REVIEW_ALLOWANCE != ''
+    concurrency:
+      group: official-pack-publication
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *bundle
+      - *uv
+      - run: uv sync --locked --all-packages
+      - name: Inspect only the exact reviewed selection without credentials
+        env:
+          DIRECT_JOBS: ${{ toJSON(needs) }}
+          REVIEWED_ALLOWANCE: ${{ vars.STABLE_REVIEW_ALLOWANCE }}
+        run: uv run --no-sync python -m scripts.stable_jobs
