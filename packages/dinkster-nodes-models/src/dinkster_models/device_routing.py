@@ -248,6 +248,7 @@ class ExecutionPreferences(Node):
         manual = "strategy == 'weights' and gpu_count == 'exact' and placement == 'manual'"
         return NodeSchema(
             node_type="dinkster.models.execution_preferences",
+            editor_role="execution.strategy",
             display_name="Execution Preferences",
             category="model",
             description="Choose how the sampler runs this branch and whether it may fall back.",
@@ -405,6 +406,7 @@ class MultiGPUWorkUnits(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.multi_gpu_work_units",
+                editor_role="execution.strategy",
                 display_name="Multi-GPU CFG Split",
                 description="Prefer up to this many GPUs when the worker can split the work.",
                 category="advanced/multigpu",
@@ -435,6 +437,7 @@ class SelectModelDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_model_device",
+                editor_role="execution.placement",
                 display_name="Select Model Device",
                 category="advanced/multigpu",
                 body=(
@@ -479,6 +482,7 @@ class SelectCLIPDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_clip_device",
+                editor_role="execution.placement",
                 display_name="Select CLIP Device",
                 category="advanced/multigpu",
                 body=(
@@ -556,6 +560,7 @@ class SelectVAEDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_vae_device",
+                editor_role="execution.placement",
                 display_name="Select VAE Device",
                 category="advanced/multigpu",
                 body=(
