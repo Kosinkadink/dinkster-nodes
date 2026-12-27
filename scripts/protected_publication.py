@@ -34,7 +34,7 @@ from dinkster.registries import (
 from scripts.check_candidate_receipts import _read, check_receipts
 from scripts.check_default_pack_admission import admission_groups
 from scripts.prepare_official_publication import publication_target
-from scripts.publish_official_packs import _wait_active, publish_official_packs
+from scripts.publish_official_packs import _wait_active, official_release, publish_official_packs
 from scripts.select_official_packs import candidate_groups
 
 REPOSITORY = "Kosinkadink/dinkster-nodes"
@@ -271,13 +271,12 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
     def retained_library(provider: str, pin: str) -> dict:
         release = static_pack_release(public, provider, pin, index=index)
         pack = resolve_release(public, provider, pin, index=index)
-        if (
-            pack.publisher != "dinkster"
-            or release.get("library") is not True
-            or index.release_manifest(public, pack).get("kind") != "library"
-        ):
+        if pack.publisher != "dinkster" or release.get("library") is not True:
             raise RegistryPublishError(f"invalid retained library: {provider}@{pin}")
         wheel, digest = static_release_wheel(public, release)
+        published = official_release(public.endpoint, pack, wheel.size)
+        if published is None or published.get("manifest", {}).get("kind") != "library":
+            raise RegistryPublishError(f"invalid retained library: {provider}@{pin}")
         data = _static(f"wheels/{wheel.sha256}/{wheel.filename}", wheel.size)
         if (
             len(data) != wheel.size

@@ -359,8 +359,6 @@ def test_staged_and_retained_library_use_target_wheel_and_lock(tmp_path: Path) -
 def test_retained_consumer_keeps_its_active_library_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dinkster_registry import InstallError
-
     from tests.registry_fixtures import _wheel
 
     _, bases = _engine_and_base(tmp_path)
@@ -403,10 +401,17 @@ def test_retained_consumer_keeps_its_active_library_pin(
             )
         previous = dict.fromkeys((HELPER, CONSUMER), "0.0.1")
         assert publisher._readback(rows, sources, previous, [HELPER]) == [HELPER]
+        owner = "u_01a192bb-a823-7cc0-9a96-4d49ecfd7d5a"
+        files[path] = json.dumps(active | {"publishedBy": {"principalId": owner}}).encode()
+        assert publisher._readback(rows, sources, previous, [HELPER]) == [HELPER]
+        files[path] = json.dumps(active | {"publishedBy": {"principalId": "unrelated"}}).encode()
+        with pytest.raises(RegistryPublishError, match="published by"):
+            publisher._readback(rows, sources, previous, [HELPER])
+        files[path] = json.dumps(active).encode()
         with pytest.raises(ValueError, match="helper binding"):
             publisher._readback(rows, sources, previous, [HELPER, CONSUMER])
         files[path] = json.dumps(active | {"state": "yanked"}).encode()
-        with pytest.raises(InstallError, match="active archive"):
+        with pytest.raises(RegistryPublishError, match="active archive"):
             publisher._readback(rows, sources, previous, [HELPER])
         files[path] = json.dumps(active).encode()
         files[url] = b"changed"
