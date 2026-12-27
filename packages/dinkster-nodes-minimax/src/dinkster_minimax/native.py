@@ -64,6 +64,7 @@ from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
+    attention_arguments,
     describe_dispatch,
     granted_vae_devices,
     report_weight_ranges,
@@ -749,6 +750,7 @@ class _Model:
     controls: tuple[_Control, ...] = ()
     attention: str = "auto_exact"
     strategy: str = "auto"
+    attention_schedule: str | None = None
 
     def with_execution_preferences(
         self, *, max_gpus: int | None, attention: str | None, strategy: str | None
@@ -914,6 +916,7 @@ class _Model:
                 backends=backends,
                 attention=self.attention,
                 strategy=self.strategy,
+                **attention_arguments(self.attention_schedule),
                 prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],

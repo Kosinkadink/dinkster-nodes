@@ -75,6 +75,9 @@
     "dinkster.models.model_compute_dtype": {
       "displayName": "Model Compute Data Type"
     },
+    "dinkster.models.model_attention": {
+      "displayName": "Model Attention"
+    },
     "dinkster.models.model_attention_backend": {
       "displayName": "Model Attention Method"
     },

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -25,6 +26,25 @@ _SPLITS = {
     "ring": "Ring attention (BF16 transfer)",
     "ring_fp8": "Ring attention (FP8 transfer)",
 }
+
+
+def attention_arguments(schedule: str | None) -> dict[str, Any]:
+    if schedule is None:
+        return {}
+
+    def report(message: str) -> None:
+        rows = json.loads(message)
+        actual = sorted({row["actual"] for row in rows})
+        reasons = sorted({row["reason"] for row in rows if row["reason"]})
+        report_log(
+            "info",
+            "Model Attention: "
+            + ", ".join(actual)
+            + (". " + "; ".join(reasons) if reasons else ""),
+            data={"attentionDispatch": rows},
+        )
+
+    return {"attention_schedule": schedule, "attention_report": report}
 
 
 def _reasons(*reasons: str) -> str:
