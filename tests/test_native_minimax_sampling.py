@@ -244,7 +244,10 @@ def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
         assert isinstance(invocation, InvocationView)
         with ExitStack() as holds:
             requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
-            return requests[0].nbytes
+            # MiniMax 0.0.41 uses the admitted count rather than the offered count.
+            assert native_memory.planned_device_count() == (1 if cfg == 1 else 2)
+        assert native_memory.planned_device_count() is None
+        return requests[0].nbytes
 
     assert (request(1), request(3)) == (139, 178)
     key, *_, checkpoint = first._dinkster_reservation_plan

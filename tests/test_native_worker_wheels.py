@@ -11,6 +11,95 @@ from packaging.requirements import Requirement
 from scripts.build_native_worker import build, managed_source
 
 
+def test_installed_packs_charge_shared_native_pages_once(tmp_path: Path) -> None:
+    from dinkster_workers import load_manifest
+    from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
+
+    installed = tmp_path / "installed"
+    for name in ("conditioning", "sampling", "llm", "minimax"):
+        source = Path("packages") / f"dinkster-nodes-{name}"
+        wheel = tmp_path / wheel_filename(load_manifest(source / "dinkster-pack.toml"))
+        build_pack_archive(source, wheel)
+        with ZipFile(wheel) as archive:
+            archive.extractall(installed)
+
+    # Import the installed entries before the legacy alias in a clean worker.
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import asyncio
+import sys
+from contextvars import Context
+from pathlib import Path
+from dinkster_api.v1 import PressureSignal
+from dinkster_memory.governor import MemoryGovernor
+from dinkster_workers import load_manifest
+from dinkster_workers.host import load_consumers
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+governor = MemoryGovernor()
+owners = []
+for name in ('conditioning', 'sampling', 'llm', 'minimax'):
+    module = 'dinkster_' + name
+    manifest = load_manifest(root / module / 'dinkster-pack.toml')
+    pool = Context().run(load_consumers, manifest)['native-pools']
+    assert Path(sys.modules[module].__file__).is_relative_to(root)
+    governor.register_shedder(pool, name=name)
+    owners.append(pool)
+
+from dinkster_pack_helpers.native_memory import native_pool, _LegacyPool
+from types import SimpleNamespace
+assert all(owner is native_pool for owner in owners)
+assert 'dinkster_runtime' not in sys.modules
+
+# Supply an independent registry through the runtime API on CPU-only CI.
+registry = _LegacyPool()
+sys.modules['dinkster_runtime'] = SimpleNamespace(native_pool=lambda: registry)
+
+class Backend:
+    device_ordinal = 0
+    _handle = object()
+
+    def __init__(self, revision):
+        self.revision = revision
+        self.pages = 120 + revision
+
+    def pool_residency(self):
+        return dict(revision=self.revision, host_pool=5, host_bytes=70 + self.revision,
+                    device_pool=8, device_uuid='GPU-a', device_bytes=self.pages,
+                    shared_context_bytes=11)
+
+    def reclaim_vram(self, size):
+        self.pages -= size
+        return size
+
+newer, older = Backend(3), Backend(1)
+owners[2].track(newer)
+owners[3].track(older)
+pressure = PressureSignal('vram:cuda:0', 17)
+with owners[0].use_devices(1):
+    assert registry.trim('vram:cuda:0', 17) == 0
+with registry.use_devices((2, 0), None):
+    assert asyncio.run(owners[1].shed(pressure)) == 0
+assert registry.footprint('vram:cuda:0') == 134
+assert governor.footprint('vram:cuda:0') == 134
+assert asyncio.run(owners[1].shed(pressure)) == 17
+for owner in owners:
+    assert governor.footprint('ram') == 73
+    assert governor.footprint('vram:cuda:0') == 117
+    governor.unregister_shedder(owner)
+assert governor.footprint('ram') == governor.footprint('vram:cuda:0') == 0
+""",
+            str(installed),
+        ],
+        check=True,
+    )
+
+
 def test_managed_pack_keeps_torch_nodes_and_uses_the_ordinary_vae_input(tmp_path: Path) -> None:
     from dinkster_workers import load_manifest
     from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename

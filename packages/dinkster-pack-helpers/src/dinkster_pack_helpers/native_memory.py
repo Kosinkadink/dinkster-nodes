@@ -98,20 +98,13 @@ class _Pool:
     backend: NativeBackend | None
 
 
-class NativePoolConsumer:
-    """Count physical pools once, even when several backends share them.
-
-    Native reclaim trims only idle storage. Referenced models remain
-    under default_pool's invalidation and pin gates, including zero-cost ones.
-    """
+class _LegacyPool:
+    """Physical accounting only for workers pinned to pre-registry runtimes."""
 
     def __init__(self) -> None:
         self._backends: list[weakref.ReferenceType[NativeBackend]] = []
         self._contexts: dict[int, tuple[str, type[NativeBackend]]] = {}
         self._shared: weakref.WeakValueDictionary[int, NativeBackend] = (
-            weakref.WeakValueDictionary()
-        )
-        self._models: weakref.WeakValueDictionary[tuple[str, str | None], object] = (
             weakref.WeakValueDictionary()
         )
         self._lock = threading.Lock()
@@ -134,13 +127,14 @@ class NativePoolConsumer:
         return reclaim
 
     @contextmanager
-    def use_devices(self, count: int) -> Generator[None, None, None]:
+    def use_devices(
+        self, ordinals: Sequence[int], peer: Callable[[str, int], int] | None
+    ) -> Generator[None, None, None]:
         # A node can refill its entire budget between kernels. A competing
         # worker cannot take those pages until this node stops using its grant.
-        devices = tuple(f"vram:cuda:{i}" for i in range(count))
+        devices = tuple(f"vram:cuda:{i}" for i in ordinals)
         with self._reclaim_lock, self._lock:
             self._active.update(devices)
-            peer = device_reclaimer()
             for device in devices:
                 if peer and self._active[device] == 1:
                     self._peers[device] = peer
@@ -180,7 +174,7 @@ class NativePoolConsumer:
                     "Cannot read native model mappings", exc_info=True
                 )
 
-    def label_model(self, model: Any, name: str) -> None:
+    def model_label(self, model: Any) -> tuple[dict[str, int], Callable[[str], int]]:
         with self._reclaim_lock:
             sizes = self._mapped.setdefault(model, {})
 
@@ -205,7 +199,7 @@ class NativePoolConsumer:
             finally:
                 self._reclaim_lock.release()
 
-        default_pool().label(model, name, pooled=sizes, park=park)
+        return sizes, park
 
     def track(self, backend: NativeBackend, *, shared: bool = False) -> None:
         with self._lock:
@@ -220,6 +214,164 @@ class NativePoolConsumer:
                 # The static reader survives model eviction without retaining the backend.
                 with self._lock:
                     self._contexts[backend.device_ordinal] = (uuid, type(backend))
+
+    def reusable_bytes(self, ordinal: int) -> int:
+        with self._lock:
+            backend = self._shared.get(ordinal)
+            context = self._contexts.get(ordinal)
+            if any(
+                (b := ref()) is not None
+                and b.device_ordinal == ordinal
+                and b is not backend
+                and getattr(b, "_handle", None) is not None
+                for ref in self._backends
+            ):
+                return 0
+        if backend is not None and getattr(backend, "_handle", None) is not None:
+            return backend.allocated_vmm_bytes
+        return context[1].idle_context_bytes(ordinal) if context else 0
+
+    def _pools(self) -> dict[tuple[str, int], _Pool]:
+        # Keep the newest revision independently for each physical pool. The
+        # host pool is shared across device ordinals; device pools use UUIDs,
+        # while their reported residency classes stay worker-local.
+        pools: dict[tuple[str, int], _Pool] = {}
+        with self._lock:
+            self._backends = [reference for reference in self._backends if reference() is not None]
+            references = tuple(self._backends)
+            contexts = dict(self._contexts)
+        for reference in references:
+            backend = reference()
+            if backend is None or getattr(backend, "_handle", None) is None:
+                continue
+            snapshot = backend.pool_residency()
+            revision = int(snapshot["revision"])
+            physical = str(snapshot["device_uuid"])
+            if physical != "cpu":
+                contexts.pop(backend.device_ordinal, None)
+            # Independent budgets share the physical pool and primary context.
+            device_bytes = int(snapshot["device_bytes"]) + int(snapshot["shared_context_bytes"])
+            for key, device, nbytes in (
+                (("ram", int(snapshot["host_pool"])), "ram", int(snapshot["host_bytes"])),
+                (
+                    (physical, int(snapshot["device_pool"])),
+                    "ram" if physical == "cpu" else f"vram:cuda:{backend.device_ordinal}",
+                    device_bytes,
+                ),
+            ):
+                if key not in pools or revision > pools[key].revision:
+                    pools[key] = _Pool(revision, nbytes, device, backend)
+        for ordinal, (uuid, driver) in contexts.items():
+            if retained := driver.idle_context_bytes(ordinal):
+                pools[uuid, 0] = _Pool(0, retained, f"vram:cuda:{ordinal}", None)
+        return pools
+
+    def unmeasured_process_devices(self) -> tuple[str, ...]:
+        # CUDA can retain modules after the last backend closes, even with no known pages.
+        with self._lock:
+            contexts = dict(self._contexts)
+        return tuple(
+            f"vram:cuda:{ordinal}"
+            for ordinal, (_, driver) in contexts.items()
+            if driver.last_process_vram_bytes(ordinal) is None
+        )
+
+    def footprint_devices(self) -> tuple[str, ...]:
+        return tuple(sorted({pool.device for pool in self._pools().values()}))
+
+    def device_uuids(self) -> dict[str, str]:
+        """Physical identities for mapping worker-local CUDA lanes on the host."""
+        return {
+            pool.device: uuid for (uuid, _), pool in self._pools().items() if pool.device != "ram"
+        }
+
+    def footprint(self, device: str) -> int:
+        return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
+
+    def trim(self, device: str, size: int) -> int:
+        # Serialize reclaim in the executor, never on the event loop or under
+        # the backend registry lock. Cancellation must not unlock an active call.
+        with self._reclaim_lock:
+            if self._active[device]:
+                return 0
+            pools = self._pools()
+            initial = sum(pool.nbytes for pool in pools.values() if pool.device == device)
+            credited = 0
+            for (physical, _), pool in pools.items():
+                if pool.device != device or pool.nbytes == 0 or pool.backend is None:
+                    continue
+                before = self.footprint(device)
+                remaining = size - credited
+                if physical == "ram":
+                    reported = pool.backend.release_host_ram(remaining)
+                else:
+                    reported = pool.backend.reclaim_vram(remaining)
+                # Concurrent allocation can reduce the observed drop; unrelated
+                # release can increase it. Neither may inflate our reclaim credit.
+                after = self.footprint(device)
+                credited += min(max(0, reported), max(0, before - after))
+                if credited >= size:
+                    break
+            self._refresh_mappings()
+            return min(credited, max(0, initial - self.footprint(device)))
+
+
+class NativePoolConsumer:
+    """Count physical pools once, even when several backends share them.
+
+    Native reclaim trims only idle storage. Referenced models remain
+    under default_pool's invalidation and pin gates, including zero-cost ones.
+    """
+
+    def __init__(self) -> None:
+        self._models: weakref.WeakValueDictionary[tuple[str, str | None], object] = (
+            weakref.WeakValueDictionary()
+        )
+        self._lock = threading.Lock()
+        self._registry: _LegacyPool | None = None
+
+    @property
+    def _pool(self) -> _LegacyPool:
+        # Catalog imports must work without native dependencies. Bind once,
+        # even when two packs first use the worker on different rank threads.
+        with self._lock:
+            if self._registry is None:
+                try:
+                    runtime = import_module("dinkster_runtime")
+                except ModuleNotFoundError as exc:
+                    if exc.name != "dinkster_runtime":
+                        raise
+                    runtime = None
+                factory: Callable[[], _LegacyPool] = getattr(runtime, "native_pool", _LegacyPool)
+                self._registry = factory()
+            return self._registry
+
+    def peer_reclaimer(self, ordinal: int) -> Callable[[int], int]:
+        return self._pool.peer_reclaimer(ordinal)
+
+    @contextmanager
+    def use_devices(self, count: int) -> Generator[None, None, None]:
+        with self._pool.use_devices(range(count), device_reclaimer()):
+            yield
+
+    def label_model(self, model: Any, name: str) -> None:
+        sizes, park = self._pool.model_label(model)
+        default_pool().label(model, name, pooled=sizes, park=park)
+
+    def track(self, backend: NativeBackend, *, shared: bool = False) -> None:
+        self._pool.track(backend, shared=shared)
+
+    def unmeasured_process_devices(self) -> tuple[str, ...]:
+        return self._pool.unmeasured_process_devices()
+
+    def footprint_devices(self) -> tuple[str, ...]:
+        return self._pool.footprint_devices()
+
+    def device_uuids(self) -> dict[str, str]:
+        return self._pool.device_uuids()
+
+    def footprint(self, device: str) -> int:
+        return self._pool.footprint(device)
 
     def track_model(self, key: str, model: object, *, checkpoint: str | None = None) -> None:
         with self._lock:
@@ -243,22 +395,6 @@ class NativePoolConsumer:
                 return model
         return None
 
-    def _reusable(self, ordinal: int) -> int:
-        with self._lock:
-            backend = self._shared.get(ordinal)
-            context = self._contexts.get(ordinal)
-            if any(
-                (b := ref()) is not None
-                and b.device_ordinal == ordinal
-                and b is not backend
-                and getattr(b, "_handle", None) is not None
-                for ref in self._backends
-            ):
-                return 0
-        if backend is not None and getattr(backend, "_handle", None) is not None:
-            return backend.allocated_vmm_bytes
-        return context[1].idle_context_bytes(ordinal) if context else 0
-
     def device_budget(self, ordinal: int) -> int | None:
         device = f"vram:cuda:{ordinal}"
         grant = granted_bytes(device, default=None)
@@ -268,12 +404,12 @@ class NativePoolConsumer:
         # stage spends the grant, so later stages cannot count those bytes again.
         plan = _layout.get()
         if plan is None:
-            held = self._reusable(ordinal)
+            held = self._pool.reusable_bytes(ordinal)
         else:
             if not 0 <= ordinal < plan.devices:
                 raise MemoryError(f"Device outside the native allocation plan: {device}")
             if ordinal not in plan.initial:
-                plan.initial[ordinal] = self._reusable(ordinal)
+                plan.initial[ordinal] = self._pool.reusable_bytes(ordinal)
             held = plan.initial[ordinal]
         limit = min(held + grant, import_module("dinkster_runtime").cuda_device_capacity(ordinal))
         if not limit:
@@ -377,7 +513,7 @@ class NativePoolConsumer:
         capacity = import_module("dinkster_runtime").cuda_device_capacity
         for ordinal in range(devices):
             device = f"vram:cuda:{ordinal}"
-            held = self._reusable(ordinal)
+            held = self._pool.reusable_bytes(ordinal)
             total = capacity(ordinal)
             # All current pages can disappear before admission. The governor
             # already subtracts live footprints from the available capacity.
@@ -395,95 +531,11 @@ class NativePoolConsumer:
             )
         return tuple(requests)
 
-    def _pools(self) -> dict[tuple[str, int], _Pool]:
-        # Keep the newest revision independently for each physical pool. The
-        # host pool is shared across device ordinals; device pools use UUIDs,
-        # while their reported residency classes stay worker-local.
-        pools: dict[tuple[str, int], _Pool] = {}
-        with self._lock:
-            self._backends = [reference for reference in self._backends if reference() is not None]
-            references = tuple(self._backends)
-            contexts = dict(self._contexts)
-        for reference in references:
-            backend = reference()
-            if backend is None or getattr(backend, "_handle", None) is None:
-                continue
-            snapshot = backend.pool_residency()
-            revision = int(snapshot["revision"])
-            physical = str(snapshot["device_uuid"])
-            if physical != "cpu":
-                contexts.pop(backend.device_ordinal, None)
-            # Independent budgets share the physical pool and primary context.
-            device_bytes = int(snapshot["device_bytes"]) + int(snapshot["shared_context_bytes"])
-            for key, device, nbytes in (
-                (("ram", int(snapshot["host_pool"])), "ram", int(snapshot["host_bytes"])),
-                (
-                    (physical, int(snapshot["device_pool"])),
-                    "ram" if physical == "cpu" else f"vram:cuda:{backend.device_ordinal}",
-                    device_bytes,
-                ),
-            ):
-                if key not in pools or revision > pools[key].revision:
-                    pools[key] = _Pool(revision, nbytes, device, backend)
-        for ordinal, (uuid, driver) in contexts.items():
-            if retained := driver.idle_context_bytes(ordinal):
-                pools[uuid, 0] = _Pool(0, retained, f"vram:cuda:{ordinal}", None)
-        return pools
-
-    def unmeasured_process_devices(self) -> tuple[str, ...]:
-        # CUDA can retain modules after the last backend closes, even with no known pages.
-        with self._lock:
-            contexts = dict(self._contexts)
-        return tuple(
-            f"vram:cuda:{ordinal}"
-            for ordinal, (_, driver) in contexts.items()
-            if driver.last_process_vram_bytes(ordinal) is None
-        )
-
-    def footprint_devices(self) -> tuple[str, ...]:
-        return tuple(sorted({pool.device for pool in self._pools().values()}))
-
-    def device_uuids(self) -> dict[str, str]:
-        """Physical identities for mapping worker-local CUDA lanes on the host."""
-        return {
-            pool.device: uuid for (uuid, _), pool in self._pools().items() if pool.device != "ram"
-        }
-
-    def footprint(self, device: str) -> int:
-        return sum(pool.nbytes for pool in self._pools().values() if pool.device == device)
-
     async def shed(self, pressure: PressureSignal) -> int:
         # Item-targeted requests belong to the resident pool's reference gates.
         if pressure.items is not None or pressure.bytes_needed <= 0:
             return 0
-        return await asyncio.to_thread(self._shed, pressure)
-
-    def _shed(self, pressure: PressureSignal) -> int:
-        # Serialize reclaim in the executor, never on the event loop or under
-        # the backend registry lock. Cancellation must not unlock an active call.
-        with self._reclaim_lock:
-            if self._active[pressure.device]:
-                return 0
-            pools = self._pools()
-            initial = sum(pool.nbytes for pool in pools.values() if pool.device == pressure.device)
-            credited = 0
-            for (physical, _), pool in pools.items():
-                if pool.device != pressure.device or pool.nbytes == 0 or pool.backend is None:
-                    continue
-                before = self.footprint(pressure.device)
-                remaining = pressure.bytes_needed - credited
-                if physical == "ram":
-                    reported = pool.backend.release_host_ram(remaining)
-                else:
-                    reported = pool.backend.reclaim_vram(remaining)
-                # Concurrent allocation can reduce the observed drop; unrelated
-                # release can increase it. Neither may inflate our reclaim credit.
-                after = self.footprint(pressure.device)
-                credited += min(max(0, reported), max(0, before - after))
-                if credited >= pressure.bytes_needed:
-                    break
-            self._refresh_mappings()
-            return min(credited, max(0, initial - self.footprint(pressure.device)))
+        return await asyncio.to_thread(self._pool.trim, pressure.device, pressure.bytes_needed)
 
 
 native_pool = NativePoolConsumer()
