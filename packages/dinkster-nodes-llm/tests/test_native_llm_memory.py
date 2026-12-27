@@ -1,11 +1,10 @@
 """Native pool accounting uses physical identities without owning decoders."""
 
 import asyncio
-import contextvars
-import gc
+import copy
 import threading
-import weakref
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,9 +12,9 @@ import pytest
 from dinkster_api.v1 import LocalAssetRef, PressureSignal, ReservationRequest
 from dinkster_llm import qwen3
 from dinkster_memory import resident
-from dinkster_memory.reservations import invocation_grants
+from dinkster_memory.reservations import invocation_grants, plan_for_invocation
+from dinkster_pack_helpers import native_memory, native_ranks
 from dinkster_pack_helpers.native_memory import NativePoolConsumer
-from dinkster_values import ResourcePins, resident_resource_id
 
 
 class Backend:
@@ -277,180 +276,233 @@ def test_concurrent_shedding_does_not_credit_the_same_bytes_twice():
     assert consumer.footprint("vram:cuda:0") == 115
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
-def test_loader_plans_before_backend_creation(monkeypatch, device):
-    monkeypatch.setenv("DK_BACKEND", "auto")
-    monkeypatch.setattr(LocalAssetRef, "local_path", lambda asset: Path(asset.name))
-
-    def estimate(path, *, devices):
-        assert path == Path("weights.safetensors") and devices == (device,)
-        return {"host_bytes": 71, "devices": {device: {"workspace_bytes": 19, "kv_bytes": 23}}}
-
-    runtime = SimpleNamespace(
-        cuda_visible_device_count=lambda: int(device != "cpu"),
-        DinksterLlmEngine=SimpleNamespace(estimate_generation=estimate),
-    )
-    monkeypatch.setattr(qwen3, "import_module", lambda _: runtime)
-    weights = LocalAssetRef("weights", "weights.safetensors", 100, "weights")
-    tokenizer = LocalAssetRef("tok1", "tokenizer.json", 17, "tokenizer")
-    invocation = SimpleNamespace(
-        node_type="dinkster.llm.load_qwen3",
-        inputs={
-            "weights": SimpleNamespace(resolve=lambda: weights),
-            "config": SimpleNamespace(resolve=lambda: LocalAssetRef("c", "config.json", 20, "c")),
-            "tokenizer": SimpleNamespace(resolve=lambda: tokenizer),
-        },
-    )
-    expected = (ReservationRequest("ram", 88),)
-    if device != "cpu":
-        expected += (ReservationRequest("vram:cuda:0", 42),)
-    assert qwen3.plan_reservations(invocation) == expected
-    invocation.node_type = "dinkster.llm.text_generate"
-    assert qwen3.plan_reservations(invocation) == ()
+CAPACITY = 16 << 30
 
 
-def test_loader_reuses_decoder_preserves_gates_and_does_not_retain_it(monkeypatch):
-    pool = resident.ResidentPool()
-    consumer = NativePoolConsumer()
-    monkeypatch.setattr(resident, "_pool", pool)
-    monkeypatch.setattr(qwen3, "native_pool", consumer)
-    monkeypatch.setenv("DK_BACKEND", "auto")
-    revoked = set()
+class _Worker:
+    """A direct caller's process with a stand-in runtime: the backends the shared pool
+    opened with the budget each was given, the engines the pack built, and the layouts
+    the runtime was asked for. `devices` is how many CUDA devices the runtime sees."""
 
-    def local_path(asset):
-        if asset.binding in revoked:
-            raise ValueError("revoked")
-        return Path(asset.name)
+    def __init__(self, monkeypatch, *, devices=1):
+        self.opened = []
+        self.engines = []
+        self.laid_out = []
+        self.pool = NativePoolConsumer()
+        self.residents = resident.ResidentPool()
+        self.revoked = set()
+        # Whether the runtime fails to measure a device it sees.
+        self.unmeasured = False
+        worker = self
 
-    monkeypatch.setattr(LocalAssetRef, "local_path", local_path)
+        class Opened(Backend):
+            def __init__(self, *, device_ordinal, budget_gib=None):
+                super().__init__(device_ordinal)
+                self.budget = None if budget_gib is None else round(budget_gib * (1 << 30))
+                worker.opened.append(self)
 
-    class Engine:
-        def __init__(self, backend, path):
-            self.backend = backend
+            def set_host_reclaimer(self, reclaimer):
+                pass
 
-    class Encoder:
-        def __init__(self, *, weights, config, tokenizer, get_engine, authorize):
-            self.engine = get_engine()
-            self._dinkster_resident_refs = (self.engine,)
+        class Engine:
+            def __init__(self, backends, path, *, grant, mode):
+                self.backends, self.path, self.grant, self.mode = backends, path, grant, mode
+                worker.engines.append(self)
 
-    modules = {
-        "dinkster_runtime.patcher": SimpleNamespace(
-            DinksterBackend=Backend, DinksterLlmEngine=Engine, cuda_visible_device_count=lambda: 1
-        ),
-        "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=Encoder),
-    }
-    monkeypatch.setattr(qwen3, "import_module", modules.__getitem__)
-    weights = LocalAssetRef("weights", "weights.safetensors", 100, "weights")
-    config = LocalAssetRef("config", "config.json", 20, "config")
-    tokenizer = LocalAssetRef("tok1", "tokenizer.json", 17, "tokenizer")
-    tokenizer2 = LocalAssetRef("tok2", "tokenizer2.json", 29, "tokenizer2")
+            def mapped_bytes_by_rank(self):
+                return [0] * len(self.backends)
 
-    first = qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer)["CLIP"]
-    assert (
-        qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer)["CLIP"]
-        is first
-    )
-    second = qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer2)["CLIP"]
-    assert isinstance(first, Encoder)
-    assert isinstance(second, Encoder)
-    assert first is not second
-    assert first.engine is second.engine
-    assert pool.footprint("ram") == 46  # Tokenizers only; native host bytes are separate.
-    assert consumer.footprint("ram") == 80
-    revoked.add("weights")
-    with pytest.raises(ValueError, match="revoked"):
-        qwen3.LoadQwen3.execute(weights=weights, config=config, tokenizer=tokenizer)
+            def generate(self, prompt_ids, *, grant, **sampling):
+                assert grant is self.grant is None, "a direct caller passes no grant"
+                return [*prompt_ids, sampling["max_new_tokens"]], {}
 
-    decoder = first.engine
-    reference = weakref.ref(decoder)
-    backend_ref = weakref.ref(decoder.backend)
-    pins = ResourcePins()
-    pool.register_pins(pins)
-    resource_id = resident_resource_id(pool.rid_for(decoder))
-    assert pins.pin(resource_id)
-    assert not pool.release_resident(decoder)
-    pins.unpin(resource_id)
-    invalidation_blocked = True
+        class TextModel:
+            """What the runtime's text model does with the engine the pack hands it."""
 
-    def refuse_invalidation(resource_id):
-        if invalidation_blocked:
-            raise ValueError("reference still held")
+            def __init__(self, *, weights, config, tokenizer, get_engine):
+                self.tokenizer = tokenizer
+                self.engine = get_engine()
+                self._dinkster_resident_refs = (self.engine,)
 
-    pool.register_invalidator(refuse_invalidation)
-    assert not pool.release_resident(decoder)
-    assert len(pool) == 3
-    # The resident pool owns the lifetime, never the native consumer.
-    invalidation_blocked = False
-    assert pool.release_resident(decoder)
-    assert len(pool) == 0
-    del first, second, decoder
-    gc.collect()
-    assert reference() is None
-    assert backend_ref() is None
-    assert consumer.footprint_devices() == ()
-    assert consumer.footprint("ram") == 0
+            def with_execution_preferences(self, **preferences):
+                other = copy.copy(self)
+                other.engine = self.engine.with_execution_preferences(**preferences)
+                return other
+
+            def generate(self, prompt_ids):
+                return self.engine.generate(prompt_ids, max_new_tokens=8)[0]
+
+        def capacity(ordinal):
+            if not devices or self.unmeasured:
+                raise OSError("Could not load CUDA driver library")
+            return CAPACITY
+
+        def text_encoder_ranks(weights, budgets, *, strategy):
+            self.laid_out.append((weights, budgets, strategy))
+            split = strategy.rsplit(":", 1)[-1]
+            return SimpleNamespace(devices=tuple(range(len(budgets))), split=split, reason="")
+
+        runtime = SimpleNamespace(
+            cuda_visible_device_count=lambda: devices,
+            cuda_device_capacity=capacity,
+            DinksterBackend=Opened,
+            DinksterLlmEngine=Engine,
+            text_encoder_ranks=text_encoder_ranks,
+            host_weight_bytes_by_model=lambda models: [0] * len(models),
+        )
+        modules = {
+            "dinkster_runtime": runtime,
+            "dinkster_runtime.patcher": runtime,
+            "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=TextModel),
+        }
+        monkeypatch.setenv("DK_BACKEND", "auto")
+        monkeypatch.setattr(resident, "_pool", self.residents)
+        for module in (qwen3, native_memory):
+            monkeypatch.setattr(module, "import_module", modules.__getitem__)
+            monkeypatch.setattr(module, "native_pool", self.pool)
+        monkeypatch.setattr(native_ranks, "native_pool", self.pool)
+
+        def local_path(asset):
+            if asset.binding in self.revoked:
+                raise ValueError("revoked")
+            return Path(asset.name)
+
+        monkeypatch.setattr(LocalAssetRef, "local_path", local_path)
+        self.weights = LocalAssetRef("weights", "weights.safetensors", 100, "weights")
+        self.config = LocalAssetRef("config", "config.json", 20, "config")
+        self.tokenizer = LocalAssetRef("tok1", "tokenizer.json", 17, "tokenizer")
+
+    def load(self, tokenizer=None):
+        return qwen3.LoadQwen3.execute(
+            weights=self.weights, config=self.config, tokenizer=tokenizer or self.tokenizer
+        )["CLIP"]
+
+    def plan(self, node_type, **inputs):
+        """What the worker would reserve for a call of `node_type`."""
+        invocation = SimpleNamespace(node_type=node_type, inputs=inputs)
+        with ExitStack() as holds:
+            return plan_for_invocation(qwen3.plan_reservations, invocation, holds)
 
 
-def test_a_call_the_worker_manages_gets_no_qwen3_model_and_a_direct_caller_does(monkeypatch):
-    monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
-    monkeypatch.setattr(qwen3, "native_pool", NativePoolConsumer())
-    monkeypatch.setenv("DK_BACKEND", "cpu")
-    resolved = []
-    monkeypatch.setattr(
-        LocalAssetRef, "local_path", lambda asset: resolved.append(asset) or Path(asset.name)
-    )
-    opened = []
+def _input(value, **meta):
+    return SimpleNamespace(meta=meta, resolve=lambda: value)
 
-    class Engine:
-        def __init__(self, backend, path):
-            self.backend = backend
 
-    class Encoder:
-        def __init__(self, *, weights, config, tokenizer, get_engine, authorize):
-            self.get_engine = get_engine
-            self.authorize = authorize
-            self.engine = get_engine()
-            self._dinkster_resident_refs = (self.engine,)
-
-    def open_backend():
-        opened.append(Backend())
-        return opened[-1]
-
-    modules = {
-        "dinkster_runtime.patcher": SimpleNamespace(
-            DinksterBackend=open_backend, DinksterLlmEngine=Engine
-        ),
-        "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=Encoder),
-    }
-    monkeypatch.setattr(qwen3, "import_module", modules.__getitem__)
+def test_the_loader_keeps_the_tokenizer_and_loads_no_model(monkeypatch):
+    worker = _Worker(monkeypatch)
     assets = {
-        name: LocalAssetRef(name, f"{name}.bin", 10, name)
-        for name in ("weights", "config", "tokenizer")
+        "weights": _input(worker.weights),
+        "config": _input(worker.config),
+        "tokenizer": _input(worker.tokenizer),
     }
+    assert worker.plan("dinkster.llm.load_qwen3", **assets) == (ReservationRequest("ram", 17),)
 
-    def load():
-        return qwen3.LoadQwen3.execute(**assets)["CLIP"]
+    first = worker.load()
+    assert worker.load() is first
+    second = worker.load(LocalAssetRef("tok2", "tokenizer2.json", 29, "tokenizer2"))
+    assert second is not first and second.engine == first.engine
+    # The tokenizers are this pack's residents. The model is the shared pool's once a
+    # call has loaded it, and the call that generates plans it.
+    assert worker.residents.footprint("ram") == 46
+    assert first._dinkster_resident_refs == () and first._dinkster_reservation_plan == "native"
+    assert worker.opened == [] and worker.engines == []
+    # A text model that is resident needs nothing reserved again.
+    assert worker.plan("dinkster.llm.load_qwen3", **assets) == ()
 
-    refusal = pytest.raises(MemoryError, match="does not run under a memory grant")
-    # A warm plan is an empty grant; a grant of any size is no more of a plan for it.
-    for granted in ({}, {"ram": 1 << 40, "vram:cuda:0": 1 << 40}):
-        with invocation_grants() as grants, refusal:
-            grants.update(granted)
-            load()
-    assert opened == [] and resolved == []
+    worker.revoked.add("weights")
+    with pytest.raises(ValueError, match="revoked"):
+        worker.load()
+    with pytest.raises(ValueError, match="revoked"):
+        first.generate([1, 2])
+    assert worker.opened == [] and worker.engines == []
 
-    clip = load()
-    assert len(opened) == 1
-    clip.authorize()
-    assert clip.get_engine() is clip.engine
 
-    # The model a direct caller loaded is no more a managed call's than a new one, nor
-    # the copy of a managed call's context's once that call has ended.
-    for use in (load, clip.get_engine, clip.authorize):
-        with invocation_grants(), refusal:
-            ended = contextvars.copy_context()
-            use()
-        with refusal:
-            ended.run(use)
-    assert len(opened) == 1
-    assert load() is clip
+@pytest.mark.parametrize("devices", [1, 0], ids=["cuda", "no_cuda_device"])
+def test_a_direct_caller_generates_on_the_shared_pools_backend(monkeypatch, devices):
+    """Outside a worker that manages memory the first generation loads the model whole
+    on the shared pool's backend with no grant, and later ones find it there, whichever
+    tokenizer they came with. A worker that sees no CUDA device computes in host memory
+    on a backend the runtime sizes itself."""
+    worker = _Worker(monkeypatch, devices=devices)
+    first = worker.load()
+    second = worker.load(LocalAssetRef("tok2", "tokenizer2.json", 29, "tokenizer2"))
+
+    assert first.generate([1, 2]) == [1, 2, 8]
+    (backend,) = worker.opened
+    (engine,) = worker.engines
+    assert backend.budget == (CAPACITY if devices else None) and backend.device_ordinal == 0
+    assert (engine.backends, engine.path, engine.mode) == (
+        (backend,),
+        Path("weights.safetensors"),
+        "single",
+    )
+    assert second.generate([3]) == [3, 8]
+    assert worker.opened == [backend] and worker.engines == [engine]
+    # Another file is another model, on the same backend.
+    worker.weights = LocalAssetRef("other", "other.safetensors", 100, "other")
+    assert worker.load().generate([4]) == [4, 8]
+    assert [made.path.name for made in worker.engines] == [
+        "weights.safetensors",
+        "other.safetensors",
+    ]
+    assert worker.opened == [backend]
+    # A model without preferences asks the runtime for no layout.
+    assert worker.laid_out == []
+
+
+def test_a_cuda_device_the_runtime_cannot_measure_opens_no_backend(monkeypatch):
+    worker = _Worker(monkeypatch)
+    worker.unmeasured = True
+    with pytest.raises(OSError, match="Could not load CUDA driver library"):
+        worker.load().generate([1])
+    assert worker.opened == [] and worker.engines == []
+
+
+def test_execution_preferences_lay_the_model_out_as_the_runtime_chooses(monkeypatch):
+    worker = _Worker(monkeypatch, devices=2)
+    whole = worker.load()
+    pipeline = whole.with_execution_preferences(max_gpus=2, strategy="require:pp")
+    assert whole.engine == qwen3.NativeQwen3Decoder(worker.weights)
+
+    assert pipeline.generate([5]) == [5, 8]
+    ((weights, budgets, strategy),) = worker.laid_out[-1:]
+    assert weights == [{"kind": "qwen3_llm.generation", "path": Path("weights.safetensors")}]
+    assert (budgets, strategy) == ([CAPACITY, CAPACITY], "require:pp")
+    (engine,) = worker.engines
+    assert [backend.device_ordinal for backend in engine.backends] == [0, 1]
+    assert engine.mode == "pp"
+    # The whole model of the same file is another resident.
+    assert whole.generate([5]) == [5, 8]
+    assert [made.mode for made in worker.engines] == ["pp", "single"]
+    assert len(worker.opened) == 2
+
+    # Tensor parallel ranks are declared with the weights, as the runtime counts them.
+    ranks = whole.with_execution_preferences(max_gpus=2, strategy="tp").engine
+    plan = ranks.native_host_plan()
+    assert plan.weights == (
+        {"kind": "qwen3_llm.generation", "path": Path("weights.safetensors"), "tp_ranks": 2},
+    )
+    assert plan.encoder[:2] == ((0, 1), "tp") and plan.key != whole.engine.native_host_plan().key
+
+
+def test_only_a_native_text_model_is_planned_by_the_node_that_generates(monkeypatch):
+    worker = _Worker(monkeypatch)
+    clip = worker.load()
+    generate = "dinkster.llm.text_generate_v2"
+    # A text model the inference library runs reserves through its own patcher.
+    assert worker.plan(generate, clip=_input(object())) == ()
+    assert worker.plan("dinkster.llm.open_model_state") == ()
+    assert worker.plan("dinkster.other.node", clip=_input(clip, reservationPlan="native")) == ()
+    assert worker.opened == [] and worker.engines == []
+
+
+def test_a_worker_that_manages_memory_refuses_the_cpu_backend_when_it_plans(monkeypatch):
+    """The shared pool reserves CUDA devices. A model that computes in host memory is
+    refused by name when its call is planned, before anything is reserved or opened."""
+    worker = _Worker(monkeypatch, devices=0)
+    clip = worker.load()
+    with pytest.raises(MemoryError, match="grants native models CUDA devices only"):
+        worker.plan("dinkster.llm.text_generate_v2", clip=_input(clip, reservationPlan="native"))
+    with invocation_grants(), pytest.raises(MemoryError, match="planned no native weights"):
+        clip.generate([1])
+    assert worker.opened == [] and worker.engines == []

@@ -1267,7 +1267,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-llm"
-version = "0.0.16"
+version = "0.0.17"
 source = { editable = "packages/dinkster-nodes-llm" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1501,7 +1501,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-pack-helpers"
-version = "0.0.44"
+version = "0.0.45"
 source = { editable = "packages/dinkster-pack-helpers" }
 dependencies = [
     { name = "dinkster-api" },

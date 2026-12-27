@@ -8,7 +8,8 @@ granted as much as the one granted the most, whatever order they are offered in.
 
 A text encoder with Execution Preferences is laid out by the runtime too. The stand-in
 follows `select_encoder` for an encoder every device holds: a Qwen language model alone
-runs the split it is asked for on every device, and any other encoder runs whole.
+runs the split it is asked for on every device, and any other encoder runs whole. A
+Qwen3 language model that generates is laid out the same way.
 """
 
 import contextvars
@@ -22,6 +23,7 @@ import pytest
 import torch
 from dinkster_api.v1 import InvocationView, LocalAssetRef, comfy_resident_meta
 from dinkster_flux import native as flux
+from dinkster_llm import qwen3 as llm
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
@@ -78,7 +80,7 @@ def worker(monkeypatch):
     monkeypatch.setattr(resident, "_pool", resident.ResidentPool())
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     pool = native_memory.NativePoolConsumer()
-    for module in (native_memory, native_ranks, native_stages, flux, qwen, minimax):
+    for module in (native_memory, native_ranks, native_stages, flux, qwen, minimax, llm):
         monkeypatch.setattr(module, "native_pool", pool)
     # `asked` is the budgets each selection was offered in GiB, `opened` every backend
     # opened and `assigned` every device a call's grant was given, with its GiB,
@@ -86,7 +88,7 @@ def worker(monkeypatch):
     # split and negative prompt of each sample, and `logs` each dispatch line and its data.
     # `planned` is what each reservation told the runtime of its call. `laid_out` is what
     # each text encoder layout was asked of the runtime, `encoders` the devices and
-    # method each encoder loaded with, and `notes` what the encoders logged.
+    # method each encoder or language model loaded with, and `notes` what they logged.
     state = SimpleNamespace(
         planned=[],
         asked=[],
@@ -101,6 +103,11 @@ def worker(monkeypatch):
         notes=[],
         backends={},
         grant=None,
+        # Whether the pool passes a competing worker's request for every device of
+        # these backends on to the call running now, as it does for a device in use.
+        in_use=lambda backends: all(
+            pool.peer_reclaimer(backend.device_ordinal)(1) == 1 for backend in backends
+        ),
     )
     monkeypatch.setattr(
         native_ranks, "report_log", lambda level, text, data: state.notes.append((text, data))
@@ -183,8 +190,23 @@ def worker(monkeypatch):
 
         def encode(self, text, *, grant):
             assert grant is state.grant, "each call encodes under the grant it passes itself"
+            assert state.in_use(self.backends), "a call keeps every device of its model in use"
             states = memoryview(bytearray(4 * 3 * 8)).cast("f", (3, 8))
             return (states, memoryview(bytearray(4 * 8)).cast("f")) if self.pooled else states
+
+    class Generator:
+        def __init__(self, backends, path, *, grant, mode):
+            assert grant is state.grant
+            self.backends = backends
+            state.encoders.append(([b.device_ordinal for b in backends], {"method": mode}))
+
+        def mapped_bytes_by_rank(self):
+            return [0] * len(self.backends)
+
+        def generate(self, prompt_ids, *, grant, **sampling):
+            assert grant is state.grant, "each call generates under the grant it passes itself"
+            assert state.in_use(self.backends), "a call keeps every device of its model in use"
+            return [*prompt_ids, 7], {}
 
     def text_encoder_ranks(weights, budgets, *, strategy):
         kinds = [w["kind"] for w in weights]
@@ -192,7 +214,8 @@ def worker(monkeypatch):
         asked = strategy.rsplit(":", 1)[-1]
         if asked == "auto":
             return _Ranks(1, "single", "", (0,))
-        if kinds in (["qwen25_vl.text"], ["qwen3_vl.text"]) and len(budgets) > 1:
+        language = (["qwen25_vl.text"], ["qwen3_vl.text"], ["qwen3_llm.generation"])
+        if kinds in language and len(budgets) > 1:
             return _Ranks(len(budgets), asked, "", tuple(range(len(budgets))))
         if strategy.startswith("require:"):
             raise RuntimeError(NO_PIPELINE)
@@ -217,13 +240,20 @@ def worker(monkeypatch):
         DinksterFluxSampler=Sampler,
         DinksterFluxTextEncoder=Encoder,
         DinksterQwenImageTextEncoder=Encoder,
+        DinksterLlmEngine=Generator,
         sampling_ranks=sampling_ranks,
         text_encoder_ranks=text_encoder_ranks,
         managed_grant=managed_grant,
         host_weight_bytes_by_model=lambda models: [0] * len(models),
     )
-    modules = {"dinkster_runtime": runtime, "numpy": numpy, "torch": torch}
-    for module in (native_memory, native_stages, flux, qwen):
+    modules = {
+        "dinkster_runtime": runtime,
+        "dinkster_runtime.patcher": runtime,
+        "numpy": numpy,
+        "torch": torch,
+    }
+    monkeypatch.delenv("DK_BACKEND", raising=False)
+    for module in (native_memory, native_stages, flux, qwen, llm):
         monkeypatch.setattr(module, "import_module", modules.__getitem__)
     return state
 
@@ -280,20 +310,21 @@ def _forget(worker):
         record.clear()
 
 
-def _sample(worker, model, cfg, grants, call=None):
+def _sample(worker, model, cfg, grants, call=None, planner=native_memory.plan_reservations):
     """One call as the worker runs it: reserved, granted `grants` GiB on each reserved
     device by ordinal, then sampled. Returns the ordinals it reserved. `call` is the
-    invocation and the work of another node than K Sampler."""
+    invocation and the work of another node than K Sampler, and `planner` what its pack
+    plans reservations with."""
     invocation, run = call or (_invocation(model, cfg), lambda: _run(model, cfg))
     _forget(worker)
     with ExitStack() as holds:
-        requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+        requests = plan_for_invocation(planner, invocation, holds)
         reserved = sorted(
             int(request.residency.rsplit(":", 1)[1])
             for request in requests
             if request.residency.startswith("vram:")
         )
-        with invocation_grants() as granted:
+        with invocation_grants(lambda device, size: 1) as granted:
             granted["ram"] = GIB
             granted.update({f"vram:cuda:{ordinal}": grants[ordinal] * GIB for ordinal in reserved})
             run()
@@ -709,6 +740,40 @@ def test_a_text_encoder_loads_as_the_split_its_preferences_ask_for(worker, metho
     assert worker.encoders == [([0], {})] and worker.assigned == [(0, 40)]
     assert not worker.laid_out and not worker.notes
     assert "tp_ranks" not in worker.planned[0][0][0]
+
+
+def test_a_language_model_generates_as_the_split_its_preferences_ask_for(worker):
+    """The call that generates reserves the device of every part, loads the model on
+    them under its grant as the layout it declared, and tells the grant what it loaded."""
+    whole = llm.NativeQwen3Decoder(LocalAssetRef("qwen3", "qwen3", 1, "qwen3"))
+    pipeline = whole.with_execution_preferences(max_gpus=2, strategy="pp")
+
+    def generate(decoder):
+        text = SimpleNamespace(engine=decoder)
+        handle = SimpleNamespace(meta={"reservationPlan": "native"}, resolve=lambda: text)
+        invocation = SimpleNamespace(
+            node_type="dinkster.llm.text_generate", inputs={"clip": handle}
+        )
+        assert isinstance(invocation, InvocationView)
+        return invocation, lambda: decoder.generate([1], max_new_tokens=1)
+
+    grants = {0: 40, 1: 30}
+    plan = llm.plan_reservations
+    assert _sample(worker, None, None, grants, generate(pipeline), plan) == [0, 1]
+    ((weights, told),) = worker.planned
+    assert told["ranks"] == 2
+    assert weights == [{"kind": "qwen3_llm.generation", "path": Path("qwen3")}]
+    assert worker.assigned == [(0, 40), (1, 30)]
+    assert worker.encoders == [([0, 1], {"method": "pp"})]
+    assert [type(loaded).__name__ for loaded in worker.loaded] == ["Generator"]
+    text, data = worker.notes[0]
+    assert text == "Text model: qwen3 runs pipeline on GPU 0 and GPU 1."
+    assert (data["deviceOrdinals"], data["actualSplit"]) == ([0, 1], "pp")
+
+    # Without preferences the same file is another model, whole on the first device.
+    assert _sample(worker, None, None, grants, generate(whole), plan) == [0]
+    assert worker.encoders == [([0], {"method": "single"})] and worker.assigned == [(0, 40)]
+    assert not worker.laid_out and not worker.notes
 
 
 def test_an_encoder_without_the_split_runs_whole_and_says_why_or_refuses(worker):
