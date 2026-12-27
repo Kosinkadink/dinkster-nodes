@@ -154,6 +154,7 @@ def test_admission_prepared_sources_bind_pack_source_and_published_engine(
         ),
     )
     monkeypatch.setattr(admission, "run_locked_probe", lambda *args, **kwargs: StageResult())
+    monkeypatch.setattr(admission, "check_installed_entry", lambda *args: None)
     monkeypatch.setattr(admission, "run_selected_tests", selected_tests)
     candidate = tmp_path / "native-candidates"
     if candidate_mode == "native":
@@ -329,3 +330,75 @@ def test_admission_prepared_sources_bind_pack_source_and_published_engine(
                 test_packs=("candidate",),
             )
         assert not observed
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="installed admission runs on Linux")
+def test_installed_consumer_traces_provider_to_its_own_library_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_workers.pack_environment import provision_pack
+    from dinkster_workers.pack_lock import (
+        GenerationPackages,
+        LockedDistribution,
+        LockedWheel,
+        PackLock,
+        plan_pack,
+    )
+    from dinkster_workers.pack_wheel import build_pack_archive
+    from dinkster_workers.sandbox import ProbeJail
+
+    from scripts import check_default_pack_admission as admission
+
+    # Contract jobs do not install bubblewrap. Only the hand-written test wheels run here.
+    monkeypatch.setattr(admission, "detect_probe_jail", lambda: ProbeJail("bwrap", True))
+    monkeypatch.setattr(admission, "build_probe_bwrap_command", lambda *args, **kwargs: [])
+    store = tmp_path / "wheels"
+    store.mkdir()
+    provider = tmp_path / "provider"
+    provider.mkdir()
+    (provider / "new_provider.py").write_text("from shared_library import new_export\n")
+
+    def wheel(name: str, version: str, code: str) -> LockedDistribution:
+        module = name.replace("-", "_")
+        source = tmp_path / f"{name}-{version}"
+        (source / module).mkdir(parents=True)
+        (source / module / "__init__.py").write_text(code)
+        (source / "dinkster-pack.toml").write_text(
+            f'[pack]\nname = "{name}"\npublisher = "dinkster"\n'
+            f'version = "{version}"\nengine = ">=0.2,<1"\n'
+            f'[pack.entry]\nnodes = "{module}:NODES"\n'
+            '[pack.contracts]\nhost = "dinkster-pack-host/1"\napi = "dinkster-api/v1"\n'
+        )
+        archive = store / f"{module}-{version}-py3-none-any.whl"
+        digest = build_pack_archive(source, archive).removeprefix("sha256:")
+        pin = LockedWheel(archive.name, archive.stat().st_size, digest, archive.as_uri())
+        return LockedDistribution(name, version, (pin,))
+
+    consumer = wheel("old-consumer", "1.0", "import new_provider\nNODES = []\n")
+    older = wheel("shared-library", "1.2", "old_export = True\n")
+    newer = wheel("shared-library", "2.3", "new_export = True\n")
+    generation = Path(sys.executable)
+    facts = GenerationPackages.inspect(generation)
+    for library in (older, newer):
+        lock = PackLock(consumer.name, "linux-cpu", ">=3.12", (), (), (consumer, library))
+        python = provision_pack(
+            plan_pack(lock, facts, variant=lock.variant, own_environment_size=0),
+            generation_python=generation,
+            packs=tmp_path / library.version / "packs",
+            wheel_store=store,
+            uv_cache=tmp_path / "cache",
+            variant=lock.variant,
+            offline=True,
+        )
+        versions = {
+            consumer.name: consumer.version,
+            "new-provider": "3.0",
+            library.name: library.version,
+        }
+        if library == older:
+            with pytest.raises(
+                ValueError, match="old-consumer@1.0 -> new-provider@3.0 -> shared-library@1.2"
+            ):
+                admission.check_installed_entry(python, "old_consumer:NODES", (provider,), versions)
+        else:
+            admission.check_installed_entry(python, "old_consumer:NODES", (provider,), versions)

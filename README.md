@@ -165,6 +165,10 @@ stages the selected dependencies before network isolation and checks each
 validation wheel on first submission and replay. Run `admission_proof` for
 each one-based shard printed by preparation. It admits the affected packs
 against the full installation, including retained providers and consumers.
+Before adding test tools, admission imports each installed node entry in the
+consumer's provisioned interpreter with only its declared pack dependencies
+on the import path. Import failures identify the chain of pack versions and
+the consumer's locked library version, even when a newer library is selected.
 An absent suite is not a passing test. Send each returned proof through that
 job's own outputs. The publisher derives the offline gates from the verified
 jobs and checks the effective installation again against public API and
