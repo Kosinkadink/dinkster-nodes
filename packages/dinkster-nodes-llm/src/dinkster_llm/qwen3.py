@@ -58,9 +58,9 @@ class NativeQwen3Decoder:
     execution: EncoderExecution = EncoderExecution()
 
     def with_execution_preferences(
-        self, *, max_gpus: int | None, strategy: str | None
+        self, *, max_gpus: int | None, strategy: str | None, device: int | None = None
     ) -> NativeQwen3Decoder:
-        return replace(self, execution=self.execution.prefer(max_gpus, strategy))
+        return replace(self, execution=self.execution.prefer(max_gpus, strategy, device))
 
     def native_host_plan(self) -> HostPlan:
         return self.execution.plan(

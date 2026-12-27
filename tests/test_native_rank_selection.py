@@ -34,6 +34,7 @@ from dinkster_sampling.cfg_guiders import OptionalCFGGuider
 from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
 from dinkster_sampling.noise import seeded_noise
 from dinkster_sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
+from dinkster_wan import native as wan
 
 GIB = 1 << 30
 # Bytes of the whole model, as the stand-in selection knows them.
@@ -208,7 +209,8 @@ def worker(monkeypatch):
             assert state.in_use(self.backends), "a call keeps every device of its model in use"
             return [*prompt_ids, 7], {}
 
-    def text_encoder_ranks(weights, budgets, *, strategy):
+    def text_encoder_ranks(weights, budgets, *, strategy, ordinals):
+        # The choice is places among the offered devices, whatever their ordinals.
         kinds = [w["kind"] for w in weights]
         state.laid_out.append((kinds, [budget // GIB for budget in budgets], strategy))
         asked = strategy.rsplit(":", 1)[-1]
@@ -774,6 +776,70 @@ def test_a_language_model_generates_as_the_split_its_preferences_ask_for(worker)
     assert _sample(worker, None, None, grants, generate(whole), plan) == [0]
     assert worker.encoders == [([0], {"method": "single"})] and worker.assigned == [(0, 40)]
     assert not worker.laid_out and not worker.notes
+
+
+def test_a_chosen_gpu_holds_the_whole_encoder_under_the_calls_grant(worker):
+    """An encoder given one GPU is offered that device alone. The call reserves it, the
+    grant is given it and no other, and the encoder loads whole there. Later calls find
+    it there, and the same file on another device is another encoder."""
+    plain = qwen.NativeQwenImageClip(LocalAssetRef("text", "text", 1, "text"))
+    chosen = plain.with_execution_preferences(max_gpus=None, strategy="auto", device=1)
+    grants = {0: 40, 1: 30}
+
+    assert _sample(worker, None, None, grants, _encode(chosen)) == [1]
+    assert worker.laid_out == [(["qwen25_vl.text"], [48], "auto")] * 2
+    assert worker.planned[0][1]["ranks"] == 1
+    assert worker.opened == [(1, 30)] and worker.assigned == [(1, 30)]
+    assert worker.encoders == [([1], {})]
+    assert worker.notes[0][0] == "Text encoder: text runs whole on GPU 1."
+
+    # The next call is granted the device again and loads nothing.
+    assert _sample(worker, None, None, {0: 40, 1: 20}, _encode(chosen)) == [1]
+    assert worker.assigned == [(1, 20)] and not worker.encoders and not worker.opened
+
+    # The encoder no node touched is whole on the first device, and choosing that
+    # device finds it there.
+    assert _sample(worker, None, None, grants, _encode(plain)) == [0]
+    assert worker.encoders == [([0], {})] and worker.assigned == [(0, 40)]
+    first = plain.with_execution_preferences(max_gpus=None, strategy="auto", device=0)
+    assert _sample(worker, None, None, grants, _encode(first)) == [0]
+    assert not worker.encoders and worker.assigned == [(0, 40)]
+    assert worker.notes[0][0] == "Text encoder: text runs whole on GPU 0."
+
+
+def test_a_chosen_gpu_is_the_only_device_a_split_is_offered(worker):
+    plain = qwen.NativeQwenImageClip(LocalAssetRef("text", "text", 1, "text"))
+    preferred = plain.with_execution_preferences(max_gpus=2, strategy="pp", device=1)
+    assert preferred.native_host_plan().encoder == ((1,), "single", NO_PIPELINE)
+    required = plain.with_execution_preferences(max_gpus=2, strategy="require:pp", device=1)
+    with pytest.raises(RuntimeError, match=NO_PIPELINE):
+        required.native_host_plan()
+    # A later request without a device is offered the first devices again.
+    again = preferred.with_execution_preferences(max_gpus=2, strategy="pp")
+    assert again.native_host_plan().encoder[:2] == ((0, 1), "pp")
+
+    for missing in (2, -1):
+        with pytest.raises(ValueError, match="this worker sees 2 CUDA"):
+            plain.with_execution_preferences(max_gpus=None, strategy="auto", device=missing)
+    assert not (worker.planned or worker.opened or worker.encoders)
+
+
+@pytest.mark.parametrize(
+    "handle",
+    [
+        lambda asset: flux.NativeFluxClip(asset("clip"), asset("t5")),
+        lambda asset: qwen.NativeQwenImageClip(asset("text")),
+        lambda asset: minimax.NativeClip(asset("qwen"), None),
+        lambda asset: wan.NativeWanClip(asset("umt5")),
+        lambda asset: llm.NativeQwen3Decoder(asset("qwen3")),
+    ],
+    ids=["flux", "qwen_image", "minimax", "wan", "qwen3_generation"],
+)
+def test_every_native_text_model_takes_a_chosen_gpu(worker, handle):
+    model = handle(lambda name: LocalAssetRef(name, name, 1, name))
+    chosen = model.with_execution_preferences(max_gpus=None, strategy="auto", device=1)
+    assert chosen.native_host_plan().encoder[:2] == ((1,), "single")
+    assert chosen.native_host_plan().key != model.native_host_plan().key
 
 
 def test_an_encoder_without_the_split_runs_whole_and_says_why_or_refuses(worker):

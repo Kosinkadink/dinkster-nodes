@@ -337,9 +337,10 @@ class _Worker:
                 raise OSError("Could not load CUDA driver library")
             return CAPACITY
 
-        def text_encoder_ranks(weights, budgets, *, strategy):
+        def text_encoder_ranks(weights, budgets, *, strategy, ordinals):
             self.laid_out.append((weights, budgets, strategy))
-            split = strategy.rsplit(":", 1)[-1]
+            asked = strategy.rsplit(":", 1)[-1]
+            split = "single" if asked == "auto" or len(budgets) == 1 else asked
             return SimpleNamespace(devices=tuple(range(len(budgets))), split=split, reason="")
 
         runtime = SimpleNamespace(
@@ -475,6 +476,13 @@ def test_execution_preferences_lay_the_model_out_as_the_runtime_chooses(monkeypa
     assert whole.generate([5]) == [5, 8]
     assert [made.mode for made in worker.engines] == ["pp", "single"]
     assert len(worker.opened) == 2
+
+    # A chosen GPU holds the whole model, apart from the one on the first device.
+    chosen = whole.with_execution_preferences(max_gpus=None, strategy="auto", device=1)
+    assert chosen.generate([5]) == [5, 8]
+    (*_, engine) = worker.engines
+    assert [backend.device_ordinal for backend in engine.backends] == [1]
+    assert engine.mode == "single" and len(worker.engines) == 3 and len(worker.opened) == 2
 
     # Tensor parallel ranks are declared with the weights, as the runtime counts them.
     ranks = whole.with_execution_preferences(max_gpus=2, strategy="tp").engine
