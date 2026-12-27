@@ -356,6 +356,67 @@ def test_staged_and_retained_library_use_target_wheel_and_lock(tmp_path: Path) -
             server.shutdown()
 
 
+def test_retained_consumer_keeps_its_active_library_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dinkster_registry import InstallError
+
+    from tests.registry_fixtures import _wheel
+
+    _, bases = _engine_and_base(tmp_path)
+    inputs = tmp_path / "inputs"
+    prepare_fixture(bases, inputs)
+    sources = inputs / "sources"
+    files, submissions, activate = _registry(inputs)
+    server = _serve_artifacts(files, [])
+    try:
+        endpoint = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setattr(publisher, "REGISTRY", endpoint)
+        activate(HELPER)
+        path = f"/v1/packs/{HELPER}/versions/0.0.1"
+        active = json.loads(files[path]) | {"manifest": {"kind": "library"}}
+        files[path] = json.dumps(active).encode()
+        pin = next((inputs / "locks").glob(f"{CONSUMER}-*.json"))
+        lock = json.loads(pin.read_bytes())
+        wheel = lock["packages"][0]["wheels"][0]
+        url = f"/static/wheels/{wheel['sha256']}/{wheel['filename']}"
+        wheel["url"] = endpoint + url
+        lock["requirements"] = [f"{HELPER}>=0.0.1"]
+        pin.write_text(json.dumps(lock))
+        activate(CONSUMER)
+        _wheel(sources, HELPER, "0.0.2", "helpers", "VALUE = 42")
+        rows = []
+        for name, version in ((HELPER, "0.0.2"), (CONSUMER, "0.0.1")):
+            archive = sources / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+            bindings = tmp_path / f"{name}.json"
+            body = json.loads(next((inputs / "locks").glob(f"{name}-*.json")).read_bytes())
+            base = json.loads((bases / "linux-cpu/manifest.json").read_bytes())["id"]
+            bindings.write_text(json.dumps({"linux-cpu": dict(baseId=base, lock=body)}))
+            rows.append(
+                dict(
+                    pack=name,
+                    version=version,
+                    locks=str(bindings),
+                    state="absent" if name == HELPER else "active",
+                    artifactDigest=artifact_digest(archive.read_bytes()),
+                )
+            )
+        previous = dict.fromkeys((HELPER, CONSUMER), "0.0.1")
+        assert publisher._readback(rows, sources, previous, [HELPER]) == [HELPER]
+        with pytest.raises(ValueError, match="helper binding"):
+            publisher._readback(rows, sources, previous, [HELPER, CONSUMER])
+        files[path] = json.dumps(active | {"state": "yanked"}).encode()
+        with pytest.raises(InstallError, match="active archive"):
+            publisher._readback(rows, sources, previous, [HELPER])
+        files[path] = json.dumps(active).encode()
+        files[url] = b"changed"
+        with pytest.raises(RegistryPublishError, match="library"):
+            publisher._readback(rows, sources, previous, [HELPER])
+        assert not submissions
+    finally:
+        server.shutdown()
+
+
 @pytest.mark.parametrize(
     ("independent", "missing"),
     [(False, False), (True, False), (True, True)],

@@ -155,6 +155,10 @@ identity to its active version or null, and `selected/{sources,locks}` for
 the complete resulting installation. Retain the static wheels and exact lock
 bytes of unchanged packs and held releases. Never substitute fresh resolutions
 for retained bindings. Only new releases use the native candidate locks.
+An unchanged consumer can keep an older library pin if it satisfies the
+requirement and the exact wheel is still active. The publisher checks the
+library's API record, static index and archive against that pin. New consumers
+must bind the selected library version.
 
 On the immutable bundle, `scripts.prepare_stable_selection.scan_selection`
 stages the selected dependencies before network isolation and checks each

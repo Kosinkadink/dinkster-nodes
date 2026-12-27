@@ -12,6 +12,7 @@ import time
 import urllib.request
 import zipfile
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
 from dinkster_registry import Lockfile, artifact_digest
@@ -26,6 +27,9 @@ from dinkster.registries import (
     RegistryPublishError,
     StaticPackIndex,
     publish_release,
+    resolve_release,
+    static_pack_release,
+    static_release_wheel,
 )
 from scripts.check_candidate_receipts import _read, check_receipts
 from scripts.check_default_pack_admission import admission_groups
@@ -259,9 +263,30 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
     index = StaticPackIndex()
     entries = index.catalog(public, include_libraries=True)
     latest = {r["name"]: r for r in entries}
-    selected = {r["pack"] for r in rows}
+    selected = {r["pack"]: r["version"] for r in rows}
     if any(r["publisher"] == "dinkster" and r["name"] not in selected for r in entries):
         raise RegistryPublishError("official selection expanded since qualification")
+
+    @cache
+    def retained_library(provider: str, pin: str) -> dict:
+        release = static_pack_release(public, provider, pin, index=index)
+        pack = resolve_release(public, provider, pin, index=index)
+        if (
+            pack.publisher != "dinkster"
+            or release.get("library") is not True
+            or index.release_manifest(public, pack).get("kind") != "library"
+        ):
+            raise RegistryPublishError(f"invalid retained library: {provider}@{pin}")
+        wheel, digest = static_release_wheel(public, release)
+        data = _static(f"wheels/{wheel.sha256}/{wheel.filename}", wheel.size)
+        if (
+            len(data) != wheel.size
+            or hashlib.sha256(data).hexdigest() != wheel.sha256
+            or artifact_digest(data) != digest
+        ):
+            raise RegistryPublishError(f"retained library archive differs: {provider}@{pin}")
+        return dict(filename=wheel.filename, size=wheel.size, sha256=wheel.sha256, url=wheel.url)
+
     missing = []
     wheels = {}
     for row in rows:
@@ -286,9 +311,14 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
                     continue
                 package = packages[provider]
                 (locked,) = package["wheels"]
-                if package["version"] not in req.specifier or any(
-                    locked[k] != v for k, v in wheels[provider].items()
-                ):
+                pin = package["version"]
+                identity = wheels[provider]
+                # Only an unchanged release may keep a different, still-active library.
+                if pin != selected[provider]:
+                    if name in pending:
+                        raise ValueError(f"{name}: helper binding differs from selection")
+                    identity = retained_library(provider, pin)
+                if pin not in req.specifier or any(locked[k] != v for k, v in identity.items()):
                     raise ValueError(f"{name}: helper binding differs from selection")
         absent = row["state"] == "absent"
         if absent:
