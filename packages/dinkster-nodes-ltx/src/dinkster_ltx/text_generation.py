@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
-    Input,
+    Node,
     NodeSchema,
     Output,
     Record,
     with_identity_replacement,
 )
-from dinkster_llm.text_generation import TextGenerate
+from dinkster_pack_helpers.declaration_types import STRING
+from dinkster_pack_helpers.text_generation import generate_prompt, text_generation_inputs
 
 LTX2_T2V_SYSTEM_PROMPT = """You are a Creative Assistant. Given a user's raw input prompt describing a scene or concept, expand it into a detailed video generation prompt with specific visuals and integrated audio to guide a text-to-video model.
 #### Guidelines
@@ -144,19 +144,19 @@ AESTHETIC QUALITY (in addition to the above, without breaking the objective capt
 """  # noqa: E501
 
 
-class TextGenerateLTX2Prompt(TextGenerate):
+class TextGenerateLTX2Prompt(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
-        parent = super().define_schema()
-        schema = replace(
-            parent,
+        schema = NodeSchema(
             node_type="dinkster.ltx.text_generate_ltx2_prompt",
             display_name="Generate LTX2 Prompt",
+            category="text",
             search_terms=("prompt enhance", "LLM", "gemma"),
-            body=tuple(
-                row
-                for row in parent.body
-                if not isinstance(row, (Input, Output)) or row.id != "model_state"
+            occupies=("gpu",),
+            body=(
+                *text_generation_inputs(seed=False),
+                Output("generated_text", STRING),
+                Output("thinking", STRING, label="thinking"),
             ),
         )
         return with_identity_replacement(schema, "TextGenerateLTX2Prompt")
@@ -205,7 +205,7 @@ class TextGenerateLTX2Prompt(TextGenerate):
                 f"<start_of_turn>user\n{media}\nUser Raw Input Prompt: {prompt}.<end_of_turn>\n"
                 f"<start_of_turn>model\n"
             )
-        out = super().execute(
+        text, reasoning, _ = generate_prompt(
             clip=clip,
             prompt=formatted_prompt,
             max_length=max_length,
@@ -218,4 +218,4 @@ class TextGenerateLTX2Prompt(TextGenerate):
             mtp=mtp,
             model_state=model_state,
         )
-        return cls.outputs(generated_text=out["generated_text"] or prompt, thinking=out["thinking"])
+        return cls.outputs(generated_text=text or prompt, thinking=reasoning)

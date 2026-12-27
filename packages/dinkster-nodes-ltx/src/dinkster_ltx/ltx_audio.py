@@ -18,11 +18,11 @@ from dinkster_api.v1 import (
     materialize_latent,
     with_identity_replacement,
 )
-from dinkster_latent.audio_vae import VAEEncodeAudio
 from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
 from dinkster_pack_helpers.latent_description import LatentDescription, TemporalPacking
+from dinkster_pack_helpers.vae_encode import encode_audio
 
 
 def _describe_audio_latent(latent: Mapping[str, Any], audio_vae: Any) -> dict[str, Any]:
@@ -94,9 +94,7 @@ class LTXVAudioVAEEncode(Node):
 
     @classmethod
     def execute(cls, *, audio: Any, audio_vae: Any) -> Mapping[str, object]:
-        latent = cast(
-            "Mapping[str, Any]", VAEEncodeAudio.execute(audio=audio, vae=audio_vae)["LATENT"]
-        )
+        latent = encode_audio(audio=audio, vae=audio_vae)
         return cls.outputs(LATENT=_describe_audio_latent(latent, audio_vae))
 
 
