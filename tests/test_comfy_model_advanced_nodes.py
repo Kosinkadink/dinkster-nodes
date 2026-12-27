@@ -90,7 +90,14 @@ def test_device_routing_required_inputs_and_cold_discovery() -> None:
             "gpu_count",
             "max_gpus",
         ),
-        "dinkster.models.select_vae_device": ("vae", "device"),
+        "dinkster.models.select_vae_device": (
+            "vae",
+            "strategy",
+            "device",
+            "policy",
+            "gpu_count",
+            "max_gpus",
+        ),
     }
     assert {node.schema().node_type for node in DEVICE_ROUTING_NODES} == set(expected)
     for node in DEVICE_ROUTING_NODES:
@@ -115,6 +122,33 @@ def test_disabled_device_hints_pass_through_without_loading_a_backend(
         device_routing.ExecutionPreferences.execute(model=value, strategy="ring", policy="require")
     with pytest.raises(ValueError, match="disabled"):
         device_routing.SelectCLIPDevice.execute(clip=value, strategy="tp", gpu_count="exact")
+    with pytest.raises(ValueError, match="disabled"):
+        device_routing.SelectVAEDevice.execute(vae=value, strategy="batch", policy="require")
+
+
+def test_vae_target_can_shrink_only_when_preferred(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dinkster_api.v1 import LocalAssetRef
+    from dinkster_pack_helpers import native_ranks
+    from dinkster_pack_helpers.native_memory import native_pool
+    from dinkster_pack_helpers.native_stages import NativeWanVae
+
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "on")
+    monkeypatch.setattr(native_ranks, "reserved_devices", lambda: (0, 1, 2))
+    monkeypatch.setattr(native_pool, "device_limit", lambda i: int(i != 1))
+    vae = NativeWanVae(LocalAssetRef("vae", "vae", 1, "vae"), 16, 8)
+    select = device_routing.SelectVAEDevice.execute
+    with pytest.raises(ValueError, match="does not support"):
+        select(vae=vae, strategy="chunks", policy="require")
+    for policy in ("prefer", "require"):
+        routed = select(vae=vae, strategy="batch", policy=policy, gpu_count="exact", max_gpus=3)
+        selected = routed["VAE"]
+        assert isinstance(selected, NativeWanVae)
+        placement = selected.vae_placement
+        if policy == "prefer":
+            assert placement.granted() == (0, 2)
+        else:
+            with pytest.raises(MemoryError, match="received memory"):
+                placement.granted()
 
 
 def test_attention_schema_discovery_never_requests_torch_or_inference() -> None:

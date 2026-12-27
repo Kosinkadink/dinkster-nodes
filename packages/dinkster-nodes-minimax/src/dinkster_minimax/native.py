@@ -63,12 +63,11 @@ from dinkster_pack_helpers.declarations import integer_input
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
+    VaePlacement,
     allowed_devices,
     describe_dispatch,
-    granted_vae_devices,
     report_weight_ranges,
     sampling_devices,
-    vae_devices,
 )
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
@@ -1054,8 +1053,8 @@ def _decode_schema(video: bool) -> NodeSchema:
 @dataclass(frozen=True)
 class NativeVAE:
     asset: Asset
-    max_gpus: int = 1
-    require_split: bool = False
+    vae_strategy = "chunks"
+    vae_placement: VaePlacement = VaePlacement()
 
     def plan_native_decode(
         self, invocation: InvocationView, role: Literal["video", "audio"]
@@ -1077,12 +1076,11 @@ class NativeVAE:
             if video
             else {"kind": "minimax_h3.audio_decoder", "path": path, "steps": shape[3]}
         )
-        devices = (0,)
-        if video and self.max_gpus > 1:
+        jobs = 1
+        if video and self.vae_placement.strategy == "chunks":
             decoder = import_module("dinkster_runtime").DinksterMiniMaxVideoVaeDecoder
-            devices = vae_devices(
-                decoder.temporal_jobs(shape[2]), self.max_gpus, self.require_split
-            )
+            jobs = decoder.temporal_jobs(shape[2])
+        devices = self.vae_placement.reserve(jobs) if video else (0,)
         return native_pool.requests(_key(role, self.asset), [weights], devices=devices)
 
     def decode_native(self, samples: Mapping[str, Any], role: Literal["video", "audio"]) -> Any:
@@ -1102,7 +1100,7 @@ class NativeVAE:
             video, audio = av_streams(streams)
             latent = video if role == "video" else audio
             view = memoryview(latent.data).cast("f", latent.shape)
-        devices = granted_vae_devices(self.require_split) if role == "video" else (0,)
+        devices = self.vae_placement.granted() if role == "video" else (0,)
         with native_pool.use_devices(devices):
             engine, grant = _engine(self.asset, role, devices=devices[:1])
             if len(devices) > 1:
@@ -1111,6 +1109,11 @@ class NativeVAE:
             else:
                 data = np.asarray(engine.decode_buffer(view, grant=grant))
         if role == "video":
+            report_log(
+                "info",
+                f"MiniMax video decode ran on GPUs {devices}.",
+                data={"deviceOrdinals": list(devices)},
+            )
             return data[0]
         waveform = data.transpose(0, 2, 1)
         waveform /= max(1.0, 5.0 * waveform.std(ddof=1))

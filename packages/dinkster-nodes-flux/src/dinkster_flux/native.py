@@ -29,12 +29,18 @@ from dinkster_pack_helpers.conditioning import (
 )
 from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_pool
 from dinkster_pack_helpers.native_ranks import (
+    VaePlacement,
     allowed_devices,
     describe_dispatch,
     report_weight_ranges,
     sampling_devices,
 )
-from dinkster_pack_helpers.native_stages import Asset, model_key, safetensors_header
+from dinkster_pack_helpers.native_stages import (
+    Asset,
+    decode_image_batch,
+    model_key,
+    safetensors_header,
+)
 from dinkster_pack_helpers.native_stages import floats as _floats
 from dinkster_pack_helpers.native_stages import resident as _resident
 from dinkster_pack_helpers.native_stages import tensor as _tensor
@@ -218,6 +224,8 @@ class NativeFluxModel:
 @dataclass(frozen=True)
 class NativeFluxVae:
     asset: Asset
+    vae_strategy = "batch"
+    vae_placement: VaePlacement = VaePlacement()
 
     def plan_native_decode(
         self, invocation: InvocationView, role: str
@@ -234,21 +242,44 @@ class NativeFluxVae:
             "path": self.asset.local_path(),
             "latent": [batch, height, width],
         }
-        return native_pool.requests(_key("vae", self.asset), [decoder])
+        devices = self.vae_placement.reserve(batch)
+        return native_pool.requests(
+            _key("vae", self.asset),
+            [decoder],
+            devices=devices,
+            extra_ram=batch * height * width * 8**2 * 3 * 4 if len(devices) > 1 else 0,
+        )
 
     def decode_native(self, samples: object, role: str) -> Any:
         latent = materialize_latent(samples)["samples"]
         if role != "video" or not hasattr(latent, "ndim") or latent.ndim != 4:
             raise ValueError("The native Flux VAE decodes image latents")
         path = self.asset.local_path()
-        with native_pool.use_devices(1):
-            vae, _, grant = _resident(
-                _key("vae", self.asset),
-                f"VAE: {self.asset.name}",
-                lambda runtime, backend, grant: runtime.DinksterFluxVae(backend, path, grant=grant),
+        devices = self.vae_placement.granted()
+        with native_pool.use_devices(devices):
+
+            def load(ordinal: int) -> Callable[[int, int], Any]:
+                vae, _, grant = _resident(
+                    _key("vae", self.asset),
+                    f"VAE: {self.asset.name}",
+                    lambda runtime, backend, grant: runtime.DinksterFluxVae(
+                        backend, path, grant=grant
+                    ),
+                    ordinal=ordinal,
+                )
+
+                def decode(start: int, end: int) -> Any:
+                    part = latent if len(devices) == 1 else latent[start:end]
+                    return _tensor(vae.decode(_floats(part), grant=grant))
+
+                return decode
+
+            pixels = (
+                load(devices[0])(0, len(latent))
+                if len(devices) == 1
+                else import_module("torch").cat(decode_image_batch(devices, len(latent), load))
             )
-            pixels = _tensor(vae.decode(_floats(latent), grant=grant))
-        return ((pixels + 1) / 2).clamp_(0, 1).movedim(1, -1)
+        return pixels.add_(1).div_(2).clamp_(0, 1).movedim(1, -1)
 
 
 def _header(asset: Asset) -> dict[str, tuple[str, list[int]]] | None:
