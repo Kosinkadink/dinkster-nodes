@@ -246,13 +246,13 @@ class ModelAttention(Node):
                     "advanced",
                     label="Advanced",
                     collapsed=True,
+                    visible=active,
                     rows=(
                         Input(
                             "dense_blocks",
                             STRING,
                             default="",
                             widget=StringWidget(multiline=False),
-                            visible=active,
                             tooltip="Keep these blocks dense, e.g. 0,5-8.",
                         ),
                         Input(
@@ -260,7 +260,6 @@ class ModelAttention(Node):
                             INT,
                             default=12288,
                             widget=NumberWidget(min=0, max=1048576, step=512),
-                            visible=active,
                         ),
                     ),
                 ),
