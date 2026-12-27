@@ -16,7 +16,9 @@ from pathlib import Path
 
 from dinkster_registry import LockedPack, Lockfile, artifact_digest, unpack_artifact
 from dinkster_registry.archive_admission import (
+    ProbeSettings,
     StageResult,
+    _run_probe_process,
     admission_timing,
     run_doctor_static,
     run_fast_security,
@@ -27,8 +29,10 @@ from dinkster_registry.archive_admission import (
 from dinkster_registry.install import InstallError
 from dinkster_store import pack_archive_path
 from dinkster_workers import load_manifest
+from dinkster_workers.pack_environment import venv_python
 from dinkster_workers.pack_lock import LockedDistribution, LockedWheel, PackLock
 from dinkster_workers.pack_wheel import pack_manifest_path
+from dinkster_workers.sandbox import build_probe_bwrap_command, detect_probe_jail
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
@@ -67,6 +71,76 @@ def _require_accepted(result: StageResult, identity: str) -> None:
             )
         findings = "; ".join(f"{finding.code}: {finding.message}" for finding in result.findings)
         raise ValueError(f"default {identity} admission refused: {findings}")
+
+
+def check_installed_entry(
+    python: Path, entry: str, providers: tuple[Path, ...], versions: dict[str, str]
+) -> None:
+    """Import the installed consumer, without the test checkout or a library overlay."""
+    jail = detect_probe_jail()
+    if not jail.user_namespaces:
+        raise ValueError("installed imports require the full probe jail")
+    # The doctor checks unpacked sources and sanitizes exceptions. Trace the actual
+    # installed import separately so a direct dependency cannot mask a longer path.
+    settings = ProbeSettings()
+    with tempfile.TemporaryFile() as empty:
+        command = build_probe_bwrap_command(
+            str(python),
+            python.parent.parent,
+            bwrap=jail.bwrap,
+            env_fd=empty.fileno(),
+            source_roots=providers,
+        )
+        result = _run_probe_process(
+            [
+                *command,
+                str(python),
+                "-I",
+                "-B",
+                "-c",
+                _IMPORT_ENTRY,
+                entry,
+                json.dumps(versions),
+                *map(str, providers),
+            ],
+            pass_fds=(empty.fileno(),),
+            timeout_seconds=settings.probe_timeout_seconds,
+            output_limit_bytes=settings.probe_output_limit_bytes,
+        )
+    if result.timed_out or result.output_limit:
+        raise ValueError(f"installed {entry} import exceeded probe time or output limits")
+    if result.returncode or result.stdout.strip() != b"imported":
+        detail = result.stderr[-settings.probe_operator_tail_bytes :].decode(errors="replace")
+        raise ValueError(f"installed {entry} import failed: {detail.strip()}")
+
+
+_IMPORT_ENTRY = """
+import importlib, json, sys, traceback
+from pathlib import Path
+
+entry, versions = sys.argv[1], json.loads(sys.argv[2])
+sys.path[:0] = sys.argv[3:]
+module, _, attribute = entry.partition(':')
+try:
+    consumer = importlib.import_module(module)
+    if not Path(consumer.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        raise ImportError(f'{module} did not load from the installed consumer environment')
+    getattr(consumer, attribute)
+except BaseException as error:
+    modules = [module]
+    for frame, _ in traceback.walk_tb(error.__traceback__):
+        modules.append(frame.f_globals.get('__name__', ''))
+    if isinstance(error, ImportError) and error.name:
+        modules.append(error.name)
+    path = []
+    for module in modules:
+        name = module.partition('.')[0].replace('_', '-')
+        if name in versions and (not path or path[-1] != name):
+            path.append(name)
+    print(' -> '.join(f'{name}@{versions[name]}' for name in path), file=sys.stderr)
+    raise SystemExit(f'{type(error).__name__}: {error}')
+print('imported')
+"""
 
 
 def prepare_library_sources(
@@ -543,6 +617,22 @@ def check_defaults(
                             variant=variant,
                             source_roots=tuple(import_roots[item] for item in reachable),
                         )
+                        if (not probe.blocked and not probe.review) or any(
+                            finding.code == "entry.unresolvable" for finding in probe.findings
+                        ):
+                            lock = locks[name]
+                            versions = {item: entries[item].version for item in reachable}
+                            versions.update(
+                                (item.name, item.version)
+                                for item in lock.packages
+                                if item.name in libraries
+                            )
+                            check_installed_entry(
+                                venv_python(work / "packs" / lock.execution_id),
+                                load_manifest(source / "dinkster-pack.toml").nodes_entry,
+                                tuple(import_roots[item] for item in reachable[1:]),
+                                versions,
+                            )
                         _require_accepted(probe, identity)
                     with admission_timing(identity, "fast-security"):
                         _require_accepted(run_fast_security(data), identity)
