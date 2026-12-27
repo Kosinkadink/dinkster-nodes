@@ -25,7 +25,12 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.declaration_types import COMBO, FLOAT, INT, MODEL, STRING
 
-from .sparse_attention import apply_block_sparse_attention, parse_block_list
+from .sparse_attention import (
+    apply_block_sparse_attention,
+    install_override,
+    parse_block_list,
+    remove_sparse_attention,
+)
 
 _DENSE = {
     "auto_exact": "Auto Exact",
@@ -59,7 +64,7 @@ def _interval(start: float, end: float) -> dict[str, int]:
 def _python_attention(model: Any, plan: dict[str, Any], sparse: str) -> Any:
     initialize_inference_process()
     module = importlib.import_module("dinkster_inference.ldm.modules.attention")
-    functions = {}
+    functions: dict[str, Any] = {}
     for name in {plan["dense"], *(row["method"] for row in plan["intervals"])}:
         python_name = {"auto_exact": "pytorch", "ck_int8": "comfy_kitchen_int8"}.get(name)
         function = module.get_attention_function(python_name, None) if python_name else None
@@ -73,7 +78,7 @@ def _python_attention(model: Any, plan: dict[str, Any], sparse: str) -> Any:
     def dense(*args: Any, **kwargs: Any) -> Any:
         method = plan["dense"]
         if plan["intervals"]:
-            options = kwargs.get("transformer_options") or {}
+            options: Mapping[str, Any] = kwargs.get("transformer_options") or {}
             sigmas, current = options.get("sample_sigmas"), options.get("sigmas")
             if sigmas is not None and current is not None and len(sigmas) > 1:
                 step = int((sigmas[:-1] >= current[0]).sum()) - 1
@@ -88,9 +93,15 @@ def _python_attention(model: Any, plan: dict[str, Any], sparse: str) -> Any:
         return functions[method](*args, **kwargs)
 
     result = model.clone()
+    options = result.model_options["transformer_options"]
+    inherited = getattr(options.get("optimized_attention_override"), "sparse_patch", None)
     result.set_model_optimized_attention(dense)
     if sparse == "inherit":
+        if inherited is not None:
+            install_override(inherited, options)
         return result
+    if sparse in ("disabled", "spark_sparse"):
+        remove_sparse_attention(result)
     if sparse == "disabled":
         return result
     if sparse == "spark_sparse" or plan["require"]:
@@ -172,8 +183,7 @@ class ModelAttention(Node):
                     widget=StringWidget(multiline=True),
                     visible=Formula("schedule == 'custom'"),
                     tooltip="One row: start-end (%) method [blocks]. Ends are exclusive. "
-                    "Later rows win. Methods: "
-                    + ", ".join(_DENSE),
+                    "Later rows win. Methods: " + ", ".join(_DENSE),
                 ),
                 Input(
                     "policy",

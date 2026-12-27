@@ -312,6 +312,7 @@ def make_attention_override(
             else output.reshape(batch, -1, heads * dim_head)
         )
 
+    vars(override).update(sparse_patch=patch, previous_attention=previous)
     return override
 
 
@@ -322,6 +323,27 @@ def install_override(patch: SparseAttnPatch, transformer_options: dict[str, Any]
     override = make_attention_override(patch, current)
     patch.installed.add(override)
     transformer_options["optimized_attention_override"] = override
+
+
+def remove_sparse_attention(model: Any) -> None:
+    """Remove only our sparse hooks on a cloned patcher, restoring earlier block patches."""
+    extension = importlib.import_module("dinkster_inference.patcher_extension")
+    for event in (extension.CallbacksMP.ON_PREPARE_STATE, extension.CallbacksMP.ON_CLEANUP):
+        model.remove_callbacks_with_key(event, "block_sparse_attention")
+    options = model.model_options["transformer_options"]
+    current = options.get("optimized_attention_override")
+    if isinstance(getattr(current, "sparse_patch", None), SparseAttnPatch):
+        if current.previous_attention is None:
+            options.pop("optimized_attention_override")
+        else:
+            options["optimized_attention_override"] = current.previous_attention
+    blocks = options.get("patches_replace", {}).get("dit", {})
+    for key, hook in list(blocks.items()):
+        if hasattr(hook, "before_sparse_attention"):
+            if hook.before_sparse_attention is None:
+                del blocks[key]
+            else:
+                blocks[key] = hook.before_sparse_attention
 
 
 def h3_eligible(
@@ -501,6 +523,7 @@ def apply_block_sparse_attention(
         verbose,
     )
     result = model.clone()
+    remove_sparse_attention(result)
     install_override(patch, result.model_options["transformer_options"])
     extension = importlib.import_module("dinkster_inference.patcher_extension")
 
@@ -524,10 +547,13 @@ def apply_block_sparse_attention(
     diffusion = model.get_model_object("diffusion_model")
     minimax = importlib.import_module("dinkster_inference.ldm.minimax.model")
     if isinstance(diffusion, minimax.MiniMaxH3Model):
+        previous = (
+            result.model_options["transformer_options"].get("patches_replace", {}).get("dit", {})
+        )
         for index, block in enumerate(diffusion.blocks):
-            result.set_model_patch_replace(
-                make_h3_block_patch(block, index, patch), "dit", "double_block", index
-            )
+            hook = make_h3_block_patch(block, index, patch)
+            vars(hook)["before_sparse_attention"] = previous.get(("double_block", index))
+            result.set_model_patch_replace(hook, "dit", "double_block", index)
         if vsa and diffusion.blocks[0].attn.to_gate_compress is None:
             logging.warning("VSA: no to_gate_compress layers; coarse path unavailable")
     elif vsa:
