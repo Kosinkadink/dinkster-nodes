@@ -1656,18 +1656,14 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-text"
-version = "0.0.9"
+version = "0.0.10"
 source = { editable = "packages/dinkster-nodes-text" }
 dependencies = [
     { name = "dinkster-api" },
-    { name = "dinkster-pack-helpers" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl" },
-    { name = "dinkster-pack-helpers", editable = "packages/dinkster-pack-helpers" },
-]
+requires-dist = [{ name = "dinkster-api", url = "https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl" }]
 
 [[package]]
 name = "dinkster-token-verifier"
