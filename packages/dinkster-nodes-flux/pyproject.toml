@@ -1,13 +1,13 @@
 [project]
 name = "dinkster-flux"
-version = "0.0.20"
+version = "0.0.21"
 description = "Dinkster flux nodes"
 requires-python = ">=3.12"
 dependencies = [
     "dinkster-api>=0.0.25,<0.1",
     "dinkster-inference",
     "torch",
-    "dinkster-pack-helpers>=0.0.45,<1",
+    "dinkster-pack-helpers>=0.0.46,<1",
 ]
 
 [build-system]

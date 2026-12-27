@@ -173,17 +173,36 @@ class EncoderExecution:
     ``require:`` before a split that must not fall back, ``exact:N:`` before either for a
     device count that must be met).
 
+    ``device`` is one CUDA device the caller chose, by its ordinal in this worker. The
+    encoder is then offered that device alone, so it runs whole there, and a split that
+    needs more devices falls back or is refused as on a worker with one GPU. Without it
+    the encoder is offered the first ``devices`` devices.
+
     The runtime chooses the layout and refuses what it cannot run as asked. Without
     preferences the encoder runs whole on the first device and the runtime is not asked.
     """
 
     devices: int = 1
     strategy: str = "auto"
+    device: int | None = None
 
-    def prefer(self, max_gpus: int | None, strategy: str | None) -> EncoderExecution:
-        # Resolve once so the reservation plan and the encode see the same ceiling.
-        devices = allowed_devices(self.devices, max_gpus, unlimited=strategy is not None)
-        return replace(self, devices=devices, strategy=strategy or self.strategy)
+    def prefer(
+        self, max_gpus: int | None, strategy: str | None, device: int | None = None
+    ) -> EncoderExecution:
+        """These preferences after a node asked for ``max_gpus`` devices at most, a
+        ``strategy`` and a ``device``. A request without a device forgets an earlier one."""
+        if device is None:
+            # Resolve once so the reservation plan and the encode see the same ceiling.
+            devices = allowed_devices(self.devices, max_gpus, unlimited=strategy is not None)
+        else:
+            visible = native_runtime().cuda_visible_device_count()
+            if not 0 <= device < visible:
+                raise ValueError(
+                    f"GPU {device} was chosen for a text encoder, and this worker sees "
+                    f"{visible} CUDA device(s), numbered from 0. Choose one of those"
+                )
+            devices = 1
+        return replace(self, devices=devices, strategy=strategy or self.strategy, device=device)
 
     def layout(self, weights: Weights) -> OfferedRanks:
         """The runtime's choice of method and devices for the encoder that runs
@@ -205,9 +224,16 @@ class EncoderExecution:
                 "runtime these packs are paired with, or give the text encoder no "
                 "Execution Preferences"
             )
-        budgets = [runtime.cuda_device_capacity(ordinal) for ordinal in range(self.devices)]
-        chosen = choose([dict(item) for item in weights], budgets, strategy=self.strategy)
-        return OfferedRanks(tuple(chosen.devices), chosen.split, chosen.reason)
+        ordinals = tuple(range(self.devices)) if self.device is None else (self.device,)
+        chosen = choose(
+            [dict(item) for item in weights],
+            [runtime.cuda_device_capacity(ordinal) for ordinal in ordinals],
+            strategy=self.strategy,
+            ordinals=list(ordinals),
+        )
+        # The runtime answers with places among the devices it was offered.
+        places: Sequence[int] = chosen.devices
+        return OfferedRanks(tuple(ordinals[place] for place in places), chosen.split, chosen.reason)
 
     def plan(self, key: str, weights: Weights, **rest: Any) -> HostPlan:
         """The host plan of the encoder that runs ``weights``, laid out as the runtime
