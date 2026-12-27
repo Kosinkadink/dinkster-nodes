@@ -65,7 +65,9 @@ from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_poo
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
+    granted_vae_devices,
     sampling_devices,
+    vae_devices,
 )
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
 
@@ -143,6 +145,8 @@ def _engine(
     path = asset.local_path()
     files = tuple((item.local_path(), strength) for item, strength in adapters)
     key = _key(purpose, asset, adapters)
+    if purpose == "video" and devices[0] != 0:
+        key = f"{key}:cuda:{devices[0]}"
     runtime = import_module("dinkster_runtime")
     backends, grant = native_pool.backends(devices)
 
@@ -1048,6 +1052,8 @@ def _decode_schema(video: bool) -> NodeSchema:
 @dataclass(frozen=True)
 class NativeVAE:
     asset: Asset
+    max_gpus: int = 1
+    require_split: bool = False
 
     def plan_native_decode(
         self, invocation: InvocationView, role: Literal["video", "audio"]
@@ -1069,7 +1075,13 @@ class NativeVAE:
             if video
             else {"kind": "minimax_h3.audio_decoder", "path": path, "steps": shape[3]}
         )
-        return native_pool.requests(_key(role, self.asset), [weights])
+        devices = (0,)
+        if video and self.max_gpus > 1:
+            decoder = import_module("dinkster_runtime").DinksterMiniMaxVideoVaeDecoder
+            devices = vae_devices(
+                decoder.temporal_jobs(shape[2]), self.max_gpus, self.require_split
+            )
+        return native_pool.requests(_key(role, self.asset), [weights], devices=devices)
 
     def decode_native(self, samples: Mapping[str, Any], role: Literal["video", "audio"]) -> Any:
         import numpy as np
@@ -1088,9 +1100,14 @@ class NativeVAE:
             video, audio = av_streams(streams)
             latent = video if role == "video" else audio
             view = memoryview(latent.data).cast("f", latent.shape)
-        with native_pool.use_devices(1):
-            engine, grant = _engine(self.asset, role)
-            data = np.asarray(engine.decode_buffer(view, grant=grant))
+        devices = granted_vae_devices(self.require_split) if role == "video" else (0,)
+        with native_pool.use_devices(devices):
+            engine, grant = _engine(self.asset, role, devices=devices[:1])
+            if len(devices) > 1:
+                peers = [_engine(self.asset, role, devices=(i,))[0] for i in devices[1:]]
+                data = np.asarray(engine.decode_buffer(view, grant=grant, peers=peers))
+            else:
+                data = np.asarray(engine.decode_buffer(view, grant=grant))
         if role == "video":
             return data[0]
         waveform = data.transpose(0, 2, 1)

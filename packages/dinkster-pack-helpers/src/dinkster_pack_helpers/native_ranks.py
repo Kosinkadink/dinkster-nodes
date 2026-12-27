@@ -52,6 +52,33 @@ def allowed_devices(current: int, max_gpus: int | None, unlimited: bool) -> int:
     return 1
 
 
+def vae_devices(jobs: int, max_gpus: int, require: bool) -> tuple[int, ...]:
+    """Reserve at most one device per independent job, before loading any VAE."""
+    if max_gpus < 1 or jobs < 1:
+        raise ValueError("Expected positive GPU and VAE job counts")
+    count = min(jobs, allowed_devices(1, max_gpus, False))
+    if count < max_gpus:
+        reason = f"VAE requested {max_gpus} GPUs but only {count} can run independent jobs"
+        if require:
+            raise ValueError(reason)
+        report_log("info", reason)
+    return tuple(range(count))
+
+
+def granted_vae_devices(require: bool) -> tuple[int, ...]:
+    reserved = reserved_devices()
+    if reserved is None:
+        if require:
+            raise ValueError("Parallel VAE execution requires a managed workflow")
+        return (0,)
+    devices = tuple(i for i in reserved if native_pool.device_limit(i))
+    if not devices or (require and devices != reserved):
+        raise MemoryError(f"VAE reserved GPUs {reserved} but received memory on {devices}")
+    if devices != reserved:
+        report_log("info", f"VAE using GPUs {devices} with available memory instead of {reserved}")
+    return devices
+
+
 def sampling_devices(
     plan: HostPlan, steps: int, cfg: float, shapes: Sequence[Sequence[int]]
 ) -> OfferedRanks:

@@ -190,8 +190,9 @@ def test_native_decode_preserves_frame_order_and_stereo_layout(monkeypatch):
     pixels = np.arange(5 * 32 * 64 * 3, dtype="f").reshape(1, 5, 32, 64, 3) / 40000
     stereo = np.array([[[0.0, 1.0], [-1.0, 0.5], [0.25, -0.25]]], dtype="f")
 
-    def engine(item, role):
+    def engine(item, role, *, devices):
         assert item is asset
+        assert devices == (0,)
 
         def decode_buffer(view, grant):
             assert view.format == "f"
