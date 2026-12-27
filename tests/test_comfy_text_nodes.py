@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from collections.abc import Mapping
 
 import pytest
@@ -26,6 +28,27 @@ from dinkster_text.text import (
     StringSubstring,
     StringTrim,
 )
+
+
+def test_text_registers_without_inference_or_helpers() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+for name in ("dinkster_pack_helpers", "dinkster_inference", "torch"):
+    sys.modules[name] = None
+from dinkster_api.v1 import MOUNT_TYPE, TypeRegistry
+from dinkster_text import NODES, register_types
+registry = TypeRegistry()
+register_types(registry)
+assert MOUNT_TYPE in registry
+assert NODES and all(node.schema().node_type for node in NODES)
+""",
+        ],
+        check=True,
+    )
 
 
 def _members(values: Mapping[str, object]) -> Members[Item]:

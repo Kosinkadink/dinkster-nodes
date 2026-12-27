@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from dinkster_api.v1 import (
+    CORE_COMBO,
+    CORE_STRING,
     MOUNT_TYPE,
     AssetError,
     AssetWriter,
@@ -31,8 +33,6 @@ from dinkster_api.v1 import (
     attach_saved_artifact,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
-from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
 _FORMATS = ("txt", "csv", "md", "json")
 
@@ -65,16 +65,21 @@ class SaveText(Node):
             description="Save text content to a file in the output directory.",
             search_terms=("save text", "write text", "export text"),
             body=(
-                Input("text", _STRING, pin_first=True, widget=StringWidget(multiline=False)),
+                Input(
+                    "text",
+                    TypeExpr.concrete(CORE_STRING),
+                    pin_first=True,
+                    widget=StringWidget(multiline=False),
+                ),
                 Input(
                     "filename_prefix",
-                    _STRING,
+                    TypeExpr.concrete(CORE_STRING),
                     default="ComfyUI",
                     widget=StringWidget(multiline=False),
                 ),
                 Input(
                     "format",
-                    _COMBO,
+                    TypeExpr.concrete(CORE_COMBO),
                     default="txt",
                     widget=ComboWidget(options=_FORMATS),
                 ),
@@ -89,7 +94,7 @@ class SaveText(Node):
                     "target",
                     SaveTargetWidget(writes={"mount": "mount", "name": "filename_prefix"}),
                 ),
-                Output("text", _STRING),
+                Output("text", TypeExpr.concrete(CORE_STRING)),
             ),
             idempotent=False,
             output_node=True,
@@ -102,11 +107,16 @@ class SaveText(Node):
                 ReplacementRule(
                     "SaveStringKJ",
                     source_body=(
-                        Input("string", _STRING, pin_first=True),
-                        Input("filename_prefix", _STRING, default="text"),
-                        Input("output_folder", _STRING, default="output"),
-                        Input("file_extension", _STRING, default=".txt", required=False),
-                        Output("filename", _STRING),
+                        Input("string", TypeExpr.concrete(CORE_STRING), pin_first=True),
+                        Input("filename_prefix", TypeExpr.concrete(CORE_STRING), default="text"),
+                        Input("output_folder", TypeExpr.concrete(CORE_STRING), default="output"),
+                        Input(
+                            "file_extension",
+                            TypeExpr.concrete(CORE_STRING),
+                            default=".txt",
+                            required=False,
+                        ),
+                        Output("filename", TypeExpr.concrete(CORE_STRING)),
                     ),
                     migration=ReplacementMigration(
                         ("string", "filename_prefix", "output_folder", "file_extension")
