@@ -42,7 +42,10 @@ def test_comfy_host_types_declare_png_rendition() -> None:
     assert COMFY_IMAGE_TYPE in registry
     assert registry.spec(COMFY_IMAGE_TYPE).prepare_buffer_encoding is prepare_image_array_encoding
     specs = registry.renditions_of(COMFY_IMAGE_TYPE)
-    assert [(s.kind, s.mime, s.default) for s in specs] == [("png", "image/png", True)]
+    assert [(s.kind, s.mime, s.default) for s in specs] == [
+        ("png", "image/png", True),
+        ("thumbnail", "image/png", False),
+    ]
     assert specs[0].version == PNG_CONTAINER_VERSION
 
 
@@ -122,9 +125,10 @@ def test_large_comfy_image_shm_does_not_materialize_encoded_bytes(
 
 def test_comfy_host_types_registration_is_idempotent() -> None:
     registry = make_host_registry()
+    before = registry.renditions_of(COMFY_IMAGE_TYPE)
     register_image_types(registry)  # second spec / reload: no raise
     assert "ASSET" in registry
-    assert len(registry.renditions_of(COMFY_IMAGE_TYPE)) == 1
+    assert registry.renditions_of(COMFY_IMAGE_TYPE) == before
 
 
 def test_comfy_host_base_asset_registration_is_independent_of_image() -> None:
