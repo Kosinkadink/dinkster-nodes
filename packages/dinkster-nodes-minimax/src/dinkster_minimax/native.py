@@ -1214,10 +1214,28 @@ def load_h3(kind: str, asset: Asset) -> object | None:
     if path.suffix.lower() != ".safetensors":
         return None
     with import_module("safetensors").safe_open(path, framework="numpy") as weights:
-        keys = set(weights.keys())
+        keys = {name: name for name in weights.keys()}
+        if kind == "diffusion":
+            # Match the runtime's Tela namespace before choosing the native loader.
+            metadata: dict[str, str] = weights.metadata() or {}
+            encoding = metadata.get("format")
+            self_contained = (
+                encoding == "nvfp4"
+                and metadata.get("self_contained") == "true"
+                and "nvfp4_hsvd" in metadata.get("cache_tag", "")
+            )
+            if encoding in ("tela_w4a4_v1", "nvfp4") and (
+                self_contained or any(name.startswith("blocks.") for name in keys)
+            ):
+                for name in list(keys):
+                    if name.startswith(("model.diffusion_model.", "diffusion_model.")):
+                        bare = name.split("diffusion_model.", 1)[1]
+                        if bare in keys:
+                            raise ValueError(f"Conflicting Tela diffusion tensor names at {name}")
+                        keys[bare] = keys.pop(name)
 
         def matches(name: str, shape: list[int]) -> bool:
-            return name in keys and weights.get_slice(name).get_shape() == shape
+            return name in keys and weights.get_slice(keys[name]).get_shape() == shape
 
         if kind == "vae" and (
             matches("pre_block.attn.zero_k_bias", [2048])

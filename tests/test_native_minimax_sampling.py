@@ -94,6 +94,37 @@ def _admissions(required=50, persistent=300):
     return asked, managed_grant
 
 
+def test_native_h3_recognizes_tela_projection_names(tmp_path, monkeypatch):
+    from safetensors.numpy import save_file
+
+    path = tmp_path / "h3.safetensors"
+    asset = LocalAssetRef(path.name, "model/diffusion", 1, path.name)
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda _: path)
+    monkeypatch.setattr(native, "_load_model", lambda model: model)
+    video = np.zeros((5376, 96), dtype="u1")
+    audio = np.zeros((5376, 32), dtype="u1")
+    tensors = {
+        "model.diffusion_model.video_patch_proj.weight": video,
+        "model.diffusion_model.audio_patch_proj.weight": audio,
+    }
+    save_file(tensors, path)
+    assert native.load_h3("diffusion", asset) is None
+    metadata = {"format": "nvfp4", "self_contained": "true", "cache_tag": "h3_nvfp4_hsvd_r32"}
+    save_file(tensors, path, metadata)
+    assert native.load_h3("diffusion", asset) is asset
+
+    tensors["blocks.0.weight"] = np.zeros(1, dtype="u1")
+    tensors["diffusion_model.audio_patch_proj.weight"] = tensors.pop(
+        "model.diffusion_model.audio_patch_proj.weight"
+    )
+    save_file(tensors, path, {"format": "tela_w4a4_v1"})
+    assert native.load_h3("diffusion", asset) is asset
+    tensors["video_patch_proj.weight"] = video.copy()
+    save_file(tensors, path, {"format": "tela_w4a4_v1"})
+    with pytest.raises(ValueError, match="Conflicting Tela"):
+        native.load_h3("diffusion", asset)
+
+
 def test_managed_text_crosses_python_and_native_guides_without_losing_tokens(monkeypatch):
     import torch
 
