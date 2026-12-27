@@ -122,6 +122,7 @@ class ModelAttention(Node):
         percent = NumberWidget(min=0, max=100, step=0.1)
         return NodeSchema(
             node_type="dinkster.models.model_attention",
+            editor_role="execution.approximation",
             display_name="Model Attention",
             category="model",
             description="Choose attention by step and block. Eligible sparse calls run first.",

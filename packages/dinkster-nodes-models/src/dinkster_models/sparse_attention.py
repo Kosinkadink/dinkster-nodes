@@ -570,6 +570,7 @@ class BlockSparseAttention(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.block_sparse_attention",
+                editor_role="execution.approximation",
                 display_name="Model Sparse Attention",
                 category="model/patch",
                 description=(
