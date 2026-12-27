@@ -29,6 +29,7 @@ from dinkster_api.v1 import (
     schema_signature,
     schema_to_wire,
 )
+from dinkster_assets.declared import use_produced_output_job
 from dinkster_graph import Graph, GraphNode
 from dinkster_nodes_remote.catalog import CatalogClient, CatalogError, parse_catalog
 from dinkster_nodes_remote.runtime import (
@@ -837,7 +838,12 @@ def test_upload_submit_poll_preview_and_verified_vault_round_trip(
             monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(vault))
             source = input_asset(tmp_path / "input-vault")
             reports: list[tuple[str, Mapping[str, object], bytes | None]] = []
-            with use_reporter(lambda name, data, blob: reports.append((name, data, blob))):
+            scratch = tmp_path / "scratch"
+            monkeypatch.setenv("DINKSTER_PACK_SCRATCH", str(scratch))
+            with (
+                use_produced_output_job("remote-job", 1),
+                use_reporter(lambda name, data, blob: reports.append((name, data, blob))),
+            ):
                 result = await runtime.invoke(
                     runtime.snapshot.schemas[0], {"prompt": "hello", "source": source}
                 )
@@ -868,7 +874,8 @@ def test_upload_submit_poll_preview_and_verified_vault_round_trip(
             output = result["image"]
             assert isinstance(output, AssetRef)
             assert output.read_bytes() == gateway.output_bytes
-            assert AssetVault(vault).has(output.digest)
+            assert output.local_path().is_relative_to(scratch)
+            assert not AssetVault(vault).has(output.digest)
             assert gateway.download_authorizations == [None, None]
             assert [entry[0] for entry in reports] == ["progress", "preview", "progress"]
             assert reports[1][2] == gateway.preview_bytes

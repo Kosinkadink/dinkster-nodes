@@ -34,6 +34,7 @@ from dinkster_api.v1 import (
     digest_bytes,
     is_digest,
     pack_logger,
+    produced_output_scratch,
     register_asset_type,
     report_preview,
     report_progress,
@@ -980,15 +981,14 @@ class RemoteRuntime:
         token = self.config.auth_token
         if self._partner_operation() is None:
             token()
-        vault_root = os.environ.get("DINKSTER_ASSET_VAULT", "")
-        if not vault_root:
+        vault = produced_output_scratch()
+        if vault is None:
             raise GatewayError(
                 "vault_unconfigured",
                 "client",
                 False,
-                "Remote output ingestion requires a configured Dinkster asset vault.",
+                "Remote output ingestion requires configured produced output storage.",
             )
-        vault = AssetVault(vault_root)
         invocation_key = str(uuid.uuid4())
         job_id: str | None = None
         is_video = self._is_video(remote.schema)
