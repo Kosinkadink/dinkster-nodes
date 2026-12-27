@@ -66,6 +66,7 @@ from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
     granted_vae_devices,
+    report_weight_ranges,
     sampling_devices,
     vae_devices,
 )
@@ -937,6 +938,7 @@ class _Model:
                 cancelled=context.cancelled if context is not None else None,
                 grant=grant,
             )
+            report_weight_ranges(engine, self.strategy)
         streams = tuple(
             (role, EncodedLatentTensor("float32", view.shape, view.tobytes()))
             for role, view in zip(samples.roles, outputs, strict=True)

@@ -30,6 +30,7 @@ from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_poo
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
+    report_weight_ranges,
     sampling_devices,
 )
 from dinkster_pack_helpers.native_stages import (
@@ -213,6 +214,7 @@ class NativeQwenImageModel:
                 cancelled=context.cancelled if context is not None else None,
                 grant=grant,
             )
+            report_weight_ranges(engine, self.strategy)
         # Qwen-Image latents carry a frame axis of one, as the standard sampler leaves them.
         return {**source, "samples": tensor(samples)[:, :, None]}
 

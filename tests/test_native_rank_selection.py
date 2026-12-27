@@ -322,6 +322,20 @@ def test_the_device_that_holds_the_model_runs_the_sample_whichever_ordinal_it_ha
     assert not worker.opened and worker.assigned == [(other, 40)]
 
 
+def test_weight_report_uses_the_completed_cut_and_omits_fallback(monkeypatch):
+    logs = []
+    monkeypatch.setattr(native_ranks, "report_log", lambda level, text, data: logs.append(data))
+    engine = SimpleNamespace(weight_ranges=lambda: ((2, 0, 32), (1, 32, 50)))
+    native_ranks.report_weight_ranges(engine, "exact:2:require:weights:65,35")
+    engine.weight_ranges = lambda: ()
+    native_ranks.report_weight_ranges(engine, "weights")
+    assert len(logs) == 1
+    assert logs[0]["weightRanges"] == [
+        {"deviceOrdinal": 2, "firstBlock": 0, "endBlockExclusive": 32},
+        {"deviceOrdinal": 1, "firstBlock": 32, "endBlockExclusive": 50},
+    ]
+
+
 def test_a_ring_request_runs_split_cfg_as_its_fallback_and_says_so(worker, model):
     ring = apply_model_preferences(model, strategy="ring")
     assert _sample(worker, ring, 3.5, {0: 40, 1: 40}) == [0, 1]

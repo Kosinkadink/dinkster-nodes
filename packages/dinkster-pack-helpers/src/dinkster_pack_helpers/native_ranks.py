@@ -125,3 +125,23 @@ def describe_dispatch(offered: int, requested: str, chosen: Any, actual: Any) ->
         why = f"{asked}: {reason}" if reason else asked
     text = f"{actual.ranks} of {offered} allowed GPUs, {_SPLITS[actual.split]}"
     return (f"{text} ({why})" if why else text), reason
+
+
+def report_weight_ranges(engine: Any, strategy: str) -> None:
+    """Read the final cut on the sampling thread, after any first-pass re-cut."""
+    if "weights" not in strategy.split(":"):
+        return
+    ranges = engine.weight_ranges()
+    if not ranges:
+        return  # The sampler fell back to another strategy.
+    stages = ", ".join(f"GPU {gpu}: blocks {start}-{end - 1}" for gpu, start, end in ranges)
+    report_log(
+        "info",
+        f"Split weights ran on {stages}.",
+        data={
+            "weightRanges": [
+                {"deviceOrdinal": gpu, "firstBlock": start, "endBlockExclusive": end}
+                for gpu, start, end in ranges
+            ]
+        },
+    )

@@ -31,6 +31,7 @@ from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_poo
 from dinkster_pack_helpers.native_ranks import (
     allowed_devices,
     describe_dispatch,
+    report_weight_ranges,
     sampling_devices,
 )
 from dinkster_pack_helpers.native_stages import Asset, model_key, safetensors_header
@@ -210,6 +211,7 @@ class NativeFluxModel:
                 cancelled=context.cancelled if context is not None else None,
                 grant=grant,
             )
+            report_weight_ranges(engine, self.strategy)
         return {**source, "samples": _tensor(samples)}
 
 
