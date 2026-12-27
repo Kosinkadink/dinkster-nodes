@@ -277,6 +277,7 @@ class CatalogClient:
         if not self.base_url:
             return self.snapshot
         try:
+            self._headers(conditional=False)
             with http_client(timeout=self.timeout) as client:
                 if self.environment:
                     try:
@@ -307,6 +308,7 @@ class CatalogClient:
             return None
         previous_token = self._token
         try:
+            self._headers(conditional=False)
             async with async_http_client(timeout=self.timeout) as client:
                 if self.environment:
                     try:
