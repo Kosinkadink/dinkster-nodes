@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
@@ -26,9 +25,9 @@ from dinkster_api.v1 import (
     ReplacementRule,
     StringWidget,
     ValueTransform,
-    initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.context_windows import apply_context_windows
 from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
@@ -39,11 +38,6 @@ _SCHEDULES = ("standard_static", "standard_uniform", "looped_uniform", "batched"
 
 
 _FUSE_METHODS = ("pyramid", "relative", "flat", "overlap-linear")
-
-
-def _context_windows() -> Any:
-    initialize_inference_process()
-    return importlib.import_module("dinkster_inference.context_windows")
 
 
 class ContextWindowsManual(Node):
@@ -324,51 +318,22 @@ class ContextWindowsManual(Node):
         sequential_steps: int = 0,
         sequential_carry: int = 2,
     ) -> Mapping[str, object]:
-        native = getattr(model, "with_native_context", None)
-        if native is not None:
-            if (
-                dim != 2
-                or split_conds_to_windows
-                or cond_retain_index_list
-                or latent_retain_index_list
-            ):
-                raise ValueError(
-                    "Native temporal windows require dim 2 without "
-                    "split conditioning or retained indices"
-                )
-            return cls.outputs(
-                MODEL=native(
-                    sequential_steps=sequential_steps,
-                    sequential_carry=sequential_carry,
-                    schedule=context_schedule,
-                    freenoise=freenoise,
-                    fuse_method=fuse_method,
-                    context_length=context_length,
-                    context_overlap=context_overlap,
-                    context_stride=context_stride,
-                    closed_loop=closed_loop,
-                    causal_window_fix=causal_window_fix,
-                )
+        return cls.outputs(
+            MODEL=apply_context_windows(
+                model=model,
+                context_length=context_length,
+                context_overlap=context_overlap,
+                context_schedule=context_schedule,
+                context_stride=context_stride,
+                closed_loop=closed_loop,
+                fuse_method=fuse_method,
+                dim=dim,
+                freenoise=freenoise,
+                cond_retain_index_list=cond_retain_index_list,
+                split_conds_to_windows=split_conds_to_windows,
+                latent_retain_index_list=latent_retain_index_list,
+                causal_window_fix=causal_window_fix,
+                sequential_steps=sequential_steps,
+                sequential_carry=sequential_carry,
             )
-        context_windows = _context_windows()
-        result = model.clone()
-        result.model_options["context_handler"] = context_windows.IndexListContextHandler(
-            context_schedule=context_windows.get_matching_context_schedule(context_schedule),
-            fuse_method=context_windows.get_matching_fuse_method(fuse_method),
-            context_length=context_length,
-            context_overlap=context_overlap,
-            context_stride=context_stride,
-            closed_loop=closed_loop,
-            dim=dim,
-            freenoise=freenoise,
-            cond_retain_index_list=cond_retain_index_list,
-            split_conds_to_windows=split_conds_to_windows,
-            latent_retain_index_list=latent_retain_index_list,
-            causal_window_fix=causal_window_fix,
-            sequential_steps=sequential_steps,
-            sequential_carry=sequential_carry,
         )
-        context_windows.create_prepare_sampling_wrapper(result)
-        if freenoise or sequential_steps:
-            context_windows.create_sampler_sample_wrapper(result)
-        return cls.outputs(MODEL=result)

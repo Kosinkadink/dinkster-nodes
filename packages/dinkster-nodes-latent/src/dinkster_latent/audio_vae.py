@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -13,7 +12,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     initialize_inference_process,
-    materialize_audio,
     materialize_latent,
     with_identity_replacement,
 )
@@ -21,7 +19,7 @@ from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
-from dinkster_pack_helpers.latent_description import LatentDescription
+from dinkster_pack_helpers.vae_encode import encode_audio
 
 from .vae import decode_stream
 
@@ -69,28 +67,7 @@ class VAEEncodeAudio(Node):
 
     @classmethod
     def execute(cls, *, audio: Any, vae: Any) -> Mapping[str, object]:
-        if audio is None:
-            raise ValueError(
-                "VAEEncodeAudio: input audio is None (source video may have no audio track)."
-            )
-        initialize_inference_process()
-        source = cast("Mapping[str, Any]", materialize_audio(audio))
-        sample_rate = source["sample_rate"]
-        vae_sample_rate = getattr(vae, "audio_sample_rate", 44100)
-        waveform = source["waveform"]
-        if vae_sample_rate != sample_rate:
-            inference_audio: Any = importlib.import_module("dinkster_inference.audio")
-            waveform = inference_audio.resample(waveform, sample_rate, vae_sample_rate)
-        samples = vae.encode(waveform.movedim(1, -1))
-        description: LatentDescription = {"kind": "audio"}
-        autoencoder: Any = importlib.import_module("dinkster_inference.ldm.audio.autoencoder")
-        if isinstance(vae.first_stage_model, autoencoder.AudioOobleckVAE):
-            ratio = int(vae.upscale_ratio)
-            description["temporal"] = {"axis": 2, "first": ratio, "stride": ratio}
-            description["sample_rate"] = int(
-                getattr(vae, "audio_sample_rate_output", vae_sample_rate)
-            )
-        return cls.outputs(LATENT={"samples": samples, "description": description})
+        return cls.outputs(LATENT=encode_audio(audio=audio, vae=vae))
 
 
 class VAEDecodeAudio(Node):

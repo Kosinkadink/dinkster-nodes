@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-ltx"
-version = "0.0.22"
+version = "0.0.24"
 description = "Dinkster ltx model nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -8,10 +8,7 @@ dependencies = [
     "torch",
     "av>=14",
     "dinkster-inference",
-    "dinkster-latent>=0.0.1",
-    "dinkster-llm>=0.0.1",
-    "dinkster-models>=0.0.1",
-    "dinkster-pack-helpers>=0.0.33,<1",
+    "dinkster-pack-helpers>=0.0.44,<1",
 ]
 
 [build-system]
@@ -27,7 +24,4 @@ packages = ["src/dinkster_ltx"]
 "locales" = "dinkster_ltx/locales"
 
 [tool.uv.sources]
-dinkster-latent = { workspace = true }
-dinkster-llm = { workspace = true }
-dinkster-models = { workspace = true }
 dinkster-pack-helpers = { workspace = true }
