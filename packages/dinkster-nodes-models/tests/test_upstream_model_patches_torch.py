@@ -69,6 +69,28 @@ def test_attention_branches_keep_replace_or_disable_sparse_during_sampling(monke
     with pytest.raises(ValueError, match="SageAttention2"):
         ModelAttention.execute(model=base, method="sage_int8_fp8", policy="require")
 
+    root.diffusion_model.double_blocks = [None] * 19
+    for target, expected in [(0, ("double", 0)), (19, ("single", 0)), (56, ("single", 37))]:
+        flux = ModelAttention.execute(
+            model=base, schedule="custom", intervals=f"0-100 ck_int8 {target}", policy="require"
+        )["MODEL"]
+        selected = []
+        for group, count in [("double", 19), ("single", 38)]:
+            flux.model_options["transformer_options"].update(block_type=group, total_blocks=count)
+            selected.extend((group, i) for i in range(count) if sample(flux, i) == 2)
+        assert selected == [expected]
+
+    mixed = ModelAttention.execute(
+        model=base,
+        schedule="custom",
+        intervals="0-100 ck_int8 19,56",
+        sparse="sol_sparse",
+        min_tokens=1,
+        dense_blocks="0,19,56",
+    )["MODEL"]
+    mixed.model_options["transformer_options"]["block_type"] = "single"
+    assert [sample(mixed, i) for i in (0, 19, 37)] == [2, 3, 2]
+
 
 @pytest.mark.parametrize("node", (ModelMergeBlocks, *MERGE_LAYOUTS))
 def test_component_merge_presets_preserve_native_and_imported_ratios_on_real_weights(node) -> None:
