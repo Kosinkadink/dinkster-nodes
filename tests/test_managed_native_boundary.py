@@ -44,13 +44,15 @@ MANAGED_ENGINE_MODULES = (
     "dinkster-nodes-flux/src/dinkster_flux/native.py",
     "dinkster-nodes-qwen/src/dinkster_qwen/native.py",
     "dinkster-nodes-wan/src/dinkster_wan/native.py",
+    "dinkster-nodes-llm/src/dinkster_llm/qwen3.py",
     "dinkster-pack-helpers/src/dinkster_pack_helpers/native_stages.py",
 )
 
 # Modules that load a native model outside managed execution and are not ported to it.
-# They are not asked to go through the shared pool. They are held to something else: a
-# call the worker manages must not get a backend from them (see the loaders below).
-UNPORTED_ENGINE_MODULES = ("dinkster-nodes-llm/src/dinkster_llm/qwen3.py",)
+# They are not asked to go through the shared pool. There is none today. One named here
+# has to refuse a call the worker manages before it opens a backend, and needs a test
+# that holds it to that.
+UNPORTED_ENGINE_MODULES: tuple[str, ...] = ()
 
 _ENGINE_CLASS = re.compile(r"^Dinkster[A-Z]\w*$")
 _BACKEND_CLASS = "DinksterBackend"
@@ -189,8 +191,6 @@ def test_only_the_shared_pool_and_modules_named_unported_open_a_native_backend()
 
 def test_a_module_is_named_unported_only_while_it_loads_outside_the_shared_pool() -> None:
     assert sorted(_outside_the_shared_pool()) == sorted(UNPORTED_ENGINE_MODULES)
-    # Each has a loader below that a managed call is refused through.
-    assert sorted(UNPORTED_LOADERS) == sorted(UNPORTED_ENGINE_MODULES)
 
 
 def test_a_new_pack_file_is_judged_like_any_other(tmp_path: Path) -> None:
@@ -426,12 +426,15 @@ def _sampling(
 
 
 @contextmanager
-def _invocation(invocation: InvocationView) -> Iterator[tuple[Any, ...]]:
+def _invocation(
+    invocation: InvocationView, planner: Any = native_memory.plan_reservations
+) -> Iterator[tuple[Any, ...]]:
     """One call as the worker runs it: its grants live for its length, it is planned the
-    way the worker plans it, and what it asked for is granted before the node runs. A
-    call that asked for nothing is granted nothing."""
+    way the worker plans it, by the planner of the pack its node is in, and what it asked
+    for is granted before the node runs. A call that asked for nothing is granted
+    nothing."""
     with invocation_grants() as grants, ExitStack() as holds:
-        requests = plan_for_invocation(native_memory.plan_reservations, invocation, holds)
+        requests = plan_for_invocation(planner, invocation, holds)
         grants.update(
             {
                 request.residency: GRANT
@@ -688,165 +691,122 @@ def test_conditioning_the_runtime_cannot_be_told_of_is_refused(
     assert world.admitted == []
 
 
-class _Qwen3:
-    """`LoadQwen3` on a stand-in runtime. `handle()` runs the node and returns the function
-    it hands its encoder to load the native engine with; the engine loads when the encoder
-    first runs, in whichever call that is, and stays resident for later calls. `opened` is
-    every backend the loader opened."""
+def test_the_qwen3_language_model_generates_only_under_the_grant_of_its_own_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node that loads the model opens nothing. A call that planned a generation
+    loads the model on the shared pool's backend, at the call's grant, and generates
+    under that grant. The next call finds it resident and generates under its own grant.
+    A call the worker manages that planned nothing gets no model, loaded or resident, and
+    neither does a copy of a call's context once the call has ended. A caller outside any
+    managed call loads a model of its own with no grant."""
+    world = _World(monkeypatch)
+    llm = import_module("dinkster_llm.qwen3")
+    loaded: list[Any] = []
+    generated: list[object] = []
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.opened: list[object] = []
-        self._qwen3 = import_module("dinkster_llm.qwen3")
-        self._handed: dict[str, Any] = {}
-        residents: dict[str, object] = {}
+    class Engine:
+        def __init__(self, backends: tuple[_Backend, ...], path: object, **load: Any) -> None:
+            self.backends, self.grant, self.mode = backends, load["grant"], load["mode"]
+            loaded.append(self)
 
-        def open_backend() -> object:
-            backend = object()
-            self.opened.append(backend)
-            return backend
+        def mapped_bytes_by_rank(self) -> list[int]:
+            return [0] * len(self.backends)
 
-        def obtain_resident(key: str, load: Any, *, ram_bytes: object) -> object:
-            if key not in residents:
-                residents[key] = load()
-            return residents[key]
+        def generate(self, prompt_ids: list[int], **call: Any) -> tuple[list[int], dict[str, Any]]:
+            generated.append(call["grant"])
+            return [7], {}
 
-        runtime = {
-            "dinkster_runtime.patcher": SimpleNamespace(
-                DinksterBackend=open_backend,
-                DinksterLlmEngine=lambda backend, path: SimpleNamespace(backend=backend),
-            ),
-            "dinkster_runtime.qwen3": SimpleNamespace(
-                Qwen3TextEncoder=lambda **parts: self._handed.update(parts)
-            ),
+    class TextModel:
+        def __init__(self, *, get_engine: Any, **assets: object) -> None:
+            self.engine = get_engine()
+
+        def generate(self) -> list[int]:
+            tokens: list[int] = self.engine.generate([1], max_new_tokens=1)[0]
+            return tokens
+
+    world.runtime.DinksterLlmEngine = Engine
+    world.runtime.cuda_visible_device_count = lambda: 1
+    world.runtime.host_weight_bytes_by_model = lambda models: [0] * len(models)
+    modules = {
+        "dinkster_runtime.patcher": world.runtime,
+        "dinkster_runtime.qwen3": SimpleNamespace(Qwen3TextEncoder=TextModel),
+    }
+    monkeypatch.setattr(llm, "import_module", modules.__getitem__)
+    monkeypatch.setattr(llm, "native_pool", world.pool)
+    monkeypatch.setattr(llm, "obtain_resident", world.obtain_resident)
+    monkeypatch.delenv("DK_BACKEND", raising=False)
+    monkeypatch.setattr(LocalAssetRef, "local_path", lambda item: Path(item.name))
+
+    def load(weights: str) -> Any:
+        assets = {
+            name: LocalAssetRef(file, file, 1, file)
+            for name, file in (("weights", weights), ("config", "config"), ("tokenizer", "tok"))
         }
-        monkeypatch.setattr(self._qwen3, "import_module", runtime.__getitem__)
-        monkeypatch.setattr(self._qwen3, "obtain_resident", obtain_resident)
-        monkeypatch.setattr(self._qwen3, "native_pool", SimpleNamespace(track=lambda backend: None))
-        monkeypatch.setattr(self._qwen3, "_load_keys", lambda *parts: ("encoder", "decoder"))
-        monkeypatch.setattr(self._qwen3, "_device", lambda: "cuda:0")
+        return llm.LoadQwen3.execute(**assets)["CLIP"]
 
-    def handle(self) -> Any:
-        asset = SimpleNamespace(local_path=lambda: "qwen3.safetensors", size=1)
-        self._qwen3.LoadQwen3.execute(weights=asset, config=asset, tokenizer=asset)
-        return self._handed["get_engine"]
-
-
-UNPORTED_LOADERS = {"dinkster-nodes-llm/src/dinkster_llm/qwen3.py": _Qwen3}
-
-# What a call the worker manages was granted: nothing at all, or host and device memory.
-MANAGED_GRANTS = pytest.mark.parametrize(
-    "granted",
-    [{}, {"ram": 1 << 30, "vram:cuda:0": GRANT}],
-    ids=["granted_nothing", "granted_memory"],
-)
-
-
-@MANAGED_GRANTS
-@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
-def test_an_unported_loader_gets_no_backend_in_a_call_the_worker_manages(
-    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int]
-) -> None:
-    """An unported model is kept out of managed execution, not ported by this rule: in a
-    call the worker manages it is refused before it opens a backend, whatever the call
-    was granted."""
-    loader = UNPORTED_LOADERS[module](monkeypatch)
-    with invocation_grants() as grants:
-        grants.update(granted)
-        with pytest.raises(REFUSAL):
-            loader.handle()()
-    assert loader.opened == [], "an unported loader opened a backend in a managed call"
-    # The process is not closed to it: a caller outside any managed call is served.
-    engine = loader.handle()()
-    assert loader.opened == [engine.backend]
-
-
-@MANAGED_GRANTS
-@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
-def test_an_unported_handle_made_outside_a_managed_call_loads_nothing_inside_one(
-    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int]
-) -> None:
-    """The node ran for a direct caller and its engine has yet to load. The handle then
-    reaches a call the worker manages, which is where the load would happen."""
-    loader = UNPORTED_LOADERS[module](monkeypatch)
-    load_engine = loader.handle()
-    with invocation_grants() as grants:
-        grants.update(granted)
-        with pytest.raises(REFUSAL):
-            load_engine()
-    assert loader.opened == []
-
-
-@MANAGED_GRANTS
-@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
-def test_an_unported_engine_already_loaded_does_not_run_in_a_call_the_worker_manages(
-    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int]
-) -> None:
-    """A direct caller loaded the engine and it stays resident. A call the worker manages
-    is refused the resident engine too: nothing would load, and the engine would still
-    run on memory no admission counted. The engine is left as it was for the next
-    direct caller."""
-    loader = UNPORTED_LOADERS[module](monkeypatch)
-    load_engine = loader.handle()
-    engine = load_engine()
-    assert loader.opened == [engine.backend]
-    with invocation_grants() as grants:
-        grants.update(granted)
-        with pytest.raises(REFUSAL):
-            load_engine()
-        # A handle the node makes inside the call is refused the same engine.
-        with pytest.raises(REFUSAL):
-            loader.handle()()
-    assert loader.opened == [engine.backend], "a managed call opened a second backend"
-    assert load_engine() is engine and loader.handle()() is engine
-
-
-@MANAGED_GRANTS
-@pytest.mark.parametrize("moment", ["while_the_call_is_live", "after_the_call_ended"])
-@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
-def test_an_unported_loader_gets_no_backend_in_a_context_copied_from_a_managed_call(
-    monkeypatch: pytest.MonkeyPatch, module: str, granted: dict[str, int], moment: str
-) -> None:
-    """A thread or task a call started keeps a copy of the call's context, as the decoder
-    thread of text generation does. The copy belongs to the call the worker manages, while
-    the call runs and after it ended: an unported loader is refused in it and is never
-    taken for a direct caller's."""
-    loader = UNPORTED_LOADERS[module](monkeypatch)
-
-    def load() -> Any:
-        return loader.handle()()
+    def call(clip: Any, *, planned: bool = True) -> InvocationView:
+        meta = {"reservationPlan": "native"} if planned else {}
+        invocation = SimpleNamespace(
+            node_type="dinkster.llm.text_generate_v2",
+            inputs={"clip": SimpleNamespace(meta=meta, resolve=lambda: clip)},
+        )
+        assert isinstance(invocation, InvocationView)
+        return invocation
 
     with invocation_grants() as grants:
-        grants.update(granted)
-        copied = contextvars.copy_context()
-        if moment == "while_the_call_is_live":
-            with ThreadPoolExecutor(max_workers=1) as threads, pytest.raises(REFUSAL):
-                threads.submit(copied.run, load).result()
-    if moment == "after_the_call_ended":
-        with pytest.raises(REFUSAL):
-            copied.run(load)
-    assert loader.opened == [], "an unported loader opened a backend for a managed call's copy"
-    # A caller outside any managed call is still served.
-    engine = load()
-    assert loader.opened == [engine.backend]
+        grants.update({"ram": 1 << 30})
+        clip = load("qwen3")
+    assert world.opened == [] and not loaded and not world.admitted
 
+    with _invocation(call(clip), llm.plan_reservations) as requests:
+        assert [request.residency for request in requests] == ["ram", "vram:cuda:0"]
+        assert world.admitted[-1]["weights"] == [
+            {"kind": "qwen3_llm.generation", "path": Path("qwen3")}
+        ]
+        assert clip.generate() == [7]
+        (backend,) = world.opened
+        (engine,) = loaded
+        assert engine.backends == (backend,) and engine.mode == "single"
+        assert backend.limit == GRANT
+        assert engine.grant is not None and generated == [engine.grant]
+        ended = contextvars.copy_context()
 
-@pytest.mark.parametrize("module", sorted(UNPORTED_LOADERS))
-def test_an_unported_loader_serves_a_direct_caller(
-    monkeypatch: pytest.MonkeyPatch, module: str
-) -> None:
-    loader = UNPORTED_LOADERS[module](monkeypatch)
-    engine = loader.handle()()
-    assert loader.opened == [engine.backend]
-    # Later calls share the resident engine.
-    assert loader.handle()() is engine and loader.opened == [engine.backend]
+    # Resident, and run by the next call under that call's own grant.
+    backend.limit = 1
+    with _invocation(call(clip), llm.plan_reservations):
+        clip.generate()
+        assert backend.limit == GRANT
+    assert loaded == [engine] and world.opened == [backend]
+    assert generated[1] is not None and generated[1] is not generated[0]
+
+    # A call the worker manages that planned nothing: the resident model does not run
+    # for it, and a model of another file is not loaded for it.
+    other = load("other")
+    for unplanned in (clip, other):
+        with _invocation(call(unplanned, planned=False), llm.plan_reservations) as requests:
+            assert not requests
+            with pytest.raises(REFUSAL):
+                unplanned.generate()
+    # A thread the first call started kept a copy of its context. The call has ended.
+    with pytest.raises(REFUSAL):
+        ended.run(clip.generate)
+    assert loaded == [engine] and world.opened == [backend] and len(generated) == 2
+
+    # Outside any managed call the caller is on its own: no grant to load or generate,
+    # on a backend that is no managed call's.
+    assert other.generate() == [7]
+    assert [made.grant for made in loaded] == [engine.grant, None] and generated[2:] == [None]
+    assert world.opened[1:] == [loaded[1].backends[0]] and world.opened[1].limit == CAPACITY
+    assert backend.limit == GRANT
 
 
 def test_the_text_encoder_h3_runs_managed_is_served_in_a_call_that_planned_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """MiniMax H3 encodes text with a Qwen3-VL model the runtime runs under managed
-    execution. It is not the unported Qwen3 language model: a call that planned it loads
-    it on the shared pool's backend, within the call's grant, and encodes."""
+    execution: a call that planned it loads it on the shared pool's backend, within the
+    call's grant, and encodes."""
     world = _World(monkeypatch)
     minimax = import_module("dinkster_minimax.native")
     loaded: list[Any] = []

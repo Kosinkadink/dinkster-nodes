@@ -241,6 +241,18 @@ def refuse_unported(what: str) -> None:
         )
 
 
+def _whole_device(runtime: Any, ordinal: int) -> int | None:
+    """The bytes a direct caller may map on device ``ordinal``: all of a CUDA device, or
+    None on a worker that sees no CUDA device, where the runtime computes in host memory
+    and there is no device to measure."""
+    try:
+        return cast("int", runtime.cuda_device_capacity(ordinal))
+    except (OSError, RuntimeError):
+        if runtime.cuda_visible_device_count():
+            raise
+        return None
+
+
 class NativeBackend(Protocol):
     device_ordinal: int
 
@@ -510,10 +522,10 @@ class NativePoolConsumer:
             limit = self.device_budget(ordinal)
 
             def create() -> Any:
-                budget = runtime.cuda_device_capacity(ordinal) if limit is None else limit
-                backend = runtime.DinksterBackend(
-                    budget_gib=budget / (1 << 30), device_ordinal=ordinal
-                )
+                budget = _whole_device(runtime, ordinal) if limit is None else limit
+                # A backend given no budget keeps the runtime's default.
+                sized = {} if budget is None else {"budget_gib": budget / (1 << 30)}
+                backend = runtime.DinksterBackend(**sized, device_ordinal=ordinal)
                 backend.set_host_reclaimer(self.peer_reclaimer(ordinal))
                 return backend
 

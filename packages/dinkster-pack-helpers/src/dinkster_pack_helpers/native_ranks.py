@@ -183,6 +183,12 @@ class EncoderExecution:
         engine = native_pool.obtain_model(plan.key, loaded, grant)
         native_pool.model_loaded(engine)
         native_pool.label_model(engine, name)
+        self.report(name, layout)
+        return engine, grant
+
+    def report(self, name: str, layout: OfferedRanks) -> None:
+        """Log what the encoder called ``name`` runs on as ``layout``, and why when that
+        is not what was asked. An encoder without preferences logs nothing."""
         if self != EncoderExecution():
             report_log(
                 "info",
@@ -194,7 +200,6 @@ class EncoderExecution:
                     "reason": layout.reason,
                 },
             )
-        return engine, grant
 
     def describe(self, layout: OfferedRanks) -> str:
         """A sentence part saying what the encoder laid out as ``layout`` runs on, and
