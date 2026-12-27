@@ -735,6 +735,8 @@ class _Control:
 
 @dataclass(frozen=True)
 class _Model:
+    supports_explicit_euler_sigmas = True
+
     weights: Asset
     devices: int
     # A curve-pruned base carries its timestep table instead of projection weights.
@@ -819,6 +821,7 @@ class _Model:
         steps: int,
         cfg: float,
         sampler: str,
+        sigmas: tuple[float, ...] | None = None,
         progress: Callable[[int, int], None] | None = None,
     ) -> Mapping[str, object]:
         from .continuation import av_streams, prefix_lengths
@@ -918,6 +921,7 @@ class _Model:
                 steps=steps,
                 cfg=cfg,
                 sampler=sampler,
+                **({"sigmas": sigmas} if sigmas is not None else {}),
                 windows=self.windows,
                 keyframes=guides,
                 controls=controls,
