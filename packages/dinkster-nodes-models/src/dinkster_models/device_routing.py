@@ -525,16 +525,27 @@ class SelectCLIPDevice(Node):
         gpu_count: str = "auto",
         max_gpus: int = 2,
     ) -> Mapping[str, object]:
+        prefer = getattr(clip, "with_execution_preferences", None)
         if strategy != "auto":
             limit, request = _strategy_request(clip, strategy, policy, gpu_count, max_gpus)
-            prefer = getattr(clip, "with_execution_preferences", None)
             if not device_hints_enabled() or prefer is None:
                 logging.info(
                     "Cannot apply %s on this encoder. Keeping its current device.", strategy
                 )
                 return cls.outputs(CLIP=clip)
             return cls.outputs(CLIP=prefer(max_gpus=limit, strategy=request))
-        if not device_hints_enabled() or not hasattr(clip, "clone"):
+        if not device_hints_enabled():
+            return cls.outputs(CLIP=clip)
+        if callable(prefer):
+            # The count and policy controls are hidden in Automatic mode.
+            if device in (None, "default"):
+                return cls.outputs(CLIP=prefer(max_gpus=None, strategy="auto"))
+            index = device.removeprefix("gpu:")
+            if device.startswith("gpu:") and index.isdecimal():
+                return cls.outputs(CLIP=prefer(max_gpus=None, strategy="auto", device=int(index)))
+            logging.warning("Native text encoder cannot use %r; keeping current placement.", device)
+            return cls.outputs(CLIP=clip)
+        if not hasattr(clip, "clone"):
             return cls.outputs(CLIP=clip)
         routed = clip.clone()
         resolved = _model_management().resolve_gpu_device_option(device)

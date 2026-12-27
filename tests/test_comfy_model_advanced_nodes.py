@@ -126,6 +126,29 @@ def test_disabled_device_hints_pass_through_without_loading_a_backend(
         device_routing.SelectVAEDevice.execute(vae=value, strategy="batch", policy="require")
 
 
+def test_automatic_clip_device_can_pin_and_release_a_native_encoder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dinkster_api.v1 import LocalAssetRef
+    from dinkster_pack_helpers import native_ranks
+    from dinkster_qwen.native import NativeQwenImageClip
+
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "on")
+    runtime = SimpleNamespace(cuda_visible_device_count=lambda: 2)
+    monkeypatch.setattr(native_ranks, "native_runtime", lambda: runtime)
+    clip = NativeQwenImageClip(LocalAssetRef("text", "text", 1, "text"))
+    select = device_routing.SelectCLIPDevice.execute
+    pinned = select(clip=clip, device="gpu:1")["CLIP"]
+    assert isinstance(pinned, NativeQwenImageClip)
+    assert pinned.execution.device == 1
+    automatic = select(clip=pinned, gpu_count="exact", max_gpus=3)["CLIP"]
+    assert isinstance(automatic, NativeQwenImageClip)
+    assert automatic.execution.device is None
+    assert automatic.execution.devices == 2
+    assert automatic.execution.strategy == "auto"
+    assert clip.execution.layout([]).devices == (0,)
+
+
 def test_vae_target_can_shrink_only_when_preferred(monkeypatch: pytest.MonkeyPatch) -> None:
     from dinkster_api.v1 import LocalAssetRef
     from dinkster_pack_helpers import native_ranks
