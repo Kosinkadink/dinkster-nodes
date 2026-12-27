@@ -27,7 +27,6 @@ from dinkster_api.v1 import (
     Rule,
     Section,
     ValueTransform,
-    initialize_inference_process,
     materialize_latent,
     prepare_sampling_model,
     with_identity_replacement,
@@ -47,7 +46,7 @@ from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to
 
 from .noise import seeded_noise
 from .progress import sampling_callback
-from .sampler_factories import SAMPLER_NAMES
+from .sampler_factories import SAMPLER_NAMES, samplers_for
 from .sigma_schedulers import SCHEDULER_NAMES
 
 _NATIVE_WORKER = find_spec(f"{__package__}.native_catalog") is not None
@@ -151,8 +150,7 @@ class PrepareSampling(Node):
         end_at_step: int,
         return_with_leftover_noise: bool,
     ) -> Mapping[str, object]:
-        initialize_inference_process()
-        samplers = importlib.import_module("dinkster_inference.samplers")
+        samplers = samplers_for(sampler_name)
         model = prepare_sampling_model(model)
         schedule = samplers.KSampler(
             model,
@@ -229,13 +227,13 @@ def _sample(
                 sampler=sampler_name,
                 progress=progress,
             )
+    samplers_for(sampler_name)
     source = materialize_latent(latent_image)
     if not isinstance(source, Mapping):
         raise TypeError("latent_image must be a mapping")
     source = cast(Mapping[str, Any], source)
     public_latent = source["samples"]
     latent = to_runtime(public_latent)
-    initialize_inference_process()
     model = prepare_sampling_model(model)
     sampling = importlib.import_module("dinkster_inference.sample")
     latent = sampling.fix_empty_latent_channels(
