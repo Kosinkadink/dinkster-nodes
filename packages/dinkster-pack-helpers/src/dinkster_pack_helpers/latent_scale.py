@@ -54,16 +54,23 @@ def encoded_latent(samples: Any, vae: Any) -> dict[str, Any]:
         else:
             shape = list(samples.shape)
             count = shape[2]
-            minimax = importlib.import_module("dinkster_inference.ldm.minimax.vae")
-            if isinstance(vae.first_stage_model, minimax.MiniMaxH3VideoVAE):
+            # A single cell still needs a stride for subsequent latent edits.
+            shape[2] = max(2, count)
+            frame_spans = getattr(vae, "video_frame_spans", None)
+            if frame_spans is not None:
+                sizes = frame_spans(shape)
+            elif isinstance(
+                vae.first_stage_model,
+                importlib.import_module("dinkster_inference.ldm.minimax.vae").MiniMaxH3VideoVAE,
+            ):
                 model = importlib.import_module("dinkster_inference.ldm.minimax.model")
-                # The encoder-only VAE has no decoder to answer decode_output_shape.
+                # Older encoder-only VAEs have neither spans nor a decoder.
                 spans = model.FRAME_PER_TOKEN
-                sizes = [int(spans[index % len(spans)]) for index in range(max(2, count))]
+                sizes = [int(spans[index % len(spans)]) for index in range(shape[2])]
             else:
                 output_shape = getattr(vae.first_stage_model, "decode_output_shape", None)
                 ends = [0]
-                for cells in range(1, max(2, count) + 1):
+                for cells in range(1, shape[2] + 1):
                     shape[2] = cells
                     ends.append(
                         int(output_shape(shape)[2])
