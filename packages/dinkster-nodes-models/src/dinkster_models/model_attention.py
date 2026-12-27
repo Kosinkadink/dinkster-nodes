@@ -27,6 +27,7 @@ from dinkster_pack_helpers.declaration_types import COMBO, FLOAT, INT, MODEL, ST
 
 from .sparse_attention import (
     apply_block_sparse_attention,
+    attention_block,
     install_override,
     parse_block_list,
     remove_sparse_attention,
@@ -75,6 +76,8 @@ def _python_attention(model: Any, plan: dict[str, Any], sparse: str) -> Any:
             function = module.get_attention_function("pytorch")
         functions[name] = function
 
+    double_blocks = len(getattr(model.get_model_object("diffusion_model"), "double_blocks", ()))
+
     def dense(*args: Any, **kwargs: Any) -> Any:
         method = plan["dense"]
         if plan["intervals"]:
@@ -83,9 +86,10 @@ def _python_attention(model: Any, plan: dict[str, Any], sparse: str) -> Any:
             if sigmas is not None and current is not None and len(sigmas) > 1:
                 step = int((sigmas[:-1] >= current[0]).sum()) - 1
                 progress = max(0, step) * 1000 // (len(sigmas) - 1)
+                block = attention_block(options, double_blocks)
                 for row in plan["intervals"]:
                     if row["start"] <= progress < row["end"] and (
-                        not row["blocks"] or options.get("block_index") in row["blocks"]
+                        not row["blocks"] or block in row["blocks"]
                     ):
                         method = row["method"]
             elif plan["require"]:

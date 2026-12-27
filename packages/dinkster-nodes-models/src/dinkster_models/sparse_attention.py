@@ -65,6 +65,14 @@ def parse_block_list(text: str) -> set[int]:
     return blocks
 
 
+def attention_block(options: Mapping[str, Any], double_blocks: int) -> int | None:
+    index = options.get("block_index")
+    if index is None:
+        return None
+    # Flux restarts its local index at zero for the single-stream group.
+    return int(index) + (double_blocks if options.get("block_type") == "single" else 0)
+
+
 class SparseAttnPatch:
     def __init__(
         self,
@@ -75,6 +83,7 @@ class SparseAttnPatch:
         sigma_end: float,
         min_tokens: int,
         dense_blocks: set[int],
+        double_blocks: int,
         sink_conditioning: str,
         extra_tokens: int,
         verbose: bool,
@@ -87,6 +96,7 @@ class SparseAttnPatch:
         self.sigma_end = sigma_end
         self.min_tokens = min_tokens
         self.dense_blocks = dense_blocks
+        self.double_blocks = double_blocks
         self.sink_conditioning = sink_conditioning
         self.verbose = verbose
         self.installed: set[Callable[..., Any]] = set()
@@ -264,7 +274,7 @@ def make_attention_override(
             return dense()
         tokens = q.shape[2] if skip_reshape else q.shape[1]
         reason = patch.dense_reason(
-            transformer_options, tokens, transformer_options.get("block_index")
+            transformer_options, tokens, attention_block(transformer_options, patch.double_blocks)
         )
         if reason is not None:
             patch.log_once(("dense", tokens, reason), f"dense ({tokens} tokens): {reason}")
@@ -510,6 +520,7 @@ def apply_block_sparse_attention(
     if vsa and extra_tokens:
         logging.info("VSA: extra_tokens ignored (the trained sparse pattern is the target)")
         extra_tokens = 0
+    diffusion = model.get_model_object("diffusion_model")
     patch = SparseAttnPatch(
         tau,
         topk_ratio,
@@ -518,6 +529,7 @@ def apply_block_sparse_attention(
         float(sampling.percent_to_sigma(end_percent)),
         min_tokens,
         dense_blocks,
+        len(getattr(diffusion, "double_blocks", ())),
         sink_conditioning,
         extra_tokens,
         verbose,
@@ -544,7 +556,6 @@ def apply_block_sparse_attention(
     result.add_callback_with_key(
         extension.CallbacksMP.ON_CLEANUP, "block_sparse_attention", cleanup_callback
     )
-    diffusion = model.get_model_object("diffusion_model")
     minimax = importlib.import_module("dinkster_inference.ldm.minimax.model")
     if isinstance(diffusion, minimax.MiniMaxH3Model):
         previous = (
