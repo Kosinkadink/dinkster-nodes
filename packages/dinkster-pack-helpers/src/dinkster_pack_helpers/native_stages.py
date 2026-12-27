@@ -18,10 +18,12 @@ from dinkster_api.v1 import (
     LocalAssetRef,
     ReservationRequest,
     materialize_latent,
+    report_log,
 )
 
 from .model_file_loaders import local_model_revision
 from .native_memory import native_pool
+from .native_ranks import VaePlacement
 
 type Asset = AssetRef | LocalAssetRef
 
@@ -41,6 +43,7 @@ def resident(
     load: Callable[[Any, Any, Any], Any],
     *,
     devices: tuple[int, ...] | None = None,
+    ordinal: int = 0,
 ) -> tuple[Any, tuple[Any, ...], Any]:
     """Return the engine under `key`, loading it once, the backends it runs on for this
     invocation (the first device, or those of the ordinals in `devices`) and the grant
@@ -53,7 +56,9 @@ def resident(
     caller has none.
     """
     runtime = import_module("dinkster_runtime")
-    backends, grant = native_pool.backends(1 if devices is None else devices)
+    if ordinal:
+        key = f"{key}:cuda:{ordinal}"
+    backends, grant = native_pool.backends((ordinal,) if devices is None else devices)
     engine = native_pool.obtain_model(key, lambda: load(runtime, backends[0], grant), grant)
     if devices is not None:
         # The primary packs each block once, and replicas copy what it kept on the host.
@@ -96,6 +101,31 @@ _WAN_VAE_LAYOUTS: dict[tuple[int, ...], tuple[int, int]] = {
 }
 
 
+def decode_image_batch(
+    devices: tuple[int, ...], count: int, load: Callable[[int], Callable[[int, int], Any]]
+) -> Any:
+    """Load on the worker thread under its grant, then decode disjoint image ranges."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if count < len(devices):
+        raise ValueError("The VAE batch has fewer images than reserved devices")
+    decoders = [load(device) for device in devices]
+
+    def run(rank: int) -> Any:
+        start = count * rank // len(devices)
+        end = count * (rank + 1) // len(devices)
+        # Inference mode is thread-local, including for writes to the parent's output.
+        with import_module("torch").inference_mode():
+            return decoders[rank](start, end)
+
+    with ThreadPoolExecutor(max_workers=len(devices)) as pool:
+        images = list(pool.map(run, range(len(devices))))
+    report_log(
+        "info", f"Decoded {count} images on GPUs {devices}.", data={"deviceOrdinals": list(devices)}
+    )
+    return images
+
+
 @dataclass(frozen=True)
 class NativeWanVae:
     """A Wan 2.1 or Wan 2.2 VAE the runtime decodes with: one video latent
@@ -105,6 +135,8 @@ class NativeWanVae:
     asset: Asset
     latent_channels: int
     spatial_scale: int
+    vae_strategy = "batch"
+    vae_placement: VaePlacement = VaePlacement()
 
     @classmethod
     def probe(cls, asset: Asset) -> NativeWanVae | None:
@@ -148,10 +180,12 @@ class NativeWanVae:
         # batch are gathered in a tensor of their own.
         frames, height, width = latent
         pixels = 4 * 3 * (1 + 4 * (frames - 1)) * height * width * self.spatial_scale**2
+        devices = self.vae_placement.reserve(count)
         return native_pool.requests(
             self._key,
             [decoder],
-            extra_ram=count * pixels if count > 1 else 0,
+            devices=devices,
+            extra_ram=(count + len(devices) - 1) * pixels if count > 1 else 0,
         )
 
     def decode_native(self, samples: object, role: str) -> Any:
@@ -159,26 +193,46 @@ class NativeWanVae:
         count, _ = self._decoded(list(getattr(latent, "shape", ())), role)
         latents = latent.unsqueeze(2) if latent.ndim == 4 else latent
         path = self.asset.local_path()
-        with native_pool.use_devices(1):
-            vae, _, grant = resident(
-                self._key,
-                f"VAE: {self.asset.name}",
-                lambda runtime, backend, grant: runtime.DinksterWanVideoVae(
-                    backend, path, grant=grant
-                ),
-            )
+        devices = self.vae_placement.granted()
+        with native_pool.use_devices(devices):
 
-            def decode(one: Any) -> Any:
-                # `[3, frames, H, W]` in `[-1, 1]`, scaled in place to ComfyUI's `[0, 1]`,
-                # with the channels moved last.
-                pixels = tensor(vae.decode(floats(one), grant=grant))
-                return pixels.add_(1).div_(2).clamp_(0, 1).movedim(0, -1)
+            def load(ordinal: int) -> Callable[[int], Any]:
+                vae, _, grant = resident(
+                    self._key,
+                    f"VAE: {self.asset.name}",
+                    lambda runtime, backend, grant: runtime.DinksterWanVideoVae(
+                        backend, path, grant=grant
+                    ),
+                    ordinal=ordinal,
+                )
+
+                def decode(index: int) -> Any:
+                    pixels = tensor(vae.decode(floats(latents[index]), grant=grant))
+                    return pixels.add_(1).div_(2).clamp_(0, 1).movedim(0, -1)
+
+                return decode
 
             if count == 1:
-                return decode(latents[0])
-            first = decode(latents[0])
-            images = first.new_empty((count, *first.shape[1:]))
-            images[0] = first[0]
-            for index in range(1, count):
-                images[index] = decode(latents[index])[0]
+                return load(devices[0])(0)
+            height, width = latent.shape[-2:]
+            torch = import_module("torch")
+            images = torch.empty(
+                (count, height * self.spatial_scale, width * self.spatial_scale, 3),
+                dtype=torch.float32,
+                device="cpu",
+            )
+
+            def writer(ordinal: int) -> Callable[[int, int], None]:
+                decode = load(ordinal)
+
+                def write(start: int, end: int) -> None:
+                    for index in range(start, end):
+                        images[index] = decode(index)[0]
+
+                return write
+
+            if len(devices) == 1:
+                writer(devices[0])(0, count)
+            else:
+                decode_image_batch(devices, count, writer)
         return images

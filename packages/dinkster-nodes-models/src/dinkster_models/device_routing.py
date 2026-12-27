@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -175,7 +176,7 @@ def apply_model_preferences(
     return multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
 
 
-def _strategy_controls(*, encoder: bool) -> tuple[Input, ...]:
+def _strategy_controls(*, encoder: bool, vae: bool = False) -> tuple[Input, ...]:
     explicit = "strategy != 'auto'" if encoder else "strategy != 'single'"
     return (
         Input(
@@ -198,17 +199,21 @@ def _strategy_controls(*, encoder: bool) -> tuple[Input, ...]:
                 (
                     ComboOption("auto", "Automatic"),
                     ComboOption("limit", "Up to"),
-                    ComboOption("exact", "Exactly"),
+                    ComboOption("exact", "Target" if vae else "Exactly"),
                 )
             ),
-            tooltip="Exactly fixes the GPU count even if the strategy can fall back.",
+            tooltip=(
+                "Target requires the selected count with Require, or uses fewer with Prefer."
+                if vae
+                else "Exactly fixes the GPU count even if the strategy can fall back."
+            ),
         ),
         Input(
             "max_gpus",
             _INT,
             label="GPUs",
             default=2,
-            widget=NumberWidget(min=1, max=8, step=1),
+            widget=NumberWidget(min=2 if vae else 1, max=8, step=1),
             visible=Formula(f"{explicit} and gpu_count != 'auto'"),
         ),
     )
@@ -243,6 +248,7 @@ class ExecutionPreferences(Node):
         manual = "strategy == 'weights' and gpu_count == 'exact' and placement == 'manual'"
         return NodeSchema(
             node_type="dinkster.models.execution_preferences",
+            editor_role="execution.strategy",
             display_name="Execution Preferences",
             category="model",
             description="Choose how the sampler runs this branch and whether it may fall back.",
@@ -400,6 +406,7 @@ class MultiGPUWorkUnits(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.multi_gpu_work_units",
+                editor_role="execution.strategy",
                 display_name="Multi-GPU CFG Split",
                 description="Prefer up to this many GPUs when the worker can split the work.",
                 category="advanced/multigpu",
@@ -430,6 +437,7 @@ class SelectModelDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_model_device",
+                editor_role="execution.placement",
                 display_name="Select Model Device",
                 category="advanced/multigpu",
                 body=(
@@ -474,6 +482,7 @@ class SelectCLIPDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_clip_device",
+                editor_role="execution.placement",
                 display_name="Select CLIP Device",
                 category="advanced/multigpu",
                 body=(
@@ -551,11 +560,26 @@ class SelectVAEDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_vae_device",
+                editor_role="execution.placement",
                 display_name="Select VAE Device",
                 category="advanced/multigpu",
                 body=(
                     Input("vae", _VAE),
-                    _device_input("devices.vae"),
+                    Input(
+                        "strategy",
+                        _COMBO,
+                        default="auto",
+                        widget=ComboWidget(
+                            (
+                                ComboOption("auto", "Automatic"),
+                                ComboOption("batch", "Batch items"),
+                                ComboOption("chunks", "Video chunks"),
+                            )
+                        ),
+                        tooltip="Split images or supported video chunks across GPUs.",
+                    ),
+                    replace(_device_input("devices.vae"), visible=Formula("strategy == 'auto'")),
+                    *_strategy_controls(encoder=True, vae=True),
                     Output("VAE", _VAE),
                 ),
                 occupies=("gpu",),
@@ -564,7 +588,47 @@ class SelectVAEDevice(Node):
         )
 
     @classmethod
-    def execute(cls, *, vae: Any, device: str = "default") -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        vae: Any,
+        device: str = "default",
+        strategy: str = "auto",
+        policy: str = "prefer",
+        gpu_count: str = "auto",
+        max_gpus: int = 2,
+    ) -> Mapping[str, object]:
+        if strategy != "auto" or hasattr(vae, "vae_placement"):
+            from dinkster_pack_helpers.native_memory import native_runtime
+            from dinkster_pack_helpers.native_ranks import VaePlacement
+
+            required = strategy != "auto" and policy == "require"
+            if not device_hints_enabled():
+                if required:
+                    raise ValueError("Device hints are disabled. Cannot require a VAE split.")
+                return cls.outputs(VAE=vae)
+            if strategy != "auto" and getattr(vae, "vae_strategy", None) != strategy:
+                reason = f"This VAE does not support the requested decode strategy: {strategy}."
+                if required:
+                    raise ValueError(reason)
+                logging.info("%s Keeping the current VAE placement.", reason)
+                return cls.outputs(VAE=vae)
+            limit = max_gpus if strategy != "auto" and gpu_count != "auto" else None
+            if limit is not None and not 2 <= limit <= 8:
+                raise ValueError("Parallel VAE decode needs between 2 and 8 GPUs.")
+            ordinal = 0
+            if strategy == "auto" and device != "default":
+                index = device.removeprefix("gpu:")
+                if not (
+                    device.startswith("gpu:")
+                    and index.isdecimal()
+                    and int(index) < native_runtime().cuda_visible_device_count()
+                ):
+                    logging.info("VAE device %r unavailable; keeping current placement.", device)
+                    return cls.outputs(VAE=vae)
+                ordinal = int(index)
+            placement = VaePlacement(strategy, ordinal, required, limit, gpu_count == "exact")
+            return cls.outputs(VAE=replace(vae, vae_placement=placement))
         if not device_hints_enabled() or not hasattr(vae, "clone"):
             return cls.outputs(VAE=vae)
         routed = vae.clone()

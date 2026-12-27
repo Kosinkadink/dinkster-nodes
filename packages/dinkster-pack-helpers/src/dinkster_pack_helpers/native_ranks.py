@@ -55,6 +55,47 @@ def allowed_devices(current: int, max_gpus: int | None, unlimited: bool) -> int:
     return 1
 
 
+@dataclass(frozen=True)
+class VaePlacement:
+    strategy: str = "auto"
+    device: int = 0
+    require: bool = False
+    limit: int | None = None
+    exact: bool = False
+
+    def reserve(self, jobs: int) -> tuple[int, ...]:
+        """Only the decoder knows which jobs can run independently."""
+        if self.strategy == "auto":
+            return (self.device,)
+        count = min(jobs, allowed_devices(1, self.limit, True))
+        if count < 2 or (self.exact and count != self.limit):
+            requested = self.limit if self.exact else "at least two"
+            reason = f"VAE requested {requested} GPUs but only {count} can run independent jobs"
+            if self.require:
+                raise ValueError(reason)
+            report_log("info", reason)
+        return tuple(range(count))
+
+    def granted(self) -> tuple[int, ...]:
+        reserved = reserved_devices()
+        if reserved is None:
+            if self.require:
+                raise ValueError("Parallel VAE execution requires a managed workflow")
+            if self.strategy != "auto":
+                report_log("info", "No managed VAE reservation; decoding on one GPU.")
+            return (self.device,)
+        devices = tuple(i for i in reserved if native_pool.device_limit(i))
+        if not devices or (
+            self.require and (len(devices) < 2 or (self.exact and len(devices) != self.limit))
+        ):
+            raise MemoryError(f"VAE reserved GPUs {reserved} but received memory on {devices}")
+        if devices != reserved:
+            report_log(
+                "info", f"VAE using GPUs {devices} with available memory instead of {reserved}"
+            )
+        return devices
+
+
 def sampling_devices(
     plan: HostPlan, steps: int, cfg: float, shapes: Sequence[Sequence[int]]
 ) -> OfferedRanks:
@@ -212,3 +253,23 @@ class EncoderExecution:
             # The encoder runs another method than the one asked for: say it is a fallback.
             why = ": ".join(filter(None, (f"fallback for requested {asked}", why)))
         return f"{text} ({why})" if why else text
+
+
+def report_weight_ranges(engine: Any, strategy: str) -> None:
+    """Read the final cut on the sampling thread, after any first-pass re-cut."""
+    if "weights" not in strategy.split(":"):
+        return
+    ranges = engine.weight_ranges()
+    if not ranges:
+        return  # The sampler fell back to another strategy.
+    stages = ", ".join(f"GPU {gpu}: blocks {start}-{end - 1}" for gpu, start, end in ranges)
+    report_log(
+        "info",
+        f"Split weights ran on {stages}.",
+        data={
+            "weightRanges": [
+                {"deviceOrdinal": gpu, "firstBlock": start, "endBlockExclusive": end}
+                for gpu, start, end in ranges
+            ]
+        },
+    )
