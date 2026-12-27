@@ -652,6 +652,7 @@ class ModelAttentionBackend(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.model_attention_backend",
+                editor_role="execution.approximation",
                 display_name="Model Attention Method",
                 category="model/patch",
                 description=(

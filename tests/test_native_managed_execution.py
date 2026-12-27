@@ -2,6 +2,7 @@
 a call that planned them."""
 
 import contextvars
+import json
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from importlib import import_module
@@ -22,7 +23,9 @@ from dinkster_inference_wire.conditioning_wire import (
 from dinkster_memory import resident
 from dinkster_memory.reservations import invocation_grants, plan_for_invocation
 from dinkster_minimax import native as minimax
+from dinkster_models.device_routing import ExecutionPreferences
 from dinkster_models.model_advanced import ModelSamplingAuraFlow, ModelSamplingSD3
+from dinkster_models.model_attention import ModelAttention
 from dinkster_pack_helpers import native_memory, native_ranks, native_stages
 from dinkster_qwen import native as qwen
 from dinkster_wan import native as wan
@@ -563,6 +566,60 @@ def test_a_sampling_call_whose_latent_has_no_shape_is_refused_before_admission(
     ):
         pass
     assert not worker.grants
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        flux.NativeFluxModel,
+        wan.NativeWanModel,
+        qwen.NativeQwenImageModel,
+        lambda asset: minimax._Model(asset, 1, False),
+    ],
+)
+def test_attention_is_independent_of_placement_and_survives_placement_bypass(factory, monkeypatch):
+    base = factory(LocalAssetRef("model", "model", 1, "model"))
+
+    def attention(model):
+        result = ModelAttention.execute(
+            model=model,
+            schedule="hybrid",
+            method="sage_int8_fp8",
+            exact_start=10,
+            exact_end=15,
+            policy="require",
+            sparse="sol_sparse",
+            dense_blocks="0,74-75",
+        )["MODEL"]
+        assert isinstance(
+            result,
+            (flux.NativeFluxModel, wan.NativeWanModel, qwen.NativeQwenImageModel, minimax._Model),
+        )
+        return result
+
+    def placed(model):
+        result = ExecutionPreferences.execute(model=model, strategy="single")["MODEL"]
+        assert isinstance(
+            result,
+            (flux.NativeFluxModel, wan.NativeWanModel, qwen.NativeQwenImageModel, minimax._Model),
+        )
+        return result
+
+    monkeypatch.delenv("DINKSTER_DEVICE_HINTS", raising=False)
+    scheduled = attention(base)
+    assert placed(scheduled) == attention(placed(base))
+    assert placed(scheduled).strategy != base.strategy
+    assert placed(scheduled).attention_schedule == scheduled.attention_schedule
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    assert attention(base) == scheduled
+    assert base.attention_schedule is None
+    assert scheduled.attention_schedule is not None
+    plan = json.loads(scheduled.attention_schedule)
+    assert plan["require"] and plan["dense"] == "auto_exact"
+    assert plan["intervals"] == [
+        {"start": 100, "end": 850, "method": "sage_int8_fp8", "blocks": []}
+    ]
+    assert plan["sparse"]["dense_blocks"] == [0, 74, 75]
 
 
 def test_model_sampling_sd3_gives_a_native_model_its_shift_without_patching_it():

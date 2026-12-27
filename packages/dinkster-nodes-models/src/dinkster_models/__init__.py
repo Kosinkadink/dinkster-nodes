@@ -87,6 +87,7 @@ from .model_advanced import (
     RescaleCFG,
     VAEComputeDtype,
 )
+from .model_attention import ModelAttention
 from .model_file_loaders import (
     CheckpointLoaderSimple,
     CLIPVisionLoader,
@@ -155,6 +156,7 @@ NODES = (
     RescaleCFG,
     ModelComputeDtype,
     VAEComputeDtype,
+    ModelAttention,
     ModelAttentionBackend,
     HypernetworkLoader,
     ModelPatchLoader,

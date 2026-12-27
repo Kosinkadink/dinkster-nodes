@@ -66,6 +66,7 @@ from dinkster_pack_helpers.native_ranks import (
     EncoderExecution,
     VaePlacement,
     allowed_devices,
+    attention_arguments,
     describe_dispatch,
     report_weight_ranges,
     sampling_devices,
@@ -778,6 +779,7 @@ class _Model:
     controls: tuple[_Control, ...] = ()
     attention: str = "auto_exact"
     strategy: str = "auto"
+    attention_schedule: str | None = None
 
     def with_execution_preferences(
         self, *, max_gpus: int | None, attention: str | None, strategy: str | None
@@ -943,6 +945,7 @@ class _Model:
                 backends=backends,
                 attention=self.attention,
                 strategy=self.strategy,
+                **attention_arguments(self.attention_schedule),
                 prefix=prefix,
                 frames=video.shape[2],
                 height=video.shape[3],

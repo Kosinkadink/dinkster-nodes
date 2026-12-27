@@ -32,6 +32,7 @@ from dinkster_pack_helpers.native_ranks import (
     EncoderExecution,
     VaePlacement,
     allowed_devices,
+    attention_arguments,
     describe_dispatch,
     report_weight_ranges,
     sampling_devices,
@@ -139,6 +140,7 @@ class NativeFluxModel:
     weights: Asset
     devices: int = 1
     strategy: str = "auto"
+    attention_schedule: str | None = None
 
     _dinkster_reservation_plan = "native"
 
@@ -220,6 +222,7 @@ class NativeFluxModel:
                 sampler=sampler,
                 backends=backends,
                 strategy=self.strategy,
+                **attention_arguments(self.attention_schedule),
                 progress=progress,
                 dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,

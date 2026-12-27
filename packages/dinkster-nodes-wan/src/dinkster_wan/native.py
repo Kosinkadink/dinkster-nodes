@@ -31,6 +31,7 @@ from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_poo
 from dinkster_pack_helpers.native_ranks import (
     EncoderExecution,
     allowed_devices,
+    attention_arguments,
     describe_dispatch,
     report_weight_ranges,
     sampling_devices,
@@ -119,6 +120,7 @@ class NativeWanModel:
     shift: float = _DEFAULT_SHIFT
     devices: int = 1
     strategy: str = "auto"
+    attention_schedule: str | None = None
 
     _dinkster_reservation_plan = "native"
 
@@ -205,6 +207,7 @@ class NativeWanModel:
                 sampler=sampler,
                 backends=backends,
                 strategy=self.strategy,
+                **attention_arguments(self.attention_schedule),
                 progress=progress,
                 dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,

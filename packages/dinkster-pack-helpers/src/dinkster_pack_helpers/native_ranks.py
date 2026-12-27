@@ -30,6 +30,25 @@ _SPLITS = {
 }
 
 
+def attention_arguments(schedule: str | None) -> dict[str, Any]:
+    if schedule is None:
+        return {}
+
+    def report(message: str) -> None:
+        rows = json.loads(message)
+        actual = sorted({row["actual"] for row in rows})
+        reasons = sorted({row["reason"] for row in rows if row["reason"]})
+        report_log(
+            "info",
+            "Model Attention: "
+            + ", ".join(actual)
+            + (". " + "; ".join(reasons) if reasons else ""),
+            data={"attentionDispatch": rows},
+        )
+
+    return {"attention_schedule": schedule, "attention_report": report}
+
+
 def _reasons(*reasons: str) -> str:
     # Each choice repeats the reasons that still hold for the devices it was offered.
     return "; ".join(

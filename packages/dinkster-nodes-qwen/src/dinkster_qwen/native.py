@@ -30,6 +30,7 @@ from dinkster_pack_helpers.native_memory import HostPlan, TextStream, native_poo
 from dinkster_pack_helpers.native_ranks import (
     EncoderExecution,
     allowed_devices,
+    attention_arguments,
     describe_dispatch,
     report_weight_ranges,
     sampling_devices,
@@ -123,6 +124,7 @@ class NativeQwenImageModel:
     strategy: str = "auto"
     # The shift Model Sampling AuraFlow set. Without one the model samples with its own.
     shift: float | None = None
+    attention_schedule: str | None = None
 
     _dinkster_reservation_plan = "native"
 
@@ -217,6 +219,7 @@ class NativeQwenImageModel:
                 shift=self.shift,
                 backends=backends,
                 strategy=self.strategy,
+                **attention_arguments(self.attention_schedule),
                 progress=progress,
                 dispatch=dispatched,
                 cancelled=context.cancelled if context is not None else None,

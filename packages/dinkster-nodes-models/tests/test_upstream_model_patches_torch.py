@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 from dinkster_api.v1 import Item, Members, Record, initialize_inference_process
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+from dinkster_models import sparse_attention
 from dinkster_models.model_advanced import VAEComputeDtype
+from dinkster_models.model_attention import ModelAttention
 from dinkster_models.model_merging import ModelMergeBlocks, ModelMergeBlocksV2
 from dinkster_models.model_merging_specific import MERGE_LAYOUTS
 
@@ -14,6 +18,56 @@ initialize_inference_process()
 
 from dinkster_inference.model_patcher import ModelPatcher  # noqa: E402
 from dinkster_inference.sd import VAE  # noqa: E402
+
+
+def test_attention_branches_keep_replace_or_disable_sparse_during_sampling(monkeypatch):
+    from dinkster_inference.ldm.modules import attention
+
+    root = torch.nn.Module()
+    root.diffusion_model = torch.nn.Identity()
+    root.model_sampling = SimpleNamespace(percent_to_sigma=lambda value: 1 - value)
+    base = ModelPatcher(root, torch.device("cpu"), torch.device("cpu"))
+    # Stand in for CUDA kernels with distinguishable results on the real CPU patcher.
+    kitchen = SimpleNamespace(sol_attn=lambda q, k, v, **kw: q + 3 + kw["topk_ratio"])
+    monkeypatch.setattr(sparse_attention, "_runtime", lambda: (torch, kitchen))
+    monkeypatch.setattr(sparse_attention, "_ineligible", lambda *args: None)
+    monkeypatch.setitem(
+        attention.REGISTERED_ATTENTION_FUNCTIONS, "comfy_kitchen_int8", lambda q, *a, **kw: q + 2
+    )
+    original = ModelAttention.execute(
+        model=base, sparse="sol_sparse", min_tokens=1, dense_blocks="4"
+    )["MODEL"]
+    scheduled = ModelAttention.execute(
+        model=original, schedule="custom", intervals="25-75 ck_int8 4-5"
+    )["MODEL"]
+    disabled = ModelAttention.execute(model=scheduled, sparse="disabled")["MODEL"]
+    replaced = ModelAttention.execute(model=scheduled, sparse="sla", keep_percent=25, min_tokens=1)[
+        "MODEL"
+    ]
+
+    def sample(model, block, step=2):
+        sigmas = torch.linspace(1, 0, 5)
+        options = dict(
+            model.model_options["transformer_options"],
+            block_index=block,
+            sample_sigmas=sigmas,
+            sigmas=sigmas[step : step + 1],
+        )
+        model.prepare_state(sigmas[step], {"transformer_options": options})
+        q = torch.zeros(1, 4, 128)
+        return attention.optimized_attention(q, q, q, 1, transformer_options=options)[
+            0, 0, 0
+        ].item()
+
+    assert sample(disabled, 5) == 0
+    assert sample(replaced, 5) == 3.25
+    assert sample(scheduled, 5) == 3
+    assert sample(scheduled, 4, 1) == 2
+    assert sample(scheduled, 4, 3) == 0
+    assert sample(original, 4) == 0
+    assert sample(original, 5) == 3
+    with pytest.raises(ValueError, match="SageAttention2"):
+        ModelAttention.execute(model=base, method="sage_int8_fp8", policy="require")
 
 
 @pytest.mark.parametrize("node", (ModelMergeBlocks, *MERGE_LAYOUTS))
