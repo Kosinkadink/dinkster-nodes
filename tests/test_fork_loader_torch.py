@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from pathlib import Path
 from typing import Any, cast
 
@@ -190,6 +191,26 @@ def test_native_combined_real_checkpoint(
     assert loaded["CLIP"].reason == "This checkpoint has no CLIP"
     assert "No VAE weights detected" not in caplog.text
     assert "no CLIP/text encoder weights" not in caplog.text
+
+
+def test_structured_missing_components_leave_other_loads_unfiltered(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from dinkster_pack_helpers.model_file_loaders import load_checkpoint_components
+
+    sd = importlib.import_module("dinkster_inference.sd")
+
+    def load(path: str, *, on_missing_component: Any, **options: Any) -> tuple[Any, ...]:
+        on_missing_component("clip")
+        on_missing_component("vae")
+        sd.VAE(sd={})
+        return object(), None, None, None
+
+    monkeypatch.setattr(sd, "load_checkpoint_guess_config", load)
+    with caplog.at_level(logging.WARNING):
+        _, clip, vae, _ = load_checkpoint_components("partial", embedding_directory=[])
+    assert clip.blocked and vae.blocked
+    assert "No VAE weights detected" in caplog.text
 
 
 @pytest.mark.parametrize("vault_backed", [False, True], ids=["named-mount", "vault"])
