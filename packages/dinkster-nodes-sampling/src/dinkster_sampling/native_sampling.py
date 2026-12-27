@@ -2,8 +2,8 @@
 
 The editor replaces K Sampler with Prepare Sampling, a guider and Sampler Custom
 Advanced. A native model samples whole in its runtime, which makes the noise and the
-simple schedule itself. So the first two nodes record what was asked and the third
-hands it over. A value changed between them cannot reach the runtime and is refused.
+simple schedule itself unless the model accepts explicit sigmas. Noise and sampler
+must still match the prepared request.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from dinkster_api.v1 import materialize_latent
 from dinkster_inference_wire.sampling_wire import BuiltinSamplerSelection, SigmaSchedule
 from dinkster_pack_helpers.native_memory import HostPlan
 
@@ -23,8 +24,8 @@ NATIVE_SAMPLERS = ("euler", "heun", "dpmpp_2m", "res_multistep", *UNIPC)
 NATIVE_MAX_STEPS = 1000
 UNIPC_LIMIT = "UniPC needs an extra scheduler interval. Choose at most 999 steps."
 _PREPARED = (
-    "Native sampling needs the prepared model, noise, sampler and sigmas of one Prepare "
-    "Sampling node, unchanged. The runtime makes its own noise and simple schedule."
+    "Native sampling needs the prepared model, noise and sampler of one Prepare Sampling "
+    "node, unchanged. Use its sigmas unless the model supports explicit schedules."
 )
 
 
@@ -63,6 +64,7 @@ def sample_native(
     steps: int,
     cfg: float,
     sampler: str,
+    sigmas: tuple[float, ...] | None = None,
 ) -> Mapping[str, object]:
     """One whole sample of a native model, reporting its steps as the node's progress."""
     with sampling_callback() as callback:
@@ -79,6 +81,7 @@ def sample_native(
             cfg=cfg,
             sampler=sampler,
             progress=progress,
+            **({"sigmas": sigmas} if sigmas is not None else {}),
         )
 
 
@@ -146,7 +149,28 @@ class NativeGuider:
     ) -> Mapping[str, object]:
         prepared = self.prepared
         given = {"noise": noise, "sampler": sampler, "sigmas": sigmas}
+        explicit = None
         for name, expected in prepared.schedule().items():
+            if (
+                name == "sigmas"
+                and not isinstance(sigmas, SigmaSchedule)
+                and prepared.sampler == "euler"
+                and getattr(prepared.model, "supports_explicit_euler_sigmas", False)
+            ):
+                tensor = materialize_latent(sigmas)
+                if (
+                    getattr(tensor, "shape", None) != (prepared.steps + 1,)
+                    or not tensor.is_floating_point()
+                ):
+                    raise ValueError("Expected one more floating-point sigma than steps")
+                explicit = tuple(tensor.float().tolist())
+                if (
+                    explicit[0] != 1
+                    or explicit[-1] != 0
+                    or not all(a > b for a, b in zip(explicit, explicit[1:], strict=False))
+                ):
+                    raise ValueError("Sigmas must strictly decrease from 1 to 0")
+                continue
             # Compare like with like: an edited value can be a tensor.
             if type(given[name]) is not type(expected) or given[name] != expected:
                 raise ValueError(_PREPARED)
@@ -159,6 +183,7 @@ class NativeGuider:
             steps=prepared.steps,
             cfg=self.cfg,
             sampler=prepared.sampler,
+            sigmas=explicit,
         )
 
 

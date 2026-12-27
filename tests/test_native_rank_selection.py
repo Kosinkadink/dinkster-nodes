@@ -33,6 +33,7 @@ from dinkster_qwen import native as qwen
 from dinkster_sampling.cfg_guiders import OptionalCFGGuider
 from dinkster_sampling.custom_sampling import SamplerCustomAdvanced
 from dinkster_sampling.noise import seeded_noise
+from dinkster_sampling.sigma_operations import ManualSigmas
 from dinkster_sampling.standard_sampling import KSamplerAdvanced, PrepareSampling
 
 GIB = 1 << 30
@@ -612,6 +613,30 @@ def test_the_nodes_the_editor_puts_in_place_of_k_sampler_reserve_and_sample_as_i
 
     assert _sample(worker, model, sampled_cfg, grants, call) == reserved
     assert _recorded(worker) == node
+
+
+def test_manual_euler_sigmas_must_cover_the_prepared_steps_from_noise_to_clean():
+    model = SimpleNamespace(supports_explicit_euler_sigmas=True, sample_native=lambda **kw: kw)
+    prepared = _prepare(model)
+    guider = OptionalCFGGuider.execute(model=prepared["prepared_model"], positive=_PROMPT, cfg=1.0)[
+        "GUIDER"
+    ]
+
+    def run(values):
+        return SamplerCustomAdvanced.execute(
+            guider=guider,
+            noise=prepared["noise"],
+            sampler=prepared["sampler"],
+            sigmas=ManualSigmas.execute(sigmas=values)["sigmas"],
+            latent_image={},
+        )["output"]
+
+    output = run("1, 0.875, 0.625, 0.25, 0")
+    assert isinstance(output, dict)
+    assert output["sigmas"] == (1, 0.875, 0.625, 0.25, 0)
+    for invalid in ("1, 0.7, 0", "1, 0.9, 0.6, 0.7, 0", "1, 0.9, 0.6, 0.2, 0.1"):
+        with pytest.raises(ValueError, match="sigma|Sigma"):
+            run(invalid)
 
 
 def test_the_nodes_the_editor_puts_in_place_of_k_sampler_are_refused_what_it_is(worker, model):
