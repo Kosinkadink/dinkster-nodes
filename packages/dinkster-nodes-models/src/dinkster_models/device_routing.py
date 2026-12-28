@@ -156,6 +156,17 @@ def apply_model_preferences(
     prefer = getattr(model, "with_execution_preferences", None)
     if callable(prefer):
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    request = strategy or "auto"
+    if request.startswith("exact:"):
+        request = request.split(":", 2)[2]
+    request = request.removeprefix("require:")
+    if request == "weights" or request.startswith("weights:"):
+        from .weight_routing import apply_weights
+
+        model = apply_weights(model, strategy or "weights", max_gpus=max_gpus)
+        if attention is None:
+            return model
+        max_gpus, strategy = None, None
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -254,7 +265,9 @@ def _strategy_request(
     if required or exact:
         if not device_hints_enabled():
             raise ValueError("Device hints are disabled. Cannot enforce GPU execution settings.")
-        if not callable(getattr(value, "with_execution_preferences", None)):
+        if not callable(getattr(value, "with_execution_preferences", None)) and not (
+            strategy == "weights" or strategy.startswith("weights:")
+        ):
             raise ValueError("This backend cannot enforce the requested GPU strategy or count.")
     if required:
         strategy = f"require:{strategy}"
