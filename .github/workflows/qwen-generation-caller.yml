@@ -41,13 +41,8 @@ jobs:
           python -m pip install --no-deps -e packages/dinkster-nodes-llm
       - name: Format and lint changed helper files
         run: |
-          python -m ruff format --diff packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py > "$RUNNER_TEMP/caller-format.patch" || true
-          python -m ruff format packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: caller-format
-          path: ${{ runner.temp }}/caller-format.patch
       - name: Verify CPU visibility and run actual generation caller
         working-directory: inference
         env:
@@ -77,5 +72,3 @@ jobs:
           python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py dinkster_inference/clip_execution.py
           python tools/check_library_files.py
           python tools/check_dependencies.py
-      - name: Check committed helper formatting
-        run: git diff --exit-code

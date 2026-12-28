@@ -126,7 +126,10 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_path, caplog):
     from dinkster_llm.text_generation import TextGenerateV2
 
-    source = Path(__file__).resolve().parents[3] / "controls/packages/dinkster-nodes-models/src/dinkster_models/device_routing.py"
+    source = (
+        Path(__file__).resolve().parents[3]
+        / "controls/packages/dinkster-nodes-models/src/dinkster_models/device_routing.py"
+    )
     spec = importlib.util.spec_from_file_location("qwen_shared_controls", source)
     controls = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(controls)
