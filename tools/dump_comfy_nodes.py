@@ -2,6 +2,7 @@
 
 Run in the reference checkout's environment, with its dependencies installed:
 CUDA_VISIBLE_DEVICES='' python dump_comfy_nodes.py CHECKOUT OUTPUT.json
+On Windows, use CUDA_VISIBLE_DEVICES=-1 instead.
 
 This reuses the issue 504 audit's registered-class discovery and v1 projection.
 The dump contains metadata only; it does not provide Dinkster implementations.
@@ -219,7 +220,7 @@ def main() -> None:
     root = args.checkout.resolve()
     output = args.output.resolve()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    os.environ["CUDA_VISIBLE_DEVICES"] = "-1" if sys.platform == "win32" else ""
     sys.path.insert(0, str(root))
     os.chdir(root)
     sys.argv = ["main.py", "--cpu", "--disable-auto-launch"]
@@ -227,6 +228,12 @@ def main() -> None:
 
     comfy.options.enable_args_parsing()
     import comfy.model_management
+
+    if sys.platform == "win32":
+        import torch
+
+        if torch.cuda.device_count() != 0 or torch.cuda.is_available():
+            raise RuntimeError(f"CPU contract dump refused: CUDA is visible in {sys.executable}")
     import folder_paths
     import nodes
     import server
