@@ -28,6 +28,8 @@ jobs:
       - name: Install CPU dependencies and both callers
         run: |
           python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          # Match the inference candidate's unpublished CPU Python API. No native offload proof.
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_DINKSTER_AIMDO=0.6.2.post2 python -m pip install git+https://github.com/Kosinkadink/dinkster-aimdo.git@b8f4512518295596aeba98b7c2c312e53f925716
           python -m pip install ./inference pytest ruff
           python -m pip install https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl
           python -m pip install --no-deps -e packages/dinkster-pack-helpers
