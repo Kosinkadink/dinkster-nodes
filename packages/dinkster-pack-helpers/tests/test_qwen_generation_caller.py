@@ -235,7 +235,9 @@ def test_source_preflight_refuses_before_unload_and_prefer_falls_back(clip, monk
         guarded.setattr(model_management, "unload_model_and_clones", unload)
         with pytest.raises(PlacementRefused, match="unpatched read-only source"):
             required.generate(tokens, do_sample=False, max_length=3)
-    preferred = required.with_execution_preferences(strategy="layer_ranges")
+    preferred = required.with_execution_preferences(
+        devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="layer_ranges"
+    )
     assert preferred.generate(tokens, do_sample=False, max_length=3) == expected
     assert "unpatched read-only source" in caplog.text
     assert not torch.cuda.is_initialized()
