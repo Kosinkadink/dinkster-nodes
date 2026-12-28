@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import ssl
 import sys
@@ -12,6 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
+import numpy as np
 import pytest
 from aiohttp import web
 from dinkster_api.v1 import (
@@ -25,6 +27,7 @@ from dinkster_api.v1 import (
     Output,
     Record,
     TypeExpr,
+    annotate_mask,
     digest_bytes,
     schema_signature,
     schema_to_wire,
@@ -40,6 +43,7 @@ from dinkster_nodes_remote.runtime import (
 )
 from dinkster_schema import use_reporter
 from dinkster_workers import ExecutionContext, use_execution_context
+from PIL import Image
 
 IMAGE = TypeExpr.asset_of(TypeExpr.concrete("IMAGE"))
 STRING = TypeExpr.concrete("STRING")
@@ -377,6 +381,65 @@ def input_asset(root: Path, data: bytes = b"input image") -> AssetRef:
         writer.write(data)
         writer.commit()
     return AssetRef(digest, "input.png", len(data), "image/png", resolver=vault)
+
+
+def test_native_references_preserve_pixels_and_refuse_batch_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario() -> None:
+        mask_type = TypeExpr.asset_of(TypeExpr.concrete("MASK"))
+        schema = NodeSchema(
+            "dinkster.remote.references",
+            body=(
+                Input("source", IMAGE, accepts_list=True),
+                Input(
+                    "mask",
+                    mask_type,
+                    required=False,
+                    mask_polarity="coverage",
+                    mask_semantic="selection",
+                ),
+                Output("image", IMAGE),
+            ),
+            io_bound=True,
+            idempotent=False,
+        )
+        pixels = np.zeros((1, 2, 3, 3), dtype=np.float32)
+        pixels[0, 0, 1] = [1, 0.5, 0]
+        coverage = annotate_mask(
+            np.array([[0, 0.25, 1], [0.75, 0.5, 0]], dtype=np.float32),
+            polarity="coverage",
+            semantic="selection",
+        )
+        monkeypatch.setenv("DINKSTER_PACK_SCRATCH", str(tmp_path / "scratch"))
+        async with FakeGateway(schema) as gateway:
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog.json")
+            )
+            with use_produced_output_job("references", 1):
+                await runtime.invoke(
+                    runtime.snapshot.schemas[0], {"source": [pixels], "mask": coverage}
+                )
+                submission = cast(dict[str, object], gateway.submissions[-1]["inputs"])
+                uploaded = dict(gateway.uploads)
+                mask = cast(dict[str, object], submission["mask"])
+                source = cast(list[dict[str, object]], submission["source"])[0]
+                with Image.open(io.BytesIO(uploaded[cast(str, mask["digest"])])) as image:
+                    assert image.mode == "L" and image.size == (3, 2)
+                    assert np.asarray(image).tolist() == [[0, 64, 255], [191, 128, 0]]
+                with Image.open(io.BytesIO(uploaded[cast(str, source["digest"])])) as image:
+                    assert image.size == (3, 2)
+                    assert np.asarray(image).tolist() == [
+                        [[0, 0, 0], [255, 128, 0], [0, 0, 0]],
+                        [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+                    ]
+                with pytest.raises(GatewayError, match="exactly one frame"):
+                    await runtime.invoke(
+                        runtime.snapshot.schemas[0], {"source": np.repeat(pixels, 2, axis=0)}
+                    )
+                assert len(gateway.submissions) == 1
+
+    asyncio.run(scenario())
 
 
 def test_catalog_enforces_remote_schema_invariants_and_isolates_bad_entries(

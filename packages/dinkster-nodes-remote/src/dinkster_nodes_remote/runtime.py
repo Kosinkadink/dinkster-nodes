@@ -21,6 +21,8 @@ from urllib.parse import urlparse
 import httpx
 from dinkster_api.v1 import (
     ASSET_TYPE,
+    IMAGE_TYPE,
+    MASK_TYPE,
     MEBIBYTE,
     AssetError,
     AssetRef,
@@ -32,10 +34,14 @@ from dinkster_api.v1 import (
     TypeRegistry,
     current_execution_context,
     digest_bytes,
+    image_array_meta,
     is_digest,
+    mask_array_meta,
     pack_logger,
     produced_output_scratch,
     register_asset_type,
+    render_image_png,
+    render_mask_png,
     report_preview,
     report_progress,
     resolver_from_env,
@@ -623,10 +629,44 @@ class RemoteRuntime:
         client: httpx.AsyncClient,
         token: Callable[[], str],
         inputs: Mapping[str, object],
+        schema: NodeSchema,
+        vault: AssetVault,
     ) -> dict[str, object]:
         uploaded: set[str] = set()
 
-        async def prepare(value: object) -> object:
+        async def prepare(value: object, expected: TypeExpr | None, name: str) -> object:
+            if (
+                not isinstance(value, (AssetRef, Mapping, list, tuple, str, int, float, bool))
+                and value is not None
+                and expected is not None
+                and expected.kind == "asset"
+                and expected.element is not None
+                and expected.element.runtime_type_id() in (IMAGE_TYPE, MASK_TYPE)
+            ):
+                mask = expected.element.runtime_type_id() == MASK_TYPE
+                try:
+                    meta = mask_array_meta(value) if mask else image_array_meta(value)
+                    shape = cast("Sequence[int]", meta["shape"])
+                    if len(shape) == (3 if mask else 4) and shape[0] != 1:
+                        raise ValueError("Remote PNG references require exactly one frame.")
+                    spec = schema.input(name)
+                    if (
+                        mask
+                        and spec is not None
+                        and (
+                            meta.get("polarity") != (spec.mask_polarity or "coverage")
+                            or meta.get("semantic") != (spec.mask_semantic or "selection")
+                        )
+                    ):
+                        raise ValueError("Remote mask semantics do not match the input policy.")
+                    data = render_mask_png(value) if mask else render_image_png(value)
+                except (TypeError, ValueError) as exc:
+                    raise GatewayError("unsupported_input", "client", False, str(exc)) from exc
+                digest = digest_bytes(data)
+                with vault.writer(digest) as writer:
+                    writer.write(data)
+                    writer.commit()
+                value = AssetRef(digest, f"{name}.png", len(data), "image/png", resolver=vault)
             if isinstance(value, AssetRef):
                 if value.digest not in uploaded:
                     await self._upload_asset(client, token, value)
@@ -637,8 +677,9 @@ class RemoteRuntime:
                     "size": value.size,
                     "mediaType": value.media_type,
                 }
-            if _is_string_mapping(value):
-                return {key: await prepare(child) for key, child in value.items()}
+            if _is_string_mapping(cast("object", value)):
+                value = cast("Mapping[str, object]", value)
+                return {key: await prepare(child, None, name) for key, child in value.items()}
             if isinstance(value, Mapping):
                 raise GatewayError(
                     "unsupported_input",
@@ -648,7 +689,12 @@ class RemoteRuntime:
                 )
             if isinstance(value, (list, tuple)):
                 children = cast("Sequence[object]", value)
-                return [await prepare(child) for child in children]
+                element = (
+                    expected.element
+                    if expected is not None and expected.kind == "list"
+                    else expected
+                )
+                return [await prepare(child, element, name) for child in children]
             if value is None or isinstance(value, (str, int, float, bool)):
                 return value
             raise GatewayError(
@@ -658,7 +704,10 @@ class RemoteRuntime:
                 f"Remote input type {type(value).__name__} is not JSON or an AssetRef.",
             )
 
-        return {name: await prepare(value) for name, value in inputs.items()}
+        return {
+            name: await prepare(value, spec.type if (spec := schema.input(name)) else None, name)
+            for name, value in inputs.items()
+        }
 
     @staticmethod
     def _is_video(schema: NodeSchema) -> bool:
@@ -999,7 +1048,7 @@ class RemoteRuntime:
         seen_previews: set[str] = set()
         async with async_http_client(timeout=self.config.request_timeout) as client:
             try:
-                prepared = await self._prepare_inputs(client, token, inputs)
+                prepared = await self._prepare_inputs(client, token, inputs, remote.schema, vault)
                 submission: dict[str, object] = {
                     "nodeType": remote.schema.node_type,
                     "schemaVersion": remote.schema.version,
