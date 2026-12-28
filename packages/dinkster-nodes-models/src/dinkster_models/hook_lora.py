@@ -57,7 +57,12 @@ def _schema(node_type: str, *, model_only: bool) -> NodeSchema:
 
 
 def _weights(path: str) -> dict[str, Any]:
-    return importlib.import_module("dinkster_inference.utils").load_torch_file(path, safe_load=True)
+    torch = importlib.import_module("torch")
+    # Shared source matrices need mutation counters for safe device-copy reuse.
+    with torch.inference_mode(False), torch.no_grad():
+        return importlib.import_module("dinkster_inference.utils").load_torch_file(
+            path, safe_load=True
+        )
 
 
 def _ram_bytes(weights: dict[str, Any]) -> int:
