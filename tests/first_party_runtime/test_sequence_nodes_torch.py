@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from dinkster_api.v1 import initialize_inference_process
-from dinkster_models.device_routing import ExecutionPreferences
+from dinkster_models.device_routing import ExecutionPreferences, SelectModelDevice
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_sampling.cfg_guiders import BasicGuider
 from torch import nn
@@ -227,7 +227,7 @@ def test_sequence_retry(monkeypatch, caplog, h3, strategy, ck):
 
 @pytest.mark.parametrize("h3", [True, False], ids=["h3", "flux"])
 @pytest.mark.parametrize("strategy", ["sequence", "ring"])
-def test_sequence_and_automatic_placement_exclude_each_other(monkeypatch, h3, strategy):
+def test_sequence_placement_conflicts(monkeypatch, h3, strategy):
     initialize_inference_process()
     pytest.importorskip("dinkster_inference.ldm.modules.sequence_split")
     pytest.importorskip("dinkster_inference.block_placement")
@@ -259,7 +259,12 @@ def test_sequence_and_automatic_placement_exclude_each_other(monkeypatch, h3, st
     placed = execute(model=load(), strategy="weights")["MODEL"].clone()
     assert placed.get_wrappers(WrappersMP.PREPARE_SAMPLING, "block_placement")
     assert not placed.object_patches
-    split = execute(model=load(), strategy=strategy, policy="require")["MODEL"].clone()
+    split = execute(model=load(), strategy=strategy, policy="require", gpu_count="exact")[
+        "MODEL"
+    ].clone()
+    monkeypatch.setattr(model_management, "resolve_gpu_device_option", lambda _: devices[1])
+    with pytest.raises(ValueError, match="before sequence"):
+        SelectModelDevice.execute(model=split, device="gpu:0")
     monkeypatch.setattr(
         multigpu,
         "create_multigpu_deepclones",

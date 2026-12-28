@@ -528,6 +528,16 @@ class SelectModelDevice(Node):
                 device,
             )
             return cls.outputs(MODEL=routed)
+        if "dinkster_sequence" in getattr(routed, "model_options", {}):
+            # Retargeting deep-clones the primary without its prepared peers.
+            target = (
+                resolved
+                if resolved is not None
+                else getattr(routed.model, "_select_base_load_device", routed.load_device)
+            )
+            if target != routed.load_device:
+                raise ValueError("Select the model device before sequence execution preferences.")
+            return cls.outputs(MODEL=routed)
         try:
             routed = _apply_patcher_device(routed, resolved)
         except RuntimeError as error:
