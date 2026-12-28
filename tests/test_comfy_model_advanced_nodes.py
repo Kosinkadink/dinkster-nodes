@@ -189,6 +189,7 @@ def test_vae_automatic_selection_clears_only_its_branch_split(monkeypatch, devic
     ("node", "port", "strategy"),
     [
         (device_routing.ExecutionPreferences, "MODEL", "ring"),
+        (device_routing.SelectCLIPDevice, "CLIP", "layer_ranges"),
         (device_routing.SelectCLIPDevice, "CLIP", "tp"),
         (device_routing.SelectVAEDevice, "VAE", "chunks"),
     ],
@@ -221,6 +222,7 @@ def test_preference_count_contract_and_branch_independence(node, port, strategy)
     [
         (device_routing.ExecutionPreferences, "MODEL", "window"),
         (device_routing.ExecutionPreferences, "MODEL", "guidance"),
+        (device_routing.SelectCLIPDevice, "CLIP", "layer_ranges"),
         (device_routing.SelectCLIPDevice, "CLIP", "pp"),
         (device_routing.SelectVAEDevice, "VAE", "batch"),
     ],
