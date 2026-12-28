@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-
 from dinkster_inference.cli_args import args
 
 args.cpu = True
@@ -22,6 +21,7 @@ from dinkster_inference.qwen_placement import QwenRanges
 from dinkster_inference.text_encoders import llama
 from dinkster_inference.text_encoders.token_stream import stream_generated_tokens
 from dinkster_pack_helpers import text_generation
+
 from tools.qwen_checkpoint_probe import checkpoint_inventory, load_checkpoint, smoke_checkpoint
 
 
@@ -90,7 +90,8 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
     assert executions and all(not scope.active for scope in executions)
     assert all(
         patcher not in model_management.loaded_models()
-        for scope in executions for patcher in scope.patchers
+        for scope in executions
+        for patcher in scope.patchers
     )
     assert clip.cond_stage_model.clip_l.transformer is original
 
@@ -103,7 +104,8 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
     assert all(not scope.active for scope in executions)
     assert all(
         patcher not in model_management.loaded_models()
-        for scope in executions for patcher in scope.patchers
+        for scope in executions
+        for patcher in scope.patchers
     )
     for key, value in original.state_dict().items():
         torch.testing.assert_close(value, weights[key], rtol=0, atol=0)

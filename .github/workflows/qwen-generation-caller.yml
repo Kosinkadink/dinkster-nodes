@@ -35,23 +35,18 @@ jobs:
           python -m pip install --no-deps -e packages/dinkster-pack-helpers
       - name: Format and lint changed helper files
         run: |
-          python -m ruff format packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
-          python -m ruff check --fix packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
-          git diff > formatting.patch
+          python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
       - name: Verify CPU visibility and run actual generation caller
+        working-directory: inference
         env:
           PYTHONPATH: ${{ github.workspace }}/inference
         run: |
           python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
-          python -c "from dinkster_inference.cli_args import args; args.cpu = True; import pytest; raise SystemExit(pytest.main(['-q', 'packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py', 'inference/tests-unit/qwen_placement_test.py']))"
+          python -c "from dinkster_inference.cli_args import args; args.cpu = True; import pytest; raise SystemExit(pytest.main(['-q', '../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py', 'tests-unit/qwen_placement_test.py']))"
       - name: Check inference lint and file classification
         working-directory: inference
         run: |
           python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py
           python tools/check_library_files.py
           python tools/check_dependencies.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: caller-formatting
-          path: formatting.patch
