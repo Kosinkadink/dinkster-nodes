@@ -287,13 +287,20 @@ def generate_prompt(
     weight_split: dict[str, Any] | None = None,
 ) -> tuple[str, str, Any]:
     """Generate text; explicit weight splitting is stateless and returns no ModelState."""
-    if weight_split is not None and model_state is not None:
+    if (
+        weight_split is not None
+        and model_state is not None
+        and (
+            model_state.metadata
+            or model_state.tensors is None
+            or model_state.tensors
+            or model_state.patcher is not None
+        )
+    ):
         raise ValueError("weight-split generation does not support ModelState continuation")
     initialize_inference_process()
     state = (
-        None
-        if weight_split is not None
-        else importlib.import_module("dinkster_inference.model_state").ModelState()
+        importlib.import_module("dinkster_inference.model_state").ModelState()
         if model_state is None
         else model_state.copy()
     )
@@ -327,4 +334,6 @@ def generate_prompt(
     text, reasoning = generate_text(
         clip, tokens, prompt, max_length, sampling_mode, mtp, state, weight_split=weight_split
     )
+    if state.metadata.get("qwen_weight_split_one_shot"):
+        state = None
     return text, reasoning, state

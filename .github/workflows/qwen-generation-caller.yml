@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: 680b0750f7cedb4498ba9b93c2ec124489fc583a
+          ref: cd0d48f896670e9860076bb133a3266fc90a364c
           path: inference
       - uses: actions/setup-python@v5
         with:
@@ -43,7 +43,19 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/inference
         run: |
           python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
-          python -c "from dinkster_inference.cli_args import args; args.cpu = True; import pytest; raise SystemExit(pytest.main(['-q', '../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py', 'tests-unit/qwen_placement_test.py']))"
+          python - <<'PY'
+          from pathlib import Path
+          import tools
+          # Both repositories have tools; keep the real inference fixtures visible.
+          tools.__path__.append(str(Path.cwd() / "tools"))
+          from dinkster_inference.cli_args import args
+          args.cpu = True
+          import pytest
+          raise SystemExit(pytest.main([
+              "-q", "../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py",
+              "tests-unit/qwen_placement_test.py",
+          ]))
+          PY
       - name: Check inference lint and file classification
         working-directory: inference
         run: |

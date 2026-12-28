@@ -110,10 +110,19 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
     for key, value in original.state_dict().items():
         torch.testing.assert_close(value, weights[key], rtol=0, atol=0)
     assert text_generation.generate_prompt(**options)[0] == expected
+    empty = ModelState()
+    assert text_generation.generate_prompt(**options, weight_split=split, model_state=empty) == (
+        expected,
+        "",
+        None,
+    )
+    assert empty.metadata == {} and empty.tensors == {}
+    continuation = ModelState(metadata={"length": 4})
     with pytest.raises(ValueError, match="ModelState"):
-        text_generation.generate_prompt(**options, weight_split=split, model_state=ModelState())
+        text_generation.generate_prompt(**options, weight_split=split, model_state=continuation)
     with pytest.raises(PlacementRefused, match="ModelState"):
-        clip.generate(clip.tokenize("hello"), weight_split=split, state=ModelState())
+        clip.generate(clip.tokenize("hello"), weight_split=split, state=continuation)
+    assert continuation.metadata == {"length": 4}
     with pytest.raises(PlacementRefused):
         clip.generate(clip.tokenize("hello"), weight_split={**split, "counts": [1, 1]})
     assert not torch.cuda.is_initialized()
