@@ -108,11 +108,53 @@ def test_sampler_custom_uses_actual_cpu_cfg_guider_and_sampler() -> None:
     torch.testing.assert_close(output["denoised_output"]["samples"], expected_masked)
 
 
+@pytest.mark.parametrize("seed", (0, 2**64 - 1, None, True))
+def test_advanced_sampling_marks_its_results_only_with_a_seed_it_knows(seed: object) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    class Noise:
+        def __init__(self) -> None:
+            self.seed = seed
+
+        def generate_noise(self, latent: dict[str, Any]) -> torch.Tensor:
+            return torch.zeros_like(latent["samples"])
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    patcher.model.current_patcher = patcher
+    guider = samplers.CFGGuider(patcher)
+    guider.set_conds([], [])
+    # The source was sampled before with another seed.
+    source = {"samples": torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]]), "sampling_noise_seed": 91}
+    results = custom_sampling.SamplerCustomAdvanced.execute(
+        noise=Noise(),
+        guider=guider,
+        sampler=samplers.ksampler("euler"),
+        sigmas=torch.tensor([1.0, 0.0]),
+        latent_image=source,
+    )
+    for name in ("output", "denoised_output"):
+        if type(seed) is int:
+            assert results[name]["sampling_noise_seed"] == seed
+        else:
+            # No seed or not a seed: unknown, and the earlier sampling's seed must not stand in.
+            assert "sampling_noise_seed" not in results[name]
+    assert source["sampling_noise_seed"] == 91 and set(source) == {"samples", "sampling_noise_seed"}
+
+
 @pytest.mark.parametrize(
-    "mode,in_process", (("noise", True), ("empty", True), ("advanced", True), ("advanced", False))
+    "mode,in_process",
+    (("noise", True), ("empty", True), ("empty", False), ("advanced", True), ("advanced", False)),
 )
 def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
+    from dinkster_api.v1 import materialize_latent
     from dinkster_graph import Graph, GraphNode, Link
+
+    # The fixture's noise source is seeded with 41; the other modes take the ends of the seed range.
+    seed = {"noise": 0, "empty": 2**64 - 1, "advanced": 41}[mode]
 
     from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
@@ -162,7 +204,7 @@ def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
                     positive=Link("source", "positive"),
                     negative=Link("source", "negative"),
                     cfg=2.0,
-                    noise_seed=41,
+                    noise_seed=seed,
                     add_noise=mode == "noise",
                 )
             graph = Graph(
@@ -181,15 +223,21 @@ def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
                             "denoised_output": Link("sample", "denoised_output"),
                             "source": Link("source", "latent"),
                             "add_noise": mode != "empty",
+                            "seed": seed,
                         },
                     ),
                 }
             )
             engine = composer.composition.make_engine(lambda _: None)
             for attempt in range(2):
-                result = await engine.run(graph, ["inspect"])
+                result = await engine.run(graph, ["inspect", "sample"])
                 assert result.outputs["inspect"]["sampled"].resolve() is True
                 assert set(result.cached) == (set(graph.nodes) if attempt else set())
+                # The seed of this sampling reaches the caller exactly, fresh and from the cache.
+                for name in ("output", "denoised_output"):
+                    sampled = materialize_latent(result.outputs["sample"][name].resolve())
+                    assert type(sampled["sampling_noise_seed"]) is int
+                    assert sampled["sampling_noise_seed"] == seed
         finally:
             await composer.close()
 
