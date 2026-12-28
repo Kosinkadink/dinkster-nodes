@@ -238,7 +238,9 @@ def _strategy_request(
     max_gpus: int,
     *,
     vae: bool = False,
+    enforced_by_handler: bool = False,
 ) -> tuple[int | None, str]:
+    """Encode requests; an explicit handler may own strategy/count enforcement."""
     if strategy == "single":
         strategy, policy, gpu_count, max_gpus = "auto", "prefer", "exact", 1
     if policy not in ("prefer", "require"):
@@ -254,7 +256,9 @@ def _strategy_request(
     if required or exact:
         if not device_hints_enabled():
             raise ValueError("Device hints are disabled. Cannot enforce GPU execution settings.")
-        if not callable(getattr(value, "with_execution_preferences", None)):
+        if not enforced_by_handler and not callable(
+            getattr(value, "with_execution_preferences", None)
+        ):
             raise ValueError("This backend cannot enforce the requested GPU strategy or count.")
     if required:
         strategy = f"require:{strategy}"
