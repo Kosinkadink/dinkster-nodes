@@ -167,6 +167,19 @@ def apply_model_preferences(
         exact = int(count)
     required = request.startswith("require:")
     request = request.removeprefix("require:")
+    if exact == 1 and request == "auto":
+        initialize_inference_process()
+        patcher = importlib.import_module("dinkster_inference.model_patcher")
+        if not isinstance(model, patcher.ModelPatcher) or model.load_device.type == "cpu":
+            raise ValueError("Single GPU requires a Python model patcher loaded on a GPU.")
+        wrappers = importlib.import_module("dinkster_inference.patcher_extension").WrappersMP
+        if model.get_wrappers(wrappers.PREPARE_SAMPLING, "block_placement"):
+            raise ValueError("Single GPU cannot combine with block placement.")
+        model = model.clone()
+        model.remove_additional_models("multigpu")
+        for key in ("multigpu_clones", "multigpu_options", "multigpu_thread_pool"):
+            model.model_options.pop(key, None)
+        max_gpus, strategy = None, None
     if request in ("sequence", "ring", "ring_fp8"):
         return apply_sequence(
             model, request, max_gpus=max_gpus, attention=attention, exact=exact, required=required
@@ -446,7 +459,7 @@ class ExecutionPreferences(Node):
             policy,
             gpu_count,
             max_gpus,
-            enforced_by_handler=strategy in ("sequence", "ring", "ring_fp8", "weights")
+            enforced_by_handler=strategy in ("single", "sequence", "ring", "ring_fp8", "weights")
             or strategy.startswith("weights:"),
         )
         if not device_hints_enabled():
