@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-sd"
-version = "0.0.22"
+version = "0.0.23"
 engine = ">=0.0.23.dev1837,!=0.0.23,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.sd"]
