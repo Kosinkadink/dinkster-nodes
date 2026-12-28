@@ -146,3 +146,50 @@ def test_weight_execution_preserves_policy_and_counts(
                 Device("cuda", 0),
                 *([Device("cuda", 2)] if count == "auto" else []),
             ]
+
+
+@pytest.mark.parametrize("scenario", ["peers", "alone", "cpu", "placement", "sequence", "disabled"])
+def test_single_gpu_is_strict_and_branch_local(
+    monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    import torch
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_inference.patcher_extension import WrappersMP
+
+    device = torch.device("cpu" if scenario == "cpu" else "cuda:1")
+    model = ModelPatcher(torch.nn.Linear(2, 3), device, torch.device("cpu"))
+    peer = ModelPatcher(torch.nn.Linear(2, 3), torch.device("cuda:0"), torch.device("cpu"))
+    if scenario != "alone":
+        model.set_additional_models("multigpu", [peer])
+        model.model_options["multigpu_clones"] = {peer.load_device: peer}
+        model.model_options["multigpu_options"] = {peer.load_device: {"relative_speed": 1.0}}
+    if scenario == "placement":
+        model.add_wrapper_with_key(WrappersMP.PREPARE_SAMPLING, "block_placement", lambda: None)
+    elif scenario == "sequence":
+        model.model_options["dinkster_sequence"] = "ring"
+    elif scenario == "disabled":
+        monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    assert ExecutionPreferences.execute(model=model)["MODEL"] is model
+    if scenario in ("cpu", "placement", "sequence", "disabled"):
+        reason = {
+            "cpu": "loaded on a GPU",
+            "placement": "block placement",
+            "sequence": "cannot combine",
+            "disabled": "disabled",
+        }[scenario]
+        with pytest.raises(ValueError, match=reason):
+            ExecutionPreferences.execute(model=model, strategy="single")
+    else:
+        routed = ExecutionPreferences.execute(model=model, strategy="single")["MODEL"]
+        assert routed is not model
+        assert routed.model is model.model
+        assert routed.load_device == device
+        assert routed.get_additional_models_with_key("multigpu") == []
+        assert "multigpu_clones" not in routed.model_options
+        assert "multigpu_options" not in routed.model_options
+    assert model.get_additional_models_with_key("multigpu") == (
+        [] if scenario == "alone" else [peer]
+    )
