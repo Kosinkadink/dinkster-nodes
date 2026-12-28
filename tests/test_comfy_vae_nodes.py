@@ -14,7 +14,7 @@ from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.vae import VAEDecode, VAEEncode
 
 
-@pytest.mark.parametrize("seed", [0, 2**64 - 1, None])
+@pytest.mark.parametrize("seed", [0, 41, 2**64 - 1, None])
 def test_decode_provenance_survives_cached_latents_and_retry(seed: int | None) -> None:
     import torch
     from dinkster_api.v1 import (
@@ -100,32 +100,30 @@ def test_decode_provenance_survives_cached_latents_and_retry(seed: int | None) -
             retried = VAEDecode.execute(vae=vae, samples=latent, tiles=True)["IMAGE"]
             torch.testing.assert_close(retried, vae.tile_preview, rtol=0, atol=0)
             audio = cast(Any, VAEDecodeAudio.execute(vae=vae, samples=latent)["AUDIO"])
-            if seed is not None:
-                expected = (
-                    torch.rand(
-                        payload["samples"].shape, generator=torch.Generator().manual_seed(seed)
-                    )
-                    / 10
+            expected = (
+                torch.rand(
+                    payload["samples"].shape,
+                    generator=torch.Generator().manual_seed(0 if seed is None else seed),
                 )
-                torch.testing.assert_close(results[-1], expected.movedim(1, -1), rtol=0, atol=0)
-                torch.testing.assert_close(retried, results[-1], rtol=0, atol=0)
-                torch.testing.assert_close(audio["waveform"], expected, rtol=0, atol=0)
-        if seed is not None:
-            torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
-        else:
-            from concurrent.futures import ThreadPoolExecutor
-            from threading import Barrier
+                / 10
+            )
+            torch.testing.assert_close(results[-1], expected.movedim(1, -1), rtol=0, atol=0)
+            torch.testing.assert_close(retried, results[-1], rtol=0, atol=0)
+            torch.testing.assert_close(audio["waveform"], expected, rtol=0, atol=0)
+        torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
 
-            barrier = Barrier(2)
+        barrier = Barrier(2)
 
-            def decode(_: int) -> Any:
-                barrier.wait(timeout=10)
-                return VAEDecode.execute(vae=vae, samples=payload)["IMAGE"]
+        def decode(_: int) -> Any:
+            barrier.wait(timeout=10)
+            return VAEDecode.execute(vae=vae, samples=payload)["IMAGE"]
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                first, second = pool.map(decode, range(2))
-            assert not torch.equal(first, second)
-            assert not torch.equal(results[0], results[1])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(decode, range(2))
+        torch.testing.assert_close(first, second, rtol=0, atol=0)
+        torch.testing.assert_close(first, results[0], rtol=0, atol=0)
         assert source_calls == 1
         assert torch.equal(global_state, torch.random.get_rng_state())
         assert set(payload) == (
