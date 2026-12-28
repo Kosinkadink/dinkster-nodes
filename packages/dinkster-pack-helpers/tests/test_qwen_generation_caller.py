@@ -87,7 +87,16 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
         report(ids)
 
     monkeypatch.setattr(llama, "report_generated_tokens", record)
-    actual, reasoning, state = text_generation.generate_prompt(**options, weight_split=split)
+    embeddings = type(original).get_input_embeddings
+
+    def placed_embeddings(self):
+        if not isinstance(self.model, QwenRanges):
+            pytest.fail("prompt read embeddings from the unloaded source")
+        return embeddings(self)
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(type(original), "get_input_embeddings", placed_embeddings)
+        actual, reasoning, state = text_generation.generate_prompt(**options, weight_split=split)
     assert actual == expected and reasoning == "" and isinstance(state, ModelState)
     assert state.tensors and all(value.device.type == "cpu" for value in state.tensors.values())
     assert len(callbacks) == 3 and clip.decode(callbacks[-1]) == actual
