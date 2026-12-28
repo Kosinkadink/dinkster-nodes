@@ -6,6 +6,8 @@ Reduced deterministic weights prove integration, never model quality or speed.
 # ruff: noqa: E402
 
 import asyncio
+import importlib.util
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -124,17 +126,27 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_path, caplog):
     from dinkster_llm.text_generation import TextGenerateV2
 
+    source = Path(__file__).resolve().parents[3] / "controls/packages/dinkster-nodes-models/src/dinkster_models/device_routing.py"
+    spec = importlib.util.spec_from_file_location("qwen_shared_controls", source)
+    controls = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(controls)
+    monkeypatch.delenv("DINKSTER_DEVICE_HINTS", raising=False)
+
     def tokenize(self, prompt, **kwargs):
         ids = [17, 9] if prompt == "next" else [3, 11, 5, 23]
         return {"l": [[(token, 1) for token in ids]]}
 
     monkeypatch.setattr(sd.CLIP, "tokenize", tokenize)
     request = clip.with_execution_preferences(
-        devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="exact:2:require:layer_ranges",
+        devices=["cpu:0", "cpu:1"],
+        counts=[1, 2],
+        strategy="exact:2:require:layer_ranges",
     )
     options = dict(max_length=3, sampling_mode=Record("off", {}))
     empty = ModelState()
-    first = TextGenerateV2.execute(clip=request.clone(), prompt="hello", model_state=empty, **options)
+    first = TextGenerateV2.execute(
+        clip=request.clone(), prompt="hello", model_state=empty, **options
+    )
     state = first["model_state"]
     assert isinstance(state, ModelState) and state.tensors
     assert empty.metadata == {} and empty.tensors == {}
@@ -151,9 +163,13 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
     for key, value in before.items():
         torch.testing.assert_close(state.tensors[key], value, rtol=0, atol=0)
     # Full-history prefill is an independent oracle for pending-token handling.
-    history = [3, 11, 5, 23] + [int(token) for token in first["generated_text"].split(",")] + [17, 9]
+    history = (
+        [3, 11, 5, 23] + [int(token) for token in first["generated_text"].split(",")] + [17, 9]
+    )
     expected = request.generate(
-        {"l": [[(token, 1) for token in history]]}, do_sample=False, max_length=3,
+        {"l": [[(token, 1) for token in history]]},
+        do_sample=False,
+        max_length=3,
     )
     assert continued["generated_text"] == request.decode(expected)
     assert getattr(clip, "_clip_execution", None) is None
@@ -164,18 +180,24 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
 
     with monkeypatch.context() as guarded:
         guarded.setattr(sd.CLIP, "load_model", loaded)
-        for strategy in ("require:pp", "require:tp", "exact:2:auto"):
+        for method in ("pp", "tp"):
+            routed = controls.SelectCLIPDevice.execute(
+                clip=clip, strategy=method, policy="require", gpu_count="exact", max_gpus=2
+            )["CLIP"]
             with pytest.raises(PlacementRefused, match="no adapter"):
-                TextGenerateV2.execute(
-                    clip=clip.with_execution_preferences(strategy=strategy), prompt="hello", **options,
-                )
+                TextGenerateV2.execute(clip=routed, prompt="hello", **options)
         with pytest.raises(PlacementRefused, match="exact device count"):
             clip.with_execution_preferences(
-                devices=["cpu:0"], counts=[3], strategy="exact:2:layer_ranges",
+                devices=["cpu:0"],
+                counts=[3],
+                strategy="exact:2:layer_ranges",
             ).generate(clip.tokenize("hello"), max_length=3)
     caplog.clear()
+    preferred = controls.SelectCLIPDevice.execute(clip=clip, strategy="pp", policy="prefer")["CLIP"]
     result = TextGenerateV2.execute(
-        clip=clip.with_execution_preferences(strategy="pp"), prompt="hello", **options,
+        clip=preferred,
+        prompt="hello",
+        **options,
     )
     assert result["generated_text"] == first["generated_text"]
     assert "no adapter" in caplog.text

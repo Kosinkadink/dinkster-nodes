@@ -22,6 +22,11 @@ jobs:
           repository: Kosinkadink/dinkster-inference
           ref: fa3150e03e9281f651e04dc09b927f9456dec747
           path: inference
+      - uses: actions/checkout@v4
+        with:
+          repository: Kosinkadink/dinkster-nodes
+          ref: 3f15f42b9332441c58cb390cc8b8da29af5f6c4a
+          path: controls
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
