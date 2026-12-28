@@ -34,6 +34,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.latent_scale import encoded_latent, latent_scale
+from dinkster_pack_helpers.vae_decode import decode_options
 from dinkster_pack_helpers.vae_encode import encode_images
 
 
@@ -215,9 +216,11 @@ class VAEDecode(Node):
             if tiles or loop_overlap:
                 raise ValueError("Native video decode does not support tiles or loop overlap")
             return cls.outputs(IMAGE=native(samples, "video"))
-        tensor = materialize_image(decode_stream(materialize_latent(samples)["samples"], "video"))
+        latent = materialize_latent(samples)
+        options = decode_options(vae, latent)
+        tensor = materialize_image(decode_stream(latent["samples"], "video"))
         images = cls._decode(
-            vae, tensor, tiles, tile_size, overlap, temporal_size, temporal_overlap
+            vae, tensor, tiles, tile_size, overlap, temporal_size, temporal_overlap, options
         )
         if (
             loop_overlap > 0
@@ -231,7 +234,9 @@ class VAEDecode(Node):
             start_frames = loop_overlap
             seam = torch.cat((tensor[:, :, -end_frames:], tensor[:, :, :start_frames]), dim=2)
             temp_images = (
-                cls._decode(vae, seam, tiles, tile_size, overlap, temporal_size, temporal_overlap)
+                cls._decode(
+                    vae, seam, tiles, tile_size, overlap, temporal_size, temporal_overlap, options
+                )
                 .cpu()
                 .float()
             )
@@ -255,7 +260,11 @@ class VAEDecode(Node):
         overlap: int,
         temporal_size: int,
         temporal_overlap: int,
+        options: dict[str, Any],
     ) -> Any:
+        kwargs = {"vae_options": options} if options else {}
+        generator = options.get("generator")
+        entry_state = generator.get_state() if generator is not None else None
         images: Any = None
         if tiles:
             spatial, _ = latent_scale({}, vae)
@@ -274,14 +283,17 @@ class VAEDecode(Node):
                     overlap=min(overlap, tile_size // 4) // spatial,
                     tile_t=tile_t,
                     overlap_t=overlap_t,
+                    **kwargs,
                 )
             except Exception as error:
                 importlib.import_module("dinkster_inference.model_management").raise_non_oom(error)
                 fallback = True
             if fallback:
-                images = vae.decode(tensor)
+                if generator is not None:
+                    generator.set_state(entry_state)
+                images = vae.decode(tensor, **kwargs)
         else:
-            images = vae.decode(tensor)
+            images = vae.decode(tensor, **kwargs)
         return images
 
 
