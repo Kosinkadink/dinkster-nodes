@@ -403,7 +403,10 @@ class ExecutionPreferences(Node):
                     widget=ComboWidget(
                         (ComboOption("uncompressed", "BF16"), ComboOption("fp8", "FP8"))
                     ),
-                    tooltip="FP8 compresses data sent between GPUs and can change the result.",
+                    tooltip=(
+                        "FP8 transfer needs backend support and can change the result. "
+                        "Python Ring execution currently refuses FP8 transfer."
+                    ),
                 ),
                 Output("MODEL", _MODEL),
             ),
@@ -582,9 +585,15 @@ class SelectCLIPDevice(Node):
                         widget=ComboWidget(
                             (
                                 ComboOption("auto", "Automatic"),
+                                ComboOption("layer_ranges", "Layer split"),
                                 ComboOption("pp", "Pipeline"),
                                 ComboOption("tp", "Tensor parallel"),
                             )
+                        ),
+                        tooltip=(
+                            "Layer split places resident layers sequentially across GPUs. "
+                            "Pipeline and tensor parallel need encoder adapters; unsupported "
+                            "requests explain fallback or refuse."
                         ),
                     ),
                     Input(
@@ -613,7 +622,7 @@ class SelectCLIPDevice(Node):
         gpu_count: str = "auto",
         max_gpus: int = 2,
     ) -> Mapping[str, object]:
-        if strategy not in ("auto", "pp", "tp"):
+        if strategy not in ("auto", "layer_ranges", "pp", "tp"):
             raise ValueError(f"Unknown CLIP execution strategy: {strategy}.")
         if strategy != "auto":
             limit, request = _strategy_request(clip, strategy, policy, gpu_count, max_gpus)
@@ -626,7 +635,10 @@ class SelectCLIPDevice(Node):
             return cls.outputs(CLIP=prefer(max_gpus=limit, strategy=request))
         if not device_hints_enabled() or not hasattr(clip, "clone"):
             return cls.outputs(CLIP=clip)
-        routed = clip.clone()
+        routed: Any = clip.clone()
+        prefer = getattr(routed, "with_execution_preferences", None)
+        if callable(prefer):
+            routed = prefer(max_gpus=None, strategy="auto")
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
             logging.info(
