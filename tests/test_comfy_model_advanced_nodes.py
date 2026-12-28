@@ -245,6 +245,63 @@ def test_portable_attention_uses_available_backend_or_pytorch_fallback(
     assert original.attention is None
 
 
+@pytest.mark.parametrize("manual", [False, True])
+def test_python_weight_settings_reach_placement_without_native_runtime(
+    monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    first, second = ("cuda", 1), ("cuda", 0)
+
+    class Device(tuple):
+        type = "cuda"
+
+    primary, extra = Device(first), Device(second)
+    original = SimpleNamespace(cached_patcher_init=True, is_dynamic=lambda: True)
+    original.load_device = primary
+    copies = [SimpleNamespace(load_device=extra)]
+    routed = SimpleNamespace(load_device=primary, get_additional_models_with_key=lambda key: copies)
+    placed = object()
+
+    def clone(model: object, count: int, *, reuse_loaded: bool) -> object:
+        assert model is original and count == 2 and reuse_loaded
+        return routed
+
+    def place(model: object, *, shares: tuple[int, ...] | None) -> tuple[object, object]:
+        assert model is routed
+        assert shares == ((65, 35) if manual else None)
+        return placed, object()
+
+    modules = {
+        "dinkster_inference.model_management": SimpleNamespace(
+            get_all_torch_devices=lambda **kwargs: [primary, extra]
+        ),
+        "dinkster_inference.multigpu": SimpleNamespace(create_multigpu_deepclones=clone),
+        "dinkster_inference.block_placement": SimpleNamespace(
+            place_blocks=place, PlacementRefused=RuntimeError
+        ),
+    }
+    monkeypatch.setattr(device_routing, "initialize_inference_process", lambda: None)
+    monkeypatch.setattr(
+        device_routing, "importlib", SimpleNamespace(import_module=modules.__getitem__)
+    )
+    assert device_routing.ExecutionPreferences.execute(model=original)["MODEL"] is original
+    result = device_routing.ExecutionPreferences.execute(
+        model=original,
+        backend="python",
+        strategy="weights",
+        gpu_count="exact",
+        max_gpus=2,
+        policy="require",
+        placement="manual" if manual else "auto",
+        first_share=65,
+    )
+    assert result["MODEL"] is placed
+    copies.clear()
+    with pytest.raises(RuntimeError, match="distinct GPU devices"):
+        device_routing.ExecutionPreferences.execute(
+            model=original, strategy="weights", gpu_count="limit", max_gpus=2
+        )
+
+
 _COLD_ATTENTION = """
 import importlib.abc
 import sys

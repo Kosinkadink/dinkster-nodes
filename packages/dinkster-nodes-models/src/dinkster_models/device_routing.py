@@ -155,6 +155,51 @@ def apply_model_preferences(
     prefer = getattr(model, "with_execution_preferences", None)
     if prefer is not None:
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    request = strategy or "auto"
+    exact = None
+    if request.startswith("exact:"):
+        _, count, request = request.split(":", 2)
+        exact = int(count)
+    request = request.removeprefix("require:")
+    if request == "weights" or request.startswith("weights:"):
+        initialize_inference_process()
+        try:
+            placement = importlib.import_module("dinkster_inference.block_placement")
+        except ModuleNotFoundError as error:
+            if error.name != "dinkster_inference.block_placement":
+                raise
+            raise RuntimeError(
+                "The installed Python inference library does not support weight placement."
+            ) from error
+        management = _model_management()
+        if not getattr(model, "cached_patcher_init", None):
+            raise placement.PlacementRefused("This loader cannot recreate weights for placement.")
+        if not model.is_dynamic():
+            raise placement.PlacementRefused("Weight placement requires a dynamic model patcher.")
+        devices = management.get_all_torch_devices(exclude_current=False)
+        limit = exact if exact is not None else max_gpus
+        if exact is not None and len(devices) < exact:
+            raise placement.PlacementRefused(
+                f"Weight placement requested exactly {exact} GPUs; "
+                f"only {len(devices)} are available."
+            )
+        limit = len(devices) if limit is None else limit
+        if limit < 2 or getattr(model.load_device, "type", None) == "cpu":
+            raise placement.PlacementRefused("Weight placement requires at least two GPU devices.")
+        multigpu = importlib.import_module("dinkster_inference.multigpu")
+        routed = multigpu.create_multigpu_deepclones(model, limit, reuse_loaded=True)
+        copies = routed.get_additional_models_with_key("multigpu")
+        actual = [routed.load_device, *(copy.load_device for copy in copies)]
+        if any(device.type == "cpu" for device in actual) or len(set(actual)) < 2:
+            raise placement.PlacementRefused("Weight placement requires distinct GPU devices.")
+        if exact is not None and len(set(actual)) != exact:
+            raise placement.PlacementRefused(
+                f"Weight placement requested exactly {exact} GPUs; prepared {len(set(actual))}."
+            )
+        shares = None
+        if request.startswith("weights:"):
+            shares = tuple(int(part) for part in request.removeprefix("weights:").split(","))
+        model, _ = placement.place_blocks(routed, shares=shares)
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -231,7 +276,9 @@ def _strategy_request(
     if required or gpu_count == "exact":
         if not device_hints_enabled():
             raise ValueError("Device hints are disabled. Cannot enforce GPU execution settings.")
-        if not callable(getattr(value, "with_execution_preferences", None)):
+        if not callable(getattr(value, "with_execution_preferences", None)) and not (
+            strategy == "weights" or strategy.startswith("weights:")
+        ):
             raise ValueError("This backend cannot enforce the requested GPU strategy or count.")
     if required:
         strategy = f"require:{strategy}"
