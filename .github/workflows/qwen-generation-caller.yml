@@ -46,8 +46,11 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import tools
-          # Both repositories have tools; keep the real inference fixtures visible.
-          tools.__path__.append(str(Path.cwd() / "tools"))
+          # Keep both inference fixtures and the nodes conftest helpers visible.
+          tools.__path__.extend([
+              str(Path.cwd() / "tools"),
+              str(Path.cwd().parent / "tools"),
+          ])
           from dinkster_inference.cli_args import args
           args.cpu = True
           import pytest

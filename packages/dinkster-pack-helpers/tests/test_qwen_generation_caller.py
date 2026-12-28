@@ -43,7 +43,6 @@ def clip(monkeypatch):
     clip = sd.CLIP(
         target,
         model_options={"load_device": torch.device("cpu"), "dtype": torch.float32},
-        disable_dynamic=True,
     )
     # Tokenizer and worker feedback are external boundaries; generation is real.
     monkeypatch.setattr(
