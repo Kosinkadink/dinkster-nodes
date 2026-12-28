@@ -163,14 +163,12 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
     if model_only:
         return NodeSchema(
             node_type=node_type,
-            display_name=(
-                "Load LoRA (Bypass, Model Only) (for Debugging)" if bypass else "Load LoRA"
-            ),
+            display_name="Load LoRA (Bypass, Model Only)" if bypass else "Load LoRA",
             category="model/loaders",
             description=(
-                "Apply LoRA in bypass mode. Unlike regular LoRA, this doesn't modify "
-                "model weights - instead it injects the LoRA computation during forward "
-                "pass. Useful for training scenarios."
+                "Chain MODEL outputs to apply LoRAs in order. Supported adapters run during "
+                "the forward pass without changing base weights. Weight and bias patches "
+                "still apply directly."
                 if bypass
                 else "This LoRAs loader is used to modify the diffusion model, altering the way in "
                 "which latents are denoised such as applying styles. Multiple LoRA nodes can be "
@@ -189,14 +187,12 @@ def _loader_schema(node_type: str, *, bypass: bool, model_only: bool) -> NodeSch
         )
     return NodeSchema(
         node_type=node_type,
-        display_name="Load LoRA (Bypass) (for Debugging)"
-        if bypass
-        else "Load LoRA (Model and CLIP)",
+        display_name="Load LoRA (Bypass)" if bypass else "Load LoRA (Model and CLIP)",
         category="model/loaders",
         description=(
-            "Apply LoRA in bypass mode. Unlike regular LoRA, this doesn't modify model "
-            "weights - instead it injects the LoRA computation during forward pass. Useful "
-            "for training scenarios."
+            "Chain MODEL and CLIP outputs to apply LoRAs in order with separate strengths. "
+            "Supported adapters run during the forward pass without changing base weights. "
+            "Weight and bias patches still apply directly."
             if bypass
             else "This LoRA loader is used to modify both diffusion and CLIP models, "
             "altering the way in which latents are denoised such as applying styles. "
