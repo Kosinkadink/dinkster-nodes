@@ -229,7 +229,7 @@ def _sample(
                     progress=progress,
                 )
             )
-        record_noise_seed(output, seed)
+        record_noise_seed(output, seed, stepped=True)
         return output
     samplers_for(sampler_name)
     source = materialize_latent(latent_image)
@@ -251,7 +251,9 @@ def _sample(
         if disable_noise
         else sampling.prepare_noise(latent, seed, source.get("batch_index"))
     )
-    with sampling_callback() as callback:
+    # The callback stores the prediction of every step, so it stays empty when no step ran.
+    predictions: dict[str, object] = {}
+    with sampling_callback(predictions) as callback:
         result = sampling.sample(
             model,
             noise,
@@ -275,7 +277,7 @@ def _sample(
     output = dict(source)
     sampled_scale(output, model)
     output["samples"] = to_public(result, public_latent)
-    record_noise_seed(output, seed)
+    record_noise_seed(output, seed, stepped=bool(predictions))
     return output
 
 

@@ -153,7 +153,9 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
         denoise=denoise,
     )["LATENT"]
 
-    assert type(result["sampling_noise_seed"]) is int and result["sampling_noise_seed"] == seed
+    # Sampling that runs no step is no sampling: the earlier one's seed stays.
+    marked = 91 if denoise == 0 else seed
+    assert type(result["sampling_noise_seed"]) is int and result["sampling_noise_seed"] == marked
     assert source["sampling_noise_seed"] == 91
     if denoise == 0:
         assert raw.inputs == []
@@ -276,6 +278,31 @@ def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
     # Without initial noise the seed still drives the sampler, so it is the seed of this sampling.
     assert result["sampling_noise_seed"] == 918
     assert source["sampling_noise_seed"] == 91
+
+
+def test_ksampler_advanced_past_its_schedule_leaves_an_unmarked_latent_unmarked() -> None:
+    model, raw = _model()
+    source = _latent()
+
+    result = KSamplerAdvanced.execute(
+        model=model,
+        add_noise="enable",
+        noise_seed=918,
+        steps=2,
+        cfg=1.0,
+        sampler_name="euler",
+        scheduler="normal",
+        positive=_conditioning(),
+        negative=_conditioning(),
+        latent_image=source,
+        start_at_step=2,
+        end_at_step=2,
+        return_with_leftover_noise=False,
+    )["LATENT"]
+
+    assert raw.inputs == []
+    torch.testing.assert_close(result["samples"], source["samples"])
+    assert "sampling_noise_seed" not in result
 
 
 def test_native_sampling_result_carries_its_seed() -> None:
