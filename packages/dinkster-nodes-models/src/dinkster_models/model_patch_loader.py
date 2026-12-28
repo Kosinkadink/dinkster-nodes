@@ -49,63 +49,6 @@ def _z_image_convert(state_dict: dict[str, Any], torch: Any) -> dict[str, Any]:
     return converted
 
 
-def _qwen_blockwise_controlnet(operations: Any) -> type[Any]:
-    nn = importlib.import_module("torch.nn")
-    module_base = cast(type[object], nn.Module)
-
-    class BlockWiseControlBlock(module_base):
-        def __init__(self, dim: int, *, device: Any, dtype: Any) -> None:
-            super().__init__()
-            self.x_rms = operations.RMSNorm(dim, eps=1e-6)
-            self.y_rms = operations.RMSNorm(dim, eps=1e-6)
-            self.input_proj = operations.Linear(dim, dim, device=device, dtype=dtype)
-            self.act = nn.GELU()
-            self.output_proj = operations.Linear(dim, dim, device=device, dtype=dtype)
-
-        def forward(self, x: Any, y: Any) -> Any:
-            return self.output_proj(self.act(self.input_proj(self.x_rms(x) + self.y_rms(y))))
-
-    class QwenImageBlockWiseControlNet(module_base):
-        def __init__(
-            self,
-            *,
-            additional_in_dim: int,
-            num_layers: int = 60,
-            in_dim: int = 64,
-            dim: int = 3072,
-            device: Any,
-            dtype: Any,
-        ) -> None:
-            super().__init__()
-            self.additional_in_dim = additional_in_dim
-            self.img_in = operations.Linear(
-                in_dim + additional_in_dim, dim, device=device, dtype=dtype
-            )
-            self.controlnet_blocks = nn.ModuleList(
-                BlockWiseControlBlock(dim, device=device, dtype=dtype) for _ in range(num_layers)
-            )
-
-        def process_input_latent_image(self, latent_image: Any) -> Any:
-            latent_formats = importlib.import_module("dinkster_inference.latent_formats")
-            common_dit = importlib.import_module("dinkster_inference.ldm.common_dit")
-            latent_image[:, :16] = latent_formats.Wan21().process_in(latent_image[:, :16])
-            hidden_states = common_dit.pad_to_patch_size(latent_image, (1, 2, 2))
-            shape = hidden_states.shape
-            hidden_states = hidden_states.view(
-                shape[0], shape[1], shape[-2] // 2, 2, shape[-1] // 2, 2
-            )
-            hidden_states = hidden_states.permute(0, 2, 4, 1, 3, 5)
-            hidden_states = hidden_states.reshape(
-                shape[0], (shape[-2] // 2) * (shape[-1] // 2), shape[1] * 4
-            )
-            return self.img_in(hidden_states)
-
-        def control_block(self, image: Any, conditioning: Any, block_id: int) -> Any:
-            return self.controlnet_blocks[block_id](image, conditioning)
-
-    return QwenImageBlockWiseControlNet
-
-
 def _siglip_multi_feat_projector(operations: Any) -> type[Any]:
     torch = importlib.import_module("torch")
     nn = importlib.import_module("torch.nn")
@@ -229,10 +172,13 @@ class ModelPatchLoader(Node):
                 state_dict, metadata, device=offload_device, dtype=dtype, operations=ops.manual_cast
             )
         elif "controlnet_blocks.0.y_rms.weight" in state_dict:
-            patch_model = _qwen_blockwise_controlnet(ops.manual_cast)(
+            patch_model = importlib.import_module(
+                "dinkster_inference.ldm.qwen_image.diffsynth"
+            ).QwenImageBlockWiseControlNet(
                 additional_in_dim=state_dict["img_in.weight"].shape[1] - 64,
                 device=offload_device,
                 dtype=dtype,
+                operations=ops.manual_cast,
             )
         elif "feature_embedder.mid_layer_norm.bias" in state_dict:
             state_dict = utils.state_dict_prefix_replace(
