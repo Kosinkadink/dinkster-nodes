@@ -33,6 +33,39 @@ def _runtime_samplers() -> Any:
     return importlib.import_module("dinkster_inference.samplers")
 
 
+def _step_noise_sampler(model: Any, seed: int | None) -> Any:
+    """Return the noise draws of one sampling call, from a stream of its own.
+
+    A seeded serial run keeps the values it had when these draws came from torch's
+    global streams, which preparing the initial noise used to seed: a non-CPU stream
+    started at the seed, and the CPU stream had produced the initial noise first.
+    When the initial noise is not that first CPU draw, its position in the stream is
+    unknown and the CPU stream gets a seed offset of its own. Without a seed the draws
+    come from torch's global stream.
+    """
+    torch = importlib.import_module("torch")
+    generator = None
+
+    def sample(x: Any) -> Any:
+        nonlocal generator
+        if generator is None and seed is not None:
+            generator = torch.Generator(device=x.device).manual_seed(seed)
+            if x.device.type == "cpu":
+                noise = getattr(model, "noise", None)
+                if noise is None or not torch.equal(
+                    noise,
+                    torch.randn(
+                        noise.size(), dtype=noise.dtype, layout=noise.layout, generator=generator
+                    ),
+                ):
+                    generator = torch.Generator().manual_seed((seed + 2) % (1 << 64))
+        return torch.randn(
+            x.size(), dtype=x.dtype, layout=x.layout, device=x.device, generator=generator
+        )
+
+    return sample
+
+
 def sample_lcm_upscale(
     model: Any,
     x: Any,
@@ -62,6 +95,7 @@ def sample_lcm_upscale(
 
         original_shape = x.size()
         s_in = x.new_ones([x.shape[0]])
+        step_noise = _step_noise_sampler(model, extra_args.get("seed"))
         for index in trange(len(sigmas) - 1, disable=disable):
             denoised = model(x, sigmas[index] * s_in, **extra_args)
             if callback is not None:
@@ -84,7 +118,7 @@ def sample_lcm_upscale(
                     "disabled",
                 )
             if sigmas[index + 1] > 0:
-                x += sigmas[index + 1] * torch.randn_like(x)
+                x += sigmas[index + 1] * step_noise(x)
     return x
 
 
