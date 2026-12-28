@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from fractions import Fraction
-from io import BytesIO
 from typing import Any, BinaryIO, cast
 
 import numpy as np
@@ -81,6 +79,7 @@ from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.media_output import media_output
 
 # Animated image formats: no sound, and they loop.
 _ANIMATED = ("gif", "webp", "png", "avif")
@@ -1195,34 +1194,37 @@ class SaveVideo(Node):
                 if loop_mode == "set number"
                 else 1
             )
-            if name == "avif":
-                color_space, bit_depth = chosen_encoding(
-                    "avif", {"avif_color_space": avif_color_space, "avif_bit_depth": avif_bit_depth}
-                )
-                data = encoders.encode_avif(
-                    images,
-                    f"{bit_depth} YUV420",
-                    color_space,
-                    avif_crf(cast(int, format.get("quality", 80))),
-                    fps=fps,
-                    loop_count=loop,
-                    ping_pong=ping_pong,
-                )
-            else:
-                rows = {"gif": ("colors", "dither"), "webp": ("quality", "lossless")}
-                data = encoders.encode_animation(
-                    images,
-                    name,
-                    fps,
-                    loop,
-                    {
-                        row: format[row]
-                        for row in rows.get(name, ("compression",))
-                        if format.get(row) is not None
-                    },
-                    ping_pong=ping_pong,
-                )
-            with BytesIO(data) as encoded:
+            with media_output(ENCODED_MEDIA_LIMIT_BYTES) as encoded:
+                if name == "avif":
+                    color_space, bit_depth = chosen_encoding(
+                        "avif",
+                        {"avif_color_space": avif_color_space, "avif_bit_depth": avif_bit_depth},
+                    )
+                    encoders.write_avif(
+                        encoded,
+                        images,
+                        f"{bit_depth} YUV420",
+                        color_space,
+                        avif_crf(cast(int, format.get("quality", 80))),
+                        fps=fps,
+                        loop_count=loop,
+                        ping_pong=ping_pong,
+                    )
+                else:
+                    rows = {"gif": ("colors", "dither"), "webp": ("quality", "lossless")}
+                    encoders.write_animation(
+                        encoded,
+                        images,
+                        name,
+                        fps,
+                        loop,
+                        {
+                            row: format[row]
+                            for row in rows.get(name, ("compression",))
+                            if format.get(row) is not None
+                        },
+                        ping_pong=ping_pong,
+                    )
                 ref = writer.save_stream(
                     writer.output_target(
                         filename_prefix,
@@ -1304,12 +1306,12 @@ class SaveVideo(Node):
             )
             attach_saved_artifact(ref.to_wire())
         else:
-            with tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+b") as encoded:
-                suffix, mime = _encode_to(cast(BinaryIO, encoded))
+            with media_output(ENCODED_MEDIA_LIMIT_BYTES) as encoded:
+                suffix, mime = _encode_to(encoded)
                 encoded.seek(0)
                 ref = writer.save_stream(
                     target,
-                    cast(BinaryIO, encoded),
+                    encoded,
                     suffix=suffix,
                     media_type=mime,
                     limit=ENCODED_MEDIA_LIMIT_BYTES,

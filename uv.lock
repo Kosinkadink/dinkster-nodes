@@ -1002,7 +1002,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-audio"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/dinkster-nodes-audio" }
 dependencies = [
     { name = "av" },
@@ -1171,7 +1171,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-image"
-version = "0.0.44"
+version = "0.0.45"
 source = { editable = "packages/dinkster-nodes-image" }
 dependencies = [
     { name = "av" },
@@ -1495,7 +1495,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-pack-helpers"
-version = "0.0.47"
+version = "0.0.48"
 source = { editable = "packages/dinkster-pack-helpers" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1722,7 +1722,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-video"
-version = "0.0.29"
+version = "0.0.30"
 source = { editable = "packages/dinkster-nodes-video" }
 dependencies = [
     { name = "av" },
