@@ -54,7 +54,11 @@ def encode_images(
         return vae.encode(image, on_tiled_fallback=tiled_fallback)
 
     if getattr(vae, "encode_independent_images", False):
-        tensor = IMAGE_ENCODING.run(pixels, encode)
+        part_size = getattr(vae, "encode_image_batch_size", 1)
+        operation = (
+            IMAGE_ENCODING if part_size == 1 else IndependentImageOperation(part_size=part_size)
+        )
+        tensor = operation.run(pixels, encode)
     else:
         tensor = encode(materialize_image(pixels))
     if recovered_parts:

@@ -257,6 +257,24 @@ def test_spatial_vae_encode_keeps_canonical_pixels_across_batch_lengths() -> Non
             torch.testing.assert_close(samples, expected[:count], rtol=0, atol=0)
 
 
+def test_vae_encode_respects_bounded_parallel_image_groups() -> None:
+    torch = pytest.importorskip("torch")
+    from dinkster_pack_helpers.vae_encode import encode_images
+
+    class GroupEncoder:
+        encode_independent_images = True
+        encode_image_batch_size = 2
+
+        def encode(self, image: Any, **kwargs: Any) -> Any:
+            if image.shape[0] != 2:
+                raise ValueError("This encoder requires two-image execution groups")
+            return image.square().movedim(-1, 1)
+
+    pixels = torch.arange(3 * 2 * 4 * 3).reshape(3, 2, 4, 3).float() / 100
+    result = encode_images(GroupEncoder(), pixels)
+    torch.testing.assert_close(result, pixels.square().movedim(-1, 1), rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("loader", ("encode", "load", "frames"))
 def test_vae_encode_reports_recovered_tiles_only_for_the_affected_result(
     monkeypatch: pytest.MonkeyPatch,
