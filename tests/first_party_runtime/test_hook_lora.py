@@ -112,8 +112,9 @@ def test_lora_hooks_load_safetensors_safely_preserve_sources_and_retain_weights(
     assert full.hooks[1].weights is model_only.hooks[-1].weights
     matrix = full.hooks[1].weights["lora_unet.linear.lora_up.weight"]
     version = matrix._version
-    matrix.add_(0.125)
+    matrix.add_(0)
     assert matrix._version > version
+    torch.testing.assert_close(matrix, expected["lora_unet.linear.lora_up.weight"], rtol=0, atol=0)
     assert full._dinkster_resident_refs[0] is owner
     assert not any(item is old_keyframes for item in full._dinkster_resident_refs)
     assert model_only._dinkster_resident_refs[0] is owner
