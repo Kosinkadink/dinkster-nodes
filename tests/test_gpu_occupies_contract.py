@@ -27,6 +27,7 @@ EXPECTED_GPU_NODE_TYPES = {
     "dinkster.models.unet_loader",
     "dinkster.models.load_clip",
     "dinkster.models.vae_loader",
+    "dinkster.models.apply_lora",
     "dinkster.models.lora_loader",
     "dinkster.models.load_lora_model",
     "dinkster.upscale.image_upscale_with_model",

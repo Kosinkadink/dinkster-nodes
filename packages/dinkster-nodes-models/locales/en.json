@@ -201,6 +201,9 @@
     "dinkster.models.style_model_loader": {
       "displayName": "Load Style Model"
     },
+    "dinkster.models.apply_lora": {
+      "displayName": "Apply LoRA"
+    },
     "dinkster.models.lora_loader": {
       "displayName": "Load LoRA (Model and CLIP)"
     },
