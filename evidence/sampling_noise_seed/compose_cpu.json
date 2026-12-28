@@ -1,0 +1,181 @@
+{
+  "all_ok": true,
+  "rows": [
+    {
+      "node": "k_sampler",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_without_negative",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_without_negative",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_without_negative",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_advanced",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_advanced",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_advanced",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": null,
+      "field": null,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "field_absent": true,
+      "decodes_differ": true,
+      "ok": true
+    }
+  ]
+}
