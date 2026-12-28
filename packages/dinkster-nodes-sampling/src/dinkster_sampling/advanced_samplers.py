@@ -46,6 +46,10 @@ def _step_noise_sampler(model: Any, seed: int | None) -> Any:
     That is CPU sampling with noise taken by batch index. Every draw of such a call then
     differs from the value the global stream gave. The initial noise is not drawn here
     and is the same in every case, and so is the step before the first draw.
+
+    The first CPU draw is made in float32 and kept in the latent's dtype before sampling
+    makes it float32 again, so it is recognized in each precision a latent can have kept
+    it in.
     """
     torch = importlib.import_module("torch")
     generator = None
@@ -56,12 +60,16 @@ def _step_noise_sampler(model: Any, seed: int | None) -> Any:
             generator = torch.Generator(device=x.device).manual_seed(seed)
             if x.device.type == "cpu":
                 noise = getattr(model, "noise", None)
-                if noise is None or not torch.equal(
-                    noise,
-                    torch.randn(
-                        noise.size(), dtype=noise.dtype, layout=noise.layout, generator=generator
-                    ),
-                ):
+                recognized = False
+                if noise is not None:
+                    first = torch.randn(
+                        noise.size(), dtype=torch.float32, layout=noise.layout, generator=generator
+                    )
+                    recognized = any(
+                        torch.equal(noise, first.to(kept).to(noise.dtype))
+                        for kept in (torch.float32, torch.float16, torch.bfloat16)
+                    )
+                if not recognized:
                     generator = torch.Generator().manual_seed((seed + 2) % (1 << 64))
         return torch.randn(
             x.size(), dtype=x.dtype, layout=x.layout, device=x.device, generator=generator

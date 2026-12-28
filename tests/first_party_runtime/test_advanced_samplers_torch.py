@@ -81,7 +81,10 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
     torch.testing.assert_close(actual, expected)
 
 
-def test_seeded_lcm_upscale_noise_follows_the_seed_and_not_the_global_stream() -> None:
+@pytest.mark.parametrize("kept", (torch.float32, torch.float16, torch.bfloat16))
+def test_seeded_lcm_upscale_noise_follows_the_seed_and_not_the_global_stream(
+    kept: torch.dtype,
+) -> None:
     sigmas = torch.tensor((1.0, 0.5, 0.25, 0.125, 0.0), dtype=torch.float32)
 
     class Model:
@@ -106,7 +109,8 @@ def test_seeded_lcm_upscale_noise_follows_the_seed_and_not_the_global_stream() -
         return [record["x"] / record["sigma"] for record in records[1:]]
 
     stream = torch.Generator().manual_seed(918)
-    first = torch.randn((2, 4, 8, 8), generator=stream)
+    # The initial noise is drawn in float32, kept in the latent's dtype and sampled in float32.
+    first = torch.randn((2, 4, 8, 8), generator=stream).to(kept).to(torch.float32)
     continued = [torch.randn(first.shape, generator=stream) for _ in range(3)]
 
     torch.manual_seed(7)
