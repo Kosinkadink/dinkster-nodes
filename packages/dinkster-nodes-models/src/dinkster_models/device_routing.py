@@ -158,10 +158,10 @@ def apply_model_preferences(
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
     from .sequence_routing import apply_sequence, check_sequence_conflict
 
+    if strategy not in (None, "auto") or attention is not None or max_gpus is not None:
+        check_sequence_conflict(model)
     if strategy in ("sequence", "ring", "ring_fp8"):
         return apply_sequence(model, strategy, max_gpus=max_gpus, attention=attention)
-    if attention is not None or max_gpus is not None:
-        check_sequence_conflict(model)
     request = strategy or "auto"
     if request.startswith("exact:"):
         request = request.split(":", 2)[2]

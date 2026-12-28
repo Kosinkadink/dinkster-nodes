@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from dinkster_api.v1 import initialize_inference_process
-from dinkster_models.device_routing import ExecutionPreferences
+from dinkster_models.device_routing import ExecutionPreferences, apply_model_preferences
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_sampling.cfg_guiders import BasicGuider
 from torch import nn
@@ -169,6 +169,8 @@ def test_sequence_retry(monkeypatch, h3, strategy, ck):
     )["MODEL"]
     with pytest.raises(ValueError, match="cannot combine"):
         ModelAttentionBackend.execute(model=routed, attention="pytorch")
+    with pytest.raises(ValueError, match="cannot combine"):
+        apply_model_preferences(routed.clone(), strategy="weights")
     assert not base.get_additional_models_with_key("multigpu")
     refiner = []
 
