@@ -6,6 +6,7 @@ Reduced deterministic weights prove integration, never model quality or speed.
 # ruff: noqa: E402
 
 import asyncio
+import copy
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -205,4 +206,33 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
     assert result["generated_text"] == first["generated_text"]
     assert "no adapter" in caplog.text
     assert isinstance(result["model_state"], ModelState)
+    assert not torch.cuda.is_initialized()
+
+
+@torch.inference_mode()
+def test_generation_uses_retargeted_model_without_mutating_clone(clip):
+    tokens = clip.tokenize("hello")
+    baseline = clip.generate(tokens, do_sample=False, max_length=1)
+    source = clip.cond_stage_model
+    model = copy.deepcopy(source)
+    head = model.clip_l.transformer.model.lm_head.weight
+    first = baseline[0]
+    second = (first + 1) % head.shape[0]
+    head[[first, second]] = head[[second, first]]
+    routed = clip.clone()
+    routed.patcher = clip.patcher.clone(model_override=(model, ({}, {}, {}, set())))
+    try:
+        for selected in (
+            routed,
+            routed.with_execution_preferences(strategy="pp"),
+            routed.with_execution_preferences(
+                devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="require:layer_ranges"
+            ),
+        ):
+            assert selected.generate(tokens, do_sample=False, max_length=1) == [second]
+            assert selected.cond_stage_model is source
+        assert routed.cond_stage_model is clip.cond_stage_model is source
+        assert clip.generate(tokens, do_sample=False, max_length=1) == baseline
+    finally:
+        model_management.unload_model_and_clones(routed.patcher, all_devices=True)
     assert not torch.cuda.is_initialized()
