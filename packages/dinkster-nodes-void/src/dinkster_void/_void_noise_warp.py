@@ -1,5 +1,6 @@
 import importlib
 import logging
+import secrets
 from typing import Any, cast
 
 from dinkster_video.optical_flow import RaftOpticalFlow
@@ -140,19 +141,22 @@ def indexed_to_image(index_matrix: Any, unique_colors: Any) -> Any:
     return rearrange(flat, "(h w) c -> c h w", h=h, w=w)
 
 
-def regaussianize(noise: Any) -> tuple[Any, Any]:
+def regaussianize(noise: Any, generator: Any) -> tuple[Any, Any]:
     """Variance-preserving re-sampling of a CHW noise tensor.
 
     Wherever the noise contains groups of identical pixel values (e.g. after
     a nearest-neighbor warp that duplicated source pixels), adds zero-mean
     foreign noise within each group and scales by ``1/sqrt(count)`` so the
-    output is unit-variance gaussian again.
+    output is unit-variance gaussian again. The foreign noise is drawn from
+    ``generator``.
     """
     torch = importlib.import_module("torch")
     rearrange = importlib.import_module("einops").rearrange
     _, counts, index_matrix = unique_pixels(noise[:1])
 
-    foreign_noise = torch.randn_like(noise)
+    foreign_noise = torch.randn(
+        noise.shape, dtype=noise.dtype, device=noise.device, generator=generator
+    )
     summed = sum_indexed_values(foreign_noise, index_matrix)
     meaned = indexed_to_image(index_matrix, summed / rearrange(counts, "u -> u 1"))
     zeroed_foreign = foreign_noise - meaned
@@ -188,11 +192,12 @@ def state_to_noise(state: Any) -> Any:
     return state[3:]
 
 
-def warp_state(state: Any, flow: Any) -> Any:
+def warp_state(state: Any, flow: Any, generator: Any) -> Any:
     """Warp a noise-warper state tensor along the given optical flow.
 
     ``state`` has shape ``(3+c, h, w)`` (= dx, dy, weight, c noise channels).
-    ``flow`` has shape ``(2, h, w)`` (= dx, dy).
+    ``flow`` has shape ``(2, h, w)`` (= dx, dy). ``generator`` supplies the noise
+    that re-gaussianizes duplicated pixels.
     """
     torch = importlib.import_module("torch")
     if flow.device != state.device:
@@ -260,7 +265,7 @@ def warp_state(state: Any, flow: Any) -> Any:
     # Regaussianize both branches together so duplicated-source groups are
     # counted globally, then split back apart.
     concat = torch.cat([pre_shrink, pre_expand], dim=2)  # along width
-    concat[-c:], counts_image = regaussianize(concat[-c:])
+    concat[-c:], counts_image = regaussianize(concat[-c:], generator)
     concat[w_ch] = concat[w_ch] / counts_image[0]
     concat[w_ch] = concat[w_ch].nan_to_num()
     pre_shrink, expand = torch.chunk(concat, chunks=2, dim=2)
@@ -287,7 +292,9 @@ class NoiseWarper:
     ``warp_kwargs`` are all dropped since VOIDWarpedNoise always uses defaults.
     """
 
-    def __init__(self, c: int, h: int, w: int, device: Any, dtype: Any = None) -> None:
+    def __init__(
+        self, c: int, h: int, w: int, device: Any, generator: Any, dtype: Any = None
+    ) -> None:
         torch = importlib.import_module("torch")
         if dtype is None:
             dtype = torch.float32
@@ -298,8 +305,9 @@ class NoiseWarper:
         self.w = w
         self.device = device
         self.dtype = dtype
+        self.generator = generator
 
-        noise = torch.randn(c, h, w, dtype=dtype, device=device)
+        noise = torch.randn(c, h, w, dtype=dtype, device=device, generator=generator)
         self._state = noise_to_state(noise)
 
     @property
@@ -329,7 +337,7 @@ class NoiseWarper:
         flow[0] *= flowh / oflowh
         flow[1] *= floww / ofloww
 
-        self._state = warp_state(self._state, flow)
+        self._state = warp_state(self._state, flow, self.generator)
         return self
 
 
@@ -407,12 +415,16 @@ def get_noise_from_video(
             downscale_factor,
         )
 
+    # The node has no seed: one generator with fresh entropy supplies every draw of this
+    # call, so the frames share one noise field and the process-wide stream is not read.
+    generator = torch.Generator(device=device).manual_seed(secrets.randbits(64))
     with torch.no_grad():
         warper = NoiseWarper(
             c=noise_channels,
             h=internal_h,
             w=internal_w,
             device=device,
+            generator=generator,
         )
         down_h = warper.h // downscale_factor
         down_w = warper.w // downscale_factor
