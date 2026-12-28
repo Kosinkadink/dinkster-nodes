@@ -20,12 +20,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: 9835ba40a595c72dbce80f5f4a32778f84e747fe
+          ref: 9dde90b9176e050f183af12e962b305072e29e30
           path: inference
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-nodes
-          ref: 3f15f42b9332441c58cb390cc8b8da29af5f6c4a
+          ref: b4f0574704fd3dbc0ac24f6ce6bf2778796d4ef0
           path: controls
       - uses: actions/setup-python@v5
         with:
@@ -41,8 +41,6 @@ jobs:
           python -m pip install --no-deps -e packages/dinkster-nodes-llm
       - name: Format and lint changed helper files
         run: |
-          python -m ruff format packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
-          git diff -- packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
       - name: Verify CPU visibility and run actual generation caller
@@ -65,6 +63,10 @@ jobs:
           raise SystemExit(pytest.main([
               "-q", "../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py",
               "tests-unit/qwen_placement_test.py",
+              "tests-unit/qwen_replay_probe_test.py",
+              "tests-unit/comfy_test/qwen35_decode_test.py",
+              "tests-unit/comfy_test/qwen35_image_continuation_test.py",
+              "tests-unit/comfy_test/model_state_prompt_refs_test.py",
               "tests-unit/clip_execution_test.py",
               "tests-unit/memory_reservations_test.py",
               "tests-unit/block_placement_test.py",
@@ -74,6 +76,6 @@ jobs:
       - name: Check inference lint and file classification
         working-directory: inference
         run: |
-          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py dinkster_inference/clip_execution.py
+          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py dinkster_inference/clip_execution.py dinkster_inference/text_encoders/llama.py
           python tools/check_library_files.py
           python tools/check_dependencies.py

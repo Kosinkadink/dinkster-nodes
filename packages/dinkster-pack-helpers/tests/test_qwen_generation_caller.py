@@ -198,9 +198,7 @@ def test_clone_intent_node_continuation_and_saved_state(
         asyncio.run(state.save_async(str(saved)))
         SAVED_STATES.pop(str(saved))
         reopened = ModelState.open(str(saved), create="never")
-        third = TextGenerateV2.execute(
-            clip=clip, prompt="next", model_state=reopened, **options
-        )
+        third = TextGenerateV2.execute(clip=clip, prompt="next", model_state=reopened, **options)
         history += [int(token) for token in continued["generated_text"].split(",")] + [17, 9]
         expected = clip.generate(
             {"l": [[(token, 1) for token in history]]},
