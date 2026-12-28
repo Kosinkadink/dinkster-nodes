@@ -310,6 +310,14 @@ class ApplyLora(Node):
                     model_gain = 0.0
             if not model_gain and not clip_gain:
                 continue
+            if model_gain and group is None:
+                # Older patchers accept attachments even when the sampler ignores them.
+                initialize_inference_process()
+                guider = importlib.import_module("dinkster_inference.samplers").CFGGuider
+                if not getattr(guider, "supports_model_hooks", False):
+                    raise RuntimeError(
+                        "Apply LoRA requires a dinkster-inference sampler with model_hooks support."
+                    )
             loaded = _load_weights(row["lora_name"], bypass=False)
             weights, metadata = loaded
             lora = importlib.import_module("dinkster_inference.lora")

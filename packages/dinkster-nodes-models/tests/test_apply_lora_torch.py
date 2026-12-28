@@ -17,13 +17,21 @@ from dinkster_models.lora_file_loaders import ApplyLora
 from safetensors.torch import save_file
 
 
-def test_connected_targets() -> None:
+def test_connected_targets_without_model_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    initialize_inference_process()
+    from dinkster_inference.samplers import CFGGuider
+
+    monkeypatch.delattr(CFGGuider, "supports_model_hooks", raising=False)
     target = object()
     rows = Members([Record("1", {"strength_clip": 0.0, "strength_model": 0.0})])
     assert ApplyLora.execute(model=target, loras=rows) == {"MODEL": target, "CLIP": ABSENT}
     assert ApplyLora.execute(clip=target, loras=rows) == {"MODEL": ABSENT, "CLIP": target}
     with pytest.raises(ValueError, match="Connect"):
         ApplyLora.execute(loras=rows)
+    # No asset is available. Report the incompatible sampler before resolving the file.
+    active = Record("1", {"strength_model": 1.0, "curve": Curve(((0.25, 1.0),), "step")})
+    with pytest.raises(RuntimeError, match="dinkster-inference.*model_hooks"):
+        ApplyLora.execute(model=target, loras=Members([active]))
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -90,7 +98,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
     clip.use_clip_schedule = False
     # Constant A cancels the base. At 50% B adds 1, lost in float32 if B runs first.
     a = row("1", big, -1.0, -0.25, Curve(((0.0, 1.0), (1.0, 1.0)), "step"))
-    b = row("2", 2.0, 0.25, 1.5, Curve(((0.0, 0.0), (0.5, 2.0)), "step"))
+    b = row("2", 2.0, 0.25, 1.5, Curve(((0.25, 0.0), (0.5, 2.0)), "step"))
     rows = [b, a] if reverse else [a, b]
     result = ApplyLora.execute(model=source, clip=clip, loras=Members(rows))
     first = ApplyLora.execute(model=source, loras=Members(rows[:1]))
@@ -104,7 +112,8 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
                     hook.initialize_timesteps(model)
             self.model_patcher.pre_run()
             try:
-                for sigma, scale in [(6.0, 0.0), (5.0, 0.0 if reverse else 1.0)]:
+                active = 0.0 if reverse else 1.0
+                for sigma, scale in [(10.0, 0.0), (6.0, 0.0), (5.0, active), (2.0, active)]:
                     options = {
                         **self.model_options,
                         "transformer_options": {"sample_sigmas": sigmas},
@@ -121,7 +130,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
     for output in (result, chained):
         guider = Guider(output["MODEL"])
         guider.inner_set_conds({"positive": [[None, {}]], "negative": [[None, {}]]})
-        guider.sample(x, x, None, torch.tensor([10.0, 6.0, 5.0, 0.0]))
+        guider.sample(x, x, None, torch.tensor([10.0, 6.0, 5.0, 2.0, 0.0]))
         assert torch.equal(model.apply_model(x, None, {}), x * big)
     patched = result["CLIP"].patcher
     patched.patch_model(cpu)
