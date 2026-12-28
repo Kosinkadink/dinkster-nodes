@@ -261,18 +261,33 @@ def test_vae_encode_respects_bounded_parallel_image_groups() -> None:
     torch = pytest.importorskip("torch")
     from dinkster_pack_helpers.vae_encode import encode_images
 
+    calls = []
+
     class GroupEncoder:
         encode_independent_images = True
         encode_image_batch_size = 2
 
         def encode(self, image: Any, **kwargs: Any) -> Any:
-            if image.shape[0] != 2:
-                raise ValueError("This encoder requires two-image execution groups")
+            if image.shape[0] < 2:
+                raise ValueError("This encoder requires at least two real pictures")
+            calls.append(image.shape[0])
+            for _ in image:
+                torch.rand(1)
             return image.square().movedim(-1, 1)
 
-    pixels = torch.arange(3 * 2 * 4 * 3).reshape(3, 2, 4, 3).float() / 100
-    result = encode_images(GroupEncoder(), pixels)
-    torch.testing.assert_close(result, pixels.square().movedim(-1, 1), rtol=0, atol=0)
+    pixels = torch.arange(5 * 2 * 4 * 3).reshape(5, 2, 4, 3).float() / 100
+    for count in (3, 5):
+        torch.manual_seed(2374)
+        for _ in range(count):
+            torch.rand(1)
+        expected_next = torch.rand(4)
+        torch.manual_seed(2374)
+        result = encode_images(GroupEncoder(), pixels[:count])
+        torch.testing.assert_close(result, pixels[:count].square().movedim(-1, 1), rtol=0, atol=0)
+        torch.testing.assert_close(torch.rand(4), expected_next, rtol=0, atol=0)
+    assert calls == [3, 2, 3]
+    with pytest.raises(ValueError, match="two real pictures"):
+        encode_images(GroupEncoder(), pixels[:1])
 
 
 @pytest.mark.parametrize("loader", ("encode", "load", "frames"))
