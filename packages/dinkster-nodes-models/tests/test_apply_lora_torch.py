@@ -51,7 +51,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
         def memory_required(self, *args, **kwargs):
             return 0
 
-    def row(key, up, gain, text_gain):
+    def row(key, up, gain, text_gain, curve):
         path = tmp_path / f"{key}.safetensors"
         save_file(
             {
@@ -72,7 +72,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
                 lora_name=asset,
                 strength_model=gain,
                 strength_clip=text_gain,
-                curve=Curve(((0.0, 0.0), (0.5, 2.0)), "step"),
+                curve=curve,
             ),
         )
 
@@ -88,8 +88,9 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
     clip.tokenizer_metadata = {}
     clip.tokenizer_options = {}
     clip.use_clip_schedule = False
-    # At 50% A cancels the base. B's +1 rounds away in float32 if it goes first.
-    a, b = row("1", big, -0.5, -0.25), row("2", 2.0, 0.25, 1.5)
+    # Constant A cancels the base. At 50% B adds 1, lost in float32 if B runs first.
+    a = row("1", big, -1.0, -0.25, Curve(((0.0, 1.0), (1.0, 1.0)), "step"))
+    b = row("2", 2.0, 0.25, 1.5, Curve(((0.0, 0.0), (0.5, 2.0)), "step"))
     rows = [b, a] if reverse else [a, b]
     result = ApplyLora.execute(model=source, clip=clip, loras=Members(rows))
     first = ApplyLora.execute(model=source, loras=Members(rows[:1]))
@@ -103,7 +104,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
                     hook.initialize_timesteps(model)
             self.model_patcher.pre_run()
             try:
-                for sigma, scale in [(6.0, big), (5.0, 0.0 if reverse else 1.0)]:
+                for sigma, scale in [(6.0, 0.0), (5.0, 0.0 if reverse else 1.0)]:
                     options = {
                         **self.model_options,
                         "transformer_options": {"sample_sigmas": sigmas},
