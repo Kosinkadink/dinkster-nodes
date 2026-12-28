@@ -151,6 +151,7 @@ def test_clip_device_selection_encodes_with_the_retargeted_model(monkeypatch) ->
     [
         (device_routing.SelectCLIPDevice, "CLIP", "layer_ranges", "exact:3:layer_ranges"),
         (device_routing.SelectVAEDevice, "VAE", "batch", "batch"),
+        (device_routing.SelectVAEDevice, "VAE", "spatial", "spatial"),
     ],
 )
 def test_automatic_selection_clears_only_its_branch_split(
@@ -200,6 +201,7 @@ def test_automatic_selection_clears_only_its_branch_split(
         (device_routing.ExecutionPreferences, "MODEL", "ring"),
         (device_routing.SelectCLIPDevice, "CLIP", "layer_ranges"),
         (device_routing.SelectCLIPDevice, "CLIP", "tp"),
+        (device_routing.SelectVAEDevice, "VAE", "spatial"),
         (device_routing.SelectVAEDevice, "VAE", "chunks"),
     ],
 )
@@ -208,6 +210,9 @@ def test_preference_count_contract_and_branch_independence(node, port, strategy)
     automatic = node.execute(**{port.lower(): value}, strategy=strategy)[port]
     limited = node.execute(
         **{port.lower(): value}, strategy=strategy, gpu_count="limit", max_gpus=3
+    )[port]
+    required_limited = node.execute(
+        **{port.lower(): value}, strategy=strategy, policy="require", gpu_count="limit", max_gpus=3
     )[port]
     target = node.execute(
         **{port.lower(): value}, strategy=strategy, gpu_count="exact", max_gpus=3
@@ -219,6 +224,8 @@ def test_preference_count_contract_and_branch_independence(node, port, strategy)
     assert automatic["strategy"] == strategy
     assert limited["max_gpus"] == 3
     assert limited["strategy"] == strategy
+    assert required_limited["max_gpus"] == 3
+    assert required_limited["strategy"] == f"require:{strategy}"
     assert target["strategy"] == (strategy if port == "VAE" else f"exact:3:{strategy}")
     assert required["strategy"] == f"exact:3:require:{strategy}"
     assert automatic["strategy"] == strategy
@@ -234,6 +241,7 @@ def test_preference_count_contract_and_branch_independence(node, port, strategy)
         (device_routing.SelectCLIPDevice, "CLIP", "layer_ranges"),
         (device_routing.SelectCLIPDevice, "CLIP", "pp"),
         (device_routing.SelectVAEDevice, "VAE", "batch"),
+        (device_routing.SelectVAEDevice, "VAE", "spatial"),
     ],
 )
 def test_unsupported_preferences_explain_fallback_or_refuse(

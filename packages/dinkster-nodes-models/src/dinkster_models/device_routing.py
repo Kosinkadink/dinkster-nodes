@@ -676,10 +676,16 @@ class SelectVAEDevice(Node):
                             (
                                 ComboOption("auto", "Automatic"),
                                 ComboOption("batch", "Batch items"),
+                                ComboOption("spatial", "Spatial tiles"),
                                 ComboOption("chunks", "Video chunks"),
                             )
                         ),
-                        tooltip="Split images or supported video chunks across GPUs.",
+                        tooltip=(
+                            "Batch items split independent images. Spatial tiles support decode "
+                            "only: ordinary decode needs decode_tile_batch; other decoders need "
+                            "an explicit tiled decode call. This does not turn ordinary decode "
+                            "into tiled decode or split temporal video chunks."
+                        ),
                     ),
                     replace(_device_input("devices.vae"), visible=Formula("strategy == 'auto'")),
                     *_strategy_controls(encoder=True, vae=True),
@@ -701,7 +707,7 @@ class SelectVAEDevice(Node):
         gpu_count: str = "auto",
         max_gpus: int = 2,
     ) -> Mapping[str, object]:
-        if strategy not in ("auto", "batch", "chunks"):
+        if strategy not in ("auto", "batch", "spatial", "chunks"):
             raise ValueError(f"Unknown VAE execution strategy: {strategy}.")
         if strategy != "auto":
             limit, request = _strategy_request(vae, strategy, policy, gpu_count, max_gpus, vae=True)
