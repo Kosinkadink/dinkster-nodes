@@ -10,7 +10,7 @@ from dinkster_api.v1 import initialize_inference_process
 
 
 def check_sequence_conflict(model: Any) -> None:
-    if getattr(model, "model_options", {}).get("dinkster_sequence"):
+    if "dinkster_sequence" in getattr(model, "model_options", {}):
         raise ValueError(
             "Python sequence execution cannot combine with another attention or GPU split."
         )
@@ -19,7 +19,6 @@ def check_sequence_conflict(model: Any) -> None:
 def apply_sequence(
     model: Any, strategy: str, *, max_gpus: int | None, attention: str | None
 ) -> Any:
-    check_sequence_conflict(model)
     if strategy not in ("ring", "sequence"):
         raise ValueError(
             "Python sequence execution supports Ulysses and Ring without FP8 transfer."
