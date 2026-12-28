@@ -34,8 +34,8 @@ def test_connected_targets_without_model_hooks(monkeypatch: pytest.MonkeyPatch) 
         ApplyLora.execute(model=target, loras=Members([active]))
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
+@pytest.mark.parametrize("order", ["AB", "BA", "ABA"])
+def test_ordered_predictions(tmp_path: Path, order: str) -> None:
     initialize_inference_process()
     from dinkster_inference import samplers
     from dinkster_inference.model_patcher import ModelPatcher
@@ -59,7 +59,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
         def memory_required(self, *args, **kwargs):
             return 0
 
-    def row(key, up, gain, text_gain, curve):
+    def asset(key, up):
         path = tmp_path / f"{key}.safetensors"
         save_file(
             {
@@ -71,13 +71,15 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
             path,
         )
         resolver = SimpleNamespace(resolve_local=lambda binding: (path, None))
-        asset = LocalAssetRef(
+        return LocalAssetRef(
             str(path), path.name, path.stat().st_size, str(path), resolver=resolver
         )
+
+    def row(key, ref, gain, text_gain, curve):
         return Record(
             key,
             dict(
-                lora_name=asset,
+                lora_name=ref,
                 strength_model=gain,
                 strength_clip=text_gain,
                 curve=curve,
@@ -96,10 +98,24 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
     clip.tokenizer_metadata = {}
     clip.tokenizer_options = {}
     clip.use_clip_schedule = False
-    # Constant A cancels the base. At 50% B adds 1, lost in float32 if B runs first.
-    a = row("1", big, -1.0, -0.25, Curve(((0.0, 1.0), (1.0, 1.0)), "step"))
-    b = row("2", 2.0, 0.25, 1.5, Curve(((0.25, 0.0), (0.5, 2.0)), "step"))
-    rows = [b, a] if reverse else [a, b]
+    a, b = asset("A", big), asset("B", 2.0)
+    constant = Curve(((0.0, 1.0), (1.0, 1.0)), "step")
+    if order == "ABA":
+        # Reactivating the first A at the end loses B's +1 before cancellation.
+        toggle = Curve(((0.0, 1.0), (0.5, 0.0), (0.75, 1.0)), "step")
+        rows = [
+            row("1", a, -1.0, -0.25, toggle),
+            row("2", b, 0.5, 1.5, constant),
+            row("3", a, 2.0 / big, 0.0, constant),
+        ]
+        expected = [(10.0, 3.0), (5.0, 16777218.0), (2.0, 3.0)]
+    else:
+        # Constant A cancels the base. At 50% B adds 1, lost in float32 if B runs first.
+        first_a = row("1", a, -1.0, -0.25, constant)
+        second_b = row("2", b, 0.25, 1.5, Curve(((0.25, 0.0), (0.5, 2.0)), "step"))
+        rows = [first_a, second_b] if order == "AB" else [second_b, first_a]
+        active = 1.0 if order == "AB" else 0.0
+        expected = [(10.0, 0.0), (6.0, 0.0), (5.0, active), (2.0, active)]
     result = ApplyLora.execute(model=source, clip=clip, loras=Members(rows))
     first = ApplyLora.execute(model=source, loras=Members(rows[:1]))
     chained = ApplyLora.execute(model=first["MODEL"], loras=Members(rows[1:]))
@@ -107,13 +123,10 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
 
     class Guider(samplers.CFGGuider):
         def outer_sample(self, noise, latent_image, sampler, sigmas, *args, **kwargs):
-            for entries in self.conds.values():
-                for hook in entries[0]["hooks"].hooks:
-                    hook.initialize_timesteps(model)
+            samplers.process_conds(model, noise, self.conds, cpu)
             self.model_patcher.pre_run()
             try:
-                active = 0.0 if reverse else 1.0
-                for sigma, scale in [(10.0, 0.0), (6.0, 0.0), (5.0, active), (2.0, active)]:
+                for sigma, scale in expected:
                     options = {
                         **self.model_options,
                         "transformer_options": {"sample_sigmas": sigmas},
@@ -121,6 +134,7 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
                     predictions = samplers.calc_cond_batch(
                         model, list(self.conds.values()), x, torch.tensor([sigma]), options
                     )
+                    assert len(predictions) == 2
                     for prediction in predictions:
                         torch.testing.assert_close(prediction, x * scale, rtol=0, atol=0)
             finally:
@@ -129,8 +143,8 @@ def test_ordered_predictions(tmp_path: Path, reverse: bool) -> None:
 
     for output in (result, chained):
         guider = Guider(output["MODEL"])
-        guider.inner_set_conds({"positive": [[None, {}]], "negative": [[None, {}]]})
-        guider.sample(x, x, None, torch.tensor([10.0, 6.0, 5.0, 2.0, 0.0]))
+        guider.set_conds([[None, {}]], [[None, {}]])
+        guider.sample(x, x, None, torch.tensor([sigma for sigma, _ in expected] + [0.0]))
         assert torch.equal(model.apply_model(x, None, {}), x * big)
     patched = result["CLIP"].patcher
     patched.patch_model(cpu)
