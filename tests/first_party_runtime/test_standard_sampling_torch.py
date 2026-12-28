@@ -129,18 +129,20 @@ def _batch_noise(samples: torch.Tensor, seed: int) -> torch.Tensor:
     return torch.cat((draws[2], draws[0]))
 
 
-@pytest.mark.parametrize("denoise", (1.0, 0.5, 0.0))
+@pytest.mark.parametrize("denoise,seed", ((1.0, 0), (0.5, 2**64 - 1), (0.0, 739)))
 def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preservation(
-    denoise: float,
+    denoise: float, seed: int
 ) -> None:
     model, raw = _model()
     source = _latent()
+    # A seed the source carries belongs to an earlier sampling.
+    source["sampling_noise_seed"] = 91
     original = source["samples"].clone()
     mask = source["noise_mask"]
 
     result = KSampler.execute(
         model=model,
-        seed=739,
+        seed=seed,
         steps=1,
         cfg=1.0,
         sampler_name="euler",
@@ -151,12 +153,14 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
         denoise=denoise,
     )["LATENT"]
 
+    assert type(result["sampling_noise_seed"]) is int and result["sampling_noise_seed"] == seed
+    assert source["sampling_noise_seed"] == 91
     if denoise == 0:
         assert raw.inputs == []
         torch.testing.assert_close(result["samples"], original)
         return
     expected_source = original.repeat(2, 1, 1, 1)
-    noise = _batch_noise(expected_source, 739)
+    noise = _batch_noise(expected_source, seed)
     expected_input = (expected_source + noise * denoise) * mask + expected_source * (1.0 - mask)
     expected = expected_input * 0.25 * mask + expected_source * (1.0 - mask)
     assert len(raw.inputs) == 1
@@ -243,6 +247,7 @@ def test_advanced_partial_interval_distinguishes_leftover_from_full_denoise(
 def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
     model, raw = _model()
     source = _latent()
+    source["sampling_noise_seed"] = 91
     original = source["samples"].clone()
 
     result = KSamplerAdvanced.execute(
@@ -268,6 +273,32 @@ def test_ksampler_advanced_uses_noise_and_step_boundaries() -> None:
         original * 0.25 * source["noise_mask"] + original * (1.0 - source["noise_mask"]),
     )
     assert torch.equal(source["samples"], original)
+    # Without initial noise the seed still drives the sampler, so it is the seed of this sampling.
+    assert result["sampling_noise_seed"] == 918
+    assert source["sampling_noise_seed"] == 91
+
+
+def test_native_sampling_result_carries_its_seed() -> None:
+    class Native:
+        def sample_native(self, *, latent: dict[str, object], **_: object) -> dict[str, object]:
+            return {**latent, "samples": "sampled"}
+
+    source: dict[str, object] = {"samples": "empty"}
+    result = KSampler.execute(
+        model=Native(),
+        seed=2**64 - 1,
+        steps=4,
+        cfg=1.0,
+        sampler_name="euler",
+        scheduler="simple",
+        positive=_conditioning(),
+        negative=_conditioning(),
+        latent_image=source,
+        denoise=1.0,
+    )["LATENT"]
+
+    assert result == {"samples": "sampled", "sampling_noise_seed": 2**64 - 1}
+    assert source == {"samples": "empty"}
 
 
 @pytest.mark.parametrize("advanced", (False, True))

@@ -31,6 +31,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .noise import record_noise_seed
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -68,10 +69,12 @@ def _outputs(
     public_samples: object,
     samples: object,
     x0_output: Mapping[str, object] | None,
+    seed: object,
 ) -> Mapping[str, object]:
     output = dict(latent)
     sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
+    record_noise_seed(output, seed)
     if x0_output is None:
         return {"output": output}
     if "x0" not in x0_output:
@@ -184,7 +187,9 @@ class SamplerCustom(Node):
                 disable_pbar=True,
                 seed=noise_seed,
             )
-        return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
+        return cls.outputs(
+            **_outputs(model, latent, public_samples, sampled, x0_output, noise_seed)
+        )
 
 
 class SamplerCustomAdvanced(Node):
@@ -231,5 +236,5 @@ class SamplerCustomAdvanced(Node):
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())
         return cls.outputs(
-            **_outputs(guider.model_patcher, latent, public_samples, sampled, x0_output)
+            **_outputs(guider.model_patcher, latent, public_samples, sampled, x0_output, noise.seed)
         )
