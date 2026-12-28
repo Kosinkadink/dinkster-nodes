@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: 59c2670bd8caf43d44745ff4cb8def8506337843
+          ref: fa3150e03e9281f651e04dc09b927f9456dec747
           path: inference
       - uses: actions/setup-python@v5
         with:
@@ -33,10 +33,16 @@ jobs:
           python -m pip install ./inference pytest ruff
           python -m pip install https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl
           python -m pip install --no-deps -e packages/dinkster-pack-helpers
+          python -m pip install --no-deps -e packages/dinkster-nodes-llm
       - name: Format and lint changed helper files
         run: |
-          python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m ruff format --diff packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py > "$RUNNER_TEMP/caller-format.patch" || true
+          python -m ruff format packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caller-format
+          path: ${{ runner.temp }}/caller-format.patch
       - name: Verify CPU visibility and run actual generation caller
         working-directory: inference
         env:
@@ -57,11 +63,14 @@ jobs:
           raise SystemExit(pytest.main([
               "-q", "../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py",
               "tests-unit/qwen_placement_test.py",
+              "tests-unit/clip_execution_test.py",
           ]))
           PY
       - name: Check inference lint and file classification
         working-directory: inference
         run: |
-          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py
+          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py dinkster_inference/clip_execution.py
           python tools/check_library_files.py
           python tools/check_dependencies.py
+      - name: Check committed helper formatting
+        run: git diff --exit-code

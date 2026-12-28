@@ -5,6 +5,7 @@ Reduced deterministic weights prove integration, never model quality or speed.
 """
 # ruff: noqa: E402
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -46,9 +47,9 @@ def clip(monkeypatch):
     )
     # Tokenizer and worker feedback are external boundaries; generation is real.
     monkeypatch.setattr(
-        clip, "tokenize", lambda *args, **kwargs: {"l": [[(3, 1), (11, 1), (5, 1), (23, 1)]]}
+        sd.CLIP, "tokenize", lambda *args, **kwargs: {"l": [[(3, 1), (11, 1), (5, 1), (23, 1)]]}
     )
-    monkeypatch.setattr(clip, "decode", lambda ids: ",".join(map(str, ids)))
+    monkeypatch.setattr(sd.CLIP, "decode", lambda self, ids: ",".join(map(str, ids)))
     monkeypatch.setattr(text_generation, "initialize_inference_process", lambda: None)
     monkeypatch.setattr(text_generation, "report_progress", lambda *args, **kwargs: None)
     yield clip
@@ -84,7 +85,8 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 
     monkeypatch.setattr(llama, "report_generated_tokens", record)
     actual, reasoning, state = text_generation.generate_prompt(**options, weight_split=split)
-    assert actual == expected and reasoning == "" and state is None
+    assert actual == expected and reasoning == "" and isinstance(state, ModelState)
+    assert state.tensors and all(value.device.type == "cpu" for value in state.tensors.values())
     assert len(callbacks) == 3 and clip.decode(callbacks[-1]) == actual
     assert executions and all(not scope.active for scope in executions)
     assert all(
@@ -110,18 +112,72 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
         torch.testing.assert_close(value, weights[key], rtol=0, atol=0)
     assert text_generation.generate_prompt(**options)[0] == expected
     empty = ModelState()
-    assert text_generation.generate_prompt(**options, weight_split=split, model_state=empty) == (
-        expected,
-        "",
-        None,
-    )
+    fresh = text_generation.generate_prompt(**options, weight_split=split, model_state=empty)
+    assert fresh[:2] == (expected, "") and fresh[2].tensors
     assert empty.metadata == {} and empty.tensors == {}
-    continuation = ModelState(metadata={"length": 4})
-    with pytest.raises(ValueError, match="ModelState"):
-        text_generation.generate_prompt(**options, weight_split=split, model_state=continuation)
-    with pytest.raises(PlacementRefused, match="ModelState"):
-        clip.generate(clip.tokenize("hello"), weight_split=split, state=continuation)
-    assert continuation.metadata == {"length": 4}
     with pytest.raises(PlacementRefused):
         clip.generate(clip.tokenize("hello"), weight_split={**split, "counts": [1, 1]})
+    assert not torch.cuda.is_initialized()
+
+
+@torch.inference_mode()
+def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_path, caplog):
+    from dinkster_llm.text_generation import TextGenerateV2
+
+    def tokenize(self, prompt, **kwargs):
+        ids = [17, 9] if prompt == "next" else [3, 11, 5, 23]
+        return {"l": [[(token, 1) for token in ids]]}
+
+    monkeypatch.setattr(sd.CLIP, "tokenize", tokenize)
+    request = clip.with_execution_preferences(
+        devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="exact:2:require:layer_ranges",
+    )
+    options = dict(max_length=3, sampling_mode=Record("off", {}))
+    empty = ModelState()
+    first = TextGenerateV2.execute(clip=request.clone(), prompt="hello", model_state=empty, **options)
+    state = first["model_state"]
+    assert isinstance(state, ModelState) and state.tensors
+    assert empty.metadata == {} and empty.tensors == {}
+    before = {key: value.clone() for key, value in state.tensors.items()}
+    saved = tmp_path / "conversation.safetensors"
+    asyncio.run(state.save_async(str(saved)))
+    reopened = ModelState.open(str(saved), create="never")
+    continued = TextGenerateV2.execute(clip=request, prompt="next", model_state=state, **options)
+    restored = TextGenerateV2.execute(clip=request, prompt="next", model_state=reopened, **options)
+    assert continued["generated_text"] == restored["generated_text"]
+    assert continued["model_state"].metadata == restored["model_state"].metadata
+    for key, value in continued["model_state"].tensors.items():
+        torch.testing.assert_close(value, restored["model_state"].tensors[key], rtol=0, atol=0)
+    for key, value in before.items():
+        torch.testing.assert_close(state.tensors[key], value, rtol=0, atol=0)
+    # Full-history prefill is an independent oracle for pending-token handling.
+    history = [3, 11, 5, 23] + [int(token) for token in first["generated_text"].split(",")] + [17, 9]
+    expected = request.generate(
+        {"l": [[(token, 1) for token in history]]}, do_sample=False, max_length=3,
+    )
+    assert continued["generated_text"] == request.decode(expected)
+    assert getattr(clip, "_clip_execution", None) is None
+    assert request._clip_execution[0] == "layer_ranges"
+
+    def loaded(*args, **kwargs):
+        pytest.fail("a refused request reached whole-model loading")
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(sd.CLIP, "load_model", loaded)
+        for strategy in ("require:pp", "require:tp", "exact:2:auto"):
+            with pytest.raises(PlacementRefused, match="no adapter"):
+                TextGenerateV2.execute(
+                    clip=clip.with_execution_preferences(strategy=strategy), prompt="hello", **options,
+                )
+        with pytest.raises(PlacementRefused, match="exact device count"):
+            clip.with_execution_preferences(
+                devices=["cpu:0"], counts=[3], strategy="exact:2:layer_ranges",
+            ).generate(clip.tokenize("hello"), max_length=3)
+    caplog.clear()
+    result = TextGenerateV2.execute(
+        clip=clip.with_execution_preferences(strategy="pp"), prompt="hello", **options,
+    )
+    assert result["generated_text"] == first["generated_text"]
+    assert "no adapter" in caplog.text
+    assert isinstance(result["model_state"], ModelState)
     assert not torch.cuda.is_initialized()
