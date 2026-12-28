@@ -20,7 +20,7 @@ args.cpu = True
 from dinkster_api.v1 import Record
 from dinkster_inference import model_management, sd, sd1_clip
 from dinkster_inference.block_placement import PlacementRefused
-from dinkster_inference.model_state import ModelState
+from dinkster_inference.model_state import SAVED_STATES, ModelState
 from dinkster_inference.qwen_placement import QwenRanges
 from dinkster_inference.text_encoders import llama
 from dinkster_inference.text_encoders.token_stream import stream_generated_tokens
@@ -134,7 +134,10 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 
 
 @torch.inference_mode()
-def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize("default_start", [False, True])
+def test_clone_intent_node_continuation_and_saved_state(
+    clip, monkeypatch, tmp_path, caplog, default_start
+):
     from dinkster_llm.text_generation import TextGenerateV2
 
     source = (
@@ -159,7 +162,10 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
     options = dict(max_length=3, sampling_mode=Record("off", {}))
     empty = ModelState()
     first = TextGenerateV2.execute(
-        clip=request.clone(), prompt="hello", model_state=empty, **options
+        clip=clip if default_start else request.clone(),
+        prompt="hello",
+        model_state=empty,
+        **options,
     )
     state = first["model_state"]
     assert isinstance(state, ModelState) and state.tensors
@@ -167,6 +173,7 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
     before = {key: value.clone() for key, value in state.tensors.items()}
     saved = tmp_path / "conversation.safetensors"
     asyncio.run(state.save_async(str(saved)))
+    SAVED_STATES.pop(str(saved))
     reopened = ModelState.open(str(saved), create="never")
     continued = TextGenerateV2.execute(clip=request, prompt="next", model_state=state, **options)
     restored = TextGenerateV2.execute(clip=request, prompt="next", model_state=reopened, **options)
@@ -186,6 +193,26 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
         max_length=3,
     )
     assert continued["generated_text"] == request.decode(expected)
+    if default_start:
+        state = continued["model_state"]
+        asyncio.run(state.save_async(str(saved)))
+        SAVED_STATES.pop(str(saved))
+        reopened = ModelState.open(str(saved), create="never")
+        third = TextGenerateV2.execute(
+            clip=clip, prompt="next", model_state=reopened, **options
+        )
+        history += [int(token) for token in continued["generated_text"].split(",")] + [17, 9]
+        expected = clip.generate(
+            {"l": [[(token, 1) for token in history]]},
+            do_sample=False,
+            max_length=3,
+        )
+        assert third["generated_text"] == clip.decode(expected)
+        assert third["model_state"].metadata["length"] == len(history) + 2
+        assert third["model_state"].metadata["position"] == len(history) + 2
+        assert reopened.metadata == state.metadata
+        for key, value in state.tensors.items():
+            torch.testing.assert_close(reopened.tensors[key], value, rtol=0, atol=0)
     assert getattr(clip, "_clip_execution", None) is None
     assert request._clip_execution[0] == "layer_ranges"
 
@@ -263,7 +290,23 @@ def test_generation_uses_retargeted_model_without_mutating_clone(clip):
                 devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="require:layer_ranges"
             ),
         ):
-            assert selected.generate(tokens, do_sample=False, max_length=1) == [second]
+            state = ModelState()
+            assert selected.generate(tokens, do_sample=False, max_length=1, state=state) == [second]
+            assert state.metadata["length"] == state.metadata["position"] == 4
+            assert state.metadata["pending"] == [second]
+            branch = state.copy()
+            actual = selected.generate(
+                {"l": [[(17, 1)]]}, do_sample=False, max_length=2, state=branch
+            )
+            expected = selected.generate(
+                {"l": [tokens["l"][0] + [(second, 1), (17, 1)]]},
+                do_sample=False,
+                max_length=2,
+            )
+            assert actual == expected
+            assert state.metadata["length"] == 4 and branch.metadata["length"] == 7
+            for key, value in state.tensors.items():
+                torch.testing.assert_close(value, branch.tensors[key][:, :, :4], rtol=0, atol=0)
             assert selected.cond_stage_model is source
         assert routed.cond_stage_model is clip.cond_stage_model is source
         assert clip.generate(tokens, do_sample=False, max_length=1) == baseline

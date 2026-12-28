@@ -2,7 +2,7 @@ name: Ordinary Qwen generation caller
 
 on:
   push:
-    branches: [ordinary-qwen-caller-2374]
+    branches: [ordinary-qwen-continuation-check-2374]
   workflow_dispatch:
 
 permissions:
