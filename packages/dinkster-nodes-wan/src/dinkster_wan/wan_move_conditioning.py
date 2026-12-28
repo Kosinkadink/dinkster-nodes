@@ -30,12 +30,14 @@ from dinkster_pack_helpers.video_latent import empty_video_latent
 from .wan_move_tracks import points_tensors
 
 
-def _positions(tracks: Any, visibility: Any, ratios: list[int], height: int, width: int) -> Any:
+def _positions(
+    tracks: Any, visibility: Any, ratios: list[int], height: int, width: int, generator: Any
+) -> Any:
     torch = importlib.import_module("torch")
     frames, count, _ = tracks.shape
     time, down_height, down_width = ratios
     positions = -torch.ones(count, (frames - 1) // time + 1, 2, dtype=torch.long)
-    indices = torch.randperm(count)
+    indices = torch.randperm(count, generator=generator)
     tracks, visibility = tracks[:, indices], visibility[:, indices]
     for frame in range(0, frames, time):
         current, visible = tracks[frame], visibility[frame]
@@ -53,11 +55,11 @@ def _positions(tracks: Any, visibility: Any, ratios: list[int], height: int, wid
     return positions
 
 
-def _replace(feature: Any, positions: Any, strength: float) -> Any:
+def _replace(feature: Any, positions: Any, strength: float, generator: Any) -> Any:
     torch = importlib.import_module("torch")
     batch, _, _, _, _ = feature.shape
     assert batch == positions.shape[0], "Batch size mismatch."
-    positions = positions[:, torch.randperm(positions.shape[1])]
+    positions = positions[:, torch.randperm(positions.shape[1], generator=generator)]
     current = positions[:, :, 1:]
     indices = ((current[..., 0] >= 0) & (current[..., 1] >= 0)).nonzero(as_tuple=False)
     if indices.shape[0] == 0:
@@ -157,9 +159,11 @@ class WanMoveTrackToVideo(Node):
                 path, visible = points_tensors(
                     tracks, width=width, height=height, length=length, torch=torch
                 )
-                position = _positions(path, visible, [4, 8, 8], height, width).unsqueeze(0)
-                position = utils.resize_to_batch_size(position, batch_size)
-                positioned = _replace(encoded, position, strength)
+                # The node has no seed: the track order is shuffled the same way on every run.
+                generator = torch.Generator().manual_seed(0)
+                position = _positions(path, visible, [4, 8, 8], height, width, generator)
+                position = utils.resize_to_batch_size(position.unsqueeze(0), batch_size)
+                positioned = _replace(encoded, position, strength, generator)
             positive = conditioning_set_values(
                 positive, {"concat_latent_image": positioned, "concat_mask": mask}
             )

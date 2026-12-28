@@ -264,10 +264,13 @@ def bake_occlusion(
     occluded = torch.zeros(count, device=device)
     per_chunk = max(1, ray_chunk // max(1, samples))
     chunks = max(1, (count + per_chunk - 1) // per_chunk)
+    # The bake has no seed: its rays are the same on every run.
+    generator = torch.Generator(device=device).manual_seed(0)
     for chunk, start in enumerate(range(0, count, per_chunk)):
         end = min(start + per_chunk, count)
         n = end - start
-        r1, r2 = torch.rand(n, samples, device=device), torch.rand(n, samples, device=device)
+        r1 = torch.rand(n, samples, device=device, generator=generator)
+        r2 = torch.rand(n, samples, device=device, generator=generator)
         radius = r1.sqrt()
         z = r1.mul_(-1.0).add_(1.0).clamp_min_(0.0).sqrt_()
         angle = r2.mul_(2.0 * math.pi)

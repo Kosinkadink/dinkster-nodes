@@ -67,6 +67,27 @@ def test_view_bake_preserves_unedited_base_and_blends_ordered_views() -> None:
     torch.testing.assert_close(mesh.texture, original, rtol=0, atol=0)
 
 
+def test_ambient_occlusion_rays_repeat_whatever_the_global_stream_holds() -> None:
+    low = plane()
+    roof = plane(0.25, 0.3)
+    high = TriangleMeshBatch(
+        vertices=torch.cat([low.vertices, roof.vertices], dim=1),
+        faces=torch.cat([low.faces, roof.faces + 4], dim=1),
+    )
+    parameters = dict(resolution=32, samples=8, max_distance=0.5, strength=1.0, bias=0.001)
+    images = []
+    for global_seed in (1, 2, 3):
+        torch.manual_seed(global_seed)
+        before = torch.get_rng_state()
+        images.append(
+            BakeAmbientOcclusion.execute(low_poly=low, high_poly=high, **parameters)["IMAGE"]
+        )
+        assert torch.equal(torch.get_rng_state(), before)
+    # Some rays reach the roof and some miss it, so the image depends on the rays drawn.
+    assert 0.05 < images[0].mean() < 0.95
+    assert torch.equal(images[0], images[1]) and torch.equal(images[0], images[2])
+
+
 def test_ambient_occlusion_distance_strength_and_gutters() -> None:
     low = plane()
     high = plane(0.25, 4.0)
