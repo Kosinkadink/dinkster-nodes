@@ -582,7 +582,10 @@ class SelectCLIPDevice(Node):
             return cls.outputs(CLIP=prefer(max_gpus=limit, strategy=request))
         if not device_hints_enabled() or not hasattr(clip, "clone"):
             return cls.outputs(CLIP=clip)
-        routed = clip.clone()
+        routed: Any = clip.clone()
+        prefer = getattr(routed, "with_execution_preferences", None)
+        if callable(prefer):
+            routed = prefer(max_gpus=None, strategy="auto")
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
             logging.info(

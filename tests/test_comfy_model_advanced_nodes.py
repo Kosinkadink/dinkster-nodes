@@ -146,7 +146,16 @@ def test_clip_device_selection_encodes_with_the_retargeted_model(monkeypatch) ->
 
 
 @pytest.mark.parametrize("device", ["default", "gpu:2"])
-def test_vae_automatic_selection_clears_only_its_branch_split(monkeypatch, device) -> None:
+@pytest.mark.parametrize(
+    ("node", "port", "strategy", "encoded"),
+    [
+        (device_routing.SelectCLIPDevice, "CLIP", "layer_ranges", "exact:3:layer_ranges"),
+        (device_routing.SelectVAEDevice, "VAE", "batch", "batch"),
+    ],
+)
+def test_automatic_selection_clears_only_its_branch_split(
+    monkeypatch, device, node, port, strategy, encoded
+) -> None:
     def branch(strategy="auto", max_gpus=None):
         patcher = SimpleNamespace(
             model=SimpleNamespace(),
@@ -172,17 +181,17 @@ def test_vae_automatic_selection_clears_only_its_branch_split(monkeypatch, devic
         ),
     )
     original = branch()
-    split = device_routing.SelectVAEDevice.execute(
-        vae=original, strategy="batch", gpu_count="exact", max_gpus=3
-    )["VAE"]
-    automatic = device_routing.SelectVAEDevice.execute(vae=split, device=device)["VAE"]
+    split = node.execute(
+        **{port.lower(): original}, strategy=strategy, gpu_count="exact", max_gpus=3
+    )[port]
+    automatic = node.execute(**{port.lower(): split}, device=device)[port]
     assert isinstance(split, SimpleNamespace) and isinstance(automatic, SimpleNamespace)
     assert automatic.preferences == ("auto", None)
-    assert automatic.device == ("gpu:0" if device == "default" else device)
-    assert split.preferences == ("batch", 3)
+    assert automatic.patcher.load_device == ("gpu:0" if device == "default" else device)
+    assert split.preferences == (encoded, 3)
     assert original.preferences == ("auto", None)
     monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
-    assert device_routing.SelectVAEDevice.execute(vae=split)["VAE"] is split
+    assert node.execute(**{port.lower(): split})[port] is split
 
 
 @pytest.mark.parametrize(
