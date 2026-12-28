@@ -1,0 +1,55 @@
+name: Ordinary Qwen generation caller
+
+on:
+  push:
+    branches: [ordinary-qwen-caller-2374]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-caller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kosinkadink/dinkster-inference
+          ref: 680b0750f7cedb4498ba9b93c2ec124489fc583a
+          path: inference
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU dependencies and both callers
+        run: |
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install ./inference pytest ruff
+          python -m pip install https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl
+          python -m pip install --no-deps -e packages/dinkster-pack-helpers
+      - name: Format and lint changed helper files
+        run: |
+          python -m ruff format packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m ruff check --fix packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          git diff > formatting.patch
+      - name: Verify CPU visibility and run actual generation caller
+        env:
+          PYTHONPATH: ${{ github.workspace }}/inference
+        run: |
+          python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
+          python -c "from dinkster_inference.cli_args import args; args.cpu = True; import pytest; raise SystemExit(pytest.main(['-q', 'packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py', 'inference/tests-unit/qwen_placement_test.py']))"
+      - name: Check inference lint and file classification
+        working-directory: inference
+        run: |
+          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py
+          python tools/check_library_files.py
+          python tools/check_dependencies.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caller-formatting
+          path: formatting.patch

@@ -228,6 +228,8 @@ def generate_text(
     sampling: Record,
     mtp: str,
     state: Any = None,
+    *,
+    weight_split: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     generated_text = _generate_with_progress(
         clip,
@@ -243,6 +245,7 @@ def generate_text(
         seed=sampling.get("seed"),
         mtp={"off": False, "auto": True}.get(mtp, mtp),
         **({"state": state} if state is not None else {}),
+        **({"weight_split": weight_split} if weight_split is not None else {}),
     )
     reasoning, separator, text = generated_text.partition("</think>")
     if not separator and not reasoning.lstrip().startswith("<think>"):
@@ -281,14 +284,20 @@ def generate_prompt(
     image: object = None,
     video: object = None,
     audio: object = None,
+    weight_split: dict[str, Any] | None = None,
 ) -> tuple[str, str, Any]:
+    """Generate text; explicit weight splitting is stateless and returns no ModelState."""
+    if weight_split is not None and model_state is not None:
+        raise ValueError("weight-split generation does not support ModelState continuation")
     initialize_inference_process()
     state = (
-        importlib.import_module("dinkster_inference.model_state").ModelState()
+        None
+        if weight_split is not None
+        else importlib.import_module("dinkster_inference.model_state").ModelState()
         if model_state is None
         else model_state.copy()
     )
-    if not use_default_template or state.metadata:
+    if not use_default_template or (state is not None and state.metadata):
         system_prompt = ""
     image_batches = [materialize_image(item.value) for item in images if item.value is not None]
     video_batches = [materialize_image(item.value) for item in videos if item.value is not None]
@@ -315,5 +324,7 @@ def generate_prompt(
         thinking=thinking,
         system_prompt=system_prompt,
     )
-    text, reasoning = generate_text(clip, tokens, prompt, max_length, sampling_mode, mtp, state)
+    text, reasoning = generate_text(
+        clip, tokens, prompt, max_length, sampling_mode, mtp, state, weight_split=weight_split
+    )
     return text, reasoning, state
