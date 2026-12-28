@@ -12,7 +12,7 @@ from dinkster_image import register_types
 from dinkster_image.ported.image_core import (
     ImageInvert,
 )
-from dinkster_image.ported.image_transform import ImageStitch
+from dinkster_image.ported.image_transform import ImageAddNoise, ImageStitch
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
@@ -308,3 +308,16 @@ def test_imported_multi_preserves_filtered_pixels_without_truncating_inputs() ->
             )
 
     asyncio.run(run_imports())
+
+
+def test_image_noise_follows_its_seed_and_leaves_the_global_stream_alone() -> None:
+    image = torch.linspace(0.2, 0.8, 2 * 4 * 4 * 3).reshape(2, 4, 4, 3)
+    noise = torch.randn(image.size(), generator=torch.Generator().manual_seed(739))
+    expected = torch.clip(image + 0.25 * noise, min=0.0, max=1.0)
+
+    torch.manual_seed(7)
+    before = torch.get_rng_state()
+    result = ImageAddNoise.execute(image=image, seed=739, strength=0.25)["IMAGE"]
+
+    torch.testing.assert_close(result, expected, atol=0, rtol=0)
+    assert torch.equal(torch.get_rng_state(), before)
