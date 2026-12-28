@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: cd0d48f896670e9860076bb133a3266fc90a364c
+          ref: 59c2670bd8caf43d44745ff4cb8def8506337843
           path: inference
       - uses: actions/setup-python@v5
         with:
@@ -62,6 +62,6 @@ jobs:
       - name: Check inference lint and file classification
         working-directory: inference
         run: |
-          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py
+          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py
           python tools/check_library_files.py
           python tools/check_dependencies.py
