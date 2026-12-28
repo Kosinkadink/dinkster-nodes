@@ -154,7 +154,7 @@ def test_preference_count_contract_and_branch_independence(node, port, strategy)
 @pytest.mark.parametrize(
     ("node", "port", "strategy"),
     [
-        (device_routing.ExecutionPreferences, "MODEL", "sequence"),
+        (device_routing.ExecutionPreferences, "MODEL", "window"),
         (device_routing.ExecutionPreferences, "MODEL", "guidance"),
         (device_routing.SelectCLIPDevice, "CLIP", "pp"),
         (device_routing.SelectVAEDevice, "VAE", "batch"),

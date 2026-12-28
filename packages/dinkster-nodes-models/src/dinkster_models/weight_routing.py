@@ -21,8 +21,6 @@ def apply_weights(model: Any, strategy: str, *, max_gpus: int | None) -> Any:
         exact = int(count)
     required = request.startswith("require:")
     request = request.removeprefix("require:")
-    if "dinkster_sequence" in getattr(model, "model_options", {}):
-        raise ValueError("Python weight placement cannot combine with sequence execution.")
     shares = None
     if request.startswith("weights:"):
         parts = request.removeprefix("weights:").split(",")

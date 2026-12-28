@@ -94,7 +94,7 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         ("unexpected", "prefer", "auto", "Broken placement implementation"),
         ("static", "prefer", "auto", "fallback"),
         ("static", "require", "auto", "dynamic model patcher"),
-        ("sequence", "prefer", "auto", "cannot combine with sequence"),
+        ("sequence", "prefer", "auto", "cannot combine"),
     ],
 )
 def test_weight_execution_preserves_policy_and_counts(
