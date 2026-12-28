@@ -120,6 +120,31 @@ def test_disabled_device_hints_pass_through_without_loading_a_backend(
     assert device_routing.SelectVAEDevice.execute(vae=value, device="gpu:1")["VAE"] is value
 
 
+def test_clip_device_selection_encodes_with_the_retargeted_model(monkeypatch) -> None:
+    source_model = SimpleNamespace(encode=lambda: "source encoder")
+    target_model = SimpleNamespace(encode=lambda: "routed encoder")
+    target_patcher = SimpleNamespace(model=target_model, load_device="gpu:1", offload_device="cpu")
+    source_patcher = SimpleNamespace(
+        model=source_model,
+        load_device="gpu:0",
+        offload_device="cpu",
+        deepclone_multigpu=lambda **_: target_patcher,
+    )
+    original = SimpleNamespace(patcher=source_patcher, cond_stage_model=source_model)
+    original.clone = lambda: SimpleNamespace(patcher=source_patcher, cond_stage_model=source_model)
+    monkeypatch.setattr(
+        device_routing,
+        "_model_management",
+        lambda: SimpleNamespace(resolve_gpu_device_option=lambda _: "gpu:1"),
+    )
+    routed = device_routing.SelectCLIPDevice.execute(clip=original, device="gpu:1")["CLIP"]
+    assert isinstance(routed, SimpleNamespace)
+    assert routed.cond_stage_model.encode() == "routed encoder"
+    assert routed.cond_stage_model is routed.patcher.model
+    assert original.cond_stage_model.encode() == "source encoder"
+    assert original.patcher.load_device == "gpu:0"
+
+
 @pytest.mark.parametrize(
     ("node", "port", "strategy"),
     [

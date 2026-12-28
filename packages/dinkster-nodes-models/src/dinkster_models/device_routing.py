@@ -580,6 +580,7 @@ class SelectCLIPDevice(Node):
             return cls.outputs(CLIP=routed)
         try:
             routed.patcher = _apply_patcher_device(routed.patcher, resolved)
+            routed.cond_stage_model = routed.patcher.model
         except RuntimeError as error:
             logging.warning(
                 "Select CLIP Device: cannot retarget CLIP, passing through unchanged. (%s)", error
