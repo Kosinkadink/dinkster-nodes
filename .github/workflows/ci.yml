@@ -643,7 +643,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     outputs: *proof
-    env:
+    env: &contract-env
       CUDA_VISIBLE_DEVICES: ""
       DINKSTER_ACCELERATOR: cpu
       OMP_NUM_THREADS: "4"
