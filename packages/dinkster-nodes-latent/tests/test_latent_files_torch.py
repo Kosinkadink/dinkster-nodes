@@ -34,6 +34,7 @@ from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 
 from dinkster.compose import PackSpec, ServingComposer
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 @pytest.mark.parametrize("versioned", (False, True))
@@ -308,7 +309,7 @@ def test_latent_export_consumes_submission_metadata(
         paths = (str(tmp_path), str(Path(__file__).parent), *(p for p in sys.path if p))
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "DINKSTER_MOUNTS_SNAPSHOT": str(mounts),
                 "PYTHONPATH": os.pathsep.join(paths),
@@ -389,7 +390,7 @@ def test_latent_exports_attach_exact_mounted_files_on_each_execution(
         paths = tuple(p for p in sys.path if p)
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "DINKSTER_MOUNTS_SNAPSHOT": str(mounts),
                 "PYTHONPATH": os.pathsep.join(paths),

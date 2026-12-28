@@ -44,6 +44,7 @@ from dinkster_workers import InProcessWorker
 from video_pack_fixtures import compose_video_packs, register_video_types
 
 from dinkster.compose import ServingComposer
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 _IMAGE = TypeExpr.concrete(IMAGE_TYPE)
 _AUDIO = TypeExpr.concrete(AUDIO_TYPE)
@@ -487,7 +488,7 @@ def test_native_concatenate_video_cross_public_hosts_twice(
             cache_mode="layered",
             cache_dir=tmp_path / "cache",
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "DINKSTER_PACK_SCRATCH": str(scratch),
                 "PYTHONPATH": os.pathsep.join(map(str, paths)),

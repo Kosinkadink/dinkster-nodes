@@ -38,6 +38,7 @@ from dinkster_values import (
 )
 
 from dinkster.compose import PackSpec, ServingComposer
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 def _model() -> Any:
@@ -142,7 +143,7 @@ def test_style_model_ordinary_manifest_hosts(tmp_path: Path, in_process: bool) -
         composer = ServingComposer(
             worker_env={
                 "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
             }
         )
         try:
@@ -312,7 +313,7 @@ def test_model_patch_models_manifest_and_fixture_hosts(
         composer = ServingComposer(
             worker_env={
                 "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
             }
         )
         try:

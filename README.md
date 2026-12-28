@@ -28,6 +28,13 @@ The workspace selects CPU PyTorch wheels on Linux and Windows. Installed engine
 dependencies are ordinary wheels; local editable installs are limited to packs
 and the helper library in `packages/`.
 
+On Windows, set `CUDA_VISIBLE_DEVICES=-1` and `DINKSTER_ACCELERATOR=cpu` before
+starting the test interpreter. An empty CUDA mask does not hide Windows GPUs.
+CPU test children use the platform's hidden-device mask, and Windows CPU sessions
+refuse to run if installed Torch reports any CUDA devices. Environments without
+Torch do not need to install it for this check. Explicit GPU test sessions must
+use their claimed visibility mask and a non-CPU accelerator setting.
+
 Hosted pull-request and main checks use the same locked workspace. Root and
 package tests each run in two disjoint file shards. Shader tests use the CPU
 software renderer.

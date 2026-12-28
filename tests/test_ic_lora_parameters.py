@@ -27,6 +27,7 @@ from dinkster_values import EncodedLatentTensor, encode_latent
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 def test_ic_lora_parameters_roundtrip_preserves_mapping_order_and_extras() -> None:
@@ -199,7 +200,7 @@ def test_ic_lora_parameters_cross_hosts_cache_preserves_mapping(
             cache_mode="layered",
             cache_dir=tmp_path / "cache",
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": os.pathsep.join(
                     (str(tmp_path), str(Path(__file__).parent), str(source_root))
