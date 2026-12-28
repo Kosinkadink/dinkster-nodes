@@ -134,6 +134,59 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 
 
 @torch.inference_mode()
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("template", [False, True])
+@pytest.mark.parametrize("sample", [False, True])
+def test_pending_only_resume_has_no_padding_or_new_template(
+    clip, monkeypatch, tmp_path, split, template, sample
+):
+    from dinkster_llm.text_generation import TextGenerateV2
+
+    def tokenize(self, prompt, *, min_length, skip_template, **kwargs):
+        ids = [3, 11, 5, 23] if prompt else []
+        if not skip_template:
+            ids = [7] + ids + [9]
+        ids += [0] * max(0, min_length - len(ids))
+        return {"l": [[(token, 1) for token in ids]]}
+
+    monkeypatch.setattr(sd.CLIP, "tokenize", tokenize)
+    if split:
+        clip = clip.with_execution_preferences(
+            devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="require:layer_ranges"
+        )
+    options = dict(
+        clip=clip,
+        use_default_template=template,
+        sampling_mode=(
+            Record("on", {"seed": 2374, "temperature": 0.7})
+            if sample else Record("off", {})
+        ),
+    )
+    expected = TextGenerateV2.execute(prompt="hello", max_length=9, **options)
+    state = None
+    chunks = []
+    for index, count in enumerate((3, 2, 4)):
+        result = TextGenerateV2.execute(
+            prompt="hello" if index == 0 else "", max_length=count, model_state=state,
+            **options,
+        )
+        chunks.extend(result["generated_text"].split(","))
+        saved = tmp_path / "pending.safetensors"
+        asyncio.run(result["model_state"].save_async(str(saved)))
+        SAVED_STATES.pop(str(saved))
+        state = ModelState.open(str(saved), create="never")
+    assert ",".join(chunks) == expected["generated_text"]
+    assert state.metadata == expected["model_state"].metadata
+    for key, tensor in state.tensors.items():
+        torch.testing.assert_close(tensor, expected["model_state"].tensors[key])
+    assert state.metadata["length"] == 12 + (2 if template else 0)
+    if split:
+        with pytest.raises(PlacementRefused, match="nonempty text"):
+            clip.generate({"l": [[]]}, state=ModelState(), max_length=1)
+    assert not torch.cuda.is_initialized()
+
+
+@torch.inference_mode()
 @pytest.mark.parametrize("default_start", [False, True])
 def test_clone_intent_node_continuation_and_saved_state(
     clip, monkeypatch, tmp_path, caplog, default_start

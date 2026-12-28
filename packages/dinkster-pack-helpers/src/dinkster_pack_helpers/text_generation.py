@@ -305,6 +305,16 @@ def generate_prompt(
         video, video_batches = video_batches[0], []
     if len(audio_inputs) == 1:
         audio, audio_inputs = audio_inputs[0], []
+    # A pending Qwen token resumes the same assistant turn without new input.
+    pending_only = (
+        state.metadata.get("qwen_ranges") == 1
+        and state.metadata.get("length", 0) > 0
+        and bool(state.metadata.get("pending"))
+        and bool(state.tensors)
+        and prompt == ""
+        and image is None and video is None and audio is None
+        and not image_batches and not video_batches and not audio_inputs
+    )
     tokens = clip.tokenize(
         prompt,
         image=materialize_image(image) if image is not None else None,
@@ -315,8 +325,8 @@ def generate_prompt(
         videos=video_batches,
         audio=materialize_audio(audio) if audio is not None else None,
         audios=audio_inputs,
-        skip_template=not use_default_template,
-        min_length=1,
+        skip_template=not use_default_template or pending_only,
+        min_length=0 if pending_only else 1,
         thinking=thinking,
         system_prompt=system_prompt,
     )
