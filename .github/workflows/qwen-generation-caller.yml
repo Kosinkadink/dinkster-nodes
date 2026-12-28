@@ -41,6 +41,8 @@ jobs:
           python -m pip install --no-deps -e packages/dinkster-nodes-llm
       - name: Format and lint changed helper files
         run: |
+          python -m ruff format packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          git diff -- packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
       - name: Verify CPU visibility and run actual generation caller
