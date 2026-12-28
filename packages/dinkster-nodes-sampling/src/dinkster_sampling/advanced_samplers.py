@@ -42,6 +42,10 @@ def _step_noise_sampler(model: Any, seed: int | None) -> Any:
     When the initial noise is not that first CPU draw, its position in the stream is
     unknown and the CPU stream gets a seed offset of its own. Without a seed the draws
     come from torch's global stream.
+
+    That is CPU sampling with noise taken by batch index. Every draw of such a call then
+    differs from the value the global stream gave. The initial noise is not drawn here
+    and is the same in every case, and so is the step before the first draw.
     """
     torch = importlib.import_module("torch")
     generator = None
