@@ -168,8 +168,15 @@ class SamplerCustom(Node):
     ) -> Mapping[str, object]:
         sample = _runtime()
         latent, public_samples, samples, noise_mask = _prepare_latent(model, latent_image)
+        noise_generator = (
+            importlib.import_module("dinkster_inference.sampling_seed").generator(noise_seed)
+            if add_noise
+            else None
+        )
         noise = (
-            sample.prepare_noise(samples, noise_seed, latent.get("batch_index"))
+            sample.prepare_noise(
+                samples, noise_seed, latent.get("batch_index"), generator=noise_generator
+            )
             if add_noise
             else sample.prepare_empty_noise(samples)
         )
@@ -189,6 +196,7 @@ class SamplerCustom(Node):
                 callback=callback,
                 disable_pbar=True,
                 seed=noise_seed,
+                noise_generator=noise_generator,
             )
         return cls.outputs(
             **_outputs(model, latent, public_samples, sampled, x0_output, noise_seed, schedule)
@@ -226,9 +234,16 @@ class SamplerCustomAdvanced(Node):
         x0_output: dict[str, object] | None = (
             {} if needed is None or "denoised_output" in needed else None
         )
+        generate = getattr(noise, "generate_noise_with_generator", None)
+        noise_options = {}
+        if generate is None:
+            noise_tensor = noise.generate_noise(latent)
+        else:
+            noise_tensor, noise_generator = generate(latent)
+            noise_options["noise_generator"] = noise_generator
         with sampling_callback(x0_output) as callback:
             sampled = guider.sample(
-                to_runtime(noise.generate_noise(latent)),
+                to_runtime(noise_tensor),
                 samples,
                 sampler,
                 schedule,
@@ -236,6 +251,7 @@ class SamplerCustomAdvanced(Node):
                 callback=callback,
                 disable_pbar=True,
                 seed=noise.seed,
+                **noise_options,
             )
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())

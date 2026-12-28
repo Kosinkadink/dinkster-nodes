@@ -37,6 +37,14 @@ class _RandomNoise:
     seed: int
 
     def generate_noise(self, latent: object) -> Any:
+        return self.generate_noise_with_generator(latent)[0]
+
+    def generate_noise_with_generator(self, latent: object) -> tuple[Any, Any]:
+        """Draw once and hand this call's advanced CPU generator to its sampler.
+
+        Tensor-only consumers keep using generate_noise. No generator is stored
+        on a reusable NOISE value or shared by separate requests.
+        """
         materialized = materialize_latent(latent)
         if not isinstance(materialized, Mapping):
             raise TypeError("latent must be a mapping")
@@ -46,9 +54,14 @@ class _RandomNoise:
             raise ValueError("latent is missing samples")
         initialize_inference_process()
         sample = importlib.import_module("dinkster_inference.sample")
-        return to_public(
-            sample.prepare_noise(to_runtime(samples), self.seed, source.get("batch_index")), samples
+        generator = importlib.import_module("dinkster_inference.sampling_seed").generator(self.seed)
+        tensor = to_public(
+            sample.prepare_noise(
+                to_runtime(samples), self.seed, source.get("batch_index"), generator=generator
+            ),
+            samples,
         )
+        return tensor, generator
 
 
 @dataclass(frozen=True)

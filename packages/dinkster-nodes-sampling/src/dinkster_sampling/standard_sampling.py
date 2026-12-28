@@ -246,10 +246,17 @@ def _sample(
         source.get("downscale_ratio_spacial"),
         source.get("downscale_ratio_temporal"),
     )
+    noise_generator = (
+        None
+        if disable_noise
+        else importlib.import_module("dinkster_inference.sampling_seed").generator(seed)
+    )
     noise = (
         sampling.prepare_empty_noise(latent)
         if disable_noise
-        else sampling.prepare_noise(latent, seed, source.get("batch_index"))
+        else sampling.prepare_noise(
+            latent, seed, source.get("batch_index"), generator=noise_generator
+        )
     )
     # The callback stores the prediction of every step, so it stays empty when no step ran.
     predictions: dict[str, object] = {}
@@ -273,6 +280,7 @@ def _sample(
             callback=callback,
             disable_pbar=True,
             seed=seed,
+            noise_generator=noise_generator,
         )
     output = dict(source)
     sampled_scale(output, model)

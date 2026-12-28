@@ -129,6 +129,87 @@ def _batch_noise(samples: torch.Tensor, seed: int) -> torch.Tensor:
     return torch.cat((draws[2], draws[0]))
 
 
+@pytest.mark.parametrize("kind", ("standard", "advanced", "custom", "custom_advanced"))
+@pytest.mark.parametrize("indices", (None, (0, 1), (3, 5)))
+def test_sampling_nodes_continue_initial_noise_stream_through_churn(
+    kind: str, indices: tuple[int, ...] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model, _ = _model()
+    from dinkster_inference import samplers
+    from dinkster_sampling.noise import RandomNoise
+
+    source = torch.arange(12, dtype=torch.float32).reshape(2, 1, 2, 3) / 7 - 0.8
+    latent: dict[str, Any] = {"samples": source}
+    if indices is not None:
+        latent["batch_index"] = indices
+    factory = samplers.sampler_object
+
+    # KSampler has no churn widget. Configure its real Euler sampler at the factory
+    # boundary; all node noise preparation and sampling still run normally.
+    monkeypatch.setattr(
+        samplers, "sampler_object", lambda name: samplers.ksampler(name, {"s_churn": 3.0})
+    )
+    options = dict(
+        model=model,
+        cfg=1.0,
+        positive=_conditioning(),
+        negative=_conditioning(),
+        latent_image=latent,
+    )
+    before = torch.get_rng_state()
+    if kind == "standard":
+        actual = KSampler.execute(
+            **options, seed=918, steps=2, sampler_name="euler", scheduler="normal", denoise=1.0
+        )["LATENT"]
+    elif kind == "advanced":
+        actual = KSamplerAdvanced.execute(
+            **options,
+            noise_seed=918,
+            add_noise="enable",
+            steps=2,
+            sampler_name="euler",
+            scheduler="normal",
+            start_at_step=0,
+            end_at_step=2,
+            return_with_leftover_noise=False,
+        )["LATENT"]
+    else:
+        sampler = samplers.ksampler("euler", {"s_churn": 3.0})
+        sigmas = torch.tensor([1.0, 0.5, 0.0])
+        if kind == "custom":
+            actual = custom_sampling.SamplerCustom.execute(
+                **options, add_noise=True, noise_seed=918, sampler=sampler, sigmas=sigmas
+            )["output"]
+        else:
+            guider = samplers.CFGGuider(model)
+            guider.set_conds(_conditioning(), _conditioning())
+            guider.set_cfg(1.0)
+            actual = custom_sampling.SamplerCustomAdvanced.execute(
+                noise=RandomNoise.execute(noise_seed=918)["NOISE"],
+                guider=guider,
+                sampler=sampler,
+                sigmas=sigmas,
+                latent_image=latent,
+            )["output"]
+    assert torch.equal(torch.get_rng_state(), before)
+    monkeypatch.setattr(samplers, "sampler_object", factory)
+
+    stream = torch.Generator().manual_seed(918)
+    if indices is None:
+        noise = torch.randn(source.shape, generator=stream)
+    else:
+        draws = [torch.randn((1, 1, 2, 3), generator=stream) for _ in range(max(indices) + 1)]
+        noise = torch.cat([draws[index] for index in indices])
+    expected = source + noise
+    gamma = 2**0.5 - 1
+    for sigma, following in ((1.0, 0.5), (0.5, 0.0)):
+        raised = sigma * (1 + gamma)
+        expected += torch.randn(expected.shape, generator=stream) * (raised**2 - sigma**2) ** 0.5
+        derivative = (expected - expected * 0.25) / raised
+        expected += derivative * (following - raised)
+    torch.testing.assert_close(actual["samples"], expected, rtol=1e-5, atol=1e-6)
+
+
 @pytest.mark.parametrize("denoise,seed", ((1.0, 0), (0.5, 2**64 - 1), (0.0, 739)))
 def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preservation(
     denoise: float, seed: int
