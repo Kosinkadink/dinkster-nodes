@@ -156,6 +156,12 @@ def apply_model_preferences(
     prefer = getattr(model, "with_execution_preferences", None)
     if callable(prefer):
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    from .sequence_routing import apply_sequence, check_sequence_conflict
+
+    if strategy not in (None, "auto") or attention is not None or max_gpus is not None:
+        check_sequence_conflict(model)
+    if strategy in ("sequence", "ring", "ring_fp8"):
+        return apply_sequence(model, strategy, max_gpus=max_gpus, attention=attention)
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
