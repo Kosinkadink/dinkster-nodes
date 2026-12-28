@@ -172,14 +172,7 @@ class ModelPatchLoader(Node):
                 state_dict, metadata, device=offload_device, dtype=dtype, operations=ops.manual_cast
             )
         elif "controlnet_blocks.0.y_rms.weight" in state_dict:
-            patch_model = importlib.import_module(
-                "dinkster_inference.ldm.qwen_image.diffsynth"
-            ).QwenImageBlockWiseControlNet(
-                additional_in_dim=state_dict["img_in.weight"].shape[1] - 64,
-                device=offload_device,
-                dtype=dtype,
-                operations=ops.manual_cast,
-            )
+            raise ValueError("Load Qwen DiffSynth checkpoints with Load ControlNet Model")
         elif "feature_embedder.mid_layer_norm.bias" in state_dict:
             state_dict = utils.state_dict_prefix_replace(
                 state_dict, {"feature_embedder.": ""}, filter_keys=True

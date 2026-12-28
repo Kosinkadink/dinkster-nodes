@@ -63,85 +63,6 @@ def _in_sigma_range(options: Mapping[str, Any], sigma_range: tuple[float, float]
     return sigma_range[1] <= sigma <= sigma_range[0]
 
 
-class DiffSynthCnetPatch:
-    def __init__(
-        self,
-        model_patch: Any,
-        vae: Any,
-        image: Any,
-        strength: float,
-        mask: Any = None,
-        sigma_range: tuple[float, float] = (float("inf"), 0.0),
-    ) -> None:
-        self._device_type = _modules()[0].device
-        self.model_patch = model_patch
-        self.vae = vae
-        self.image = image
-        self.strength = strength
-        self.mask = mask
-        self.sigma_range = sigma_range
-        self.encoded_image = model_patch.model.process_input_latent_image(
-            self.encode_latent_cond(image)
-        )
-        self.encoded_image_size = (image.shape[1], image.shape[2])
-
-    def encode_latent_cond(self, image: Any) -> Any:
-        torch, utils, *_ = _modules()
-        latent = self.vae.encode(image)
-        if self.model_patch.model.additional_in_dim <= 0:
-            return latent
-        if self.mask is None:
-            mask = torch.ones_like(latent)[:, : self.model_patch.model.additional_in_dim // 4]
-        else:
-            mask = utils.common_upscale(
-                self.mask.mean(dim=1, keepdim=True),
-                latent.shape[-1],
-                latent.shape[-2],
-                "bilinear",
-                "none",
-            )
-        return torch.cat((latent, mask), dim=1)
-
-    def __call__(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        if not _in_sigma_range(kwargs["transformer_options"], self.sigma_range):
-            return kwargs
-        _, utils, _, management, *_ = _modules()
-        x, image, block = kwargs["x"], kwargs["img"], kwargs["block_index"]
-        compression = self.vae.spacial_compression_encode()
-        if self.encoded_image is None or self.encoded_image_size != (
-            x.shape[-2] * compression,
-            x.shape[-1] * compression,
-        ):
-            scaled = utils.common_upscale(
-                self.image.movedim(-1, 1),
-                x.shape[-1] * compression,
-                x.shape[-2] * compression,
-                "area",
-                "center",
-            )
-            loaded = management.loaded_models(only_currently_used=True)
-            self.encoded_image = self.model_patch.model.process_input_latent_image(
-                self.encode_latent_cond(scaled.movedim(1, -1))
-            )
-            self.encoded_image_size = (scaled.shape[-2], scaled.shape[-1])
-            management.load_models_gpu(loaded)
-        image[:, : self.encoded_image.shape[1]] += (
-            self.model_patch.model.control_block(
-                image[:, : self.encoded_image.shape[1]], self.encoded_image.to(image.dtype), block
-            )
-            * self.strength
-        )
-        return kwargs
-
-    def to(self, device_or_dtype: Any) -> DiffSynthCnetPatch:
-        if isinstance(device_or_dtype, self._device_type):
-            self.encoded_image = self.encoded_image.to(device_or_dtype)
-        return self
-
-    def models(self) -> list[Any]:
-        return [self.model_patch]
-
-
 class ZImageControlPatch:
     def __init__(
         self,
@@ -597,7 +518,7 @@ class QwenImageDiffsynthControlnet(Node):
             patched.set_model_noise_refiner_patch(patch)
             patched.set_model_double_block_patch(patch)
         else:
-            patched.set_model_double_block_patch(
-                DiffSynthCnetPatch(model_patch, vae, image, strength, mask, sigma_range)
+            raise ValueError(
+                "Use Load ControlNet Model and Apply ControlNet for Qwen DiffSynth checkpoints"
             )
         return cls.outputs(MODEL=patched)

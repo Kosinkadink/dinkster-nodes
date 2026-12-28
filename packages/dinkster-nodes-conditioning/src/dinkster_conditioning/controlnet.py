@@ -8,17 +8,22 @@ from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
+    CORE_BOOLEAN,
     CORE_COMBO,
     CORE_FLOAT,
     MASK_TYPE,
     ComboOption,
     ComboWidget,
+    Group,
     Input,
     MappingSource,
+    Members,
     Node,
     NodeSchema,
+    Numbered,
     NumberWidget,
     Output,
+    Record,
     ReplacementCase,
     ReplacementMigration,
     ReplacementPredicate,
@@ -88,6 +93,54 @@ class ControlNetApplyAdvanced(Node):
                     _strength(),
                     *_range(),
                     Input("vae", _VAE, required=False),
+                    Input(
+                        "source_mask",
+                        TypeExpr.concrete(MASK_TYPE),
+                        required=False,
+                        tooltip=(
+                            "Checkpoint source channels, not an effect mask. "
+                            "Used by Qwen DiffSynth."
+                        ),
+                    ),
+                    Section(
+                        "advanced",
+                        label="Advanced",
+                        collapsed=True,
+                        rows=(
+                            Group(
+                                "keyframes",
+                                keys=Numbered("keyframe_", start=0),
+                                grows="button",
+                                min_members=0,
+                                reorderable=True,
+                                tooltip=(
+                                    "Stepwise schedule. Empty keeps fixed strength; "
+                                    "starts include their exact boundary."
+                                ),
+                                member=(
+                                    _range()[0],
+                                    _strength(),
+                                    Input(
+                                        "inherit_missing",
+                                        TypeExpr.concrete(CORE_BOOLEAN),
+                                        default=True,
+                                    ),
+                                    *(
+                                        Input(
+                                            stream,
+                                            TypeExpr.list_of(TypeExpr.concrete(CORE_FLOAT)),
+                                            required=False,
+                                            tooltip=(
+                                                "Weights in emitted stream order. "
+                                                "Qwen uses input blocks in forward order."
+                                            ),
+                                        )
+                                        for stream in ("input", "middle", "output")
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
                     Output("positive", _CONDITIONING),
                     Output("negative", _CONDITIONING),
                 ),
@@ -124,11 +177,29 @@ class ControlNetApplyAdvanced(Node):
         end_percent: float = 1.0,
         vae: Any = None,
         extra_concat: list[Any] | None = None,
+        source_mask: object | None = None,
+        keyframes: Members[Record] = Members[Record](),
     ) -> Mapping[str, object]:
         if strength == 0:
             return cls.outputs(positive=positive, negative=negative)
         hint: Any = materialize_image(image)
         hint = hint.movedim(-1, 1)
+        schedule = None
+        if keyframes:
+            controlnet = importlib.import_module("dinkster_inference.controlnet")
+            schedule = [
+                controlnet.ControlKeyframe(
+                    frame["start_percent"],
+                    frame["strength"],
+                    {
+                        stream: tuple(frame[stream])
+                        for stream in ("input", "middle", "output")
+                        if frame.get(stream)
+                    },
+                    frame.get("inherit_missing", True),
+                )
+                for frame in keyframes
+            ]
         controls: dict[Any, Any] = {}
         outputs: list[list[list[Any]]] = []
         for conditioning in (positive, negative):
@@ -145,6 +216,15 @@ class ControlNetApplyAdvanced(Node):
                         vae=vae,
                         extra_concat=[] if extra_concat is None else extra_concat,
                     )
+                    if source_mask is not None:
+                        setter = getattr(control, "set_source_mask", None)
+                        if setter is None:
+                            raise ValueError(
+                                "This ControlNet does not accept checkpoint source masks"
+                            )
+                        setter(materialize_image(source_mask))
+                    if schedule is not None:
+                        control.set_keyframes(schedule)
                     control.set_previous_controlnet(previous)
                     controls[previous] = control
                 result.append(
