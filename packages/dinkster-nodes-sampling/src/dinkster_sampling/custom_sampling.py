@@ -70,11 +70,13 @@ def _outputs(
     samples: object,
     x0_output: Mapping[str, object] | None,
     seed: object,
+    sigmas: Any,
 ) -> Mapping[str, object]:
     output = dict(latent)
     sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
-    record_noise_seed(output, seed)
+    # A schedule of fewer than two sigmas has no step to run.
+    record_noise_seed(output, seed, stepped=sigmas.shape[-1] > 1)
     if x0_output is None:
         return {"output": output}
     if "x0" not in x0_output:
@@ -171,6 +173,7 @@ class SamplerCustom(Node):
             if add_noise
             else sample.prepare_empty_noise(samples)
         )
+        schedule: Any = materialize_latent(sigmas)
         x0_output: dict[str, object] = {}
         with sampling_callback(x0_output) as callback:
             sampled = sample.sample_custom(
@@ -178,7 +181,7 @@ class SamplerCustom(Node):
                 noise,
                 cfg,
                 sampler,
-                materialize_latent(sigmas),
+                schedule,
                 positive,
                 negative,
                 samples,
@@ -188,7 +191,7 @@ class SamplerCustom(Node):
                 seed=noise_seed,
             )
         return cls.outputs(
-            **_outputs(model, latent, public_samples, sampled, x0_output, noise_seed)
+            **_outputs(model, latent, public_samples, sampled, x0_output, noise_seed, schedule)
         )
 
 
@@ -218,6 +221,7 @@ class SamplerCustomAdvanced(Node):
         latent, public_samples, samples, noise_mask = _prepare_latent(
             guider.model_patcher, latent_image
         )
+        schedule: Any = materialize_latent(sigmas)
         needed = needed_outputs()
         x0_output: dict[str, object] | None = (
             {} if needed is None or "denoised_output" in needed else None
@@ -227,7 +231,7 @@ class SamplerCustomAdvanced(Node):
                 to_runtime(noise.generate_noise(latent)),
                 samples,
                 sampler,
-                materialize_latent(sigmas),
+                schedule,
                 denoise_mask=noise_mask,
                 callback=callback,
                 disable_pbar=True,
@@ -236,5 +240,13 @@ class SamplerCustomAdvanced(Node):
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())
         return cls.outputs(
-            **_outputs(guider.model_patcher, latent, public_samples, sampled, x0_output, noise.seed)
+            **_outputs(
+                guider.model_patcher,
+                latent,
+                public_samples,
+                sampled,
+                x0_output,
+                noise.seed,
+                schedule,
+            )
         )

@@ -144,6 +144,21 @@ def test_advanced_sampling_marks_its_results_only_with_a_seed_it_knows(seed: obj
             assert "sampling_noise_seed" not in results[name]
     assert source["sampling_noise_seed"] == 91 and set(source) == {"samples", "sampling_noise_seed"}
 
+    # A schedule without a step is no sampling: the latent stays marked, or unmarked, as it came.
+    for sigmas in ([], [1.0]):
+        for earlier in ({"sampling_noise_seed": 91}, {}):
+            results = custom_sampling.SamplerCustomAdvanced.execute(
+                noise=Noise(),
+                guider=guider,
+                sampler=samplers.ksampler("euler"),
+                sigmas=torch.tensor(sigmas),
+                latent_image={"samples": source["samples"], **earlier},
+            )
+            for name in ("output", "denoised_output"):
+                seen = results[name]
+                assert ("sampling_noise_seed" in seen) == bool(earlier)
+                assert seen.get("sampling_noise_seed") == earlier.get("sampling_noise_seed")
+
 
 @pytest.mark.parametrize(
     "mode,in_process",

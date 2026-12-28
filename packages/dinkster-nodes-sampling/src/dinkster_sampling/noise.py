@@ -68,13 +68,16 @@ class _EmptyNoise:
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
 
 
-def record_noise_seed(latent: dict[str, object], seed: object) -> None:
+def record_noise_seed(latent: dict[str, object], seed: object, *, stepped: bool) -> None:
     """Mark a sampled latent with the noise seed its sampling ran with.
 
     Decoders that draw noise read the mark, so decoding a sampled latent repeats with its
     sampling. Anything but an integer of the seed range means the seed is not known, and the
     mark is removed: one copied from the sampling's input belongs to an earlier sampling.
+    A sampling that ran no step leaves the latent as its input had it, marked or not.
     """
+    if not stepped:
+        return
     if type(seed) is int and 0 <= seed <= _MAX_SEED:
         latent["sampling_noise_seed"] = seed
     else:
