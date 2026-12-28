@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from dinkster_api.v1 import initialize_inference_process
-from dinkster_models.device_routing import ExecutionPreferences, apply_model_preferences
+from dinkster_models.device_routing import ExecutionPreferences
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_sampling.cfg_guiders import BasicGuider
 from torch import nn
@@ -21,7 +21,7 @@ def test_sequence_policy():
     with pytest.raises(ValueError, match="FP8"):
         execute(model=model, strategy="ring", allow_approximate=True, transfer="fp8")
     with pytest.raises(ValueError, match="loader"):
-        execute(model=model, strategy="sequence")
+        execute(model=model, strategy="sequence", policy="require")
     native = SimpleNamespace(with_execution_preferences=lambda **kwargs: kwargs)
     assert execute(
         model=native,
@@ -94,7 +94,7 @@ def tiny_model(h3):
 @pytest.mark.parametrize("strategy", ["sequence", "ring"])
 @pytest.mark.parametrize("ck", [False, True], ids=["bf16", "ck"])
 @torch.inference_mode()
-def test_sequence_retry(monkeypatch, h3, strategy, ck):
+def test_sequence_retry(monkeypatch, caplog, h3, strategy, ck):
     initialize_inference_process()
     pytest.importorskip("dinkster_inference.ldm.modules.sequence_split")
     from dinkster_inference import model_management, sampler_helpers, samplers
@@ -129,6 +129,11 @@ def test_sequence_retry(monkeypatch, h3, strategy, ck):
     base.cached_patcher_init = (load, ())
     execute = ExecutionPreferences.execute
     assert execute(model=base, strategy=strategy, gpu_count="limit", max_gpus=1)["MODEL"] is base
+    assert "keeping existing execution" in caplog.text
+    with pytest.raises(ValueError, match="peer"):
+        execute(model=base, strategy=strategy, gpu_count="limit", max_gpus=1, policy="require")
+    with pytest.raises(ValueError, match="exactly 3"):
+        execute(model=base, strategy=strategy, gpu_count="exact", max_gpus=3)
     scheduled = ModelAttentionBackend.execute(model=base, attention="pytorch")["MODEL"]
     with pytest.raises(ValueError, match="schedule"):
         execute(model=scheduled, strategy=strategy)
@@ -163,14 +168,15 @@ def test_sequence_retry(monkeypatch, h3, strategy, ck):
     routed = execute(
         model=base,
         strategy=strategy,
-        gpu_count="limit" if ck else "auto",
+        gpu_count="exact" if ck else "auto",
+        policy="require" if ck else "prefer",
         allow_approximate=ck,
         attention="comfy_kitchen_int8",
     )["MODEL"]
     with pytest.raises(ValueError, match="cannot combine"):
         ModelAttentionBackend.execute(model=routed, attention="pytorch")
     with pytest.raises(ValueError, match="cannot combine"):
-        apply_model_preferences(routed.clone(), strategy="weights")
+        execute(model=routed.clone(), strategy="weights")
     assert not base.get_additional_models_with_key("multigpu")
     refiner = []
 
@@ -217,3 +223,49 @@ def test_sequence_retry(monkeypatch, h3, strategy, ck):
         assert len(refiner) == (2 if h3 else 0)
     finally:
         pool.shutdown()
+
+
+@pytest.mark.parametrize("h3", [True, False], ids=["h3", "flux"])
+@pytest.mark.parametrize("strategy", ["sequence", "ring"])
+def test_sequence_and_automatic_placement_exclude_each_other(monkeypatch, h3, strategy):
+    initialize_inference_process()
+    pytest.importorskip("dinkster_inference.ldm.modules.sequence_split")
+    pytest.importorskip("dinkster_inference.block_placement")
+    from dinkster_inference import model_management, multigpu
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_inference.patcher_extension import WrappersMP
+
+    # Logical devices only. The CPU fixture never loads weights onto them.
+    devices = [torch.device("cuda:1"), torch.device("cuda:0")]
+    monkeypatch.setattr(model_management, "get_all_torch_devices", lambda **kwargs: devices)
+    monkeypatch.setitem(
+        sys.modules,
+        "dinkster_kitchen",
+        SimpleNamespace(attend_bf16=torch.add, ring_partial_bf16=torch.add, ring_update=torch.add),
+    )
+
+    class Dynamic(ModelPatcher):
+        def is_dynamic(self):
+            return True
+
+    def load():
+        root = nn.Module()
+        root.diffusion_model = tiny_model(h3)[0]
+        model = Dynamic(root, devices[0], torch.device("cpu"))
+        model.cached_patcher_init = (load, ())
+        return model
+
+    execute = ExecutionPreferences.execute
+    placed = execute(model=load(), strategy="weights")["MODEL"].clone()
+    assert placed.get_wrappers(WrappersMP.PREPARE_SAMPLING, "block_placement")
+    assert not placed.object_patches
+    split = execute(model=load(), strategy=strategy, policy="require")["MODEL"].clone()
+    monkeypatch.setattr(
+        multigpu,
+        "create_multigpu_deepclones",
+        lambda *a, **kw: pytest.fail("stacking created replicas"),
+    )
+    with pytest.raises(ValueError, match="cannot combine"):
+        execute(model=placed, strategy=strategy)
+    with pytest.raises(ValueError, match="cannot combine"):
+        execute(model=split, strategy="weights")

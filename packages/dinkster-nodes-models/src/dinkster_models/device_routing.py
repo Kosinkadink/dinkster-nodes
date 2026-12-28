@@ -160,8 +160,24 @@ def apply_model_preferences(
 
     if strategy not in (None, "auto") or attention is not None or max_gpus is not None:
         check_sequence_conflict(model)
-    if strategy in ("sequence", "ring", "ring_fp8"):
-        return apply_sequence(model, strategy, max_gpus=max_gpus, attention=attention)
+    request = strategy or "auto"
+    exact = None
+    if request.startswith("exact:"):
+        _, count, request = request.split(":", 2)
+        exact = int(count)
+    required = request.startswith("require:")
+    request = request.removeprefix("require:")
+    if request in ("sequence", "ring", "ring_fp8"):
+        return apply_sequence(
+            model, request, max_gpus=max_gpus, attention=attention, exact=exact, required=required
+        )
+    if request == "weights" or request.startswith("weights:"):
+        from .weight_routing import apply_weights
+
+        model = apply_weights(model, request, max_gpus=max_gpus, exact=exact, required=required)
+        if attention is None:
+            return model
+        max_gpus, strategy = None, None
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -424,7 +440,15 @@ class ExecutionPreferences(Node):
             strategy = "weights:" + ",".join(parts)
         if strategy == "ring" and allow_approximate and transfer == "fp8":
             strategy = "ring_fp8"
-        limit, strategy = _strategy_request(model, strategy, policy, gpu_count, max_gpus)
+        limit, strategy = _strategy_request(
+            model,
+            strategy,
+            policy,
+            gpu_count,
+            max_gpus,
+            enforced_by_handler=strategy in ("sequence", "ring", "ring_fp8", "weights")
+            or strategy.startswith("weights:"),
+        )
         if not device_hints_enabled():
             logging.info("Execution preferences are disabled; keeping this branch unchanged.")
             return cls.outputs(MODEL=model)
