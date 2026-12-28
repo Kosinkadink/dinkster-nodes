@@ -27,7 +27,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 
-from .trellis import flatten_sparse_samples
+from .trellis import flatten_sparse_samples, trellis_vae_execution
 
 
 class Trellis2ShapeStage(Node):
@@ -137,8 +137,8 @@ class VaeDecodeShapeTrellis(Node):
         return with_identity_replacement(schema, "VaeDecodeShapeTrellis")
 
     @classmethod
+    @trellis_vae_execution
     def execute(cls, *, samples: object, vae: Any) -> Mapping[str, object]:
-        initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
         formats = importlib.import_module("dinkster_inference.latent_formats")

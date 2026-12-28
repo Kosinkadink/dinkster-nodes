@@ -17,10 +17,11 @@ from dinkster_api.v1 import (
     NodeSchema,
     Output,
     TypeExpr,
-    initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+
+from .trellis import trellis_vae_execution
 
 
 class VaeDecodeStructureTrellis2(Node):
@@ -46,8 +47,8 @@ class VaeDecodeStructureTrellis2(Node):
         return with_identity_replacement(schema, "VaeDecodeStructureTrellis2")
 
     @classmethod
+    @trellis_vae_execution
     def execute(cls, *, samples: object, vae: Any, resolution: str = "32") -> Mapping[str, object]:
-        initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
         target = int(resolution)

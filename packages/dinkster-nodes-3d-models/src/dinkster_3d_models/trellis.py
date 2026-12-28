@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import importlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import wraps
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -23,6 +24,20 @@ from dinkster_api.v1 import (
     materialize_shape_subdivides,
     with_identity_replacement,
 )
+
+
+def trellis_vae_execution[**P, R](execute: Callable[P, R]) -> Callable[P, R]:
+    """Direct Trellis forwards bypass the VAE's public decode entry points."""
+
+    @wraps(execute)
+    def guarded(*args: P.args, **inputs: P.kwargs) -> R:
+        initialize_inference_process()
+        reservations = importlib.import_module("dinkster_inference.memory_reservations")
+        vae = cast(Any, inputs["vae"])
+        with reservations.job(), reservations.executing([vae.patcher]):
+            return execute(*args, **inputs)
+
+    return guarded
 
 
 def _coord_layout(coords: Any) -> tuple[int, Any, int]:
@@ -173,8 +188,8 @@ class VaeDecodeTextureTrellis(Node):
         return with_identity_replacement(schema, "VaeDecodeTextureTrellis")
 
     @classmethod
+    @trellis_vae_execution
     def execute(cls, *, samples: Any, vae: Any, shape_subdivides: Any) -> Mapping[str, object]:
-        initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
         sparse = importlib.import_module("dinkster_inference.ldm.trellis2.vae")

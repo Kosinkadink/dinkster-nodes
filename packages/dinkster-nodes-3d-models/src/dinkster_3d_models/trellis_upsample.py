@@ -17,10 +17,11 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     TypeExpr,
-    initialize_inference_process,
     materialize_latent,
     with_identity_replacement,
 )
+
+from .trellis import trellis_vae_execution
 
 
 class Trellis2UpsampleStage(Node):
@@ -60,6 +61,7 @@ class Trellis2UpsampleStage(Node):
         return with_identity_replacement(schema, "Trellis2UpsampleStage")
 
     @classmethod
+    @trellis_vae_execution
     def execute(
         cls,
         *,
@@ -69,7 +71,6 @@ class Trellis2UpsampleStage(Node):
         vae: Any,
         target_resolution: int = 1024,
     ) -> Mapping[str, object]:
-        initialize_inference_process()
         torch = importlib.import_module("torch")
         management = importlib.import_module("dinkster_inference.model_management")
         formats = importlib.import_module("dinkster_inference.latent_formats")
