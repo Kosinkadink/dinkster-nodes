@@ -26,6 +26,7 @@ from dinkster_pack_helpers.batch_resize import (
 from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 
 _IMAGES = TypeExpr.list_of(_IMAGE)
 
@@ -146,6 +147,7 @@ class RebatchLatents(Node):
         for latent in output_list:
             if latent["noise_mask"].mean() == 1.0:
                 del latent["noise_mask"]
+            merge_sampling_noise_seed(latent, latents)
         return cls.outputs(LATENT=output_list)
 
 

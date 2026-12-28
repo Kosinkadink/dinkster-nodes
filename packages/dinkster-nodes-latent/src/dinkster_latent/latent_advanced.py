@@ -29,6 +29,7 @@ from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 
 from .latent import float_input, replacement
 
@@ -207,6 +208,7 @@ class CombineLatents(Node):
                 blended = second
             combined = first * factor + blended * (1 - factor)
         result["samples"] = combined
+        merge_sampling_noise_seed(result, (samples1, samples2))
         return cls.outputs(LATENT=result)
 
 
@@ -240,6 +242,7 @@ class LatentConcat(Node):
             first, second = second, first
         axis = -1 if "x" in dim else -2 if "y" in dim else -3
         result["samples"] = torch.cat((first, second), dim=axis)
+        merge_sampling_noise_seed(result, (samples1, samples2))
         return cls.outputs(LATENT=result)
 
 
