@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_BOOLEAN,
@@ -89,7 +89,7 @@ class ControlNetApplyAdvanced(Node):
                     Input("positive", _CONDITIONING),
                     Input("negative", _CONDITIONING),
                     Input("control_net", _CONTROL_NET),
-                    Input("image", _IMAGE),
+                    Input("image", _IMAGE, required=False),
                     _strength(),
                     *_range(),
                     Input("vae", _VAE, required=False),
@@ -99,9 +99,10 @@ class ControlNetApplyAdvanced(Node):
                         required=False,
                         tooltip=(
                             "Checkpoint source channels, not an effect mask. "
-                            "Used by Qwen DiffSynth."
+                            "Used by Qwen DiffSynth and Z-Image inpaint checkpoints."
                         ),
                     ),
+                    Input("inpaint_image", _IMAGE, required=False),
                     Section(
                         "advanced",
                         label="Advanced",
@@ -171,19 +172,24 @@ class ControlNetApplyAdvanced(Node):
         positive: Sequence[Sequence[Any]],
         negative: Sequence[Sequence[Any]],
         control_net: Any,
-        image: object,
+        image: object | None = None,
         strength: float = 1.0,
         start_percent: float = 0.0,
         end_percent: float = 1.0,
         vae: Any = None,
         extra_concat: list[Any] | None = None,
         source_mask: object | None = None,
+        inpaint_image: object | None = None,
         keyframes: Members[Record] = Members[Record](),
     ) -> Mapping[str, object]:
         if strength == 0:
             return cls.outputs(positive=positive, negative=negative)
-        hint: Any = materialize_image(image)
-        hint = hint.movedim(-1, 1)
+        if image is None and inpaint_image is None:
+            raise ValueError("Apply ControlNet requires a guide image or a supported inpaint image")
+        hint: Any = None if image is None else materialize_image(image).movedim(-1, 1)
+        inpaint: Any = (
+            None if inpaint_image is None else materialize_image(inpaint_image).movedim(-1, 1)
+        )
         schedule = None
         if keyframes:
             controlnet = importlib.import_module("dinkster_inference.controlnet")
@@ -192,7 +198,7 @@ class ControlNetApplyAdvanced(Node):
                     frame["start_percent"],
                     frame["strength"],
                     {
-                        stream: tuple(frame[stream])
+                        stream: tuple(cast(Sequence[float], frame[stream]))
                         for stream in ("input", "middle", "output")
                         if frame.get(stream)
                     },
@@ -209,7 +215,13 @@ class ControlNetApplyAdvanced(Node):
                 if previous in controls:
                     control = controls[previous]
                 else:
-                    control = control_net.copy().set_cond_hint(
+                    control = control_net.copy()
+                    if inpaint is not None:
+                        setter = getattr(control, "set_inpaint_image", None)
+                        if setter is None:
+                            raise ValueError("This ControlNet does not accept inpaint images")
+                        setter(inpaint)
+                    control.set_cond_hint(
                         hint,
                         strength,
                         (start_percent, end_percent),

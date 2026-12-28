@@ -22,33 +22,6 @@ from dinkster_pack_helpers.declaration_types import ASSET as _ASSET
 from dinkster_pack_helpers.declaration_types import MODEL_PATCH as _MODEL_PATCH
 
 
-def _z_image_convert(state_dict: dict[str, Any], torch: Any) -> dict[str, Any]:
-    replacements = {
-        ".attention.to_out.0.bias": ".attention.out.bias",
-        ".attention.norm_k.weight": ".attention.k_norm.weight",
-        ".attention.norm_q.weight": ".attention.q_norm.weight",
-        ".attention.to_out.0.weight": ".attention.out.weight",
-    }
-    converted: dict[str, Any] = {}
-    qk: list[Any] = []
-    for key in sorted(state_dict):
-        value = state_dict[key]
-        output_key = key
-        if output_key.endswith(".attention.to_k.weight"):
-            qk = [value]
-            continue
-        if output_key.endswith(".attention.to_q.weight"):
-            qk = [value, *qk]
-            continue
-        if output_key.endswith(".attention.to_v.weight"):
-            value = torch.cat([*qk, value], dim=0)
-            output_key = output_key.replace(".attention.to_v.weight", ".attention.qkv.weight")
-        for source, target in replacements.items():
-            output_key = output_key.replace(source, target)
-        converted[output_key] = value
-    return converted
-
-
 def _siglip_multi_feat_projector(operations: Any) -> type[Any]:
     torch = importlib.import_module("torch")
     nn = importlib.import_module("torch.nn")
@@ -181,7 +154,9 @@ class ModelPatchLoader(Node):
                 device=offload_device, dtype=dtype
             )
         elif "control_all_x_embedder.2-1.weight" in state_dict:
-            state_dict = _z_image_convert(state_dict, torch)
+            state_dict = importlib.import_module(
+                "dinkster_inference.controlnet_patches"
+            ).convert_zimage_control(state_dict)
             config: dict[str, object] = {}
             if "control_layers.4.adaLN_modulation.0.weight" not in state_dict:
                 config.update(n_control_layers=3, additional_in_dim=17, refiner_control=True)

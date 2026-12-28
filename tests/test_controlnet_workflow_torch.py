@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import torch
 from dinkster_api.v1 import NodeSchema, Output, initialize_inference_process
 from dinkster_assets import LocalAssetLibrary
@@ -133,3 +134,72 @@ def test_discovered_qwen_controlnet_loads_applies_and_schedules_without_model_pa
         expected = activations.clone()
         expected[:, :4] += model.control_block(activations[:, :4], encoded, 0) * strength
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@torch.inference_mode()
+def test_zimage_asset_uses_shared_apply_and_validates_sources_before_forward(tmp_path):
+    initialize_inference_process()
+    from dinkster_inference import ops
+    from dinkster_inference.controlnet import ControlNet
+    from dinkster_inference.ldm.lumina.controlnet import ZImage_Control
+
+    class ZVAE(ImageVAE):
+        def encode(self, image):
+            return super().encode(image).squeeze(2)
+
+    standard = ControlNet(torch.nn.Identity(), load_device=torch.device("cpu"))
+    model = ZImage_Control(
+        dim=256,
+        n_heads=32,
+        n_kv_heads=32,
+        multiple_of=8,
+        ffn_dim_multiplier=1,
+        n_control_layers=3,
+        additional_in_dim=17,
+        refiner_control=True,
+        device="cpu",
+        dtype=torch.float32,
+        operations=ops.manual_cast,
+    )
+    generator = torch.Generator().manual_seed(2378)
+    for parameter in model.parameters():
+        parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.1)
+    save_file(model.state_dict(), tmp_path / "zimage.safetensors")
+    library = LocalAssetLibrary(tmp_path, namespace="controlnet")
+    library.scan()
+    loaded = ControlNetLoader.execute(
+        control_net_name=library.ref("controlnet/zimage.safetensors")
+    )["CONTROL_NET"]
+    image = torch.linspace(0, 1, 48).reshape(1, 4, 4, 3)
+    mask = torch.tensor([[[0.0, 1.0, 0.0, 1.0]]]).expand(1, 4, 4)
+    conditioning = [["text", {}]]
+    arguments = dict(
+        positive=conditioning,
+        negative=conditioning,
+        control_net=loaded,
+        inpaint_image=image,
+        source_mask=mask,
+        vae=ZVAE(),
+    )
+    result = ControlNetApplyAdvanced.execute(**arguments)
+    control = result["positive"][0][1]["control"]
+    assert control is result["negative"][0][1]["control"]
+    assert control.cond_hint_original is None and loaded.inpaint_image is None
+    torch.testing.assert_close(control.source_mask, mask)
+    control.pre_run(None, lambda p: 1 - p)
+    options = {}
+    control.get_control(torch.zeros(1, 16, 4, 4), torch.tensor([0.5]), {}, 1, options)
+    assert len(options["patches"]["double_block"]) == 1
+    for changes, match in (
+        ({"vae": None}, "VAE"),
+        ({"inpaint_image": None}, "guide image"),
+        ({"control_net": standard}, "inpaint images"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            ControlNetApplyAdvanced.execute(**{**arguments, **changes})
+    ordinary = ControlNetApplyAdvanced.execute(
+        positive=conditioning, negative=conditioning, control_net=standard, image=image
+    )
+    torch.testing.assert_close(
+        ordinary["positive"][0][1]["control"].cond_hint_original, image.movedim(-1, 1)
+    )

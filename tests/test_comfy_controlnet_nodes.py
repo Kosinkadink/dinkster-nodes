@@ -42,6 +42,7 @@ def test_controlnet_schemas_register_the_first_party_ids() -> None:
         "end_percent",
         "vae",
         "source_mask",
+        "inpaint_image",
     ]
     assert not schema.inputs[-1].required
     assert [(port.id, port.default) for port in schema.inputs[4:7]] == [
