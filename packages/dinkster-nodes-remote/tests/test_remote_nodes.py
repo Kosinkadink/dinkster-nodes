@@ -17,6 +17,8 @@ import numpy as np
 import pytest
 from aiohttp import web
 from dinkster_api.v1 import (
+    IMAGE_TYPE,
+    MASK_TYPE,
     AssetError,
     AssetRef,
     AssetVault,
@@ -27,8 +29,10 @@ from dinkster_api.v1 import (
     Output,
     Record,
     TypeExpr,
+    TypeRegistry,
     annotate_mask,
     digest_bytes,
+    encode_image_array,
     schema_signature,
     schema_to_wire,
 )
@@ -416,9 +420,13 @@ def test_native_references_preserve_pixels_and_refuse_batch_truncation(
             runtime = await asyncio.to_thread(
                 RemoteRuntime, config(gateway.base_url, tmp_path / "catalog.json")
             )
+            registry = TypeRegistry()
+            runtime.register_types(registry)
+            received_image = registry.spec(IMAGE_TYPE).decode(encode_image_array(pixels))
+            received_mask = registry.spec(MASK_TYPE).decode(encode_image_array(coverage))
             with use_produced_output_job("references", 1):
                 await runtime.invoke(
-                    runtime.snapshot.schemas[0], {"source": [pixels], "mask": coverage}
+                    runtime.snapshot.schemas[0], {"source": [received_image], "mask": received_mask}
                 )
                 submission = cast(dict[str, object], gateway.submissions[-1]["inputs"])
                 uploaded = dict(gateway.uploads)

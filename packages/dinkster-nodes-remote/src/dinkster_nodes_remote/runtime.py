@@ -40,6 +40,7 @@ from dinkster_api.v1 import (
     pack_logger,
     produced_output_scratch,
     register_asset_type,
+    register_media_types,
     render_image_png,
     render_mask_png,
     report_preview,
@@ -431,8 +432,10 @@ class RemoteRuntime:
         self._reload_pending = False
 
     def register_types(self, registry: TypeRegistry) -> None:
+        resolver = resolver_from_env()
+        register_media_types(registry, resolver=resolver)
         if ASSET_TYPE not in registry:
-            register_asset_type(registry, resolver_from_env())
+            register_asset_type(registry, resolver)
         for remote in self.snapshot.schemas:
             for expression in _type_expressions(remote.schema):
                 for atom in _asset_target_atoms(expression):
