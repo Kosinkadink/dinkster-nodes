@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: 9896e4908adbca5dde81ca684a86a8f39bc259b9
+          ref: 9835ba40a595c72dbce80f5f4a32778f84e747fe
           path: inference
       - uses: actions/checkout@v4
         with:
@@ -64,6 +64,9 @@ jobs:
               "-q", "../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py",
               "tests-unit/qwen_placement_test.py",
               "tests-unit/clip_execution_test.py",
+              "tests-unit/memory_reservations_test.py",
+              "tests-unit/block_placement_test.py",
+              "tests-unit/block_placement_reservations_test.py",
           ]))
           PY
       - name: Check inference lint and file classification

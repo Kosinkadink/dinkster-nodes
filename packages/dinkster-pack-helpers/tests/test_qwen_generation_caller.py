@@ -74,6 +74,7 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
         assert self.active
         assert [(span.first, span.last) for span in self.spans] == [(0, 1), (1, 3)]
         assert [str(device) for device in self.devices] == ["cpu:0", "cpu:1"]
+        assert self.head_device == self.embedding_device == self.devices[0]
         assert not self.replay_enabled
         return forward(self, *args, **kwargs)
 
@@ -215,6 +216,28 @@ def test_clone_intent_node_continuation_and_saved_state(clip, monkeypatch, tmp_p
     assert result["generated_text"] == first["generated_text"]
     assert "no adapter" in caplog.text
     assert isinstance(result["model_state"], ModelState)
+    assert not torch.cuda.is_initialized()
+
+
+@torch.inference_mode()
+def test_source_preflight_refuses_before_unload_and_prefer_falls_back(clip, monkeypatch, caplog):
+    tokens = clip.tokenize("hello")
+    expected = clip.generate(tokens, do_sample=False, max_length=3)
+    required = clip.with_execution_preferences(
+        devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="require:layer_ranges"
+    )
+    required.patcher.attachments["unsupported"] = object()
+
+    def unload(*args, **kwargs):
+        pytest.fail("an ineligible source was unloaded")
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(model_management, "unload_model_and_clones", unload)
+        with pytest.raises(PlacementRefused, match="unpatched read-only source"):
+            required.generate(tokens, do_sample=False, max_length=3)
+    preferred = required.with_execution_preferences(strategy="layer_ranges")
+    assert preferred.generate(tokens, do_sample=False, max_length=3) == expected
+    assert "unpatched read-only source" in caplog.text
     assert not torch.cuda.is_initialized()
 
 
