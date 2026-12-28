@@ -645,19 +645,22 @@ class SelectVAEDevice(Node):
             return cls.outputs(VAE=prefer(max_gpus=limit, strategy=request))
         if not device_hints_enabled() or not hasattr(vae, "clone"):
             return cls.outputs(VAE=vae)
-        routed = vae.clone()
+        routed: Any = vae.clone()
+        prefer = getattr(routed, "with_execution_preferences", None)
+        if callable(prefer):
+            routed = prefer(max_gpus=None, strategy="auto")
         management = _model_management()
         resolved = management.resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
             logging.info(
                 "Select VAE Device: requested device %r is not available; "
-                "passing through unchanged.",
+                "keeping the current device.",
                 device,
             )
             return cls.outputs(VAE=routed)
         if resolved is not None and getattr(resolved, "type", None) == "cpu":
             logging.info(
-                "Select VAE Device: CPU is not a supported choice, passing through unchanged."
+                "Select VAE Device: CPU is not a supported choice; keeping the current device."
             )
             return cls.outputs(VAE=routed)
         try:
@@ -668,7 +671,7 @@ class SelectVAEDevice(Node):
             )
         except RuntimeError as error:
             logging.warning(
-                "Select VAE Device: cannot retarget VAE, passing through unchanged. (%s)", error
+                "Select VAE Device: cannot retarget VAE; keeping the current device. (%s)", error
             )
             return cls.outputs(VAE=routed)
         routed.first_stage_model = routed.patcher.model

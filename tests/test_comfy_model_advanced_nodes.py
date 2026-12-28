@@ -145,6 +145,46 @@ def test_clip_device_selection_encodes_with_the_retargeted_model(monkeypatch) ->
     assert original.patcher.load_device == "gpu:0"
 
 
+@pytest.mark.parametrize("device", ["default", "gpu:2"])
+def test_vae_automatic_selection_clears_only_its_branch_split(monkeypatch, device) -> None:
+    def branch(strategy="auto", max_gpus=None):
+        patcher = SimpleNamespace(
+            model=SimpleNamespace(),
+            load_device="gpu:0",
+            offload_device="cpu",
+            deepclone_multigpu=lambda new_load_device: SimpleNamespace(
+                model=SimpleNamespace(), load_device=new_load_device, offload_device="cpu"
+            ),
+        )
+        value = SimpleNamespace(patcher=patcher, preferences=(strategy, max_gpus))
+        value.clone = lambda: branch(strategy, max_gpus)
+        value.with_execution_preferences = lambda **preferences: branch(
+            preferences["strategy"], preferences["max_gpus"]
+        )
+        return value
+
+    monkeypatch.setattr(
+        device_routing,
+        "_model_management",
+        lambda: SimpleNamespace(
+            resolve_gpu_device_option=lambda choice: None if choice == "default" else choice,
+            vae_offload_device=lambda: "cpu",
+        ),
+    )
+    original = branch()
+    split = device_routing.SelectVAEDevice.execute(
+        vae=original, strategy="batch", gpu_count="exact", max_gpus=3
+    )["VAE"]
+    automatic = device_routing.SelectVAEDevice.execute(vae=split, device=device)["VAE"]
+    assert isinstance(split, SimpleNamespace) and isinstance(automatic, SimpleNamespace)
+    assert automatic.preferences == ("auto", None)
+    assert automatic.device == ("gpu:0" if device == "default" else device)
+    assert split.preferences == ("batch", 3)
+    assert original.preferences == ("auto", None)
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    assert device_routing.SelectVAEDevice.execute(vae=split)["VAE"] is split
+
+
 @pytest.mark.parametrize(
     ("node", "port", "strategy"),
     [
