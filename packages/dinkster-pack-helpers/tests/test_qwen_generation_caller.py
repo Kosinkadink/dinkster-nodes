@@ -158,8 +158,7 @@ def test_pending_only_resume_has_no_padding_or_new_template(
         clip=clip,
         use_default_template=template,
         sampling_mode=(
-            Record("on", {"seed": 2374, "temperature": 0.7})
-            if sample else Record("off", {})
+            Record("on", {"seed": 2374, "temperature": 0.7}) if sample else Record("off", {})
         ),
     )
     expected = TextGenerateV2.execute(prompt="hello", max_length=9, **options)
@@ -167,7 +166,9 @@ def test_pending_only_resume_has_no_padding_or_new_template(
     chunks = []
     for index, count in enumerate((3, 2, 4)):
         result = TextGenerateV2.execute(
-            prompt="hello" if index == 0 else "", max_length=count, model_state=state,
+            prompt="hello" if index == 0 else "",
+            max_length=count,
+            model_state=state,
             **options,
         )
         chunks.extend(result["generated_text"].split(","))

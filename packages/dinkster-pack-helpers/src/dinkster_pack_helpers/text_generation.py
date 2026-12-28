@@ -312,8 +312,12 @@ def generate_prompt(
         and bool(state.metadata.get("pending"))
         and bool(state.tensors)
         and prompt == ""
-        and image is None and video is None and audio is None
-        and not image_batches and not video_batches and not audio_inputs
+        and image is None
+        and video is None
+        and audio is None
+        and not image_batches
+        and not video_batches
+        and not audio_inputs
     )
     tokens = clip.tokenize(
         prompt,
