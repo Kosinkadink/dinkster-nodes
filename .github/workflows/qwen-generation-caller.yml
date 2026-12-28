@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: fa3150e03e9281f651e04dc09b927f9456dec747
+          ref: 9896e4908adbca5dde81ca684a86a8f39bc259b9
           path: inference
       - uses: actions/checkout@v4
         with:
