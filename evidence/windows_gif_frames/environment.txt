@@ -1,0 +1,6 @@
+Windows-11-10.0.26300-SP0 python 3.14.10
+torch 2.15.0+cpu cuda devices 0
+dinkster 0.0.25
+dinkster-api 0.0.25
+av 18.1.1
+pillow 13.0.0

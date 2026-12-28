@@ -1,0 +1,9 @@
+Windows-11-10.0.26300-SP0 python 3.14.10 av 18.1.1 pillow 13.0.0
+Pillow frames 2 file bytes 158
+plain handle [0, 10]
+first bytes read, position set back [0, 10]
+descriptor mapped [0, 10]
+before the map: buffered position 0 descriptor position 158
+after the map: buffered position 0 descriptor position 0
+first bytes read, position set back, descriptor mapped [0, 10, 20, 30]
+the same on an unbuffered handle [0, 10]

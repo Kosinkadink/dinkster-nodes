@@ -1,0 +1,46 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_ test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels _
+
+tmp_path = WindowsPath('<temp>/pytest-of-kosin/pytest-1122/test_single_and_folder_loads_b0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000022937AF7E10>
+
+    def test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dinkster_image.ported import image_file_tools
+    
+        monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 6 * 1024**2)
+        for name in ("a.png", "b.png"):
+            Image.new("RGBA", (384, 216), (12, 34, 56, 77)).save(tmp_path / name)
+        table = _mount(tmp_path, monkeypatch)
+        single = LoadImage.execute(image=table.ref("mounts/images/a.png"))
+        listed = LoadImages.execute(place="mounts/images", limit=1)["load_as"]
+        batch = Record("batch", {})
+        grouped = LoadImages.execute(place="mounts/images", limit=1, load_as=batch)["load_as"]
+        for images, masks in (
+            (single["images"], single["mask"]),
+            (listed["images"][0], listed["masks"][0]),
+            (grouped["images"], grouped["masks"]),
+        ):
+            torch.testing.assert_close(images[0, -1, -1], torch.tensor([12, 34, 56, 77]) / 255)
+            assert masks[0, -1, -1].item() == pytest.approx(1 - 77 / 255)
+        with pytest.raises(ValueError, match="batch exceeds"):
+            LoadImages.execute(place="mounts/images", load_as=batch)
+    
+        monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 256 * 1024)
+        frames = [Image.new("RGB", (32, 16), (index * 7, 41, 97)) for index in range(24)]
+        for name, count in (("short.gif", 2), ("long.gif", 24)):
+            frames[0].save(tmp_path / name, save_all=True, append_images=frames[1:count], duration=100)
+        table.scan("images")
+        short = LoadImage.execute(image=table.ref("mounts/images/short.gif"))["images"]
+>       assert short.shape[:3] == (2, 16, 32)
+E       assert torch.Size([4, 16, 32]) == (2, 16, 32)
+E         
+E         At index 0 diff: 4 != 2
+E         Use -v to get more diff
+
+packages\dinkster-nodes-image\tests\test_image_files.py:349: AssertionError
+=========================== short test summary info ===========================
+FAILED packages/dinkster-nodes-image/tests/test_image_files.py::test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels
+1 failed in 3.23s
