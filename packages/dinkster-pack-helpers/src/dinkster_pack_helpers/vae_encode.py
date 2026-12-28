@@ -56,7 +56,9 @@ def encode_images(
     if getattr(vae, "encode_independent_images", False):
         part_size = getattr(vae, "encode_image_batch_size", 1)
         operation = (
-            IMAGE_ENCODING if part_size == 1 else IndependentImageOperation(part_size=part_size)
+            IMAGE_ENCODING
+            if part_size == 1
+            else IndependentImageOperation(part_size=part_size, merge_tail=True)
         )
         tensor = operation.run(pixels, encode)
     else:
