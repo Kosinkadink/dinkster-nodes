@@ -11,9 +11,9 @@ assert torch.Size([4, 16, 32]) == (2, 16, 32)
 
 `pytest_main_7c89f12b_windows.txt` is that run on main
 7c89f12bafcaab4bf8bca2dd79755fd7e3c50b27 (listed in `nodes_main_head.txt`), with the
-versions in `environment.txt`. The same test fails the same way on every branch cut
-from main, so it is a baseline failure on this host and not a result of a change under
-test. The hosted checks run this test on Linux, where it passes.
+versions in `environment.txt`. It fails the same way on `image-noise-seed-2374`, which
+does not touch the files involved, so it is a baseline failure on this host and not a
+result of that change. The hosted checks run this test on Linux, where it passes.
 
 ## Cause
 
@@ -48,10 +48,9 @@ map both are 0.
 
 ## What it affects
 
-Any GIF read through `open_video_container` from a buffered handle on Windows, as far
-as the file fits the handle's buffer after the first read. Load Image is the case the
-test covers. Whether larger GIFs, preview and video probing are affected was not
-checked. Setting the handle's position after the map, or scanning the frames before
+A GIF read through `open_video_container` from a buffered handle on Windows. Load
+Image is the case the test covers, with a file that fits the handle's buffer. GIFs
+larger than the buffer, preview and video probing were not checked. Setting the handle's position after the map, or scanning the frames before
 anything is read through the handle, would keep buffer and descriptor in agreement;
 neither was tried in the engine.
 
