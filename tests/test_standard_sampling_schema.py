@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
+
 
 def test_native_sampling_choices_match_the_installed_upstream_engine() -> None:
     result = subprocess.run(
@@ -29,7 +31,11 @@ for name, expected in (
     assert [option.value for option in spec.widget.options] == list(expected)
 """,
         ],
-        env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "DINKSTER_ACCELERATOR": "cpu"},
+        env={
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
+            "DINKSTER_ACCELERATOR": "cpu",
+        },
         capture_output=True,
         text=True,
         timeout=45,

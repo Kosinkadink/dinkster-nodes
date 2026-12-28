@@ -26,6 +26,7 @@ from dinkster_sampling.advanced_samplers import (
 )
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 def _sampler(node: type[Any], **inputs: Any) -> Any:
@@ -418,7 +419,7 @@ def test_advanced_samplers_cross_ordinary_manifest_hosts_twice_with_cache(
     async def scenario() -> None:
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": str(Path(__file__).parent),
             }

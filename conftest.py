@@ -6,7 +6,12 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tools.cpu_environment import check_cpu_environment
 from tools.pytest_file_shard import ALL_FILE_SHARDS_MARKER
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    check_cpu_environment()
 
 
 @pytest.fixture

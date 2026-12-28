@@ -26,6 +26,8 @@ from dinkster_minimax.context_windows import MiniMaxH3ContextWindows
 from dinkster_models.context_windows import ContextWindowsManual
 from dinkster_wan.context_windows import WanContextWindowsManual
 
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
+
 
 def _model_patcher() -> Any:
     initialize_inference_process()
@@ -217,7 +219,7 @@ def test_context_windows_execute_twice_with_separate_fixture_pack_in_both_hosts(
         source_root = root / "src"
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": os.pathsep.join((str(root), str(source_root))),
             }

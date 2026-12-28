@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 
-os.environ["CUDA_VISIBLE_DEVICES"] = ""
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
+
+os.environ["CUDA_VISIBLE_DEVICES"] = CPU_CUDA_VISIBLE_DEVICES
 os.environ["DINKSTER_ACCELERATOR"] = "cpu"
 
 import torch

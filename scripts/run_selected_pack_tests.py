@@ -44,6 +44,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 from scripts.build_official_packs import library_metadata, official_library
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 _PACK_DIRECTORIES = {
     load_manifest(path).name: path.parent.name
@@ -459,7 +460,7 @@ raise SystemExit(bool(errors))
             if key not in {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTEST_ADDOPTS"}
         }
         child_env["PYTHONDONTWRITEBYTECODE"] = "1"
-        child_env["CUDA_VISIBLE_DEVICES"] = ""
+        child_env["CUDA_VISIBLE_DEVICES"] = CPU_CUDA_VISIBLE_DEVICES
         child_env["DINKSTER_ACCELERATOR"] = "cpu"
         # Historical evidence is read from Git, never added to the import search path.
         child_env["DINKSTER_TEST_HISTORY_ROOT"] = str(root)
