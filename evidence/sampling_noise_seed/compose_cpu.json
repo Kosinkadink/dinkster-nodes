@@ -174,7 +174,214 @@
       "decode_ignores_stale_seed": true,
       "decodes_leave_global_stream": true,
       "field_absent": true,
-      "decodes_differ": true,
+      "decode_repeats": true,
+      "decode_starts_at_zero": true,
+      "ok": true
+    }
+  ],
+  "one_sigma_rows": [
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        7,
+        7
+      ],
+      "wanted_field": 7,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        41,
+        41
+      ],
+      "wanted_field": 41,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        7,
+        7
+      ],
+      "wanted_field": 7,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        41,
+        41
+      ],
+      "wanted_field": 41,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
       "ok": true
     }
   ]

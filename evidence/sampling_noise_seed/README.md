@@ -2,13 +2,13 @@
 
 The sampler nodes mark their sampled and denoised outputs with `sampling_noise_seed`, the
 seed the node gave the sampler (dinkster-nodes `sampling-noise-seed-provenance-2374`,
-a5be95d4511cf907e7e37a1c073fc5f9020b5f2d). The decode nodes read that field and seed the
+967558e2b5736d4165091e60593b7767a804b1e9). The decode nodes read that field and seed the
 decoder's noise from it (dinkster-nodes `work/2374-vae-decode-provenance`,
-8acb0360baeeef7c04a113be65890ad92722070e, by the owner of dinkster-inference PR 467).
+cfee2e5b42d1a61385b1dcc088ef8206f917d52b, by the owner of dinkster-inference PR 467).
 
-The two branches merge cleanly. `seed_provenance_compose.py` ran on that merged tree, on CPU
-on Windows with torch 2.15.0+cpu and no CUDA device visible. The merge was a throwaway
-worktree and is not pushed.
+The two branches merge cleanly (tree e2cd86a38b2c92659b901005a5cc13ebdb1c5bc6).
+`seed_provenance_compose.py` ran on that merged tree, on CPU on Windows with torch 2.15.0+cpu
+and no CUDA device visible. The merge was a throwaway worktree and is not pushed.
 
 ## What the run checks
 
@@ -23,18 +23,51 @@ the generator it is handed.
 | K Sampler (Advanced), `add_noise` disabled | 0, 2^64-1, 41 | same |
 | Sampler Custom, `denoised_output` | 0, 2^64-1, 41 | same |
 | Sampler Custom Advanced, Random Noise | 0, 2^64-1, 41 | same |
-| Sampler Custom Advanced, noise source with `seed = None` | none | field absent, two decodes differ, neither follows 91 |
+| Sampler Custom Advanced, noise source with `seed = None` | none | field absent, decode starts its stream at 0 and repeats, does not follow 91 |
 
-16 of 16 cases pass (`compose_cpu.json`, `all_ok: true`). In every case the source latent
-still carries 91 afterwards and the two decodes leave torch's global stream where it was.
+16 of 16 cases pass (`compose_cpu.json`, `rows`). In every case the source latent still
+carries 91 afterwards and the two decodes leave torch's global stream where it was.
 
 "Follows the seed" means the decoded tensor is bit-identical to
 `torch.rand(shape, generator=torch.Generator().manual_seed(seed))` in the decoder's layout.
 
+## One sigma
+
+A custom schedule of one sigma runs no step, but the library sampler still adds the initial
+noise scaled by that sigma. Sampler Custom and Sampler Custom Advanced are run with seeds 7
+and 41 over the latent marked 91, and both `output` and `denoised_output` are decoded.
+
+| Schedule | Noise | Samples differ between seeds 7 and 41 | Mark on the result | Decode follows |
+| --- | --- | --- | --- | --- |
+| `[1.0]` | enabled | yes | the seed of the run | the seed of the run |
+| `[1.0]` | disabled (`add_noise` off, Disable Noise) | no | 91, as it came | 91 |
+| `[0.0]` | enabled | no | 91, as it came | 91 |
+
+12 of 12 rows pass (`compose_cpu.json`, `one_sigma_rows`): the mark says a seed exactly when
+that seed reached the samples. The rule in the nodes does not compare samples; the script does,
+as its independent check.
+
+With the writer before this rule (0e6547ed9a457da0129c720cdb09a4e51e88671c, same reader and
+script) the four rows with `[1.0]` and noise fail: the samples differ between the seeds while
+both results carry 91 and decode from 91 (`compose_cpu_writer_0e6547ed.json`, 8 of 12).
+
+Why sigma 0 is exact: every `noise_scaling` in `dinkster_inference/model_sampling.py`
+(65e50087) multiplies the noise by the first sigma. The one other factor,
+`sqrt(1 + sigma^2)` under `max_denoise`, is chosen only when the first sigma is at or above
+the model's largest sigma.
+
+Where the rule still writes a seed that did not change the result:
+
+- a noise source of another pack that returns zeros (only the first-party Disable Noise source
+  is known to give none);
+- a sampler object of another pack that ignores the noise it is handed for one sigma;
+- the model types `IMG_TO_IMG_FLOW` and `IMG_TO_IMG_VELOCITY`, whose noise scaling returns the
+  latent. Their schedules with steps are marked the same way.
+
 ## What it does not check
 
 - The decoder is a stand-in, not the LTX video VAE or the Stable Audio 3 VAE, and the models
-  are the small CPU fixtures of the sampler tests.
+  are the small CPU fixtures of the sampler tests (noise scaling that adds sigma times the noise, latent format scale 3).
 - No GPU, no Rust runtime worker, no tiled decode or out-of-memory retry. The reader branch
   has its own tests for cache round trips and retries.
 - Transport of the field across a worker process and through the engine cache is checked by
@@ -45,4 +78,6 @@ still carries 91 afterwards and the two decodes leave torch's global stream wher
 - `seed_provenance_compose.py`: the script. It imports the model fixtures from
   `tests/first_party_runtime`, so that directory and the repository root go on `PYTHONPATH`
   with the `src` directories of the sampling, latent, LTX and helper packages of the merged tree.
-- `compose_cpu.json`: its output.
+- `compose_cpu.json`: its output on the merged tree.
+- `compose_cpu_writer_0e6547ed.json`: its output with the sampling package of 0e6547ed in
+  place of the merged tree's, everything else the same.

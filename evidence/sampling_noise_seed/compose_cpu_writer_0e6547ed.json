@@ -1,0 +1,388 @@
+{
+  "all_ok": false,
+  "rows": [
+    {
+      "node": "k_sampler",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_without_negative",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_without_negative",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_without_negative",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_advanced",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_advanced",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "k_sampler_advanced",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": 0,
+      "field": 0,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": 18446744073709551615,
+      "field": 18446744073709551615,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": 41,
+      "field": 41,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "decode_follows_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "seed": null,
+      "field": null,
+      "source_field_after": 91,
+      "decode_ignores_stale_seed": true,
+      "decodes_leave_global_stream": true,
+      "field_absent": true,
+      "decode_repeats": true,
+      "decode_starts_at_zero": true,
+      "ok": true
+    }
+  ],
+  "one_sigma_rows": [
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 7,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": false,
+      "decode_repeats": true,
+      "ok": false
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 41,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": false,
+      "decode_repeats": true,
+      "ok": false
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 7,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": false,
+      "decode_repeats": true,
+      "ok": false
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 41,
+      "seed_changes_samples": true,
+      "decode_follows_wanted_seed": false,
+      "decode_repeats": true,
+      "ok": false
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        1.0
+      ],
+      "noise": false,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 7,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    },
+    {
+      "node": "sampler_custom_advanced",
+      "sigmas": [
+        0.0
+      ],
+      "noise": true,
+      "seed": 41,
+      "fields": [
+        91,
+        91
+      ],
+      "wanted_field": 91,
+      "seed_changes_samples": false,
+      "decode_follows_wanted_seed": true,
+      "decode_repeats": true,
+      "ok": true
+    }
+  ]
+}
