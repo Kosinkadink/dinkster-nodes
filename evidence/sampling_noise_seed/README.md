@@ -51,10 +51,11 @@ With the writer before this rule (0e6547ed9a457da0129c720cdb09a4e51e88671c, same
 script) the four rows with `[1.0]` and noise fail: the samples differ between the seeds while
 both results carry 91 and decode from 91 (`compose_cpu_writer_0e6547ed.json`, 8 of 12).
 
-Why sigma 0 is exact: every `noise_scaling` in `dinkster_inference/model_sampling.py`
-(65e50087) multiplies the noise by the first sigma. The one other factor,
-`sqrt(1 + sigma^2)` under `max_denoise`, is chosen only when the first sigma is at or above
-the model's largest sigma.
+Why sigma 0 is exact: at a first sigma of 0 every `noise_scaling` in
+`dinkster_inference/model_sampling.py` (65e50087) returns the latent alone. Those that use the
+noise multiply it by the first sigma, and two return the latent whatever the sigma. The one
+other factor, `sqrt(1 + sigma^2)` under `max_denoise`, is chosen only when the first sigma is
+at or above the model's largest sigma.
 
 Where the rule still writes a seed that did not change the result:
 
@@ -63,6 +64,44 @@ Where the rule still writes a seed that did not change the result:
 - a sampler object of another pack that ignores the noise it is handed for one sigma;
 - the model types `IMG_TO_IMG_FLOW` and `IMG_TO_IMG_VELOCITY`, whose noise scaling returns the
   latent. Their schedules with steps are marked the same way.
+
+These three stay as they are. The mark records the seed a sampling ran with, not that the seed
+changed any value, and the nodes compare no tensors, keep no list of model types and assume
+nothing about sources of other packs. Schedules with steps are always marked, whatever the
+initial noise scaling does.
+
+### What the sampler hands back for one sigma
+
+The question was whether something the shared sampler already returns could tell a node that
+the initial noise went unused. Nothing does:
+
+- `CFGGuider.sample`, `sample` and `sample_custom` return the latent tensor and nothing else.
+- `KSAMPLER.sample` calls the callback from the sampler function's step loop, which runs
+  `len(sigmas) - 1` times: never for one sigma. The denoised output of the custom nodes is
+  then the output itself.
+- `noise_scaling` is called inside `KSAMPLER.sample` and its result is passed on as the
+  starting latent. Whether it read the noise is visible only by comparing tensors or by
+  knowing the model type.
+
+Read in dinkster-inference main fc85b262266f3ee95d6ef6309ab4977530e9ef5d (`samplers.py`,
+`model_sampling.py`, `sample.py`); the scaling classes and `KSAMPLER.sample` are the same
+text in the 0.1.19.dev6412 build the probe ran on.
+
+`one_sigma_shared_result/one_sigma_unused_noise_cpu.py` runs the shared guider and both custom
+nodes on the writer at 967558e2b5736d4165091e60593b7767a804b1e9 with each library noise scaling,
+schedules `[0.5]` and `[0.5, 0.25]`, seeds 7 and 41, over a latent marked 91
+(`shared_result_cpu.txt`, `shared_result_cpu.json`):
+
+| Noise scaling | Sigmas | Return type | Callback calls | Result differs between seeds | Mark |
+| --- | --- | --- | --- | --- | --- |
+| `EPS`, `CONST`, `COSMOS_RFLOW` | one | `Tensor` | 0 | yes | the seed of the run |
+| `IMG_TO_IMG_FLOW`, `IMG_TO_IMG_VELOCITY` | one | `Tensor` | 0 | no | the seed of the run |
+| `EPS`, `CONST`, `COSMOS_RFLOW` | two | `Tensor` | 1 | yes | the seed of the run |
+| `IMG_TO_IMG_FLOW`, `IMG_TO_IMG_VELOCITY` | two | `Tensor` | 1 | no | the seed of the run |
+
+For one sigma the rows of the two groups differ only in the tensor values. The comparison
+between seeds is the probe's; the nodes do not make it. The probe's model is the small CPU
+fixture with the library's scaling class in place, an Euler sampler and no real checkpoint.
 
 ## What it does not check
 
@@ -81,3 +120,6 @@ Where the rule still writes a seed that did not change the result:
 - `compose_cpu.json`: its output on the merged tree.
 - `compose_cpu_writer_0e6547ed.json`: its output with the sampling package of 0e6547ed in
   place of the merged tree's, everything else the same.
+- `one_sigma_shared_result/`: the probe of what the shared sampler returns for one sigma, and
+  its output. It defines its own model, so it needs only the sampling pack and the library
+  installed.

@@ -1,0 +1,660 @@
+{
+ "torch": "2.15.0+cpu",
+ "rows": [
+  {
+   "noise_scaling": "EPS",
+   "sigmas": [
+    0.5
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    0,
+    0
+   ],
+   "result_depends_on_seed": true,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "EPS",
+   "sigmas": [
+    0.5,
+    0.25
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    1,
+    1
+   ],
+   "result_depends_on_seed": true,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "CONST",
+   "sigmas": [
+    0.5
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    0,
+    0
+   ],
+   "result_depends_on_seed": true,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "CONST",
+   "sigmas": [
+    0.5,
+    0.25
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    1,
+    1
+   ],
+   "result_depends_on_seed": true,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "COSMOS_RFLOW",
+   "sigmas": [
+    0.5
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    0,
+    0
+   ],
+   "result_depends_on_seed": true,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "COSMOS_RFLOW",
+   "sigmas": [
+    0.5,
+    0.25
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    1,
+    1
+   ],
+   "result_depends_on_seed": true,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "IMG_TO_IMG_FLOW",
+   "sigmas": [
+    0.5
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    0,
+    0
+   ],
+   "result_depends_on_seed": false,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "IMG_TO_IMG_FLOW",
+   "sigmas": [
+    0.5,
+    0.25
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    1,
+    1
+   ],
+   "result_depends_on_seed": false,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "IMG_TO_IMG_VELOCITY",
+   "sigmas": [
+    0.5
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    0,
+    0
+   ],
+   "result_depends_on_seed": false,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": true,
+     "matches_shared": true
+    }
+   ]
+  },
+  {
+   "noise_scaling": "IMG_TO_IMG_VELOCITY",
+   "sigmas": [
+    0.5,
+    0.25
+   ],
+   "shared_return_types": [
+    "Tensor"
+   ],
+   "shared_callback_calls": [
+    1,
+    1
+   ],
+   "result_depends_on_seed": false,
+   "result_finite": true,
+   "node_marks": [
+    {
+     "node": "SamplerCustom",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 7,
+     "mark": 7,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustom",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    },
+    {
+     "node": "SamplerCustomAdvanced",
+     "seed": 41,
+     "mark": 41,
+     "output_keys": [
+      "downscale_ratio_spacial",
+      "downscale_ratio_temporal",
+      "sampling_noise_seed"
+     ],
+     "denoised_is_output": false,
+     "matches_shared": true
+    }
+   ]
+  }
+ ]
+}
