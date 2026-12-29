@@ -108,6 +108,77 @@ def test_sampler_custom_uses_actual_cpu_cfg_guider_and_sampler() -> None:
     torch.testing.assert_close(output["denoised_output"]["samples"], expected_masked)
 
 
+@pytest.mark.parametrize("uninspectable", (False, True))
+def test_advanced_sampling_preserves_guiders_without_generator_support(
+    uninspectable: bool,
+) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_sampling.noise import RandomNoise
+
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    patcher.model.current_patcher = patcher
+    inner = samplers.CFGGuider(patcher)
+    inner.set_conds([], [])
+
+    class Sample:
+        if uninspectable:
+            __signature__ = object()
+
+        def __call__(
+            self,
+            noise: Any,
+            latent: Any,
+            sampler: Any,
+            sigmas: Any,
+            *,
+            denoise_mask: Any,
+            callback: Any,
+            disable_pbar: bool,
+            seed: int,
+        ) -> Any:
+            return inner.sample(
+                noise,
+                latent,
+                sampler,
+                sigmas,
+                denoise_mask=denoise_mask,
+                callback=callback,
+                disable_pbar=disable_pbar,
+                seed=seed,
+            )
+
+    class Guider:
+        model_patcher = patcher
+        sample = Sample()
+
+    source = {"samples": torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]])}
+    noise = RandomNoise.execute(noise_seed=739)["NOISE"]
+    sampler = samplers.ksampler("euler", {"s_churn": 3.0})
+    sigmas = torch.tensor([1.0, 0.5, 0.0])
+    before = torch.get_rng_state()
+    actual = custom_sampling.SamplerCustomAdvanced.execute(
+        noise=noise,
+        guider=Guider(),
+        sampler=sampler,
+        sigmas=sigmas,
+        latent_image=source,
+    )["output"]
+    expected = inner.sample(
+        noise.generate_noise(source),
+        source["samples"],
+        sampler,
+        sigmas,
+        seed=739,
+        disable_pbar=True,
+    )
+    assert torch.equal(actual["samples"], expected)
+    assert torch.equal(torch.get_rng_state(), before)
+
+
 @pytest.mark.parametrize("seed", (0, 2**64 - 1, None, True))
 def test_advanced_sampling_marks_its_results_only_with_a_seed_it_knows(seed: object) -> None:
     from dinkster_api.v1 import initialize_inference_process

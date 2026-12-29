@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -243,7 +244,17 @@ class SamplerCustomAdvanced(Node):
         )
         generate = getattr(noise, "generate_noise_with_generator", None)
         noise_options = {}
-        if generate is None:
+        try:
+            accepted = inspect.signature(guider.sample).parameters.values()
+            accepts_generator = any(
+                p.name == "noise_generator"
+                and p.kind is not p.POSITIONAL_ONLY
+                or p.kind is p.VAR_KEYWORD
+                for p in accepted
+            )
+        except (TypeError, ValueError):
+            accepts_generator = False
+        if generate is None or not accepts_generator:
             noise_tensor = noise.generate_noise(latent)
         else:
             noise_tensor, noise_generator = generate(latent)
