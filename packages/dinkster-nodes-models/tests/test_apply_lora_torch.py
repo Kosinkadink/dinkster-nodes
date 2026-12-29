@@ -1,5 +1,6 @@
 """Apply LoRA with real adapter files, CPU predictions and a separate text encoder."""
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +35,21 @@ def test_connected_targets_without_model_hooks(monkeypatch: pytest.MonkeyPatch) 
     active = Record("1", {"strength_model": 1.0, "curve": Curve(((0.25, 1.0),), "step")})
     with pytest.raises(RuntimeError, match="dinkster-inference.*model_hooks"):
         ApplyLora.execute(model=target, loras=Members([active]))
+
+
+def test_model_schedule_without_strength_curve(monkeypatch: pytest.MonkeyPatch) -> None:
+    initialize_inference_process()
+    monkeypatch.setitem(sys.modules, "dinkster_inference.strength_curve", None)
+
+    def rows(*points: tuple[float, float]) -> Members[Record]:
+        return Members([Record("1", {"strength_model": 1.0, "curve": Curve(points, "step")})])
+
+    # No asset is available. Report the missing curve before resolving the file.
+    with pytest.raises(RuntimeError, match="Update dinkster-inference"):
+        ApplyLora.execute(model=object(), loras=rows((0.0, 1.0), (0.5, 0.0)))
+    # A schedule of ones needs no curve and goes on to resolve its file.
+    with pytest.raises(KeyError, match="lora_name"):
+        ApplyLora.execute(model=object(), loras=rows((0.0, 1.0), (1.0, 1.0)))
 
 
 @pytest.mark.parametrize("order", ["AB", "BA", "ABA"])

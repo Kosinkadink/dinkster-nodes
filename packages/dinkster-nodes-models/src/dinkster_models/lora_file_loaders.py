@@ -318,6 +318,21 @@ class ApplyLora(Node):
                     raise RuntimeError(
                         "Apply LoRA requires a dinkster-inference sampler with model_hooks support."
                     )
+            strength_curve: Any = None
+            # A schedule of ones is the model strength alone and needs no curve.
+            if model_gain and any(value != 1 for _, value in points):
+                try:
+                    strength_curve = importlib.import_module(
+                        "dinkster_inference.strength_curve"
+                    ).StrengthCurve
+                except ModuleNotFoundError as error:
+                    if error.name != "dinkster_inference.strength_curve":
+                        raise
+                    raise RuntimeError(
+                        "Apply LoRA model schedules require dinkster-inference with "
+                        "strength_curve support. Update dinkster-inference, or set every "
+                        "multiplier of the model schedule to 1."
+                    ) from None
             loaded = _load_weights(row["lora_name"], bypass=False)
             weights, metadata = loaded
             lora = importlib.import_module("dinkster_inference.lora")
@@ -336,11 +351,10 @@ class ApplyLora(Node):
                 hook = hooks.WeightHook(strength_model=model_gain, strength_clip=0.0)
                 hook.weights = patches
                 hook.need_weight_init = False
-                # Read at each model call's sigma, so a sampler that returns to a higher
-                # sigma gets that sigma's multiplier again.
-                hook.hook_keyframe = importlib.import_module(
-                    "dinkster_inference.strength_curve"
-                ).StrengthCurve(points)
+                if strength_curve is not None:
+                    # Read at each model call's sigma, so a sampler that returns to a higher
+                    # sigma gets that sigma's multiplier again.
+                    hook.hook_keyframe = strength_curve(points)
                 if group is None:
                     inherited = model.get_attachment("model_hooks")
                     group = inherited.clone() if inherited else hooks.HookGroup()
