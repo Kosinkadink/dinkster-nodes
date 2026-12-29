@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import math
 import os
+import re
 import socket
 import time
 import uuid
@@ -20,6 +21,8 @@ from urllib.parse import urlparse
 import httpx
 from dinkster_api.v1 import (
     ASSET_TYPE,
+    IMAGE_TYPE,
+    MASK_TYPE,
     MEBIBYTE,
     AssetError,
     AssetRef,
@@ -31,8 +34,15 @@ from dinkster_api.v1 import (
     TypeRegistry,
     current_execution_context,
     digest_bytes,
+    image_array_meta,
+    is_digest,
+    mask_array_meta,
     pack_logger,
+    produced_output_scratch,
     register_asset_type,
+    register_media_types,
+    render_image_png,
+    render_mask_png,
     report_preview,
     report_progress,
     resolver_from_env,
@@ -214,12 +224,13 @@ class RemoteConfig:
         )
 
     def auth_token(self, *, required: bool = True) -> str:
+        token = self.token
         token_file = self.token_file
         if self.run_token_directory is not None:
-            if not required:
-                return ""
             job_ref = getattr(current_execution_context(), "job_ref", None)
             if not isinstance(job_ref, str) or not job_ref:
+                if not required:
+                    return ""
                 raise GatewayError(
                     "unauthenticated", "client", False, "Remote nodes require a project-bound run."
                 )
@@ -227,23 +238,31 @@ class RemoteConfig:
         if token_file is not None:
             try:
                 token = token_file.read_text(encoding="utf-8").strip()
-            except OSError as exc:
-                if not required:
+            except (OSError, UnicodeError) as exc:
+                if not required and isinstance(exc, OSError):
                     return ""
                 raise GatewayError(
                     "unauthenticated",
                     "client",
                     False,
-                    f"The remote session token could not be read: {exc}",
-                ) from exc
-            if token or not required:
-                return token
+                    "The remote session token could not be read.",
+                ) from None
+            if not token and required:
+                raise GatewayError(
+                    "unauthenticated", "client", False, "The remote session token file is empty."
+                )
+        elif not token and required:
             raise GatewayError(
-                "unauthenticated", "client", False, "The remote session token file is empty."
+                "unauthenticated", "client", False, "No remote session token is set."
             )
-        if self.token or not required:
-            return self.token
-        raise GatewayError("unauthenticated", "client", False, "No remote session token is set.")
+        # RFC 6750 b64token allows opaque bearers, never structured credential documents.
+        if token and re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token) is None:
+            raise GatewayError(
+                "unauthenticated", "client", False, "The remote credential is not a bearer token."
+            )
+        if self.run_token_directory is not None and not required:
+            return ""
+        return token
 
 
 class GatewayError(RuntimeError):
@@ -413,8 +432,10 @@ class RemoteRuntime:
         self._reload_pending = False
 
     def register_types(self, registry: TypeRegistry) -> None:
+        resolver = resolver_from_env()
+        register_media_types(registry, resolver=resolver)
         if ASSET_TYPE not in registry:
-            register_asset_type(registry, resolver_from_env())
+            register_asset_type(registry, resolver)
         for remote in self.snapshot.schemas:
             for expression in _type_expressions(remote.schema):
                 for atom in _asset_target_atoms(expression):
@@ -451,6 +472,27 @@ class RemoteRuntime:
         if await self.catalog.refresh(conditional=False) is not None:
             self._force_reload.set()
 
+    def _partner_operation(self):
+        return getattr(current_execution_context(), "partner_operation", None)
+
+    async def _partner_call(
+        self,
+        operation: str,
+        document: Mapping[str, object],
+        payload: bytes = b"",
+    ) -> tuple[dict[str, object], bytes]:
+        callback = self._partner_operation()
+        if callback is None:
+            raise GatewayError("unauthenticated", "client", False, "No partner operation is bound.")
+        try:
+            return await callback(
+                operation, {"gateway": self.config.gateway_base, **document}, payload
+            )
+        except (RuntimeError, ValueError, TimeoutError):
+            raise GatewayError(
+                "policy_denied", "engine", False, "The engine refused this partner operation."
+            ) from None
+
     async def _request(
         self,
         client: httpx.AsyncClient,
@@ -463,6 +505,15 @@ class RemoteRuntime:
         extra_headers: Mapping[str, str] | None = None,
         accepted: Sequence[int] = (200,),
     ) -> httpx.Response:
+        if self._partner_operation() is not None:
+            base = f"{self.config.gateway_base}/v1/jobs"
+            if method == "POST" and url == base and json_body is not None:
+                result, _ = await self._partner_call("submit", {"submission": dict(json_body)})
+            elif method == "GET" and url.startswith(base + "/"):
+                result, _ = await self._partner_call("poll", {"jobId": url[len(base) + 1 :]})
+            else:
+                raise GatewayError("policy_denied", "client", False, "Unsupported partner request.")
+            return httpx.Response(200, json=result)
         authentication_retried = False
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
@@ -533,6 +584,28 @@ class RemoteRuntime:
     async def _upload_asset(
         self, client: httpx.AsyncClient, token: Callable[[], str], asset: AssetRef
     ) -> None:
+        if self._partner_operation() is not None:
+            offset = 0
+            async for chunk in self._asset_content(asset):
+                await self._partner_call(
+                    "upload",
+                    {
+                        "digest": asset.digest,
+                        "offset": offset,
+                        "final": False,
+                    },
+                    chunk,
+                )
+                offset += len(chunk)
+            await self._partner_call(
+                "upload",
+                {
+                    "digest": asset.digest,
+                    "offset": offset,
+                    "final": True,
+                },
+            )
+            return
         response = await self._request(
             client,
             "POST",
@@ -559,10 +632,44 @@ class RemoteRuntime:
         client: httpx.AsyncClient,
         token: Callable[[], str],
         inputs: Mapping[str, object],
+        schema: NodeSchema,
+        vault: AssetVault,
     ) -> dict[str, object]:
         uploaded: set[str] = set()
 
-        async def prepare(value: object) -> object:
+        async def prepare(value: object, expected: TypeExpr | None, name: str) -> object:
+            if (
+                not isinstance(value, (AssetRef, Mapping, list, tuple, str, int, float, bool))
+                and value is not None
+                and expected is not None
+                and expected.kind == "asset"
+                and expected.element is not None
+                and expected.element.runtime_type_id() in (IMAGE_TYPE, MASK_TYPE)
+            ):
+                mask = expected.element.runtime_type_id() == MASK_TYPE
+                try:
+                    meta = mask_array_meta(value) if mask else image_array_meta(value)
+                    shape = cast("Sequence[int]", meta["shape"])
+                    if len(shape) == (3 if mask else 4) and shape[0] != 1:
+                        raise ValueError("Remote PNG references require exactly one frame.")
+                    spec = schema.input(name)
+                    if (
+                        mask
+                        and spec is not None
+                        and (
+                            meta.get("polarity") != (spec.mask_polarity or "coverage")
+                            or meta.get("semantic") != (spec.mask_semantic or "selection")
+                        )
+                    ):
+                        raise ValueError("Remote mask semantics do not match the input policy.")
+                    data = render_mask_png(value) if mask else render_image_png(value)
+                except (TypeError, ValueError) as exc:
+                    raise GatewayError("unsupported_input", "client", False, str(exc)) from exc
+                digest = digest_bytes(data)
+                with vault.writer(digest) as writer:
+                    writer.write(data)
+                    writer.commit()
+                value = AssetRef(digest, f"{name}.png", len(data), "image/png", resolver=vault)
             if isinstance(value, AssetRef):
                 if value.digest not in uploaded:
                     await self._upload_asset(client, token, value)
@@ -573,8 +680,9 @@ class RemoteRuntime:
                     "size": value.size,
                     "mediaType": value.media_type,
                 }
-            if _is_string_mapping(value):
-                return {key: await prepare(child) for key, child in value.items()}
+            if _is_string_mapping(cast("object", value)):
+                value = cast("Mapping[str, object]", value)
+                return {key: await prepare(child, None, name) for key, child in value.items()}
             if isinstance(value, Mapping):
                 raise GatewayError(
                     "unsupported_input",
@@ -584,7 +692,12 @@ class RemoteRuntime:
                 )
             if isinstance(value, (list, tuple)):
                 children = cast("Sequence[object]", value)
-                return [await prepare(child) for child in children]
+                element = (
+                    expected.element
+                    if expected is not None and expected.kind == "list"
+                    else expected
+                )
+                return [await prepare(child, element, name) for child in children]
             if value is None or isinstance(value, (str, int, float, bool)):
                 return value
             raise GatewayError(
@@ -594,7 +707,10 @@ class RemoteRuntime:
                 f"Remote input type {type(value).__name__} is not JSON or an AssetRef.",
             )
 
-        return {name: await prepare(value) for name, value in inputs.items()}
+        return {
+            name: await prepare(value, spec.type if (spec := schema.input(name)) else None, name)
+            for name, value in inputs.items()
+        }
 
     @staticmethod
     def _is_video(schema: NodeSchema) -> bool:
@@ -607,7 +723,24 @@ class RemoteRuntime:
 
     def _download_identity(
         self, descriptor: Mapping[str, object], subject: str
-    ) -> tuple[str, str, int]:
+    ) -> tuple[str | None, str, int]:
+        expected = descriptor.get("digest")
+        size = descriptor.get("size")
+        if (
+            not isinstance(expected, str)
+            or not is_digest(expected)
+            or type(size) is not int
+            or size < 0
+        ):
+            raise GatewayError(
+                "malformed_output", "gateway", False, f"{subject} has no valid digest and size."
+            )
+        if self._partner_operation() is not None:
+            if "downloadUrl" in descriptor:
+                raise GatewayError(
+                    "malformed_output", "engine", False, "Partner media must not contain a URL."
+                )
+            return None, expected, size
         url = descriptor.get("downloadUrl")
         if not isinstance(url, str):
             raise GatewayError(
@@ -630,12 +763,6 @@ class RemoteRuntime:
                 False,
                 f"{subject} has a loopback downloadUrl outside the configured test gateway.",
             )
-        expected = descriptor.get("digest")
-        size = descriptor.get("size")
-        if not isinstance(expected, str) or type(size) is not int or size < 0:
-            raise GatewayError(
-                "malformed_output", "gateway", False, f"{subject} has no valid digest and size."
-            )
         return url, expected, size
 
     async def _download_bytes(
@@ -646,8 +773,30 @@ class RemoteRuntime:
         subject: str,
     ) -> bytes:
         url, expected, expected_size = self._download_identity(descriptor, subject)
+        if self._partner_operation() is not None:
+            data = bytearray()
+            while len(data) < expected_size:
+                _ensure_running()
+                reply, chunk = await self._partner_call(
+                    "read",
+                    {
+                        "digest": expected,
+                        "offset": len(data),
+                    },
+                )
+                if reply.get("size") != expected_size or not chunk:
+                    raise AssetError("Partner output returned incomplete bytes")
+                data.extend(chunk)
+                if len(data) > expected_size:
+                    raise AssetError("Partner output exceeds its declared size")
+            downloaded = bytes(data)
+            if digest_bytes(downloaded) != expected:
+                raise AssetError("Partner output digest mismatch")
+            return downloaded
+        assert url is not None
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
+            self.config.auth_token()
             try:
                 data = bytearray()
                 async with client.stream("GET", url) as response:
@@ -689,8 +838,16 @@ class RemoteRuntime:
         subject: str,
     ) -> None:
         url, expected, expected_size = self._download_identity(descriptor, subject)
+        if self._partner_operation() is not None:
+            data = await self._download_bytes(client, descriptor, subject=subject)
+            with vault.writer(expected) as writer:
+                writer.write(data)
+                writer.commit()
+            return
+        assert url is not None
         for attempt in range(self.config.max_retries + 1):
             _ensure_running()
+            self.config.auth_token()
             try:
                 size = 0
                 async with client.stream("GET", url) as response:
@@ -837,6 +994,9 @@ class RemoteRuntime:
         self, client: httpx.AsyncClient, token: Callable[[], str], job_id: str
     ) -> None:
         with contextlib.suppress(Exception):
+            if self._partner_operation() is not None:
+                await self._partner_call("cancel", {"jobId": job_id})
+                return
             await client.delete(
                 f"{self.config.gateway_base}/v1/jobs/{job_id}",
                 headers={"Authorization": f"Bearer {token()}"},
@@ -871,16 +1031,16 @@ class RemoteRuntime:
                 "No remote gateway base URL is configured.",
             )
         token = self.config.auth_token
-        token()
-        vault_root = os.environ.get("DINKSTER_ASSET_VAULT", "")
-        if not vault_root:
+        if self._partner_operation() is None:
+            token()
+        vault = produced_output_scratch()
+        if vault is None:
             raise GatewayError(
                 "vault_unconfigured",
                 "client",
                 False,
-                "Remote output ingestion requires a configured Dinkster asset vault.",
+                "Remote output ingestion requires configured produced output storage.",
             )
-        vault = AssetVault(vault_root)
         invocation_key = str(uuid.uuid4())
         job_id: str | None = None
         is_video = self._is_video(remote.schema)
@@ -891,7 +1051,7 @@ class RemoteRuntime:
         seen_previews: set[str] = set()
         async with async_http_client(timeout=self.config.request_timeout) as client:
             try:
-                prepared = await self._prepare_inputs(client, token, inputs)
+                prepared = await self._prepare_inputs(client, token, inputs, remote.schema, vault)
                 submission: dict[str, object] = {
                     "nodeType": remote.schema.node_type,
                     "schemaVersion": remote.schema.version,
