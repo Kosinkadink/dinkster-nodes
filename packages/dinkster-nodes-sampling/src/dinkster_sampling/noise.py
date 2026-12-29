@@ -81,6 +81,9 @@ def record_noise_seed(latent: dict[str, object], seed: object, *, applied: bool)
     mark is removed: one copied from the sampling's input belongs to an earlier sampling.
     A sampling that did not apply its seed, because it ran no step and added no noise, leaves
     the latent as its input had it, marked or not.
+
+    The mark records the seed, not its effect: a noise source, a sampler or a model may leave
+    some or all values as they would be under another seed.
     """
     if not applied:
         return

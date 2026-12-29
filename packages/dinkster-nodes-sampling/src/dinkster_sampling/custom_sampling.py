@@ -77,8 +77,10 @@ def _outputs(
     sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
     # Steps run from the second sigma on. One sigma alone runs none, but the sampler still
-    # adds the initial noise scaled by it, which applies the seed unless the noise is
-    # disabled or that sigma is 0: every noise scaling multiplies the noise by its sigma.
+    # hands the initial noise to the model's noise scaling with that sigma, so the sampling
+    # counts as run with its seed unless the noise is disabled or that sigma is 0. The
+    # sampler returns the latent alone and calls back only for steps, so a scaling that
+    # ignores the noise it is handed cannot be told apart here and is marked as well.
     count = sigmas.shape[-1]
     applied = count > 1 or (count == 1 and noised and float(sigmas[0]) != 0.0)
     record_noise_seed(output, seed, applied=applied)
