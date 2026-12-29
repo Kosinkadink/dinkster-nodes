@@ -653,7 +653,9 @@ class UNETLoader(Node):
                 )
             if patch_on_device:
                 options["gguf_patch_on_device"] = True
-            model = sd.load_diffusion_model(path, model_options=options)
+            # Owned weights need mutation counters through mapping and quantized construction.
+            with torch.inference_mode(False), torch.no_grad():
+                model = sd.load_diffusion_model(path, model_options=options)
         return cls.outputs(MODEL=model)
 
 
