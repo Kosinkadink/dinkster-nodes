@@ -166,6 +166,13 @@ def typed_box(
     raise ValueError(f"unknown crop setting: {set_by}")
 
 
+def manual_crop_box(set_by: Record, width: int, height: int, multiple: int) -> Box:
+    names = RECTANGLE if set_by.key == "rectangle" else EDGES
+    numbers = [float(cast(float, set_by.get(name, 0.0))) for name in names]
+    unit = str(set_by.get("unit", "pixels"))
+    return fit_box(typed_box(set_by.key, unit, numbers, width, height), width, height, multiple)
+
+
 def fit_box(box: Sequence[float], width: int, height: int, multiple: int) -> Box:
     """Clip the box to the picture, then shrink it toward its own middle to a
     multiple, never below one multiple; an empty box is refused."""
@@ -456,9 +463,9 @@ def _crop_regions(
         else:
             boxes = [fit_box(_union(boxes), width, height, multiple)]
         if kind == "video" and len(boxes) == 1:
-            boxes = [_even_video_box(boxes[0], width, height)]
+            boxes = [even_video_box(boxes[0], width, height)]
         crop = (
-            _crop_video(value, boxes)
+            crop_video(value, boxes)
             if kind == "video"
             else _cut_media(value, boxes, is_mask=(kind == "mask"))
         )
@@ -557,6 +564,83 @@ def _set_by_steps() -> tuple[Step, ...]:
     return tuple(steps)
 
 
+def crop_controls(
+    shared: tuple[Choice | Input, ...] = (), options: tuple[Option, ...] = ()
+) -> tuple[Choice, Input, State, State, Input]:
+    unit = _combo(
+        "unit",
+        ("pixels", "percent"),
+        "pixels",
+        "Whether the four numbers are pixels or percent of the picture.",
+    )
+    size = NumberChain(("width", "height"), "keep_ratio")
+    edges = NumberChain(EDGES, "share_number")
+    return (
+        Choice(
+            "set_by",
+            shared=(unit, *shared),
+            on_edit=_set_by_steps(),
+            default="edges",
+            options=(
+                Option(
+                    "rectangle",
+                    rows=(
+                        Use("unit", on_edit=_unit_steps(RECTANGLE)),
+                        Row(
+                            rows=(
+                                _number("x", "Left side of the kept part."),
+                                _number("y", "Top of the kept part."),
+                            )
+                        ),
+                        Row(
+                            rows=(
+                                _number("width", "Width kept.", chain=size),
+                                _number("height", "Height kept.", chain=size),
+                            )
+                        ),
+                    ),
+                ),
+                Option(
+                    "edges",
+                    rows=(
+                        Use("unit", on_edit=_unit_steps(EDGES)),
+                        Row(
+                            rows=(
+                                _number("left", "Removed from the left.", chain=edges),
+                                _number("top", "Removed from the top.", chain=edges),
+                            )
+                        ),
+                        Row(
+                            rows=(
+                                _number("right", "Removed from the right.", chain=edges),
+                                _number("bottom", "Removed from the bottom.", chain=edges),
+                            )
+                        ),
+                    ),
+                ),
+                *options,
+            ),
+        ),
+        Input(
+            "multiple_of",
+            _INT,
+            default=1,
+            widget=NumberWidget(min=1, max=1024, step=1),
+            tooltip="Shrink the kept size to a multiple of this; 1 is off.",
+        ),
+        State("last_width", _INT, part_of_run=False),
+        State("last_height", _INT, part_of_run=False),
+        Input(
+            "rectangle_initialized",
+            TypeExpr.concrete(CORE_BOOLEAN),
+            default=False,
+            hidden=True,
+            pin=False,
+            sent=False,
+        ),
+    )
+
+
 class Crop(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
@@ -580,12 +664,6 @@ class Crop(Node):
             default="steady",
             tooltip="For a batch or a video: one box for every frame, or a box that "
             "follows each frame.",
-        )
-        unit = _combo(
-            "unit",
-            ("pixels", "percent"),
-            "pixels",
-            "Whether the four numbers are pixels or percent of the picture.",
         )
         size = Choice(
             "size",
@@ -639,10 +717,8 @@ class Crop(Node):
                         },
                     ),
                 ),
-                Choice(
-                    "set_by",
+                *crop_controls(
                     shared=(
-                        unit,
                         box,
                         Input(
                             "padding",
@@ -653,68 +729,7 @@ class Crop(Node):
                             tooltip="Pixels added on every side, clipped to the picture.",
                         ),
                     ),
-                    on_edit=_set_by_steps(),
                     options=(
-                        Option(
-                            "rectangle",
-                            rows=(
-                                Use("unit", on_edit=_unit_steps(RECTANGLE)),
-                                Row(
-                                    rows=(
-                                        _number("x", "Left side of the kept part."),
-                                        _number("y", "Top of the kept part."),
-                                    )
-                                ),
-                                Row(
-                                    rows=(
-                                        _number(
-                                            "width",
-                                            "Width kept.",
-                                            chain=NumberChain(("width", "height"), "keep_ratio"),
-                                        ),
-                                        _number(
-                                            "height",
-                                            "Height kept.",
-                                            chain=NumberChain(("width", "height"), "keep_ratio"),
-                                        ),
-                                    )
-                                ),
-                            ),
-                        ),
-                        Option(
-                            "edges",
-                            rows=(
-                                Use("unit", on_edit=_unit_steps(EDGES)),
-                                Row(
-                                    rows=(
-                                        _number(
-                                            "left",
-                                            "Removed from the left.",
-                                            chain=NumberChain(EDGES, "share_number"),
-                                        ),
-                                        _number(
-                                            "top",
-                                            "Removed from the top.",
-                                            chain=NumberChain(EDGES, "share_number"),
-                                        ),
-                                    )
-                                ),
-                                Row(
-                                    rows=(
-                                        _number(
-                                            "right",
-                                            "Removed from the right.",
-                                            chain=NumberChain(EDGES, "share_number"),
-                                        ),
-                                        _number(
-                                            "bottom",
-                                            "Removed from the bottom.",
-                                            chain=NumberChain(EDGES, "share_number"),
-                                        ),
-                                    )
-                                ),
-                            ),
-                        ),
                         Option(
                             "mask",
                             rows=(
@@ -780,24 +795,6 @@ class Crop(Node):
                             ),
                         ),
                     ),
-                    default="edges",
-                ),
-                Input(
-                    "multiple_of",
-                    _INT,
-                    default=1,
-                    widget=NumberWidget(min=1, max=1024, step=1),
-                    tooltip="Shrink the kept size to a multiple of this; 1 is off.",
-                ),
-                State("last_width", _INT, part_of_run=False),
-                State("last_height", _INT, part_of_run=False),
-                Input(
-                    "rectangle_initialized",
-                    TypeExpr.concrete(CORE_BOOLEAN),
-                    default=False,
-                    hidden=True,
-                    pin=False,
-                    sent=False,
                 ),
                 Choice(
                     "result_kind",
@@ -871,14 +868,7 @@ class Crop(Node):
         if set_by.key == "region":
             return _crop_regions(cls, value, kind, set_by, width, height, frame_count, multiple_of)
         if set_by.key in ("rectangle", "edges"):
-            names = RECTANGLE if set_by.key == "rectangle" else EDGES
-            numbers = [float(cast(float, set_by.get(name, 0.0))) for name in names]
-            unit = str(set_by.get("unit", "pixels"))
-            boxes = [
-                fit_box(
-                    typed_box(set_by.key, unit, numbers, width, height), width, height, multiple_of
-                )
-            ]
+            boxes = [manual_crop_box(set_by, width, height, multiple_of)]
         else:
             masks = materialize_image(set_by["mask"])
             masks = masks.reshape((-1, masks.shape[-2], masks.shape[-1]))
@@ -930,11 +920,11 @@ class Crop(Node):
             else:
                 boxes = [fit_box(shaped(known[0]), width, height, multiple_of)]
         if kind == "video" and len(boxes) == 1:
-            boxes = [_even_video_box(boxes[0], width, height)]
+            boxes = [even_video_box(boxes[0], width, height)]
         if set_by.key == "mask":
             mask_out = _cut_media(masks, boxes, is_mask=True)
         if kind == "video":
-            result = _crop_video(value, boxes)
+            result = crop_video(value, boxes)
         else:
             result = _cut_media(value, boxes, is_mask=(kind == "mask"))
         return cls.outputs(
@@ -950,7 +940,7 @@ class Crop(Node):
         )
 
 
-def _even_video_box(box: Box, width: int, height: int) -> Box:
+def even_video_box(box: Box, width: int, height: int) -> Box:
     """The box a recorded video cut keeps: the engine moves its corner down to
     even pixels and evens its size, and a cut that evens to nothing keeps the
     whole frame, so the region says what was cut."""
@@ -996,7 +986,7 @@ def _cut_windowed_video_images(images: Any, boxes: Sequence[Box]) -> Any:
     )
 
 
-def _crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
+def crop_video(value: dict[str, object], boxes: Sequence[Box]) -> object:
     """One box is recorded on the video and cut when it is saved or decoded;
     a box per frame needs the frames."""
     if len(boxes) == 1:
