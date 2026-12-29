@@ -146,6 +146,40 @@ def test_load_video_admits_granted_sources_without_copying_and_rejects_untrusted
         LoadVideo.execute(file=selected)
 
 
+def test_vhs_import_keeps_wired_window_and_consumers() -> None:
+    from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
+    from dinkster_schema import build_schemas
+    from dinkster_video import NODES
+
+    inputs = {
+        "force_rate": "fps",
+        "custom_width": "width",
+        "custom_height": "height",
+        "skip_first_frames": "start_frame",
+        "frame_load_cap": "frame_count",
+        "select_every_nth": "pick.nth",
+        "vae": "load_as.vae",
+    }
+    outputs = {
+        "IMAGE": "frames.load_as.latent",
+        "audio": "frames.audio",
+        "frame_count": "frames.frame_count",
+        "video_info": "video",
+    }
+    graph = Graph(
+        {
+            "load": GraphNode("VHS_LoadVideo", {key: Link(key, "value") for key in inputs}),
+            "use": GraphNode("Consumer", {key: Link("load", key) for key in outputs}),
+        }
+    )
+    nodes = migrate_node_replacements(graph, build_schemas(NODES)).nodes
+    assert nodes["load"].slot_variants["frames.pick"] == "every-nth"
+    assert nodes["load"].slot_variants["frames.load_as"] == "latent"
+    for old, new in inputs.items():
+        assert nodes["load"].inputs["frames." + new] == Link(old, "value")
+    assert nodes["use"].inputs == {old: Link("load", new) for old, new in outputs.items()}
+
+
 @pytest.mark.parametrize(
     "source,start",
     [
