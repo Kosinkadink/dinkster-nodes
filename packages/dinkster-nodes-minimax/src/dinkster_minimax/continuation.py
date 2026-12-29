@@ -18,6 +18,7 @@ from dinkster_api.v1 import (
     TypeExpr,
 )
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent
 from dinkster_values.latent_codec import tensor_record
 
@@ -281,4 +282,5 @@ class MiniMaxH3Join(Node):
             )
             streams.append((role, EncodedLatentTensor("float32", tuple(shape), data)))
         latent = av_latent(EncodedMultiStreamLatent(tuple(streams)), length)
+        merge_sampling_noise_seed(latent, (previous, *clips))
         return cls.outputs(LATENT=latent)
