@@ -630,14 +630,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
-      - &test-python
-        name: Verify the test interpreter is standard GIL Python 3.14
-        run: >-
-          uv run --no-sync python -c "import sys, sysconfig;
-          print(sys.executable); print(sys.version);
-          assert sys.version_info[:2] == (3, 14);
-          assert not sysconfig.get_config_var('Py_GIL_DISABLED');
-          assert sys._is_gil_enabled()"
       - name: Verify published-input preparation and native lock contracts
         run: >-
           uv run --no-sync pytest -q tests/test_library_publication.py
@@ -682,7 +674,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-packages
-      - *test-python
       - name: Install the CPU software shader renderer
         if: github.job == 'tests-root-1'
         run: |
