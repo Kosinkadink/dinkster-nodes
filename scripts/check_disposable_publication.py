@@ -69,6 +69,13 @@ def check_publication(
     scanner_executor = ThreadPoolExecutor(max_workers=1)
     scanning: Future[None] | None = None
 
+    def report_stage(stage: str) -> None:
+        print(
+            json.dumps({"publicationStage": stage, "elapsedSeconds": time.monotonic() - start}),
+            file=sys.stderr,
+            flush=True,
+        )
+
     def docker(*arguments: str, token: str | None = None, monitor_scanner: bool = False) -> str:
         env = environment | ({"DINKSTER_REGISTRY_TOKEN": token} if token else {})
         with subprocess.Popen(
@@ -271,12 +278,13 @@ def check_publication(
         )
         scanner = name + "-scanner"
         containers.append(scanner)
+        # Publisher activation waits leave gaps between candidates, not the end of the batch.
         worker = (
             "import socket\n"
             "try: socket.create_connection(('1.1.1.1',443),timeout=2)\n"
             "except OSError: pass\n"
             "else: raise RuntimeError('external network is reachable')\n"
-            "import os,shutil; from pathlib import Path; "
+            "import os,shutil,time; from pathlib import Path; "
             "from dinkster_workers.sandbox import detect_probe_jail; "
             "from dinkster_registry_service.scanner_worker import ScannerWorker; "
             "assert detect_probe_jail().user_namespaces, 'full probe jail required'; "
@@ -284,7 +292,10 @@ def check_publication(
             "shutil.copytree('/runtime/store',store) if not store.exists() else None; "
             "worker=ScannerWorker('http://registry:8000',os.environ['DINKSTER_SCANNER_TOKEN'],"
             "store,development=True,development_runtime=Path('/runtime/mirror'))\n"
-            "while worker.run_once(): pass\n"
+            "while True:\n"
+            " if worker.run_once(): continue\n"
+            " if Path('/tmp/stop-scanner').exists(): break\n"
+            " time.sleep(.5)\n"
         )
         docker(
             "run",
@@ -311,11 +322,6 @@ def check_publication(
         )
 
         def scan_queue() -> None:
-            queued = (
-                "import sqlite3; db=sqlite3.connect('/data/registry.sqlite'); "
-                'print(db.execute("SELECT count(*) FROM release_candidates '
-                "WHERE status IN ('queued','retrying')\").fetchone()[0])"
-            )
             snapshot = (
                 "import json,sqlite3; db=sqlite3.connect('/data/registry.sqlite'); "
                 "print(json.dumps({'candidates': db.execute("
@@ -341,8 +347,7 @@ def check_publication(
                     continue
                 if state["ExitCode"] != 0:
                     raise RuntimeError("isolated scanner worker failed")
-                if int(docker("exec", registry, "python", "-c", queued)):
-                    docker("start", scanner)
+                raise RuntimeError("isolated scanner worker exited before publication completed")
 
         scanning = scanner_executor.submit(scan_queue)
         publisher = name + "-publisher"
@@ -396,6 +401,7 @@ def check_publication(
             arguments.extend(["--pack-lock", "/inputs/" + str(path.relative_to(inputs))])
         submissions = []
         for attempt in ("submitted", "already-active"):
+            report_stage(attempt + "-start")
             submissions.append(
                 json.loads(
                     docker(
@@ -412,6 +418,7 @@ def check_publication(
                     )
                 )
             )
+            report_stage(attempt + "-published")
             verify = (
                 "import json,sys; from pathlib import Path; "
                 "from scripts.check_disposable_publication import verify_active; "
@@ -428,8 +435,16 @@ def check_publication(
                 token=token,
                 monitor_scanner=True,
             )
+            report_stage(attempt + "-verified")
         stopped.set()
         scanning.result()
+        docker(
+            "exec",
+            scanner,
+            "python",
+            "-c",
+            "from pathlib import Path; Path('/tmp/stop-scanner').touch()",
+        )
         if docker("wait", scanner) != "0":
             raise RuntimeError("isolated scanner worker did not exit cleanly on an empty queue")
         # Preserve the public consumer bytes before the disposable volume is removed.

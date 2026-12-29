@@ -52,6 +52,7 @@ from dinkster_api.v1 import (
     Use,
     coerce_points,
     materialize_image,
+    needed_outputs,
 )
 from dinkster_pack_helpers.batch_resize import (
     batch_count_input,
@@ -68,6 +69,8 @@ from dinkster_pack_helpers.declaration_types import MASK as MASK
 from dinkster_pack_helpers.declaration_types import POINTS as POINTS
 from dinkster_pack_helpers.declaration_types import STRING as STRING
 from PIL import Image, ImageDraw, ImageFont
+
+from .support import media_dimensions
 
 cv2: Any = importlib.import_module("cv2")
 
@@ -1411,34 +1414,56 @@ class MaskInfo(Node):
 
     @classmethod
     def execute(cls, *, mask: Any) -> Mapping[str, object]:
-        masks = array(mask)
-        boxes: list[tuple[RegionItem, ...]] = []
-        areas: list[int] = []
-        averages: list[float] = []
-        for frame in masks:
-            y, x = np.nonzero(frame > 0)
-            areas.append(int(len(x)))
-            averages.append(float(frame.mean()))
-            box = (
-                Region(
-                    x=int(x.min()),
-                    y=int(y.min()),
-                    width=int(x.max() - x.min() + 1),
-                    height=int(y.max() - y.min() + 1),
-                )
-                if len(x)
-                else Region(x=0, y=0, width=0, height=0)
-            )
-            boxes.append((RegionItem(box, mask=frame),))
-        return cls.outputs(
-            area=areas,
-            region=Regions(tuple(boxes), (masks.shape[1], masks.shape[2])),
-            empty=[area == 0 for area in areas],
-            width=masks.shape[2],
-            height=masks.shape[1],
-            count=len(masks),
-            average=averages,
+        needed = needed_outputs()
+        selected = (
+            {"area", "region", "empty", "width", "height", "count", "average"}
+            if needed is None
+            else needed
         )
+        count, height, width, _ = media_dimensions(mask, is_mask=True)
+        result: dict[str, object] = {
+            name: value
+            for name, value in (("width", width), ("height", height), ("count", count))
+            if name in selected
+        }
+        if selected & {"area", "region", "empty", "average"}:
+            masks = array(mask)
+            boxes: list[tuple[RegionItem, ...]] = []
+            areas: list[int] = []
+            empty: list[bool] = []
+            averages: list[float] = []
+            for frame in masks:
+                if "average" in selected:
+                    averages.append(float(frame.mean()))
+                if "region" in selected:
+                    y, x = np.nonzero(frame > 0)
+                    area = int(len(x))
+                    box = (
+                        Region(
+                            x=int(x.min()),
+                            y=int(y.min()),
+                            width=int(x.max() - x.min() + 1),
+                            height=int(y.max() - y.min() + 1),
+                        )
+                        if area
+                        else Region(x=0, y=0, width=0, height=0)
+                    )
+                    boxes.append((RegionItem(box, mask=frame),))
+                elif selected & {"area", "empty"}:
+                    area = int(np.count_nonzero(frame > 0))
+                else:
+                    continue
+                areas.append(area)
+                empty.append(area == 0)
+            if "area" in selected:
+                result["area"] = areas
+            if "empty" in selected:
+                result["empty"] = empty
+            if "average" in selected:
+                result["average"] = averages
+            if "region" in selected:
+                result["region"] = Regions(tuple(boxes), (height, width))
+        return cls.outputs(**result)
 
 
 NODES = (AdjustMask, CreateMask, MaskFromImage, CombineMasks, MaskInfo)
