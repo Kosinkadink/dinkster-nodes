@@ -1,0 +1,79 @@
+name: Ordinary Qwen generation caller
+
+on:
+  push:
+    branches: [ordinary-qwen-continuation-check-2374, compose/qwen-encoding-continuation-check-2374, compose/qwen-outer-encoder-runs-check-2374, integrate/qwen-pending-helper-2374]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-caller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Kosinkadink/dinkster-inference
+          ref: 89205369345080653d36811a82c53dad5eab0030
+          path: inference
+      - uses: actions/checkout@v4
+        with:
+          repository: Kosinkadink/dinkster-nodes
+          ref: b4f0574704fd3dbc0ac24f6ce6bf2778796d4ef0
+          path: controls
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU dependencies and both callers
+        run: |
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          # Match the inference candidate's unpublished CPU Python API. No native offload proof.
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_DINKSTER_AIMDO=0.6.2.post2 python -m pip install git+https://github.com/Kosinkadink/dinkster-aimdo.git@2d6e23a1063734efdd1635963c9a29cffad724fd
+          python -m pip install ./inference pytest ruff build
+          python -m pip install https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl
+          python -m pip install --no-deps -e packages/dinkster-pack-helpers
+          python -m pip install --no-deps -e packages/dinkster-nodes-llm
+          python -m pip install --no-deps -e controls/packages/dinkster-nodes-models
+      - name: Format and lint changed helper files
+        run: |
+          python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+      - name: Verify shared device controls
+        working-directory: controls
+        run: |
+          python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
+          python -m pytest -q tests/test_comfy_model_advanced_nodes.py
+      - name: Verify CPU visibility and run actual generation caller
+        working-directory: inference
+        env:
+          PYTHONPATH: ${{ github.workspace }}/inference
+        run: |
+          python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
+          python - <<'PY'
+          from pathlib import Path
+          import tools
+          # Keep both inference fixtures and the nodes conftest helpers visible.
+          tools.__path__ = list(tools.__path__) + [
+              str(Path.cwd() / "tools"),
+              str(Path.cwd().parent / "tools"),
+          ]
+          from dinkster_inference.cli_args import args
+          args.cpu = True
+          import pytest
+          raise SystemExit(pytest.main([
+              "-q", "tests-unit",
+              "../packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py",
+          ]))
+          PY
+      - name: Check inference lint and file classification
+        working-directory: inference
+        run: |
+          python -m ruff check dinkster_inference/sd.py dinkster_inference/sd1_clip.py dinkster_inference/qwen_placement.py dinkster_inference/clip_execution.py dinkster_inference/text_encoders/llama.py dinkster_inference/text_encoders/flux.py
+          python tools/check_library_files.py
+          python tools/check_dependencies.py
