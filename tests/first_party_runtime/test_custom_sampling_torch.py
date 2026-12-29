@@ -108,11 +108,199 @@ def test_sampler_custom_uses_actual_cpu_cfg_guider_and_sampler() -> None:
     torch.testing.assert_close(output["denoised_output"]["samples"], expected_masked)
 
 
+@pytest.mark.parametrize("uninspectable", (False, True))
+def test_advanced_sampling_preserves_guiders_without_generator_support(
+    uninspectable: bool,
+) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_sampling.noise import RandomNoise
+
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    patcher.model.current_patcher = patcher
+    inner = samplers.CFGGuider(patcher)
+    inner.set_conds([], [])
+
+    class Sample:
+        if uninspectable:
+            __signature__ = object()
+
+        def __call__(
+            self,
+            noise: Any,
+            latent: Any,
+            sampler: Any,
+            sigmas: Any,
+            *,
+            denoise_mask: Any,
+            callback: Any,
+            disable_pbar: bool,
+            seed: int,
+        ) -> Any:
+            return inner.sample(
+                noise,
+                latent,
+                sampler,
+                sigmas,
+                denoise_mask=denoise_mask,
+                callback=callback,
+                disable_pbar=disable_pbar,
+                seed=seed,
+            )
+
+    class Guider:
+        model_patcher = patcher
+        sample = Sample()
+
+    source = {"samples": torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]])}
+    noise = RandomNoise.execute(noise_seed=739)["NOISE"]
+    sampler = samplers.ksampler("euler", {"s_churn": 3.0})
+    sigmas = torch.tensor([1.0, 0.5, 0.0])
+    before = torch.get_rng_state()
+    actual = custom_sampling.SamplerCustomAdvanced.execute(
+        noise=noise,
+        guider=Guider(),
+        sampler=sampler,
+        sigmas=sigmas,
+        latent_image=source,
+    )["output"]
+    expected = inner.sample(
+        noise.generate_noise(source),
+        source["samples"],
+        sampler,
+        sigmas,
+        seed=739,
+        disable_pbar=True,
+    )
+    assert torch.equal(actual["samples"], expected)
+    assert torch.equal(torch.get_rng_state(), before)
+
+
+@pytest.mark.parametrize("seed", (0, 2**64 - 1, None, True))
+def test_advanced_sampling_marks_its_results_only_with_a_seed_it_knows(seed: object) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    class Noise:
+        def __init__(self) -> None:
+            self.seed = seed
+
+        def generate_noise(self, latent: dict[str, Any]) -> torch.Tensor:
+            return torch.zeros_like(latent["samples"])
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    patcher.model.current_patcher = patcher
+    guider = samplers.CFGGuider(patcher)
+    guider.set_conds([], [])
+    # The source was sampled before with another seed.
+    source = {"samples": torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]]), "sampling_noise_seed": 91}
+    # A step, and one sigma alone, which runs no step but adds the noise of this source: a
+    # source of another pack is taken to give noise.
+    for sigmas in ([1.0, 0.0], [1.0]):
+        results = custom_sampling.SamplerCustomAdvanced.execute(
+            noise=Noise(),
+            guider=guider,
+            sampler=samplers.ksampler("euler"),
+            sigmas=torch.tensor(sigmas),
+            latent_image=source,
+        )
+        for name in ("output", "denoised_output"):
+            if type(seed) is int:
+                assert results[name]["sampling_noise_seed"] == seed
+            else:
+                # No seed or not a seed: unknown, and the earlier sampling's seed must not stand in.
+                assert "sampling_noise_seed" not in results[name]
+    assert source["sampling_noise_seed"] == 91 and set(source) == {"samples", "sampling_noise_seed"}
+
+    # An empty schedule is no sampling: the latent stays marked, or unmarked, as it came.
+    for earlier in ({"sampling_noise_seed": 91}, {}):
+        results = custom_sampling.SamplerCustomAdvanced.execute(
+            noise=Noise(),
+            guider=guider,
+            sampler=samplers.ksampler("euler"),
+            sigmas=torch.tensor([]),
+            latent_image={"samples": source["samples"], **earlier},
+        )
+        for name in ("output", "denoised_output"):
+            seen = results[name]
+            assert ("sampling_noise_seed" in seen) == bool(earlier)
+            assert seen.get("sampling_noise_seed") == earlier.get("sampling_noise_seed")
+
+
+@pytest.mark.parametrize("advanced", (False, True))
+def test_one_sigma_marks_its_result_only_when_it_adds_seeded_noise(advanced: bool) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_sampling.noise import DisableNoise, RandomNoise
+
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    patcher.model.current_patcher = patcher
+    samples = torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]])
+
+    def run(seed: int, sigma: float, add_noise: bool, earlier: dict[str, int]) -> Any:
+        latent = {"samples": samples.clone(), **earlier}
+        if not advanced:
+            return custom_sampling.SamplerCustom.execute(
+                model=patcher,
+                add_noise=add_noise,
+                noise_seed=seed,
+                cfg=1.0,
+                positive=[],
+                negative=[],
+                sampler=samplers.ksampler("euler"),
+                sigmas=torch.tensor([sigma]),
+                latent_image=latent,
+            )
+        guider = samplers.CFGGuider(patcher)
+        guider.set_conds([], [])
+        source = RandomNoise.execute(noise_seed=seed) if add_noise else DisableNoise.execute()
+        return custom_sampling.SamplerCustomAdvanced.execute(
+            noise=source["NOISE"],
+            guider=guider,
+            sampler=samplers.ksampler("euler"),
+            sigmas=torch.tensor([sigma]),
+            latent_image=latent,
+        )
+
+    for earlier in ({"sampling_noise_seed": 91}, {}):
+        # One sigma runs no step, but its noise goes into the latent: the fixture's model adds
+        # sigma times the noise and its latent format scales the result by 3.
+        for seed in (7, 41):
+            results = run(seed, 1.0, True, earlier)
+            noise = torch.randn(samples.shape, generator=torch.Generator().manual_seed(seed))
+            for name in ("output", "denoised_output"):
+                torch.testing.assert_close(results[name]["samples"], (samples + noise) * 3)
+                assert results[name]["sampling_noise_seed"] == seed
+        # Without noise, or with a sigma of 0 that scales it away, no seed reaches the latent,
+        # and the latent stays marked, or unmarked, as it came.
+        for sigma, add_noise in ((1.0, False), (0.0, True)):
+            first, second = (run(seed, sigma, add_noise, earlier) for seed in (7, 41))
+            for name in ("output", "denoised_output"):
+                assert torch.equal(first[name]["samples"], second[name]["samples"])
+                for seen in (first[name], second[name]):
+                    assert ("sampling_noise_seed" in seen) == bool(earlier)
+                    assert seen.get("sampling_noise_seed") == earlier.get("sampling_noise_seed")
+
+
 @pytest.mark.parametrize(
-    "mode,in_process", (("noise", True), ("empty", True), ("advanced", True), ("advanced", False))
+    "mode,in_process",
+    (("noise", True), ("empty", True), ("empty", False), ("advanced", True), ("advanced", False)),
 )
 def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
+    from dinkster_api.v1 import materialize_latent
     from dinkster_graph import Graph, GraphNode, Link
+
+    # The fixture's noise source is seeded with 41; the other modes take the ends of the seed range.
+    seed = {"noise": 0, "empty": 2**64 - 1, "advanced": 41}[mode]
 
     from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
 
@@ -162,7 +350,7 @@ def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
                     positive=Link("source", "positive"),
                     negative=Link("source", "negative"),
                     cfg=2.0,
-                    noise_seed=41,
+                    noise_seed=seed,
                     add_noise=mode == "noise",
                 )
             graph = Graph(
@@ -181,15 +369,21 @@ def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
                             "denoised_output": Link("sample", "denoised_output"),
                             "source": Link("source", "latent"),
                             "add_noise": mode != "empty",
+                            "seed": seed,
                         },
                     ),
                 }
             )
             engine = composer.composition.make_engine(lambda _: None)
             for attempt in range(2):
-                result = await engine.run(graph, ["inspect"])
+                result = await engine.run(graph, ["inspect", "sample"])
                 assert result.outputs["inspect"]["sampled"].resolve() is True
                 assert set(result.cached) == (set(graph.nodes) if attempt else set())
+                # The seed of this sampling reaches the caller exactly, fresh and from the cache.
+                for name in ("output", "denoised_output"):
+                    sampled = materialize_latent(result.outputs["sample"][name].resolve())
+                    assert type(sampled["sampling_noise_seed"]) is int
+                    assert sampled["sampling_noise_seed"] == seed
         finally:
             await composer.close()
 
