@@ -50,6 +50,7 @@ from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.input_values import parse_batch_indexes
 from dinkster_pack_helpers.latent_scale import latent_scale
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 
 _SAMPLES = Input("samples", _LATENT, label="latent")
 _VAE = Input("vae", TypeExpr.concrete(VAE_TYPE), required=False)
@@ -1150,4 +1151,5 @@ class LatentComposite(Node):
         region = output[..., y : y + height, x : x + width]
         region.copy_(tensor[..., :height, :width] * alpha + region * (1 - alpha))
         result["samples"] = output
+        merge_sampling_noise_seed(result, (destination, source))
         return cls.outputs(LATENT=result)

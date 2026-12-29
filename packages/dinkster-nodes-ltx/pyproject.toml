@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-ltx"
-version = "0.0.24"
+version = "0.0.25"
 description = "Dinkster ltx model nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -8,7 +8,7 @@ dependencies = [
     "torch",
     "av>=14",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.44,<1",
+    "dinkster-pack-helpers>=0.0.49,<1",
 ]
 
 [build-system]

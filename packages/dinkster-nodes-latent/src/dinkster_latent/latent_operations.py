@@ -24,6 +24,7 @@ from dinkster_pack_helpers.batch_resize import match_batch_counts
 from dinkster_pack_helpers.declaration_types import INFERENCE_LATENT_OPERATION as _OPERATION
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 
 _CATEGORY = "model/latent/advanced/operations"
 
@@ -303,4 +304,5 @@ class ReplaceVideoLatentFrames(Node):
             [materialized_source["samples"]], count=len(samples)
         )[0]
         result["samples"] = samples
+        merge_sampling_noise_seed(result, (destination, materialized_source))
         return cls.outputs(LATENT=result)

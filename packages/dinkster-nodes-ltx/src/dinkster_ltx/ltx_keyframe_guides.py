@@ -26,6 +26,7 @@ from dinkster_api.v1 import (
     with_identity_replacement,
 )
 from dinkster_pack_helpers.conditioning import conditioning_set_values
+from dinkster_pack_helpers.vae_decode import decode_options
 
 from .ltx_guides import (
     add_image_guide,
@@ -450,7 +451,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
         return with_identity_replacement(schema, "LTXVGeneratedKeyframesToGuides")
 
     @classmethod
-    def decode_single_frames(cls, vae: Any, keyframe_samples: Any) -> Any:
+    def decode_single_frames(cls, vae: Any, keyframe_samples: Any, options: dict[str, Any]) -> Any:
         if keyframe_samples.shape[2] != 1:
             batch, channels, count, height, width = keyframe_samples.shape
             keyframe_samples = keyframe_samples.movedim(2, 1).reshape(
@@ -460,7 +461,7 @@ class LTXVGeneratedKeyframesToGuides(Node):
                 height,
                 width,
             )
-        images = vae.decode(keyframe_samples)
+        images = vae.decode(keyframe_samples, **({"vae_options": options} if options else {}))
         if images.ndim == 5:
             images = images.reshape(-1, *images.shape[-3:])
         return images
@@ -514,7 +515,11 @@ class LTXVGeneratedKeyframesToGuides(Node):
             )
         scales = video_vae_downscale_factors(vae)
         resize = keyframe_samples.shape[3:] != samples.shape[3:]
-        guides = cls.decode_single_frames(vae, keyframe_samples) if resize else keyframe_samples
+        guides = (
+            cls.decode_single_frames(vae, keyframe_samples, decode_options(vae, keyframe_source))
+            if resize
+            else keyframe_samples
+        )
         if guides.shape[0] != len(indices):
             raise ValueError(
                 f"Got {guides.shape[0]} keyframes for {len(indices)} recorded positions."

@@ -14,6 +14,125 @@ from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_latent.vae import VAEDecode, VAEEncode
 
 
+@pytest.mark.parametrize("seed", [0, 41, 2**64 - 1, None])
+def test_decode_provenance_survives_cached_latents_and_retry(seed: int | None) -> None:
+    import torch
+    from dinkster_api.v1 import (
+        LATENT_TYPE,
+        NodeSchema,
+        Output,
+        TypeExpr,
+        TypeRegistry,
+        materialize_latent,
+        register_inference_types,
+    )
+    from dinkster_caches import MemoryLRUCache
+    from dinkster_engine import Engine
+    from dinkster_graph import Graph, GraphNode
+    from dinkster_schema import build_node_types, build_schemas
+    from dinkster_values import register_core_types
+    from dinkster_workers import InProcessWorker
+
+    initialize_inference_process()
+
+    class NoiseVAE:
+        def decode_options(self, seed: int | None = None) -> dict[str, Any]:
+            generator = torch.Generator()
+            if seed is None:
+                generator.seed()
+            else:
+                generator.manual_seed(seed)
+            return {"generator": generator}
+
+        def temporal_compression_decode(self) -> int:
+            return 1
+
+        def spacial_compression_decode(self) -> int:
+            return 1
+
+        def decode(self, samples: Any, vae_options: Any) -> Any:
+            return (torch.rand(samples.shape, generator=vae_options["generator"]) / 10).movedim(
+                1, -1
+            )
+
+        def decode_tiled(self, samples: Any, vae_options: Any, **kwargs: Any) -> Any:
+            self.tile_preview = self.decode(samples, vae_options)
+            raise torch.OutOfMemoryError("after consuming decode noise")
+
+    vae = NoiseVAE()
+    payload: dict[str, Any] = {"samples": torch.zeros(1, 3, 2, 3)}
+    if seed is not None:
+        payload["sampling_noise_seed"] = seed
+    global_state = torch.random.get_rng_state()
+    source_calls = 0
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls) -> NodeSchema:
+            return NodeSchema(
+                "vae-test.source", body=(Output("latent", TypeExpr.concrete(LATENT_TYPE)),)
+            )
+
+        @classmethod
+        def execute(cls) -> Any:
+            nonlocal source_calls
+            source_calls += 1
+            return cls.outputs(latent=payload)
+
+    async def scenario() -> None:
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_inference_types(registry)
+        nodes = (Source,)
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=InProcessWorker(build_node_types(nodes), registry),
+            cache=MemoryLRUCache(),
+        )
+        graph = Graph({"source": GraphNode("vae-test.source")})
+        results = []
+        for _ in range(2):
+            result = await engine.run(graph, ["source"])
+            latent = materialize_latent(result.outputs["source"]["latent"].resolve())
+            assert latent.get("sampling_noise_seed") == seed
+            results.append(VAEDecode.execute(vae=vae, samples=latent)["IMAGE"])
+            retried = VAEDecode.execute(vae=vae, samples=latent, tiles=True)["IMAGE"]
+            torch.testing.assert_close(retried, vae.tile_preview, rtol=0, atol=0)
+            audio = cast(Any, VAEDecodeAudio.execute(vae=vae, samples=latent)["AUDIO"])
+            expected = (
+                torch.rand(
+                    payload["samples"].shape,
+                    generator=torch.Generator().manual_seed(0 if seed is None else seed),
+                )
+                / 10
+            )
+            torch.testing.assert_close(results[-1], expected.movedim(1, -1), rtol=0, atol=0)
+            torch.testing.assert_close(retried, results[-1], rtol=0, atol=0)
+            torch.testing.assert_close(audio["waveform"], expected, rtol=0, atol=0)
+        torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        barrier = Barrier(2)
+
+        def decode(_: int) -> Any:
+            barrier.wait(timeout=10)
+            return VAEDecode.execute(vae=vae, samples=payload)["IMAGE"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(decode, range(2))
+        torch.testing.assert_close(first, second, rtol=0, atol=0)
+        torch.testing.assert_close(first, results[0], rtol=0, atol=0)
+        assert source_calls == 1
+        assert torch.equal(global_state, torch.random.get_rng_state())
+        assert set(payload) == (
+            {"samples", "sampling_noise_seed"} if seed is not None else {"samples"}
+        )
+
+    asyncio.run(scenario())
+
+
 @pytest.fixture
 def tiny_vae(request: pytest.FixtureRequest) -> Any:
     torch = pytest.importorskip("torch")
