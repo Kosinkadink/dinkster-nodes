@@ -108,6 +108,92 @@ def test_sampler_custom_uses_actual_cpu_cfg_guider_and_sampler() -> None:
     torch.testing.assert_close(output["denoised_output"]["samples"], expected_masked)
 
 
+@pytest.mark.parametrize("source_kind", ("generator", "tensor", "noncallable", "uninspectable"))
+def test_external_noise_continues_its_call_stream_or_uses_tensor_fallback(
+    source_kind: str,
+) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+
+    initialize_inference_process()
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    samples = torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]])
+
+    class ExternalNoise:
+        seed = 739
+
+        def generate_noise(self, latent: Any) -> torch.Tensor:
+            return self.draw(latent)[0]
+
+        def draw(self, latent: Any) -> tuple[torch.Tensor, torch.Generator]:
+            generator = torch.Generator(device="cpu").manual_seed(self.seed)
+            torch.randn(3, generator=generator)
+            return torch.randn(latent["samples"].shape, generator=generator), generator
+
+    class GeneratorNoise(ExternalNoise):
+        generate_noise_with_generator = ExternalNoise.draw
+
+    class NoncallableNoise(ExternalNoise):
+        generate_noise_with_generator = 7
+
+    class Sample:
+        @property
+        def __signature__(self) -> Any:
+            if source_kind == "uninspectable":
+                raise ValueError("This callable has no inspectable signature")
+            raise AssertionError("Tensor-only sources must not inspect guider.sample")
+
+        def __call__(
+            self,
+            noise: torch.Tensor,
+            latent: torch.Tensor,
+            _sampler: Any,
+            _sigmas: Any,
+            *,
+            seed: int,
+            noise_generator: torch.Generator | None = None,
+            **_kwargs: Any,
+        ) -> torch.Tensor:
+            generator = (
+                torch.Generator(device="cpu").manual_seed(seed)
+                if noise_generator is None
+                else noise_generator
+            )
+            return latent + 2 * noise + torch.randn(latent.shape, generator=generator)
+
+    class Guider:
+        model_patcher = patcher
+        sample = Sample().__call__ if source_kind == "generator" else Sample()
+
+    noise = {
+        "generator": GeneratorNoise,
+        "tensor": ExternalNoise,
+        "noncallable": NoncallableNoise,
+        "uninspectable": GeneratorNoise,
+    }[source_kind]()
+    # Independently advance the expected stream through the source's private
+    # prefix and initial tensor; tensor-only guiders instead start at the seed.
+    expected_generator = torch.Generator().manual_seed(739)
+    torch.randn(3, generator=expected_generator)
+    initial = torch.randn(samples.shape, generator=expected_generator)
+    if source_kind != "generator":
+        expected_generator.manual_seed(739)
+    expected = samples + 2 * initial + torch.randn(samples.shape, generator=expected_generator)
+    state = torch.get_rng_state()
+    for _ in range(2):
+        result = custom_sampling.SamplerCustomAdvanced.execute(
+            noise=noise,
+            guider=Guider(),
+            sampler=object(),
+            sigmas=torch.tensor([1.0, 0.0]),
+            latent_image={"samples": samples},
+        )["output"]
+        assert torch.equal(result["samples"], expected)
+        assert result["sampling_noise_seed"] == 739
+        assert torch.equal(torch.get_rng_state(), state)
+
+
 @pytest.mark.parametrize("uninspectable", (False, True))
 def test_advanced_sampling_preserves_guiders_without_generator_support(
     uninspectable: bool,

@@ -212,6 +212,22 @@ class SamplerCustom(Node):
 
 
 class SamplerCustomAdvanced(Node):
+    """Sample a NOISE source, optionally continuing its per-call random stream.
+
+    Pack authors may provide generate_noise_with_generator(latent), returning
+    (noise_tensor, cpu_torch_generator) after drawing that tensor. Each call
+    must create its own seeded generator; do not store it on a reusable NOISE
+    value or draw from Torch's global stream. Sampling continues from the
+    returned generator's current state, without redrawing initial noise.
+
+    The optional method is used only when callable and guider.sample accepts
+    noise_generator or keyword arguments. Otherwise generate_noise(latent)
+    supplies the tensor once and the guider receives seed, with no generator.
+    This includes guiders whose signatures cannot be inspected. Both source
+    methods must independently reproduce their tensor for the same latent
+    and seed; a call never invokes both methods.
+    """
+
     @classmethod
     def define_schema(cls) -> NodeSchema:
         return with_identity_replacement(
@@ -244,20 +260,22 @@ class SamplerCustomAdvanced(Node):
         )
         generate = getattr(noise, "generate_noise_with_generator", None)
         noise_options = {}
-        try:
-            accepted = inspect.signature(guider.sample).parameters.values()
-            accepts_generator = any(
-                p.name == "noise_generator"
-                and p.kind is not p.POSITIONAL_ONLY
-                or p.kind is p.VAR_KEYWORD
-                for p in accepted
-            )
-        except (TypeError, ValueError):
-            accepts_generator = False
-        if generate is None or not accepts_generator:
+        accepts_generator = False
+        if callable(generate):
+            try:
+                accepted = inspect.signature(guider.sample).parameters.values()
+                accepts_generator = any(
+                    p.name == "noise_generator"
+                    and p.kind is not p.POSITIONAL_ONLY
+                    or p.kind is p.VAR_KEYWORD
+                    for p in accepted
+                )
+            except (TypeError, ValueError):
+                pass
+        if not callable(generate) or not accepts_generator:
             noise_tensor = noise.generate_noise(latent)
         else:
-            noise_tensor, noise_generator = generate(latent)
+            noise_tensor, noise_generator = cast(tuple[Any, Any], generate(latent))
             noise_options["noise_generator"] = noise_generator
         with sampling_callback(x0_output) as callback:
             sampled = guider.sample(
