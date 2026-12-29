@@ -1359,7 +1359,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-models"
-version = "0.0.43"
+version = "0.0.44"
 source = { editable = "packages/dinkster-nodes-models" }
 dependencies = [
     { name = "comfy-kitchen" },
@@ -1495,7 +1495,7 @@ wheels = [
 
 [[package]]
 name = "dinkster-pack-helpers"
-version = "0.0.48"
+version = "0.0.49"
 source = { editable = "packages/dinkster-pack-helpers" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1564,7 +1564,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-sd"
-version = "0.0.22"
+version = "0.0.23"
 source = { editable = "packages/dinkster-nodes-sd" }
 dependencies = [
     { name = "dinkster-api" },
