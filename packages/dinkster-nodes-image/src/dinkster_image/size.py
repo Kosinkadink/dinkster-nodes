@@ -1793,7 +1793,7 @@ class ImageInfo(Node):
                         total += float(chunk.sum(dtype="float64"))
                         elements += int(chunk.size)
                 stats["average"] = total / elements
-        return cls.outputs(
+        result = dict(
             image=image,
             width=width,
             height=height,
@@ -1801,6 +1801,9 @@ class ImageInfo(Node):
             ratio=width / height,
             megapixels=width * height / 1_000_000,
             **stats,
+        )
+        return cls.outputs(
+            **{name: value for name, value in result.items() if needed is None or name in needed}
         )
 
 

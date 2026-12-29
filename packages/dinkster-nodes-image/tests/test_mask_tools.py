@@ -1,15 +1,18 @@
 """Observable mask and placement results, one test per node."""
 
 import asyncio
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import (
+    CORE_INT,
     IMAGE_TYPE,
     MASK_TYPE,
     REGION_TYPE,
     Curve,
+    Input,
     Item,
     Members,
     Node,
@@ -20,13 +23,15 @@ from dinkster_api.v1 import (
     RegionItem,
     Regions,
     TypeExpr,
+    materialize_image,
 )
 from dinkster_caches import MemoryLRUCache
-from dinkster_engine import Engine
+from dinkster_engine import Engine, EngineEvent
 from dinkster_graph import Graph, GraphNode, Link, migrate_node_replacements
 from dinkster_image import NODES, register_types
 from dinkster_image.mask_tools import AdjustMask, CombineMasks, CreateMask, MaskFromImage, MaskInfo
 from dinkster_image.paste import CompositeImages, PasteBack
+from dinkster_image.size import ImageInfo
 from dinkster_schema import build_node_types, build_schemas
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
@@ -230,6 +235,105 @@ def test_mask_info_reports_each_frame_region_and_empty_frame() -> None:
         (4, 7),
     )
     np.testing.assert_allclose(info["average"], [3 / 28, 0])
+
+
+@pytest.mark.parametrize("info_node", [MaskInfo, ImageInfo])
+def test_info_output_demand_recovers_full_results_after_width_only(info_node: type[Node]) -> None:
+    mask = np.zeros((2, 4, 7), dtype="f")
+    mask[0, 1:3, 2:5] = 0.5
+    is_mask = info_node is MaskInfo
+    media = mask if is_mask else np.repeat(mask[..., None], 3, axis=-1)
+    input_name = "mask" if is_mask else "image"
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema(
+                "test.info_source",
+                body=(Output("media", TypeExpr.concrete(MASK_TYPE if is_mask else IMAGE_TYPE)),),
+            )
+
+        @classmethod
+        def execute(cls):
+            return cls.outputs(media=media)
+
+    class Width(Node):
+        @classmethod
+        def define_schema(cls):
+            integer = TypeExpr.concrete(CORE_INT)
+            return NodeSchema(
+                "test.info_width",
+                body=(Input("width", integer, preserve_precision=False), Output("value", integer)),
+            )
+
+        @classmethod
+        def execute(cls, width):
+            return cls.outputs(value=width)
+
+    async def scenario():
+        nodes = (Source, info_node, Width)
+        registry = TypeRegistry()
+        register_core_types(registry)
+        register_types(registry)
+        worker = InProcessWorker(build_node_types(nodes), registry)
+        events: list[EngineEvent] = []
+        engine = Engine(
+            schemas=build_schemas(nodes),
+            registry=registry,
+            worker=worker,
+            cache=MemoryLRUCache(),
+            on_event=events.append,
+        )
+        graph = Graph(
+            {
+                "source": GraphNode("test.info_source"),
+                "info": GraphNode(
+                    info_node.schema().node_type, {input_name: Link("source", "media")}
+                ),
+                "width": GraphNode("test.info_width", {"width": Link("info", "width")}),
+            }
+        )
+        try:
+            with (
+                patch("dinkster_image.mask_tools.array", side_effect=AssertionError("pixel read")),
+                patch(
+                    "dinkster_image.size.open_media_window",
+                    side_effect=AssertionError("pixel read"),
+                ),
+            ):
+                first = await engine.run(graph, ["width"])
+                assert first.outputs["width"]["value"].resolve() == 7
+                replay = await engine.run(graph, ["width"])
+                assert "info" in replay.cached
+            finished = next(
+                event
+                for event in events
+                if event.node_id == "info" and event.kind == "node_finished"
+            )
+            assert set(finished.detail["unmadeOutputs"]) == {
+                out.id for out in info_node.schema().outputs
+            } - {"width"}
+            expanded = await engine.run(graph, ["info"])
+            assert "info" in expanded.executed
+            values = {name: value.resolve() for name, value in expanded.outputs["info"].items()}
+            assert (values["width"], values["height"], values["count"]) == (7, 4, 2)
+            if is_mask:
+                assert values["area"] == [6, 0]
+                assert values["empty"] == [False, True]
+                np.testing.assert_allclose(values["average"], [3 / 28, 0])
+                assert values["region"].frames[0][0].box == Region(2, 1, 3, 2)
+            else:
+                assert values["average"] == pytest.approx(3 / 56)
+                assert values["ratio"] == 1.75
+                np.testing.assert_allclose(materialize_image(values["image"]), media)
+            recovered = await engine.run(graph, ["info", "width"])
+            assert "info" in recovered.cached
+            assert recovered.outputs["width"]["value"].resolve() == 7
+            assert set(recovered.outputs["info"]) == {out.id for out in info_node.schema().outputs}
+        finally:
+            await worker.close()
+
+    asyncio.run(scenario())
 
 
 def test_paste_back_resizes_each_crop_to_its_own_region() -> None:
