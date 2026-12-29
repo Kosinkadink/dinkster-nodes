@@ -17,6 +17,7 @@ from dinkster_api.v1 import (
 )
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.latent_description import latent_metadata
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 
 
 def _streams(value: object) -> tuple[object, object]:
@@ -95,6 +96,7 @@ class LTXVConcatAVLatent(Node):
         audio = cast("Mapping[str, Any]", materialize_latent(audio_latent))
         output = dict(video)
         output.update(audio)
+        merge_sampling_noise_seed(output, (video, audio))
         video_metadata = latent_metadata(video)
         if "stream_metadata" in video_metadata:
             video_metadata = video_metadata["stream_metadata"].get("video", {})

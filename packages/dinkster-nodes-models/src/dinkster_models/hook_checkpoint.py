@@ -23,6 +23,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.model_file_loaders import tracked_model_loading
 
 from .hook_scheduling import retain_hook_weights
 
@@ -59,16 +60,17 @@ def _schema(node_type: str, *, model_only: bool) -> NodeSchema:
 def _weights(path: str, embedding_roots: tuple[str, ...]) -> tuple[Any, Any]:
     sd = importlib.import_module("dinkster_inference.sd")
     hooks = importlib.import_module("dinkster_inference.hooks")
-    loaded = sd.load_checkpoint_guess_config(
-        path,
-        output_vae=True,
-        output_clip=True,
-        embedding_directory=list(embedding_roots),
-    )
-    return (
-        hooks.get_patch_weights_from_model(loaded[0]),
-        hooks.get_patch_weights_from_model(loaded[1].patcher if loaded[1] else loaded[1]),
-    )
+    with tracked_model_loading():
+        loaded = sd.load_checkpoint_guess_config(
+            path,
+            output_vae=True,
+            output_clip=True,
+            embedding_directory=list(embedding_roots),
+        )
+        return (
+            hooks.get_patch_weights_from_model(loaded[0]),
+            hooks.get_patch_weights_from_model(loaded[1].patcher if loaded[1] else loaded[1]),
+        )
 
 
 def _ram_bytes(weights: tuple[Any, Any]) -> int:

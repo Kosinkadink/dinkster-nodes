@@ -1,0 +1,47 @@
+name: Ordinary Qwen generation caller
+
+on:
+  push:
+    branches: [integrate/python-main-2374]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-caller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - name: Install CPU dependencies and both callers
+        run: |
+          api=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["dinkster"]["published"]["dinkster-api"]["url"])')
+          uv pip install --no-sources --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          uv pip install --no-sources --only-binary dinkster-inference dinkster-inference==0.1.22 \
+            "$api" pytest ruff build pyright ./packages/dinkster-pack-helpers \
+            ./packages/dinkster-nodes-llm ./packages/dinkster-nodes-models
+          uv pip check
+      - name: Format and lint changed helper files
+        run: |
+          python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+      - name: Check caller types for Linux and Windows
+        run: |
+          python -m pyright packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m pyright --pythonplatform Windows packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+      - name: Verify shared device controls
+        run: |
+          python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
+          python -m pytest -q tests/test_comfy_model_advanced_nodes.py
+      - name: Verify CPU visibility and run actual generation caller
+        run: |
+          python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
+          python -m pytest -q packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py

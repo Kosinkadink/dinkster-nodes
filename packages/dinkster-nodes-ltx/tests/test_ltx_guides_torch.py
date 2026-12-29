@@ -9,6 +9,43 @@ from dinkster_ltx.ltx_video_conditioning import LTXVCropGuides
 from dinkster_pack_helpers.latent_scale import latent_scale
 
 
+def test_resized_generated_guides_decode_with_keyframe_seed() -> None:
+    from dinkster_ltx.ltx_keyframe_guides import LTXVGeneratedKeyframesToGuides
+
+    class VAE:
+        downscale_index_formula = (1, 1, 1)
+
+        def decode_options(self, seed=None):
+            return {"generator": torch.Generator().manual_seed(seed)}
+
+        def decode(self, samples, vae_options):
+            values = torch.rand((samples.shape[0], 1, 1, 1, 1), generator=vae_options["generator"])
+            return values.expand(-1, 1, *samples.shape[-2:], 3)
+
+        def encode(self, pixels):
+            return pixels[..., 0].unsqueeze(0).unsqueeze(0).expand(1, 128, -1, -1, -1)
+
+    samples = torch.zeros(1, 128, 5, 4, 6)
+    keyframes = torch.zeros(1, 128, 2, 2, 3)
+    output = LTXVGeneratedKeyframesToGuides.execute(
+        positive=[],
+        negative=[],
+        vae=VAE(),
+        latent={"samples": samples, "sampling_noise_seed": 91},
+        keyframes={
+            "samples": keyframes,
+            "sampling_noise_seed": 0,
+            "generated_keyframe_indices": [1, 3],
+        },
+        strength=0.7,
+    )
+    values = torch.rand(2, generator=torch.Generator().manual_seed(0))
+    expected = values.reshape(1, 1, 2, 1, 1).expand(1, 128, 2, 4, 6)
+    torch.testing.assert_close(output["latent"]["samples"][:, :, -2:], expected)
+    assert torch.equal(samples, torch.zeros_like(samples))
+    assert torch.equal(keyframes, torch.zeros_like(keyframes))
+
+
 @pytest.mark.parametrize(
     ("index", "time_bounds"),
     [(-2, [(-16, -8), (-8, 0)]), (0, [(0, 1), (1, 9)]), (2, [(9, 17), (17, 25)])],

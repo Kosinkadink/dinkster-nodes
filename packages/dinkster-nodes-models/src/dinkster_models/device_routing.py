@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -19,6 +20,7 @@ from dinkster_api.v1 import (
     NodeSchema,
     NumberWidget,
     Output,
+    StringWidget,
     initialize_inference_process,
     with_identity_replacement,
 )
@@ -27,6 +29,7 @@ from dinkster_pack_helpers.declaration_types import CLIP as _CLIP
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
+from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
 
 
@@ -148,10 +151,46 @@ def apply_model_preferences(
     strategy: str | None = None,
 ) -> Any:
     if not device_hints_enabled():
+        logging.info("Execution preferences are disabled; keeping this branch unchanged.")
         return model
     prefer = getattr(model, "with_execution_preferences", None)
-    if prefer is not None:
+    if callable(prefer):
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    from .sequence_routing import apply_sequence, check_sequence_conflict
+
+    if strategy not in (None, "auto") or attention is not None or max_gpus is not None:
+        check_sequence_conflict(model)
+    request = strategy or "auto"
+    exact = None
+    if request.startswith("exact:"):
+        _, count, request = request.split(":", 2)
+        exact = int(count)
+    required = request.startswith("require:")
+    request = request.removeprefix("require:")
+    if exact == 1 and request == "auto":
+        initialize_inference_process()
+        patcher = importlib.import_module("dinkster_inference.model_patcher")
+        if not isinstance(model, patcher.ModelPatcher) or model.load_device.type == "cpu":
+            raise ValueError("Single GPU requires a Python model patcher loaded on a GPU.")
+        wrappers = importlib.import_module("dinkster_inference.patcher_extension").WrappersMP
+        if model.get_wrappers(wrappers.PREPARE_SAMPLING, "block_placement"):
+            raise ValueError("Single GPU cannot combine with block placement.")
+        model = model.clone()
+        model.remove_additional_models("multigpu")
+        for key in ("multigpu_clones", "multigpu_options", "multigpu_thread_pool"):
+            model.model_options.pop(key, None)
+        max_gpus, strategy = None, None
+    if request in ("sequence", "ring", "ring_fp8"):
+        return apply_sequence(
+            model, request, max_gpus=max_gpus, attention=attention, exact=exact, required=required
+        )
+    if request == "weights" or request.startswith("weights:"):
+        from .weight_routing import apply_weights
+
+        model = apply_weights(model, request, max_gpus=max_gpus, exact=exact, required=required)
+        if attention is None:
+            return model
+        max_gpus, strategy = None, None
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -163,7 +202,17 @@ def apply_model_preferences(
             function = module.get_attention_function("pytorch")
         model = model.clone()
         model.set_model_optimized_attention(function)
-    if max_gpus is None or strategy not in (None, "auto", "guidance"):
+    if strategy not in (None, "auto", "guidance"):
+        logging.info(
+            "This model cannot apply strategy %s; keeping its current execution strategy.", strategy
+        )
+        return model
+    if max_gpus is None:
+        if strategy == "guidance":
+            logging.info(
+                "This backend needs a GPU limit to request CFG splitting; "
+                "keeping its current execution strategy."
+            )
         return model
     if not getattr(model, "cached_patcher_init", None):
         logging.info("Ignoring GPU split: this loader cannot recreate model weights.")
@@ -173,16 +222,98 @@ def apply_model_preferences(
     return multigpu.create_multigpu_deepclones(model, max_gpus, reuse_loaded=True)
 
 
+def _strategy_controls(*, encoder: bool, vae: bool = False) -> tuple[Input, ...]:
+    explicit = "strategy != 'auto'" if encoder else "strategy != 'single'"
+    return (
+        Input(
+            "policy",
+            _COMBO,
+            default="prefer",
+            visible=Formula(explicit if encoder else "strategy != 'single' and strategy != 'auto'"),
+            widget=ComboWidget(
+                (ComboOption("prefer", "Prefer"), ComboOption("require", "Require"))
+            ),
+            tooltip="Prefer allows fallback. Require stops if the strategy cannot run.",
+        ),
+        Input(
+            "gpu_count",
+            _COMBO,
+            label="GPU count",
+            default="auto",
+            visible=Formula(explicit),
+            widget=ComboWidget(
+                (
+                    ComboOption("auto", "Automatic"),
+                    ComboOption("limit", "Up to"),
+                    ComboOption("exact", "Target" if vae else "Exactly"),
+                )
+            ),
+            tooltip=(
+                "Target requires the selected count with Require, or uses fewer with Prefer."
+                if vae
+                else "Exactly fixes the GPU count even if the strategy can fall back."
+            ),
+        ),
+        Input(
+            "max_gpus",
+            _INT,
+            label="GPUs",
+            default=2,
+            widget=NumberWidget(min=2 if vae else 1, max=8, step=1),
+            visible=Formula(f"{explicit} and gpu_count != 'auto'"),
+        ),
+    )
+
+
+def _strategy_request(
+    value: Any,
+    strategy: str,
+    policy: str,
+    gpu_count: str,
+    max_gpus: int,
+    *,
+    vae: bool = False,
+    enforced_by_handler: bool = False,
+) -> tuple[int | None, str]:
+    """Encode requests; an explicit handler may own strategy/count enforcement."""
+    if strategy == "single":
+        strategy, policy, gpu_count, max_gpus = "auto", "prefer", "exact", 1
+    if policy not in ("prefer", "require"):
+        raise ValueError(f"Unknown execution policy: {policy}.")
+    if gpu_count not in ("auto", "limit", "exact"):
+        raise ValueError(f"Unknown GPU count mode: {gpu_count}.")
+    limit = None if gpu_count == "auto" else max_gpus
+    minimum = 2 if vae else 1
+    if limit is not None and (type(limit) is not int or not minimum <= limit <= 8):
+        raise ValueError(f"GPU count must be between {minimum} and 8.")
+    required = strategy != "auto" and policy == "require"
+    exact = gpu_count == "exact" and (not vae or required)
+    if required or exact:
+        if not device_hints_enabled():
+            raise ValueError("Device hints are disabled. Cannot enforce GPU execution settings.")
+        if not enforced_by_handler and not callable(
+            getattr(value, "with_execution_preferences", None)
+        ):
+            raise ValueError("This backend cannot enforce the requested GPU strategy or count.")
+    if required:
+        strategy = f"require:{strategy}"
+    if exact:
+        strategy = f"exact:{limit}:{strategy}"
+    return limit, strategy
+
+
 class ExecutionPreferences(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         automatic = ComboOption("auto", "Automatic")
         approximate = Formula("allow_approximate")
+        manual = "strategy == 'weights' and gpu_count == 'exact' and placement == 'manual'"
         return NodeSchema(
             node_type="dinkster.models.execution_preferences",
+            editor_role="execution.strategy",
             display_name="Execution Preferences",
             category="model",
-            description="Suggest how to run this branch. The runner may ignore preferences.",
+            description="Choose how the sampler runs this branch and whether it may fall back.",
             search_terms=("multigpu", "attention", "backend"),
             body=(
                 Input("model", _MODEL),
@@ -197,29 +328,15 @@ class ExecutionPreferences(Node):
                     tooltip="A loaded model keeps its backend if the runner cannot switch it.",
                 ),
                 Input(
-                    "gpu_count",
-                    _COMBO,
-                    label="GPU count",
-                    default="auto",
-                    widget=ComboWidget((automatic, ComboOption("limit", "Limit"))),
-                ),
-                Input(
-                    "max_gpus",
-                    _INT,
-                    label="up to",
-                    default=2,
-                    widget=NumberWidget(min=1, step=1),
-                    visible=Formula("gpu_count == 'limit'"),
-                    tooltip="The runner may use fewer GPUs.",
-                ),
-                Input(
                     "strategy",
                     _COMBO,
-                    label="multi-GPU mode",
+                    label="strategy",
                     default="auto",
                     widget=ComboWidget(
                         (
                             automatic,
+                            ComboOption("single", "Single GPU"),
+                            ComboOption("weights", "Split weights"),
                             ComboOption("guidance", "Split CFG"),
                             ComboOption("window", "Context windows"),
                             ComboOption("sequence", "Ulysses"),
@@ -227,11 +344,39 @@ class ExecutionPreferences(Node):
                         )
                     ),
                     tooltip=(
-                        "Automatic uses active windows first, then splits positive and negative "
-                        "predictions when CFG needs both. Ulysses splits attention heads. "
-                        "Ring attention passes keys and values between GPUs. Both require a full "
-                        "clip without controls on the Rust MiniMax backend."
+                        "Automatic keeps the backend's existing execution strategy. "
+                        "Ulysses splits attention heads. "
+                        "Ring attention passes keys and values between GPUs. For manual weight "
+                        "placement, choose an exact GPU count of two or more."
                     ),
+                ),
+                *_strategy_controls(encoder=False),
+                Input(
+                    "placement",
+                    _COMBO,
+                    default="auto",
+                    widget=ComboWidget((automatic, ComboOption("manual", "Manual"))),
+                    visible=Formula(
+                        "strategy == 'weights' and gpu_count == 'exact' and max_gpus >= 2"
+                    ),
+                ),
+                Input(
+                    "first_share",
+                    _INT,
+                    label="first GPU",
+                    default=50,
+                    widget=NumberWidget(min=5, max=95, step=5, display="slider", unit="%"),
+                    visible=Formula(f"{manual} and max_gpus == 2"),
+                    tooltip="The second GPU takes the rest. Shares round to whole blocks.",
+                ),
+                Input(
+                    "shares",
+                    _STRING,
+                    label="GPU shares",
+                    default="50,30,20",
+                    widget=StringWidget(multiline=False),
+                    visible=Formula(f"{manual} and max_gpus > 2"),
+                    tooltip="Enter one positive integer per GPU, separated by commas.",
                 ),
                 Input(
                     "allow_approximate", _BOOLEAN, label="allow approximate methods", default=False
@@ -258,7 +403,10 @@ class ExecutionPreferences(Node):
                     widget=ComboWidget(
                         (ComboOption("uncompressed", "BF16"), ComboOption("fp8", "FP8"))
                     ),
-                    tooltip="FP8 compresses data sent between GPUs and can change the result.",
+                    tooltip=(
+                        "FP8 transfer needs backend support and can change the result. "
+                        "Python Ring execution currently refuses FP8 transfer."
+                    ),
                 ),
                 Output("MODEL", _MODEL),
             ),
@@ -274,19 +422,57 @@ class ExecutionPreferences(Node):
         gpu_count: str = "auto",
         max_gpus: int = 2,
         strategy: str = "auto",
+        policy: str = "prefer",
+        placement: str = "auto",
+        first_share: int = 50,
+        shares: str = "50,30,20",
         allow_approximate: bool = False,
         attention: str = "default",
         transfer: str = "uncompressed",
     ) -> Mapping[str, object]:
-        if not device_hints_enabled():
-            return cls.outputs(MODEL=model)
-        native = hasattr(model, "with_execution_preferences")
-        loaded = "rust" if native else "python"
-        if backend not in ("auto", loaded):
-            logging.info("Keeping the loaded %s model; this runner cannot switch backends.", loaded)
+        if backend not in ("auto", "python", "rust"):
+            raise ValueError(f"Unknown execution backend: {backend}.")
+        if strategy not in ("auto", "single", "weights", "guidance", "window", "sequence", "ring"):
+            raise ValueError(f"Unknown model execution strategy: {strategy}.")
+        if strategy == "weights" and placement not in ("auto", "manual"):
+            raise ValueError(f"Unknown weight placement: {placement}.")
+        if (
+            strategy == "weights"
+            and gpu_count == "exact"
+            and placement == "manual"
+            and max_gpus >= 2
+        ):
+            if max_gpus == 2:
+                if type(first_share) is not int or not 5 <= first_share <= 95:
+                    raise ValueError("The first GPU share must be between 5 and 95 percent.")
+                shares = f"{first_share},{100 - first_share}"
+            parts = [part.strip() for part in shares.split(",")]
+            if len(parts) != max_gpus or not all(
+                part.isascii() and part.isdecimal() and int(part) > 0 for part in parts
+            ):
+                raise ValueError(
+                    f"Enter {max_gpus} positive integer GPU shares separated by commas."
+                )
+            strategy = "weights:" + ",".join(parts)
         if strategy == "ring" and allow_approximate and transfer == "fp8":
             strategy = "ring_fp8"
-        limit = max_gpus if gpu_count == "limit" else None
+        limit, strategy = _strategy_request(
+            model,
+            strategy,
+            policy,
+            gpu_count,
+            max_gpus,
+            enforced_by_handler=strategy in ("single", "sequence", "ring", "ring_fp8", "weights")
+            or strategy.startswith("weights:"),
+        )
+        if not device_hints_enabled():
+            logging.info("Execution preferences are disabled; keeping this branch unchanged.")
+            return cls.outputs(MODEL=model)
+        if backend != "auto":
+            logging.info(
+                "Backend switching is unavailable; keeping the loaded backend (requested %s).",
+                backend,
+            )
         method = attention if allow_approximate and attention == "comfy_kitchen_int8" else None
         return cls.outputs(
             MODEL=apply_model_preferences(
@@ -301,6 +487,7 @@ class MultiGPUWorkUnits(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.multi_gpu_work_units",
+                editor_role="execution.strategy",
                 display_name="Multi-GPU CFG Split",
                 description="Prefer up to this many GPUs when the worker can split the work.",
                 category="advanced/multigpu",
@@ -331,6 +518,7 @@ class SelectModelDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_model_device",
+                editor_role="execution.placement",
                 display_name="Select Model Device",
                 category="advanced/multigpu",
                 body=(
@@ -356,6 +544,16 @@ class SelectModelDevice(Node):
                 device,
             )
             return cls.outputs(MODEL=routed)
+        if "dinkster_sequence" in getattr(routed, "model_options", {}):
+            # Retargeting deep-clones the primary without its prepared peers.
+            target = (
+                resolved
+                if resolved is not None
+                else getattr(routed.model, "_select_base_load_device", routed.load_device)
+            )
+            if target != routed.load_device:
+                raise ValueError("Select the model device before sequence execution preferences.")
+            return cls.outputs(MODEL=routed)
         try:
             routed = _apply_patcher_device(routed, resolved)
         except RuntimeError as error:
@@ -375,11 +573,37 @@ class SelectCLIPDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_clip_device",
+                editor_role="execution.placement",
                 display_name="Select CLIP Device",
                 category="advanced/multigpu",
                 body=(
                     Input("clip", _CLIP),
-                    _device_input("devices.gpu"),
+                    Input(
+                        "strategy",
+                        _COMBO,
+                        default="auto",
+                        widget=ComboWidget(
+                            (
+                                ComboOption("auto", "Automatic"),
+                                ComboOption("layer_ranges", "Layer split"),
+                                ComboOption("pp", "Pipeline"),
+                                ComboOption("tp", "Tensor parallel"),
+                            )
+                        ),
+                        tooltip=(
+                            "Layer split places resident layers sequentially across GPUs. "
+                            "Pipeline and tensor parallel need encoder adapters; unsupported "
+                            "requests explain fallback or refuse."
+                        ),
+                    ),
+                    Input(
+                        "device",
+                        _COMBO,
+                        default="default",
+                        widget=ComboWidget(options=NamedList("devices.gpu")),
+                        visible=Formula("strategy == 'auto'"),
+                    ),
+                    *_strategy_controls(encoder=True),
                     Output("CLIP", _CLIP),
                 ),
                 occupies=("gpu",),
@@ -388,10 +612,33 @@ class SelectCLIPDevice(Node):
         )
 
     @classmethod
-    def execute(cls, *, clip: Any, device: str = "default") -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        clip: Any,
+        device: str = "default",
+        strategy: str = "auto",
+        policy: str = "prefer",
+        gpu_count: str = "auto",
+        max_gpus: int = 2,
+    ) -> Mapping[str, object]:
+        if strategy not in ("auto", "layer_ranges", "pp", "tp"):
+            raise ValueError(f"Unknown CLIP execution strategy: {strategy}.")
+        if strategy != "auto":
+            limit, request = _strategy_request(clip, strategy, policy, gpu_count, max_gpus)
+            prefer = getattr(clip, "with_execution_preferences", None)
+            if not device_hints_enabled() or not callable(prefer):
+                logging.info(
+                    "Cannot apply %s on this encoder. Keeping its current device.", strategy
+                )
+                return cls.outputs(CLIP=clip)
+            return cls.outputs(CLIP=prefer(max_gpus=limit, strategy=request))
         if not device_hints_enabled() or not hasattr(clip, "clone"):
             return cls.outputs(CLIP=clip)
-        routed = clip.clone()
+        routed: Any = clip.clone()
+        prefer = getattr(routed, "with_execution_preferences", None)
+        if callable(prefer):
+            routed = prefer(max_gpus=None, strategy="auto")
         resolved = _model_management().resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
             logging.info(
@@ -402,6 +649,7 @@ class SelectCLIPDevice(Node):
             return cls.outputs(CLIP=routed)
         try:
             routed.patcher = _apply_patcher_device(routed.patcher, resolved)
+            routed.cond_stage_model = routed.patcher.model
         except RuntimeError as error:
             logging.warning(
                 "Select CLIP Device: cannot retarget CLIP, passing through unchanged. (%s)", error
@@ -415,11 +663,26 @@ class SelectVAEDevice(Node):
         return with_identity_replacement(
             NodeSchema(
                 node_type="dinkster.models.select_vae_device",
+                editor_role="execution.placement",
                 display_name="Select VAE Device",
                 category="advanced/multigpu",
                 body=(
                     Input("vae", _VAE),
-                    _device_input("devices.vae"),
+                    Input(
+                        "strategy",
+                        _COMBO,
+                        default="auto",
+                        widget=ComboWidget(
+                            (
+                                ComboOption("auto", "Automatic"),
+                                ComboOption("batch", "Batch items"),
+                                ComboOption("chunks", "Video chunks"),
+                            )
+                        ),
+                        tooltip="Split images or supported video chunks across GPUs.",
+                    ),
+                    replace(_device_input("devices.vae"), visible=Formula("strategy == 'auto'")),
+                    *_strategy_controls(encoder=True, vae=True),
                     Output("VAE", _VAE),
                 ),
                 occupies=("gpu",),
@@ -428,22 +691,45 @@ class SelectVAEDevice(Node):
         )
 
     @classmethod
-    def execute(cls, *, vae: Any, device: str = "default") -> Mapping[str, object]:
+    def execute(
+        cls,
+        *,
+        vae: Any,
+        device: str = "default",
+        strategy: str = "auto",
+        policy: str = "prefer",
+        gpu_count: str = "auto",
+        max_gpus: int = 2,
+    ) -> Mapping[str, object]:
+        if strategy not in ("auto", "batch", "chunks"):
+            raise ValueError(f"Unknown VAE execution strategy: {strategy}.")
+        if strategy != "auto":
+            limit, request = _strategy_request(vae, strategy, policy, gpu_count, max_gpus, vae=True)
+            prefer = getattr(vae, "with_execution_preferences", None)
+            if not device_hints_enabled() or not callable(prefer):
+                logging.info(
+                    "Cannot apply %s on this VAE. Keeping its current placement.", strategy
+                )
+                return cls.outputs(VAE=vae)
+            return cls.outputs(VAE=prefer(max_gpus=limit, strategy=request))
         if not device_hints_enabled() or not hasattr(vae, "clone"):
             return cls.outputs(VAE=vae)
-        routed = vae.clone()
+        routed: Any = vae.clone()
+        prefer = getattr(routed, "with_execution_preferences", None)
+        if callable(prefer):
+            routed = prefer(max_gpus=None, strategy="auto")
         management = _model_management()
         resolved = management.resolve_gpu_device_option(device)
         if resolved is None and device not in (None, "default"):
             logging.info(
                 "Select VAE Device: requested device %r is not available; "
-                "passing through unchanged.",
+                "keeping the current device.",
                 device,
             )
             return cls.outputs(VAE=routed)
         if resolved is not None and getattr(resolved, "type", None) == "cpu":
             logging.info(
-                "Select VAE Device: CPU is not a supported choice, passing through unchanged."
+                "Select VAE Device: CPU is not a supported choice; keeping the current device."
             )
             return cls.outputs(VAE=routed)
         try:
@@ -454,7 +740,7 @@ class SelectVAEDevice(Node):
             )
         except RuntimeError as error:
             logging.warning(
-                "Select VAE Device: cannot retarget VAE, passing through unchanged. (%s)", error
+                "Select VAE Device: cannot retarget VAE; keeping the current device. (%s)", error
             )
             return cls.outputs(VAE=routed)
         routed.first_stage_model = routed.patcher.model

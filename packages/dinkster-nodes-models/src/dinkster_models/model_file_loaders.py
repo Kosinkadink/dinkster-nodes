@@ -52,6 +52,7 @@ from dinkster_pack_helpers.model_file_loaders import (
 )
 from dinkster_pack_helpers.model_file_loaders import (
     load_checkpoint_components,
+    tracked_model_loading,
 )
 from dinkster_pack_helpers.operation_logs import loading
 
@@ -653,7 +654,8 @@ class UNETLoader(Node):
                 )
             if patch_on_device:
                 options["gguf_patch_on_device"] = True
-            model = sd.load_diffusion_model(path, model_options=options)
+            with tracked_model_loading():
+                model = sd.load_diffusion_model(path, model_options=options)
         return cls.outputs(MODEL=model)
 
 

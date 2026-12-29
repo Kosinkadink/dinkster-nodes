@@ -197,6 +197,50 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
         data.flat[-1] -= 1
 
 
+@pytest.mark.parametrize("overlap", (5, 22, 39))
+def test_live_continuation_matches_records_and_preserves_decode_seed(overlap):
+    import torch
+    from dinkster_values.latent_codec import tensor_record
+
+    # Strided time and spatial axes expose slicing or contiguity mistakes.
+    video = torch.arange(24 * 12 * 2 * 8, dtype=torch.float32).reshape(1, 24, 12, 2, 8)
+    video = video[..., ::2]
+    audio = torch.arange(64 * 130, dtype=torch.float32).reshape(1, 32, 2, 130)[..., ::2]
+    live = MultiStreamLatent.from_pairs((("video", video), ("audio", audio)))
+    records = EncodedMultiStreamLatent(
+        tuple((stream.role, tensor_record(stream.payload)) for stream in live.streams)
+    )
+    expected = MiniMaxH3Continue.execute(previous={"samples": records}, length=56, overlap=overlap)[
+        "LATENT"
+    ]
+    actual = MiniMaxH3Continue.execute(previous={"samples": live}, length=56, overlap=overlap)[
+        "LATENT"
+    ]
+    assert actual == expected
+    assert live.by_role("video") is video and live.by_role("audio") is audio
+    assert torch.equal(video.flatten(), torch.arange(24 * 12 * 2 * 8)[::2].float())
+    assert torch.equal(audio.flatten(), torch.arange(64 * 130)[::2].float())
+
+    class Decoder:
+        def decode_options(self, *, seed):
+            return {"seed": seed}
+
+        def decode(self, tensor, *, vae_options):
+            assert vae_options == {"seed": 71}
+            if tensor.ndim == 5:
+                return tensor[:, :3].permute(0, 2, 3, 4, 1)
+            return tensor[:, 0].movedim(1, -1).clone() / 100000
+
+    for streams in (records, live):
+        latent = {"samples": streams, "sampling_noise_seed": 71, "sample_rate": 32000}
+        image = VAEDecode.execute(vae=Decoder(), samples=latent)["IMAGE"]
+        torch.testing.assert_close(image, video[:, :3].permute(0, 2, 3, 4, 1).flatten(0, 1))
+        decoded = VAEDecodeAudio.execute(vae=Decoder(), samples=latent)["AUDIO"]
+        assert isinstance(decoded, dict)
+        torch.testing.assert_close(decoded["waveform"], audio[:, 0] / 100000)
+        assert decoded["sample_rate"] == 32000
+
+
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     runtime = SimpleNamespace(
@@ -719,7 +763,10 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
                     denoise=1.0,
                 )["LATENT"]
 
-    assert sample(base) == latent
+    # A sampled latent also carries the seed of its sampling.
+    assert isinstance(latent, dict)
+    sampled = {**latent, "sampling_noise_seed": 42}
+    assert sample(base) == sampled
     assert opened == [(0, 32)]
     calls.clear()
     with (
@@ -727,9 +774,9 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         pytest.raises(RuntimeError, match="sampling cancelled"),
     ):
         sample(windowed)
-    assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == latent
-    assert sample(base, cfg=3.0, negative=None) == latent
-    assert sample(apply_model_preferences(base, strategy="sequence")) == latent
+    assert sample(windowed) == sample(base) == sample(base, cfg=3.0) == sampled
+    assert sample(base, cfg=3.0, negative=None) == sampled
+    assert sample(apply_model_preferences(base, strategy="sequence")) == sampled
     rows = {
         item.display_name: item.bytes_by_residency for item in resident.default_pool().details()
     }
@@ -737,13 +784,13 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
     assert rows["Text encoder: encoder"] == {"ram": 90, "vram:cuda:0": 13}
     assert resident.default_pool().footprint("vram:cuda:0") == 0
     kitchen = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
-    assert sample(kitchen["MODEL"]) == latent
-    assert sample(single["MODEL"]) == latent
+    assert sample(kitchen["MODEL"]) == sampled
+    assert sample(single["MODEL"]) == sampled
     with monkeypatch.context() as disabled:
         disabled.setenv("DINKSTER_DEVICE_HINTS", "off")
         ignored = ModelAttentionBackend.execute(model=base, attention="comfy kitchen attention")
         assert ignored["MODEL"] is base
-    assert sample(base, cfg=1.0000005) == latent
+    assert sample(base, cfg=1.0000005) == sampled
     assert policies[-3:] == ["ck_int8", "auto_exact", "auto_exact"]
     assert loads == [1]
     assert opened == [(0, 32), (1, 10)]
@@ -913,7 +960,7 @@ def test_native_context_is_request_local_and_rechecks_cached_assets(
         tokenizer=assets["tokenizer"],
     )["MODEL"]
     assert isinstance(renewed, native._Model)
-    assert sample(renewed) == latent
+    assert sample(renewed) == sampled
     assert loads == [1]
     replaced = replace(renewed, weights=replace(assets["model"], binding="replacement"))
     assert replaced._dinkster_reservation_plan[0] != renewed._dinkster_reservation_plan[0]

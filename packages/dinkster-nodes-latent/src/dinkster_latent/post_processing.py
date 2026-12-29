@@ -46,6 +46,7 @@ from dinkster_pack_helpers.batch_resize import (
     resize_spatial,
 )
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.sampling_seed import merge_sampling_noise_seed
 
 
 def _sample_parts(value: Any) -> list[Any]:
@@ -190,6 +191,7 @@ def _batch_latents(
     result = latents[0].copy()
     result.pop("noise_mask", None)
     result["samples"] = _join_samples(values, if_sizes_differ, join_time)
+    merge_sampling_noise_seed(result, latents)
     indices: list[int] = []
     for latent, value in zip(latents, values, strict=True):
         indices.extend(latent.get("batch_index", list(range(_sample_parts(value)[0].shape[0]))))

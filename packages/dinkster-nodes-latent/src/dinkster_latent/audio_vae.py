@@ -12,13 +12,13 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     initialize_inference_process,
-    materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.vae_decode import decode_options
 from dinkster_pack_helpers.vae_encode import encode_audio
 
 from .vae import decode_stream
@@ -28,13 +28,17 @@ def _decode_audio(
     vae: Any, samples: object, tile: int | None = None, overlap: int | None = None
 ) -> dict[str, object]:
     initialize_inference_process()
-    samples = cast("Mapping[str, Any]", materialize_latent(samples))
+    samples = cast("Mapping[str, Any]", samples)
     latent = decode_stream(samples["samples"], "audio")
+    options = decode_options(vae, samples)
+    kwargs = {"vae_options": options} if options else {}
 
     if tile is None:
-        audio = vae.decode(latent).movedim(-1, 1)
+        audio = vae.decode(latent, **kwargs).movedim(-1, 1)
     else:
-        audio = vae.decode_tiled(latent, tile_x=tile, tile_y=tile, overlap=overlap).movedim(-1, 1)
+        audio = vae.decode_tiled(
+            latent, tile_x=tile, tile_y=tile, overlap=overlap, **kwargs
+        ).movedim(-1, 1)
 
     std = audio.std(dim=[1, 2], keepdim=True) * 5.0
     std[std < 1.0] = 1.0

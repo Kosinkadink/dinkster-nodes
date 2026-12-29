@@ -66,6 +66,7 @@ from .lora_extract_save import (
     LoraSave,
 )
 from .lora_file_loaders import (
+    ApplyLora,
     LoadLoraModel,
     LoadLoraTextEncoder,
     LoraLoader,
@@ -197,6 +198,7 @@ NODES = (
     UNETLoader,
     CLIPVisionLoader,
     StyleModelLoader,
+    ApplyLora,
     LoraLoader,
     LoraLoaderModelOnly,
     LoadLoraModel,

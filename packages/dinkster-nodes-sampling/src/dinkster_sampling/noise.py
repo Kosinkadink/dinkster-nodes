@@ -37,6 +37,14 @@ class _RandomNoise:
     seed: int
 
     def generate_noise(self, latent: object) -> Any:
+        return self.generate_noise_with_generator(latent)[0]
+
+    def generate_noise_with_generator(self, latent: object) -> tuple[Any, Any]:
+        """Draw once and hand this call's advanced CPU generator to its sampler.
+
+        Tensor-only consumers keep using generate_noise. No generator is stored
+        on a reusable NOISE value or shared by separate requests.
+        """
         materialized = materialize_latent(latent)
         if not isinstance(materialized, Mapping):
             raise TypeError("latent must be a mapping")
@@ -46,9 +54,14 @@ class _RandomNoise:
             raise ValueError("latent is missing samples")
         initialize_inference_process()
         sample = importlib.import_module("dinkster_inference.sample")
-        return to_public(
-            sample.prepare_noise(to_runtime(samples), self.seed, source.get("batch_index")), samples
+        generator = importlib.import_module("dinkster_inference.sampling_seed").generator(self.seed)
+        tensor = to_public(
+            sample.prepare_noise(
+                to_runtime(samples), self.seed, source.get("batch_index"), generator=generator
+            ),
+            samples,
         )
+        return tensor, generator
 
 
 @dataclass(frozen=True)
@@ -66,6 +79,28 @@ class _EmptyNoise:
         initialize_inference_process()
         sample = importlib.import_module("dinkster_inference.sample")
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
+
+
+def adds_noise(noise: object) -> bool:
+    """Say whether a noise source gives a sampler noise to add: all but the disabled one do."""
+    return not isinstance(noise, _EmptyNoise)
+
+
+def record_noise_seed(latent: dict[str, object], seed: object, *, applied: bool) -> None:
+    """Mark a sampled latent with the noise seed its sampling ran with.
+
+    Decoders that draw noise read the mark, so decoding a sampled latent repeats with its
+    sampling. Anything but an integer of the seed range means the seed is not known, and the
+    mark is removed: one copied from the sampling's input belongs to an earlier sampling.
+    A sampling that did not apply its seed, because it ran no step and added no noise, leaves
+    the latent as its input had it, marked or not.
+    """
+    if not applied:
+        return
+    if type(seed) is int and 0 <= seed <= _MAX_SEED:
+        latent["sampling_noise_seed"] = seed
+    else:
+        latent.pop("sampling_noise_seed", None)
 
 
 def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:

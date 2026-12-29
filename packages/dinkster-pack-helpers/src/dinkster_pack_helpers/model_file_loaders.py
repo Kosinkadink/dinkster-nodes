@@ -61,6 +61,14 @@ def embedding_roots() -> list[str]:
 
 
 @contextmanager
+def tracked_model_loading() -> Generator[None, None, None]:
+    """Keep loaded and extracted source weights mutation-tracked without gradients."""
+    torch = importlib.import_module("torch")
+    with torch.inference_mode(False), torch.no_grad():
+        yield
+
+
+@contextmanager
 def _legacy_checkpoint_warnings() -> Generator[None, None, None]:
     """Older inference wheels only report absent components through logging."""
     thread = threading.get_ident()
@@ -97,7 +105,10 @@ def load_checkpoint_components(
     load = importlib.import_module("dinkster_inference.sd").load_checkpoint_guess_config
     missing: set[str] = set()
     structured = "on_missing_component" in inspect.signature(load).parameters
-    with nullcontext() if structured else _legacy_checkpoint_warnings():
+    with (
+        tracked_model_loading(),
+        nullcontext() if structured else _legacy_checkpoint_warnings(),
+    ):
         model, clip, vae, vision = load(
             path,
             output_vae=True,
