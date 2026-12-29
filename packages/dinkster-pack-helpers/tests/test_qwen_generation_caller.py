@@ -7,62 +7,118 @@ Reduced deterministic weights prove integration, never model quality or speed.
 
 import asyncio
 import copy
+import importlib
 import importlib.util
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Protocol, TypedDict, cast
 
 import pytest
 import torch
-from dinkster_inference.cli_args import args
 
+args = importlib.import_module("dinkster_inference.cli_args").args
 args.cpu = True
 
 from dinkster_api.v1 import Item, Members, Record
-from dinkster_inference import model_management, ops, sd, sd1_clip
-from dinkster_inference.block_placement import PlacementRefused
-from dinkster_inference.model_state import SAVED_STATES, ModelState
-from dinkster_inference.qwen_placement import QwenRanges
-from dinkster_inference.text_encoders import llama
-from dinkster_inference.text_encoders.token_stream import stream_generated_tokens
 from dinkster_pack_helpers import text_generation
 
-from tools.qwen_checkpoint_probe import checkpoint_inventory, load_checkpoint, smoke_checkpoint
+# Inference exposes dynamic model APIs without type stubs, as in the helper itself.
+model_management = importlib.import_module("dinkster_inference.model_management")
+ops = importlib.import_module("dinkster_inference.ops")
+sd = importlib.import_module("dinkster_inference.sd")
+sd1_clip = importlib.import_module("dinkster_inference.sd1_clip")
+PlacementRefused = importlib.import_module("dinkster_inference.block_placement").PlacementRefused
+state_module = importlib.import_module("dinkster_inference.model_state")
+SAVED_STATES = state_module.SAVED_STATES
+ModelState = state_module.ModelState
+QwenRanges = importlib.import_module("dinkster_inference.qwen_placement").QwenRanges
+llama = importlib.import_module("dinkster_inference.text_encoders.llama")
+stream_generated_tokens = importlib.import_module(
+    "dinkster_inference.text_encoders.token_stream"
+).stream_generated_tokens
+probe = importlib.import_module("tools.qwen_checkpoint_probe")
+
+
+class ConversationState(Protocol):
+    metadata: dict[str, Any]
+    tensors: dict[str, torch.Tensor]
+
+    def copy(self) -> "ConversationState": ...
+
+    async def save_async(self, path: str) -> None: ...
+
+
+class GenerateOptions(TypedDict):
+    max_length: int
+    sampling_mode: Record
+
+
+class MediaOptions(TypedDict, total=False):
+    image: torch.Tensor
+    video: torch.Tensor
+    audio: dict[str, object]
+    images: Members[Item]
+    videos: Members[Item]
+    audios: Members[Item]
 
 
 @pytest.fixture
-def clip(monkeypatch):
+def clip(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     torch.set_num_threads(1)
-    with smoke_checkpoint() as directory:
-        model = load_checkpoint(checkpoint_inventory(directory, capacity=16))
-    target = SimpleNamespace(
-        params={},
-        clip=lambda **kwargs: sd1_clip.SD1ClipModel(
+    with probe.smoke_checkpoint() as directory:
+        model = probe.load_checkpoint(probe.checkpoint_inventory(directory, capacity=16))
+
+    def model_class(*args: Any) -> Any:
+        return model
+
+    def clip_class(**kwargs: Any) -> Any:
+        return sd1_clip.SD1ClipModel(
             **kwargs,
             clip_model=sd1_clip.SDClipModel,
-            model_class=lambda *args: model,
+            model_class=model_class,
             special_tokens={"pad": 0},
-        ),
-        tokenizer=lambda **kwargs: SimpleNamespace(),
+        )
+
+    def tokenizer(**kwargs: Any) -> SimpleNamespace:
+        return SimpleNamespace()
+
+    target = SimpleNamespace(
+        params={},
+        clip=clip_class,
+        tokenizer=tokenizer,
     )
     clip = sd.CLIP(
         target,
         model_options={"load_device": torch.device("cpu"), "dtype": torch.float32},
     )
+
     # Tokenizer and worker feedback are external boundaries; generation is real.
-    monkeypatch.setattr(
-        sd.CLIP, "tokenize", lambda *args, **kwargs: {"l": [[(3, 1), (11, 1), (5, 1), (23, 1)]]}
-    )
-    monkeypatch.setattr(sd.CLIP, "decode", lambda self, ids: ",".join(map(str, ids)))
+    def tokenize(*args: Any, **kwargs: Any) -> dict[str, list[list[tuple[int, int]]]]:
+        return {"l": [[(3, 1), (11, 1), (5, 1), (23, 1)]]}
+
+    def decode(self: Any, ids: list[int]) -> str:
+        return ",".join(map(str, ids))
+
+    def progress(*args: Any, **kwargs: Any) -> None:
+        pass
+
+    monkeypatch.setattr(sd.CLIP, "tokenize", tokenize)
+    monkeypatch.setattr(sd.CLIP, "decode", decode)
     monkeypatch.setattr(text_generation, "initialize_inference_process", lambda: None)
-    monkeypatch.setattr(text_generation, "report_progress", lambda *args, **kwargs: None)
+    monkeypatch.setattr(text_generation, "report_progress", progress)
     yield clip
     model_management.unload_model_and_clones(clip.patcher, all_devices=True)
 
 
 @pytest.fixture(params=["raw", "klein"])
-def real_clip(request):
-    from dinkster_inference.text_encoders.anima import Qwen3Tokenizer
-    from dinkster_inference.text_encoders.flux import KleinTokenizer8B
+def real_clip(request: pytest.FixtureRequest) -> Iterator[Any]:
+    Qwen3Tokenizer = importlib.import_module(
+        "dinkster_inference.text_encoders.anima"
+    ).Qwen3Tokenizer
+    KleinTokenizer8B = importlib.import_module(
+        "dinkster_inference.text_encoders.flux"
+    ).KleinTokenizer8B
 
     torch.set_num_threads(1)
     model = llama.Qwen3_8B(
@@ -86,19 +142,20 @@ def real_clip(request):
             parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.02)
             if "norm" in name:
                 parameter.add_(1)
+
+    def tokenizer(**kwargs: Any) -> Any:
+        return sd1_clip.SD1Tokenizer(name="qwen3_8b", tokenizer=Qwen3Tokenizer, **kwargs)
+
+    def model_class(*args: Any) -> Any:
+        return model
+
     target = SimpleNamespace(
         clip=sd1_clip.SD1ClipModel,
-        tokenizer=(
-            KleinTokenizer8B
-            if request.param == "klein"
-            else lambda **kwargs: sd1_clip.SD1Tokenizer(
-                name="qwen3_8b", tokenizer=Qwen3Tokenizer, **kwargs
-            )
-        ),
+        tokenizer=KleinTokenizer8B if request.param == "klein" else tokenizer,
         params=dict(
             name="qwen3_8b",
             clip_model=sd1_clip.SDClipModel,
-            model_class=lambda *args: model,
+            model_class=model_class,
             textmodel_json_config={},
             special_tokens={"pad": 151643},
             freeze=False,
@@ -110,16 +167,20 @@ def real_clip(request):
 
 
 @torch.inference_mode()
-def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
-    options = dict(clip=clip, prompt="hello", max_length=3, sampling_mode=Record("off", {}))
-    expected, reasoning, state = text_generation.generate_prompt(**options)
+def test_ordinary_helper_split_and_default_cleanup(
+    clip: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options = GenerateOptions(max_length=3, sampling_mode=Record("off", {}))
+    expected, reasoning, state = text_generation.generate_prompt(
+        clip=clip, prompt="hello", **options
+    )
     assert reasoning == "" and isinstance(state, ModelState)
     original = clip.cond_stage_model.clip_l.transformer
     weights = {key: value.clone() for key, value in original.state_dict().items()}
-    executions = []
+    executions: list[Any] = []
     forward = QwenRanges.forward
 
-    def observe(self, *args, **kwargs):
+    def observe(self: Any, *args: Any, **kwargs: Any) -> Any:
         executions.append(self)
         assert self.active
         assert [(span.first, span.last) for span in self.spans] == [(0, 1), (1, 3)]
@@ -130,24 +191,27 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 
     monkeypatch.setattr(QwenRanges, "forward", observe)
     split = {"devices": ["cpu:0", "cpu:1"], "counts": [1, 2]}
-    callbacks = []
+    callbacks: list[list[int]] = []
     report = llama.report_generated_tokens
 
-    def record(ids):
+    def record(ids: list[int]) -> None:
         callbacks.append(ids[:])
         report(ids)
 
     monkeypatch.setattr(llama, "report_generated_tokens", record)
-    embeddings = type(original).get_input_embeddings
+    model_type = cast(Any, type(original))
+    embeddings = model_type.get_input_embeddings
 
-    def placed_embeddings(self):
+    def placed_embeddings(self: Any) -> Any:
         if not isinstance(self.model, QwenRanges):
             pytest.fail("prompt read embeddings from the unloaded source")
         return embeddings(self)
 
     with monkeypatch.context() as guarded:
-        guarded.setattr(type(original), "get_input_embeddings", placed_embeddings)
-        actual, reasoning, state = text_generation.generate_prompt(**options, weight_split=split)
+        guarded.setattr(model_type, "get_input_embeddings", placed_embeddings)
+        actual, reasoning, state = text_generation.generate_prompt(
+            clip=clip, prompt="hello", **options, weight_split=split
+        )
     assert actual == expected and reasoning == "" and isinstance(state, ModelState)
     assert state.tensors and all(value.device.type == "cpu" for value in state.tensors.values())
     assert len(callbacks) == 3 and clip.decode(callbacks[-1]) == actual
@@ -159,7 +223,7 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
     )
     assert clip.cond_stage_model.clip_l.transformer is original
 
-    def fail(ids):
+    def fail(ids: list[int]) -> None:
         raise RuntimeError("cancelled token consumer")
 
     with pytest.raises(RuntimeError, match="cancelled token consumer"):
@@ -173,9 +237,11 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
     )
     for key, value in original.state_dict().items():
         torch.testing.assert_close(value, weights[key], rtol=0, atol=0)
-    assert text_generation.generate_prompt(**options)[0] == expected
+    assert text_generation.generate_prompt(clip=clip, prompt="hello", **options)[0] == expected
     empty = ModelState()
-    fresh = text_generation.generate_prompt(**options, weight_split=split, model_state=empty)
+    fresh = text_generation.generate_prompt(
+        clip=clip, prompt="hello", **options, weight_split=split, model_state=empty
+    )
     assert fresh[:2] == (expected, "") and fresh[2].tensors
     assert empty.metadata == {} and empty.tensors == {}
     with pytest.raises(PlacementRefused):
@@ -188,8 +254,13 @@ def test_ordinary_helper_split_and_default_cleanup(clip, monkeypatch):
 @pytest.mark.parametrize("template", [False, True])
 @pytest.mark.parametrize("sample", [False, True])
 def test_pending_only_resume_has_no_padding_or_new_template(
-    real_clip, monkeypatch, tmp_path, split, template, sample
-):
+    real_clip: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    split: bool,
+    template: bool,
+    sample: bool,
+) -> None:
     from dinkster_llm.text_generation import TextGenerateV2
 
     clip = real_clip
@@ -197,13 +268,7 @@ def test_pending_only_resume_has_no_padding_or_new_template(
         clip = clip.with_execution_preferences(
             devices=["cpu:0", "cpu:1"], counts=[1, 2], strategy="require:layer_ranges"
         )
-    options = dict(
-        clip=clip,
-        use_default_template=template,
-        sampling_mode=(
-            Record("on", {"seed": 2374, "temperature": 0.7}) if sample else Record("off", {})
-        ),
-    )
+    sampling = Record("on", {"seed": 2374, "temperature": 0.7}) if sample else Record("off", {})
     prompt = "A red kite beside seven trees"
     tokens = clip.tokenize(prompt, min_length=1, skip_template=not template, thinking=False)
     prompt_ids = [token[0] for token in tokens["qwen3_8b"][0]]
@@ -218,33 +283,37 @@ def test_pending_only_resume_has_no_padding_or_new_template(
         stop_tokens=[],
         execution_dtype=torch.float32,
     )
-    emitted = []
+    emitted: list[int] = []
     report = llama.report_generated_tokens
 
-    def record(ids):
+    def record(ids: list[int]) -> None:
         emitted[:] = ids
         report(ids)
 
     monkeypatch.setattr(llama, "report_generated_tokens", record)
-    state = None
-    chunks = []
+    state: ConversationState | None = None
+    chunks: list[int] = []
     for index, count in enumerate((3, 2, 4)):
         preserved = None if state is None else state.copy()
         result = TextGenerateV2.execute(
+            clip=clip,
             prompt=prompt if index == 0 else "",
             max_length=count,
             model_state=state,
-            **options,
+            use_default_template=template,
+            sampling_mode=sampling,
         )
         chunks.extend(emitted)
         if preserved is not None:
+            assert state is not None
             assert state.metadata == preserved.metadata
             for key, tensor in preserved.tensors.items():
                 torch.testing.assert_close(state.tensors[key], tensor, rtol=0, atol=0)
         saved = tmp_path / "pending.safetensors"
-        asyncio.run(result["model_state"].save_async(str(saved)))
+        asyncio.run(cast(ConversationState, result["model_state"]).save_async(str(saved)))
         SAVED_STATES.pop(str(saved))
         state = ModelState.open(str(saved), create="never")
+    assert state is not None
     assert chunks == expected
     assert state.metadata["pending"] == expected[-1:]
     assert state.metadata["length"] == state.metadata["position"] == len(prompt_ids) + 8
@@ -269,13 +338,15 @@ def test_pending_only_resume_has_no_padding_or_new_template(
     )
     preserved = state.copy()
     result = TextGenerateV2.execute(
+        clip=clip,
         prompt=followup,
         max_length=2,
         model_state=state,
-        **{**options, "sampling_mode": Record("off", {})},
+        use_default_template=template,
+        sampling_mode=Record("off", {}),
     )
     assert emitted == expected_followup
-    assert result["model_state"].metadata["length"] == len(history) + 1
+    assert cast(ConversationState, result["model_state"]).metadata["length"] == len(history) + 1
     assert state.metadata == preserved.metadata
     for key, tensor in preserved.tensors.items():
         torch.testing.assert_close(state.tensors[key], tensor, rtol=0, atol=0)
@@ -287,18 +358,26 @@ def test_pending_only_resume_has_no_padding_or_new_template(
 
 @torch.inference_mode()
 @pytest.mark.parametrize("template", [False, True])
-def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(real_clip, template):
+def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(
+    real_clip: Any, template: bool
+) -> None:
     from dinkster_llm.text_generation import TextGenerateV2
 
     clip = real_clip
-    options = dict(
-        clip=clip, max_length=1, sampling_mode=Record("off", {}), use_default_template=template
+    state = cast(
+        ConversationState,
+        TextGenerateV2.execute(
+            clip=clip,
+            prompt="A red kite",
+            max_length=1,
+            sampling_mode=Record("off", {}),
+            use_default_template=template,
+        )["model_state"],
     )
-    state = TextGenerateV2.execute(prompt="A red kite", **options)["model_state"]
     preserved = state.copy()
     pixels = torch.zeros(1, 2, 3, 3)
-    audio = {"waveform": torch.zeros(1, 1, 16), "sample_rate": 16000}
-    for prompt, supplied, media in (
+    audio: dict[str, object] = {"waveform": torch.zeros(1, 1, 16), "sample_rate": 16000}
+    cases: tuple[tuple[str, ConversationState | None, MediaOptions], ...] = (
         ("", None, {}),
         (" next", state, {}),
         ("", state, {"image": pixels}),
@@ -307,14 +386,24 @@ def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(real_clip
         ("", state, {"images": Members((Item("a", pixels), Item("b", pixels)))}),
         ("", state, {"videos": Members((Item("a", pixels), Item("b", pixels)))}),
         ("", state, {"audios": Members((Item("a", audio), Item("b", audio)))}),
-    ):
+    )
+    for prompt, supplied, media in cases:
         tokens = clip.tokenize(prompt, min_length=1, skip_template=not template, thinking=False)
         expected_length = len(tokens["qwen3_8b"][0])
         if supplied is not None:
             expected_length += supplied.metadata["length"] + len(supplied.metadata["pending"])
-        result = TextGenerateV2.execute(prompt=prompt, model_state=supplied, **options, **media)
-        assert result["model_state"].tensors
-        assert result["model_state"].metadata["length"] == expected_length
+        result = TextGenerateV2.execute(
+            clip=clip,
+            prompt=prompt,
+            model_state=supplied,
+            max_length=1,
+            sampling_mode=Record("off", {}),
+            use_default_template=template,
+            **media,
+        )
+        result_state = cast(ConversationState, result["model_state"])
+        assert result_state.tensors
+        assert result_state.metadata["length"] == expected_length
     assert state.metadata == preserved.metadata
     for key, tensor in preserved.tensors.items():
         torch.testing.assert_close(state.tensors[key], tensor, rtol=0, atol=0)
@@ -324,8 +413,12 @@ def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(real_clip
 @torch.inference_mode()
 @pytest.mark.parametrize("default_start", [False, True])
 def test_clone_intent_node_continuation_and_saved_state(
-    clip, monkeypatch, tmp_path, caplog, default_start
-):
+    clip: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    default_start: bool,
+) -> None:
     from dinkster_llm.text_generation import TextGenerateV2
 
     source = (
@@ -333,11 +426,12 @@ def test_clone_intent_node_continuation_and_saved_state(
         / "controls/packages/dinkster-nodes-models/src/dinkster_models/device_routing.py"
     )
     spec = importlib.util.spec_from_file_location("qwen_shared_controls", source)
+    assert spec is not None and spec.loader is not None
     controls = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(controls)
     monkeypatch.delenv("DINKSTER_DEVICE_HINTS", raising=False)
 
-    def tokenize(self, prompt, **kwargs):
+    def tokenize(self: Any, prompt: str, **kwargs: Any) -> dict[str, list[list[tuple[int, int]]]]:
         ids = [17, 9] if prompt == "next" else [3, 11, 5, 23]
         return {"l": [[(token, 1) for token in ids]]}
 
@@ -347,7 +441,7 @@ def test_clone_intent_node_continuation_and_saved_state(
         counts=[1, 2],
         strategy="exact:2:require:layer_ranges",
     )
-    options = dict(max_length=3, sampling_mode=Record("off", {}))
+    options = GenerateOptions(max_length=3, sampling_mode=Record("off", {}))
     empty = ModelState()
     first = TextGenerateV2.execute(
         clip=clip if default_start else request.clone(),
@@ -355,7 +449,7 @@ def test_clone_intent_node_continuation_and_saved_state(
         model_state=empty,
         **options,
     )
-    state = first["model_state"]
+    state = cast(ConversationState, first["model_state"])
     assert isinstance(state, ModelState) and state.tensors
     assert empty.metadata == {} and empty.tensors == {}
     before = {key: value.clone() for key, value in state.tensors.items()}
@@ -366,14 +460,18 @@ def test_clone_intent_node_continuation_and_saved_state(
     continued = TextGenerateV2.execute(clip=request, prompt="next", model_state=state, **options)
     restored = TextGenerateV2.execute(clip=request, prompt="next", model_state=reopened, **options)
     assert continued["generated_text"] == restored["generated_text"]
-    assert continued["model_state"].metadata == restored["model_state"].metadata
-    for key, value in continued["model_state"].tensors.items():
-        torch.testing.assert_close(value, restored["model_state"].tensors[key], rtol=0, atol=0)
+    continued_state = cast(ConversationState, continued["model_state"])
+    restored_state = cast(ConversationState, restored["model_state"])
+    assert continued_state.metadata == restored_state.metadata
+    for key, value in continued_state.tensors.items():
+        torch.testing.assert_close(value, restored_state.tensors[key], rtol=0, atol=0)
     for key, value in before.items():
         torch.testing.assert_close(state.tensors[key], value, rtol=0, atol=0)
     # Full-history prefill is an independent oracle for pending-token handling.
     history = (
-        [3, 11, 5, 23] + [int(token) for token in first["generated_text"].split(",")] + [17, 9]
+        [3, 11, 5, 23]
+        + [int(token) for token in cast(str, first["generated_text"]).split(",")]
+        + [17, 9]
     )
     expected = request.generate(
         {"l": [[(token, 1) for token in history]]},
@@ -382,27 +480,31 @@ def test_clone_intent_node_continuation_and_saved_state(
     )
     assert continued["generated_text"] == request.decode(expected)
     if default_start:
-        state = continued["model_state"]
+        state = continued_state
         asyncio.run(state.save_async(str(saved)))
         SAVED_STATES.pop(str(saved))
         reopened = ModelState.open(str(saved), create="never")
         third = TextGenerateV2.execute(clip=clip, prompt="next", model_state=reopened, **options)
-        history += [int(token) for token in continued["generated_text"].split(",")] + [17, 9]
+        history += [int(token) for token in cast(str, continued["generated_text"]).split(",")] + [
+            17,
+            9,
+        ]
         expected = clip.generate(
             {"l": [[(token, 1) for token in history]]},
             do_sample=False,
             max_length=3,
         )
         assert third["generated_text"] == clip.decode(expected)
-        assert third["model_state"].metadata["length"] == len(history) + 2
-        assert third["model_state"].metadata["position"] == len(history) + 2
+        third_state = cast(ConversationState, third["model_state"])
+        assert third_state.metadata["length"] == len(history) + 2
+        assert third_state.metadata["position"] == len(history) + 2
         assert reopened.metadata == state.metadata
         for key, value in state.tensors.items():
             torch.testing.assert_close(reopened.tensors[key], value, rtol=0, atol=0)
     assert getattr(clip, "_clip_execution", None) is None
     assert request._clip_execution[0] == "layer_ranges"
 
-    def loaded(*args, **kwargs):
+    def loaded(*args: Any, **kwargs: Any) -> None:
         pytest.fail("a refused request reached whole-model loading")
 
     with monkeypatch.context() as guarded:
@@ -433,7 +535,9 @@ def test_clone_intent_node_continuation_and_saved_state(
 
 
 @torch.inference_mode()
-def test_source_preflight_refuses_before_unload_and_prefer_falls_back(clip, monkeypatch, caplog):
+def test_source_preflight_refuses_before_unload_and_prefer_falls_back(
+    clip: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     tokens = clip.tokenize("hello")
     expected = clip.generate(tokens, do_sample=False, max_length=3)
     required = clip.with_execution_preferences(
@@ -441,7 +545,7 @@ def test_source_preflight_refuses_before_unload_and_prefer_falls_back(clip, monk
     )
     required.patcher.attachments["unsupported"] = object()
 
-    def unload(*args, **kwargs):
+    def unload(*args: Any, **kwargs: Any) -> None:
         pytest.fail("an ineligible source was unloaded")
 
     with monkeypatch.context() as guarded:
@@ -457,7 +561,7 @@ def test_source_preflight_refuses_before_unload_and_prefer_falls_back(clip, monk
 
 
 @torch.inference_mode()
-def test_generation_uses_retargeted_model_without_mutating_clone(clip):
+def test_generation_uses_retargeted_model_without_mutating_clone(clip: Any) -> None:
     tokens = clip.tokenize("hello")
     baseline = clip.generate(tokens, do_sample=False, max_length=1)
     source = clip.cond_stage_model

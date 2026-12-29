@@ -2,7 +2,7 @@ name: Ordinary Qwen generation caller
 
 on:
   push:
-    branches: [ordinary-qwen-continuation-check-2374, compose/qwen-encoding-continuation-check-2374, compose/qwen-outer-encoder-runs-check-2374, integrate/qwen-pending-helper-2374]
+    branches: [ordinary-qwen-continuation-check-2374, compose/qwen-encoding-continuation-check-2374, compose/qwen-outer-encoder-runs-check-2374, integrate/qwen-pending-helper-2374, fix/qwen-caller-type-gate-2374]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: 89205369345080653d36811a82c53dad5eab0030
+          ref: b197e75401dcf49abf0c87e274ea32c37f3e41e9
           path: inference
       - uses: actions/checkout@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           # Match the inference candidate's unpublished CPU Python API. No native offload proof.
           SETUPTOOLS_SCM_PRETEND_VERSION_FOR_DINKSTER_AIMDO=0.6.2.post2 python -m pip install git+https://github.com/Kosinkadink/dinkster-aimdo.git@2d6e23a1063734efdd1635963c9a29cffad724fd
-          python -m pip install ./inference pytest ruff build
+          python -m pip install ./inference pytest ruff build pyright
           python -m pip install https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl
           python -m pip install --no-deps -e packages/dinkster-pack-helpers
           python -m pip install --no-deps -e packages/dinkster-nodes-llm
@@ -44,6 +44,10 @@ jobs:
         run: |
           python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m ruff check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+      - name: Check caller types for Linux and Windows
+        run: |
+          python -m pyright packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
+          python -m pyright --pythonplatform Windows packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
       - name: Verify shared device controls
         working-directory: controls
         run: |
