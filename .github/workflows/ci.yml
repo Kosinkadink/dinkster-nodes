@@ -614,8 +614,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     outputs: *proof
-    env: &contract-env
-      CUDA_VISIBLE_DEVICES: ""
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
       DINKSTER_ACCELERATOR: cpu
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
@@ -643,7 +643,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     outputs: *proof
-    env: *contract-env
+    env: &contract-env
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
     steps: *contract-steps
 
   tests-root-1:

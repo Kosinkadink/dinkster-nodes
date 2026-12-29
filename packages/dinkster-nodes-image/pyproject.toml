@@ -16,7 +16,7 @@ dependencies = [
     "scipy",
     "kornia",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.19,<1",
+    "dinkster-pack-helpers>=0.0.48,<1",
 ]
 
 [build-system]

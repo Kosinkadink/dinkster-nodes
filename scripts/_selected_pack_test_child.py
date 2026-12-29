@@ -100,6 +100,9 @@ def select_available_tests(tests: list[str], modules: dict[str, str]) -> None:
 
 
 def main() -> int:
+    from tools.cpu_environment import check_cpu_environment
+
+    check_cpu_environment()
     config_path = Path(sys.argv[1])
     config = json.loads(config_path.read_text(encoding="utf-8"))
     for module, root in config["modules"].items():

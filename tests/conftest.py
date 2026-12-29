@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
+
 if TYPE_CHECKING:
     from dinkster.compose import Composition
 
@@ -120,7 +122,8 @@ def installed_default_catalogs() -> None:
 
     for spec in default_pack_specs():
         report = diagnose(
-            spec.manifest, environment={**(spec.env or {}), "CUDA_VISIBLE_DEVICES": ""}
+            spec.manifest,
+            environment={**(spec.env or {}), "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES},
         )
         assert read_catalog(load_manifest(spec.manifest)) is not None, report
 

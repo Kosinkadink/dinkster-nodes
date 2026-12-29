@@ -26,6 +26,7 @@ from dinkster_graph import Graph, GraphNode, Link
 from dinkster_inference.latent_formats import SD3, SDXL, Flux, Flux2, Wan21
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 _CONDITIONING = TypeExpr.concrete(CONDITIONING_TYPE)
 _LATENT = TypeExpr.concrete(LATENT_TYPE)
@@ -141,7 +142,7 @@ def test_pid_conditioning_executes_twice_through_production_host(
     async def scenario() -> None:
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": os.pathsep.join(
                     (

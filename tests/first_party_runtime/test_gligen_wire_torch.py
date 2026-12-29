@@ -30,6 +30,7 @@ from dinkster_values import (
 )
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 def _gligen() -> Any:
@@ -166,7 +167,7 @@ def test_gligen_conditioning_reaches_native_consumer_through_complete_manifest(
         )
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": os.pathsep.join((str(tmp_path), str(Path(__file__).parent))),
             }

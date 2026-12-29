@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import importlib
 import os
-import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any, BinaryIO, cast
+from typing import Any, cast
 
 from dinkster_api.v1 import (
     CORE_COMBO,
@@ -42,7 +41,9 @@ from dinkster_api.v1 import (
     materialize_audio,
 )
 from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
+from dinkster_pack_helpers.media_output import media_output
 
+_AUDIO_LIMIT = 256 * 1024 * 1024
 _MP3 = ("V0", "128k", "320k")
 _OPUS = ("64k", "96k", "128k", "192k", "320k")
 
@@ -213,29 +214,30 @@ class SaveAudio(Node):
                 filename_prefix.replace("%batch_num%", str(index)), mount=mount
             )
             layout = "mono" if clip.shape[0] == 1 else "stereo"
-            with tempfile.TemporaryFile() as output:
+            if kind == "wav":
+                sample_bytes = {"16": 2, "24": 3, "32 float": 4}[str(bits)]
+                if clip.numel() * sample_bytes > _AUDIO_LIMIT:
+                    raise ValueError(f"WAV samples exceed output limit of {_AUDIO_LIMIT} bytes")
+            with media_output(_AUDIO_LIMIT) as output:
                 with av.open(output, "w", format="ogg" if kind == "opus" else kind) as container:
                     stream = container.add_stream(codec, rate=rate, layout=layout)
                     if quality == "V0":
                         stream.codec_context.qscale = 1
                     elif quality:
                         stream.bit_rate = int(str(quality)[:-1]) * 1000
-                    frame = av.AudioFrame.from_ndarray(
-                        clip.detach().cpu().movedim(0, 1).reshape(1, -1).float().numpy(),
-                        format="flt",
-                        layout=layout,
-                    )
-                    frame.sample_rate = rate
-                    frame.pts = 0
-                    container.mux(stream.encode(frame))
+                    for start in range(0, clip.shape[-1], 16384):
+                        samples = clip[:, start : start + 16384].detach().cpu().movedim(0, 1)
+                        frame = av.AudioFrame.from_ndarray(
+                            samples.reshape(1, -1).float().numpy(), format="flt", layout=layout
+                        )
+                        frame.sample_rate = rate
+                        frame.pts = start
+                        container.mux(stream.encode(frame))
                     container.mux(stream.encode(None))
-                size = output.tell()
-                if size > 256 * 1024 * 1024:
-                    raise ValueError("encoded audio exceeds the 256 MiB output limit")
                 output.seek(0)
                 ref = writer.save_stream(
                     target,
-                    cast(BinaryIO, output),
+                    output,
                     suffix=f".{kind}",
                     media_type={
                         "flac": "audio/flac",
@@ -243,7 +245,7 @@ class SaveAudio(Node):
                         "opus": "audio/ogg",
                         "wav": "audio/wav",
                     }[kind],
-                    limit=size,
+                    limit=_AUDIO_LIMIT,
                 )
                 attach_saved_artifact(ref.to_wire())
         return cls.outputs(audio=audio)

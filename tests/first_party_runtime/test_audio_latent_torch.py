@@ -24,13 +24,17 @@ from dinkster_graph import Graph, GraphNode, Link
 from dinkster_latent.audio_latent import GetAudioLatentSize
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 @pytest.mark.parametrize("in_process", (True,))
 def test_ordinary_manifest_creates_audio_latents_twice(in_process: bool) -> None:
     async def scenario() -> None:
         composer = ServingComposer(
-            worker_env={"CUDA_VISIBLE_DEVICES": "", "DINKSTER_ACCELERATOR": "cpu"}
+            worker_env={
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
+                "DINKSTER_ACCELERATOR": "cpu",
+            }
         )
         cases = (
             ("dinkster.latent.empty_latent_audio", (3, 64, 22), 2048),
@@ -211,7 +215,7 @@ def test_audio_size_production_manifest_both_hosts_twice(tmp_path: Path, in_proc
     async def scenario() -> None:
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": str(Path(__file__).parent),
             }

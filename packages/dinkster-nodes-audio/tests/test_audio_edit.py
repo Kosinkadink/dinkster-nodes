@@ -8,7 +8,7 @@ import av
 import numpy as np
 import pytest
 import torch
-from dinkster_api.v1 import AssetRef, Item, Members, Record, digest_file
+from dinkster_api.v1 import AssetError, AssetRef, Item, Members, Record, digest_file
 from dinkster_audio.audio_edit import AudioInfo, FitAudioToLength, JoinAudio, TrimAudio
 from dinkster_audio.audio_io import LoadAudio
 from dinkster_audio.audio_save import SaveAudio
@@ -139,7 +139,7 @@ def test_save_audio_writes_selected_codec_and_wav_depth(
         )
     )
     monkeypatch.setenv("DINKSTER_MOUNTS_SNAPSHOT", str(snapshot))
-    samples = torch.linspace(-0.75, 0.75, 4800).reshape(1, 1, -1)
+    samples = torch.linspace(-0.75, 0.75, 17031).reshape(1, 1, -1)
     for kind, fields, codec in (
         ("flac", {}, "flac"),
         ("mp3", {"quality": "128k"}, "mp3float"),
@@ -160,6 +160,19 @@ def test_save_audio_writes_selected_codec_and_wav_depth(
         with av.open(str(path)) as container:
             assert container.streams.audio[0].codec_context.name == codec
             decoded = np.concatenate([f.to_ndarray() for f in container.decode(audio=0)], axis=-1)
-            assert decoded.size >= 4800
+            assert decoded.size >= samples.numel()
             if kind == "wav" and fields["bit_depth"] == "32 float":
                 np.testing.assert_allclose(decoded, samples.numpy()[0], atol=1e-7)
+                limit = path.stat().st_size - 1
+                monkeypatch.setattr("dinkster_audio.audio_save._AUDIO_LIMIT", limit)
+                with (
+                    capture_saved_artifacts() as refused,
+                    pytest.raises(AssetError, match=str(limit)),
+                ):
+                    SaveAudio.execute(
+                        audio={"waveform": samples, "sample_rate": 48000},
+                        format=Record(kind, fields),
+                        mount="out",
+                        filename_prefix="overflow",
+                    )
+                assert not refused and not list(output.glob("overflow*"))
