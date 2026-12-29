@@ -2,7 +2,7 @@ name: Ordinary Qwen generation caller
 
 on:
   push:
-    branches: [ordinary-qwen-continuation-check-2374, compose/qwen-encoding-continuation-check-2374, compose/qwen-outer-encoder-runs-check-2374, integrate/qwen-pending-helper-2374, fix/qwen-caller-type-gate-2374, integrate/ordinary-typed-hooks-2374]
+    branches: [ordinary-qwen-continuation-check-2374, compose/qwen-encoding-continuation-check-2374, compose/qwen-outer-encoder-runs-check-2374, integrate/qwen-pending-helper-2374, fix/qwen-caller-type-gate-2374, integrate/ordinary-typed-hooks-2374, integrate/ordinary-gguf-curves-2374]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Kosinkadink/dinkster-inference
-          ref: eee7510a82694374e79f53dbbd682ca06d97e7f6
+          ref: 17d37945e48fa58a74031d59dc0a1defb36370e5
           path: inference
       - uses: actions/checkout@v4
         with:
