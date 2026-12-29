@@ -34,6 +34,8 @@ from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 
+from .sequence_routing import check_sequence_conflict
+
 HEAD_DIM = 128
 
 
@@ -483,6 +485,7 @@ def apply_block_sparse_attention(
     extra_tokens: int,
     verbose: bool,
 ) -> Any:
+    check_sequence_conflict(model)
     initialize_inference_process()
     sampling = model.get_model_object("model_sampling")
     if vsa and extra_tokens:

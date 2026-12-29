@@ -156,6 +156,41 @@ def apply_model_preferences(
     prefer = getattr(model, "with_execution_preferences", None)
     if callable(prefer):
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    from .sequence_routing import apply_sequence, check_sequence_conflict
+
+    if strategy not in (None, "auto") or attention is not None or max_gpus is not None:
+        check_sequence_conflict(model)
+    request = strategy or "auto"
+    exact = None
+    if request.startswith("exact:"):
+        _, count, request = request.split(":", 2)
+        exact = int(count)
+    required = request.startswith("require:")
+    request = request.removeprefix("require:")
+    if exact == 1 and request == "auto":
+        initialize_inference_process()
+        patcher = importlib.import_module("dinkster_inference.model_patcher")
+        if not isinstance(model, patcher.ModelPatcher) or model.load_device.type == "cpu":
+            raise ValueError("Single GPU requires a Python model patcher loaded on a GPU.")
+        wrappers = importlib.import_module("dinkster_inference.patcher_extension").WrappersMP
+        if model.get_wrappers(wrappers.PREPARE_SAMPLING, "block_placement"):
+            raise ValueError("Single GPU cannot combine with block placement.")
+        model = model.clone()
+        model.remove_additional_models("multigpu")
+        for key in ("multigpu_clones", "multigpu_options", "multigpu_thread_pool"):
+            model.model_options.pop(key, None)
+        max_gpus, strategy = None, None
+    if request in ("sequence", "ring", "ring_fp8"):
+        return apply_sequence(
+            model, request, max_gpus=max_gpus, attention=attention, exact=exact, required=required
+        )
+    if request == "weights" or request.startswith("weights:"):
+        from .weight_routing import apply_weights
+
+        model = apply_weights(model, request, max_gpus=max_gpus, exact=exact, required=required)
+        if attention is None:
+            return model
+        max_gpus, strategy = None, None
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -421,7 +456,15 @@ class ExecutionPreferences(Node):
             strategy = "weights:" + ",".join(parts)
         if strategy == "ring" and allow_approximate and transfer == "fp8":
             strategy = "ring_fp8"
-        limit, strategy = _strategy_request(model, strategy, policy, gpu_count, max_gpus)
+        limit, strategy = _strategy_request(
+            model,
+            strategy,
+            policy,
+            gpu_count,
+            max_gpus,
+            enforced_by_handler=strategy in ("single", "sequence", "ring", "ring_fp8", "weights")
+            or strategy.startswith("weights:"),
+        )
         if not device_hints_enabled():
             logging.info("Execution preferences are disabled; keeping this branch unchanged.")
             return cls.outputs(MODEL=model)
@@ -500,6 +543,16 @@ class SelectModelDevice(Node):
                 "passing through unchanged.",
                 device,
             )
+            return cls.outputs(MODEL=routed)
+        if "dinkster_sequence" in getattr(routed, "model_options", {}):
+            # Retargeting deep-clones the primary without its prepared peers.
+            target = (
+                resolved
+                if resolved is not None
+                else getattr(routed.model, "_select_base_load_device", routed.load_device)
+            )
+            if target != routed.load_device:
+                raise ValueError("Select the model device before sequence execution preferences.")
             return cls.outputs(MODEL=routed)
         try:
             routed = _apply_patcher_device(routed, resolved)
