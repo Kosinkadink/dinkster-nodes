@@ -117,7 +117,8 @@ def test_ordered_predictions(tmp_path: Path, order: str) -> None:
         second_b = row("2", b, 0.25, 1.5, Curve(((0.25, 0.0), (0.5, 2.0)), "step"))
         rows = [first_a, second_b] if order == "AB" else [second_b, first_a]
         active = 1.0 if order == "AB" else 0.0
-        expected = [(10.0, 0.0), (6.0, 0.0), (5.0, active), (2.0, active)]
+        # A sampler that returns to sigma 6 gets B's multiplier of that sigma again.
+        expected = [(10.0, 0.0), (6.0, 0.0), (5.0, active), (6.0, 0.0), (2.0, active)]
     result = ApplyLora.execute(model=source, clip=clip, loras=Members(rows))
     first = ApplyLora.execute(model=source, loras=Members(rows[:1]))
     chained = ApplyLora.execute(model=first["MODEL"], loras=Members(rows[1:]))

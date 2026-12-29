@@ -336,8 +336,11 @@ class ApplyLora(Node):
                 hook = hooks.WeightHook(strength_model=model_gain, strength_clip=0.0)
                 hook.weights = patches
                 hook.need_weight_init = False
-                for start, value in points:
-                    hook.hook_keyframe.add(hooks.HookKeyframe(value, start, guarantee_steps=0))
+                # Read at each model call's sigma, so a sampler that returns to a higher
+                # sigma gets that sigma's multiplier again.
+                hook.hook_keyframe = importlib.import_module(
+                    "dinkster_inference.strength_curve"
+                ).StrengthCurve(points)
                 if group is None:
                     inherited = model.get_attachment("model_hooks")
                     group = inherited.clone() if inherited else hooks.HookGroup()
