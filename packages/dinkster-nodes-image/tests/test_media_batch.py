@@ -2,11 +2,13 @@
 
 import asyncio
 
+import numpy as np
 import pytest
 import torch
 from dinkster_api.v1 import (
     CORE_COMBO,
     IMAGE_TYPE,
+    MASK_TYPE,
     Item,
     Members,
     Node,
@@ -17,6 +19,7 @@ from dinkster_api.v1 import (
     is_edited_media,
     materialize_image,
 )
+from dinkster_assets import AssetVault
 from dinkster_caches import MemoryLRUCache
 from dinkster_engine import Engine
 from dinkster_graph import Graph, GraphNode, Link
@@ -41,6 +44,83 @@ def test_split_preserves_empty_halves_and_all_frames_for_both_kinds() -> None:
                 result = SplitBatch.execute(batch=batch, split_at=position)
                 torch.testing.assert_close(materialize_image(result["first"]), batch[:cut])
                 torch.testing.assert_close(materialize_image(result["second"]), batch[cut:])
+
+
+@pytest.mark.parametrize("kind", (IMAGE_TYPE, MASK_TYPE))
+@pytest.mark.parametrize("backing", ("numpy", "torch", "recorded"))
+def test_split_stages_one_source_and_cache_replays_isolated_slices(
+    kind, backing, tmp_path, monkeypatch
+) -> None:
+    shape = (7, 128, 192, 3) if kind == IMAGE_TYPE else (7, 128, 192)
+    pixels = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
+    expected = pixels[::-1].copy() if backing == "recorded" else pixels.copy()
+    staged_bytes = 0
+    publish = AssetVault.publish_generated
+
+    def measured_publish(self, chunks, **kwargs):
+        def measured_chunks():
+            nonlocal staged_bytes
+            for chunk in chunks:
+                staged_bytes += len(chunk)
+                yield chunk
+
+        return publish(self, measured_chunks(), **kwargs)
+
+    monkeypatch.setattr(AssetVault, "publish_generated", measured_publish)
+    monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path))
+
+    class Source(Node):
+        @classmethod
+        def define_schema(cls):
+            return NodeSchema("test.split_source", body=(Output("batch", TypeExpr.concrete(kind)),))
+
+        @classmethod
+        def execute(cls):
+            batch = torch.from_numpy(pixels) if backing == "torch" else pixels
+            if backing == "recorded":
+                batch = EditBatch.execute(batch=batch, do=Record("reverse", {}))["batch"]
+            return cls.outputs(batch=batch)
+
+    nodes = (Source, SplitBatch)
+    registry = TypeRegistry()
+    register_core_types(registry)
+    register_types(registry)
+    engine = Engine(
+        schemas=build_schemas(nodes),
+        registry=registry,
+        worker=InProcessWorker(build_node_types(nodes), registry),
+        cache=MemoryLRUCache(),
+    )
+    graph = Graph(
+        {
+            "source": GraphNode("test.split_source"),
+            "split": GraphNode(
+                "dinkster.image.split_batch", {"batch": Link("source", "batch"), "split_at": -5}
+            ),
+        }
+    )
+
+    async def run():
+        first = await engine.run(graph, ["split"])
+        # One full source plus its bounded .npy header, even with both outputs.
+        assert pixels.nbytes <= staged_bytes <= pixels.nbytes + 256
+        cold_bytes = staged_bytes
+        pixels[:] = -1
+        for name, reference in (("first", expected[:2]), ("second", expected[2:])):
+            value = first.outputs["split"][name].resolve()
+            writable = materialize_image(value)
+            np.testing.assert_array_equal(writable, reference)
+            writable[:] = -2
+            np.testing.assert_array_equal(materialize_image(value), reference)
+        replay = await engine.run(graph, ["split"])
+        assert "split" in replay.cached
+        assert staged_bytes == cold_bytes
+        for name, reference in (("first", expected[:2]), ("second", expected[2:])):
+            np.testing.assert_array_equal(
+                materialize_image(replay.outputs["split"][name].resolve()), reference
+            )
+
+    asyncio.run(run())
 
 
 def test_batch_preserves_order_kind_and_normalizes_to_first_dimensions() -> None:
