@@ -82,8 +82,22 @@ def test_device_routing_required_inputs_and_cold_discovery() -> None:
     expected = {
         "dinkster.models.multi_gpu_work_units": ("model", "max_gpus"),
         "dinkster.models.select_model_device": ("model", "device"),
-        "dinkster.models.select_clip_device": ("clip", "device"),
-        "dinkster.models.select_vae_device": ("vae", "device"),
+        "dinkster.models.select_clip_device": (
+            "clip",
+            "strategy",
+            "device",
+            "policy",
+            "gpu_count",
+            "max_gpus",
+        ),
+        "dinkster.models.select_vae_device": (
+            "vae",
+            "strategy",
+            "device",
+            "policy",
+            "gpu_count",
+            "max_gpus",
+        ),
     }
     assert {node.schema().node_type for node in DEVICE_ROUTING_NODES} == set(expected)
     for node in DEVICE_ROUTING_NODES:
@@ -104,6 +118,186 @@ def test_disabled_device_hints_pass_through_without_loading_a_backend(
     assert device_routing.SelectModelDevice.execute(model=value, device="gpu:1")["MODEL"] is value
     assert device_routing.SelectCLIPDevice.execute(clip=value, device="cpu")["CLIP"] is value
     assert device_routing.SelectVAEDevice.execute(vae=value, device="gpu:1")["VAE"] is value
+
+
+def test_clip_device_selection_encodes_with_the_retargeted_model(monkeypatch) -> None:
+    source_model = SimpleNamespace(encode=lambda: "source encoder")
+    target_model = SimpleNamespace(encode=lambda: "routed encoder")
+    target_patcher = SimpleNamespace(model=target_model, load_device="gpu:1", offload_device="cpu")
+    source_patcher = SimpleNamespace(
+        model=source_model,
+        load_device="gpu:0",
+        offload_device="cpu",
+        deepclone_multigpu=lambda **_: target_patcher,
+    )
+    original = SimpleNamespace(patcher=source_patcher, cond_stage_model=source_model)
+    original.clone = lambda: SimpleNamespace(patcher=source_patcher, cond_stage_model=source_model)
+    monkeypatch.setattr(
+        device_routing,
+        "_model_management",
+        lambda: SimpleNamespace(resolve_gpu_device_option=lambda _: "gpu:1"),
+    )
+    routed = device_routing.SelectCLIPDevice.execute(clip=original, device="gpu:1")["CLIP"]
+    assert isinstance(routed, SimpleNamespace)
+    assert routed.cond_stage_model.encode() == "routed encoder"
+    assert routed.cond_stage_model is routed.patcher.model
+    assert original.cond_stage_model.encode() == "source encoder"
+    assert original.patcher.load_device == "gpu:0"
+
+
+@pytest.mark.parametrize("device", ["default", "gpu:2"])
+def test_vae_automatic_selection_clears_only_its_branch_split(monkeypatch, device) -> None:
+    def branch(strategy="auto", max_gpus=None):
+        patcher = SimpleNamespace(
+            model=SimpleNamespace(),
+            load_device="gpu:0",
+            offload_device="cpu",
+            deepclone_multigpu=lambda new_load_device: SimpleNamespace(
+                model=SimpleNamespace(), load_device=new_load_device, offload_device="cpu"
+            ),
+        )
+        value = SimpleNamespace(patcher=patcher, preferences=(strategy, max_gpus))
+        value.clone = lambda: branch(strategy, max_gpus)
+        value.with_execution_preferences = lambda **preferences: branch(
+            preferences["strategy"], preferences["max_gpus"]
+        )
+        return value
+
+    monkeypatch.setattr(
+        device_routing,
+        "_model_management",
+        lambda: SimpleNamespace(
+            resolve_gpu_device_option=lambda choice: None if choice == "default" else choice,
+            vae_offload_device=lambda: "cpu",
+        ),
+    )
+    original = branch()
+    split = device_routing.SelectVAEDevice.execute(
+        vae=original, strategy="batch", gpu_count="exact", max_gpus=3
+    )["VAE"]
+    automatic = device_routing.SelectVAEDevice.execute(vae=split, device=device)["VAE"]
+    assert isinstance(split, SimpleNamespace) and isinstance(automatic, SimpleNamespace)
+    assert automatic.preferences == ("auto", None)
+    assert automatic.device == ("gpu:0" if device == "default" else device)
+    assert split.preferences == ("batch", 3)
+    assert original.preferences == ("auto", None)
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off")
+    assert device_routing.SelectVAEDevice.execute(vae=split)["VAE"] is split
+
+
+@pytest.mark.parametrize(
+    ("node", "port", "strategy"),
+    [
+        (device_routing.ExecutionPreferences, "MODEL", "ring"),
+        (device_routing.SelectCLIPDevice, "CLIP", "tp"),
+        (device_routing.SelectVAEDevice, "VAE", "chunks"),
+    ],
+)
+def test_preference_count_contract_and_branch_independence(node, port, strategy) -> None:
+    value = SimpleNamespace(with_execution_preferences=lambda **preferences: preferences)
+    automatic = node.execute(**{port.lower(): value}, strategy=strategy)[port]
+    limited = node.execute(
+        **{port.lower(): value}, strategy=strategy, gpu_count="limit", max_gpus=3
+    )[port]
+    target = node.execute(
+        **{port.lower(): value}, strategy=strategy, gpu_count="exact", max_gpus=3
+    )[port]
+    required = node.execute(
+        **{port.lower(): value}, strategy=strategy, policy="require", gpu_count="exact", max_gpus=3
+    )[port]
+    assert automatic["max_gpus"] is None
+    assert automatic["strategy"] == strategy
+    assert limited["max_gpus"] == 3
+    assert limited["strategy"] == strategy
+    assert target["strategy"] == (strategy if port == "VAE" else f"exact:3:{strategy}")
+    assert required["strategy"] == f"exact:3:require:{strategy}"
+    assert automatic["strategy"] == strategy
+    assert vars(value).keys() == {"with_execution_preferences"}
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+@pytest.mark.parametrize(
+    ("node", "port", "strategy"),
+    [
+        (device_routing.ExecutionPreferences, "MODEL", "window"),
+        (device_routing.ExecutionPreferences, "MODEL", "guidance"),
+        (device_routing.SelectCLIPDevice, "CLIP", "pp"),
+        (device_routing.SelectVAEDevice, "VAE", "batch"),
+    ],
+)
+def test_unsupported_preferences_explain_fallback_or_refuse(
+    monkeypatch, caplog, disabled, node, port, strategy
+) -> None:
+    monkeypatch.setenv("DINKSTER_DEVICE_HINTS", "off" if disabled else "on")
+    value = SimpleNamespace(with_execution_preferences=None)
+    if disabled:
+        value.with_execution_preferences = lambda **_: pytest.fail("disabled preferences executed")
+    caplog.set_level("INFO")
+    assert node.execute(**{port.lower(): value}, strategy=strategy)[port] is value
+    assert caplog.records
+    with pytest.raises(ValueError, match="disabled|cannot enforce"):
+        node.execute(**{port.lower(): value}, strategy=strategy, policy="require")
+    if port != "VAE":
+        with pytest.raises(ValueError, match="disabled|cannot enforce"):
+            node.execute(**{port.lower(): value}, strategy=strategy, gpu_count="exact")
+    else:
+        assert (
+            node.execute(vae=value, strategy=strategy, gpu_count="exact", max_gpus=3)[port] is value
+        )
+
+
+def test_manual_weight_shares_and_hidden_controls() -> None:
+    value = SimpleNamespace(with_execution_preferences=lambda **preferences: preferences)
+    execute = device_routing.ExecutionPreferences.execute
+    assert execute(
+        model=value,
+        strategy="weights",
+        policy="require",
+        gpu_count="exact",
+        placement="manual",
+        first_share=65,
+    )["MODEL"] == {"strategy": "exact:2:require:weights:65,35", "max_gpus": 2, "attention": None}
+    assert execute(
+        model=value,
+        strategy="weights",
+        gpu_count="exact",
+        max_gpus=3,
+        placement="manual",
+        shares="60, 25, 15",
+    )["MODEL"] == {"strategy": "exact:3:weights:60,25,15", "max_gpus": 3, "attention": None}
+    with pytest.raises(ValueError, match="3 positive integer"):
+        execute(
+            model=value,
+            strategy="weights",
+            gpu_count="exact",
+            max_gpus=3,
+            placement="manual",
+            shares="60,0,40",
+        )
+    assert execute(
+        model=value,
+        strategy="single",
+        policy="require",
+        gpu_count="exact",
+        max_gpus=9,
+        placement="manual",
+        shares="invalid",
+    )["MODEL"] == {"strategy": "exact:1:auto", "max_gpus": 1, "attention": None}
+    assert execute(
+        model=value,
+        strategy="ring",
+        allow_approximate=False,
+        attention="comfy_kitchen_int8",
+        transfer="fp8",
+    )["MODEL"] == {"strategy": "ring", "max_gpus": None, "attention": None}
+
+
+@pytest.mark.parametrize("count", [1, 9])
+def test_vae_target_validates_parallel_count(count) -> None:
+    with pytest.raises(ValueError, match="between 2 and 8"):
+        device_routing.SelectVAEDevice.execute(
+            vae=object(), strategy="batch", gpu_count="exact", max_gpus=count
+        )
 
 
 def test_attention_schema_discovery_never_requests_torch_or_inference() -> None:
@@ -183,18 +377,20 @@ import sys
 
 class NoTensorRuntime(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'torch', 'dinkster_inference'}:
+        if fullname.split('.')[0] in {'torch', 'dinkster_inference', 'dinkster_runtime'}:
             raise AssertionError('cold discovery requested ' + fullname)
 
 sys.meta_path.insert(0, NoTensorRuntime())
 from dinkster_models.model_advanced import ModelAttentionBackend
 from dinkster_models.device_routing import (
-    MultiGPUWorkUnits, SelectModelDevice, SelectCLIPDevice, SelectVAEDevice, device_choices,
+    ExecutionPreferences, MultiGPUWorkUnits, SelectModelDevice, SelectCLIPDevice,
+    SelectVAEDevice, device_choices,
 )
 from dinkster_schema import schema_to_wire
 
-for node in (MultiGPUWorkUnits, SelectModelDevice, SelectCLIPDevice, SelectVAEDevice):
-    assert node.define_schema()
+for node in (ExecutionPreferences, MultiGPUWorkUnits, SelectModelDevice,
+             SelectCLIPDevice, SelectVAEDevice):
+    assert schema_to_wire(node.define_schema())
 assert all(callable(provider) for provider in device_choices().values())
 schema = schema_to_wire(ModelAttentionBackend.schema())
 assert schema
