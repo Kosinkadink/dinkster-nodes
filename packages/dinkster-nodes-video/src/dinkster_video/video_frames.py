@@ -467,11 +467,12 @@ def window_outputs(
         result["images"] = ABSENT
     if "video" in requested:
         result["video"] = value
-    if want_images or want_latent or "audio" in requested:
-        bound = bind_video_value(
-            value, resolver_from_env(), for_audio_extraction="audio" in requested
+    want_audio = "audio" in requested
+    if want_images or want_latent or want_audio:
+        bound = bind_video_value(value, resolver_from_env(), for_audio_extraction=want_audio)
+        components = disassemble_video(
+            bound, images=want_images or want_latent, audio=want_audio, deferred=True
         )
-        components = disassemble_video(bound, images=want_images or want_latent, deferred=True)
         if want_latent:
             assert load_as is not None
             vae: Any = load_as["vae"]
@@ -479,7 +480,7 @@ def window_outputs(
             result["load_as"] = {"latent": encoded_latent(samples, vae)}
         elif want_images:
             result["images"] = components["images"]
-        if "audio" in requested:
+        if want_audio:
             result["audio"] = components["audio"] if components["audio"] is not None else ABSENT
         facts = {**facts, "fps": components["fps"], "frame_count": components["frame_count"]}
     if not (want_images or want_latent):
