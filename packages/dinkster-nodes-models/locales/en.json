@@ -201,6 +201,9 @@
     "dinkster.models.style_model_loader": {
       "displayName": "Load Style Model"
     },
+    "dinkster.models.apply_lora": {
+      "displayName": "Apply LoRA"
+    },
     "dinkster.models.lora_loader": {
       "displayName": "Load LoRA (Model and CLIP)"
     },
@@ -214,10 +217,10 @@
       "displayName": "Load LoRA (Text Encoder)"
     },
     "dinkster.models.lora_loader_bypass": {
-      "displayName": "Load LoRA (Bypass) (for Debugging)"
+      "displayName": "Load LoRA (Bypass)"
     },
     "dinkster.models.lora_loader_bypass_model_only": {
-      "displayName": "Load LoRA (Bypass, Model Only) (for Debugging)"
+      "displayName": "Load LoRA (Bypass, Model Only)"
     },
     "dinkster.models.clip_save": {
       "displayName": "CLIP Save"
