@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 from dinkster_inference.cli_args import args
@@ -18,6 +19,8 @@ from dinkster_latent.latent_operations import ReplaceVideoLatentFrames  # noqa: 
 from dinkster_latent.post_processing import BatchLatentsNode  # noqa: E402
 from dinkster_latent.rebatch import RebatchLatents  # noqa: E402
 from dinkster_ltx.ltx_av_latent import LTXVConcatAVLatent  # noqa: E402
+from dinkster_minimax import MiniMaxH3Continue, MiniMaxH3Join  # noqa: E402
+from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent  # noqa: E402
 
 Latent = dict[str, Any]
 
@@ -73,8 +76,24 @@ def _audio_video(first: object, second: object) -> Latent:
     return LTXVConcatAVLatent.execute(video_latent=_video(first, 3), audio_latent=audio)["LATENT"]
 
 
+def _join(first: object, second: object) -> Latent:
+    # A 22-frame clip and the 22-frame continuation of its last 5 frames.
+    streams = EncodedMultiStreamLatent(
+        tuple(
+            (role, EncodedLatentTensor("float32", shape, np.zeros(shape, "f").tobytes()))
+            for role, shape in (("video", (1, 24, 7, 2, 4)), ("audio", (1, 32, 2, 37)))
+        )
+    )
+    source: Latent = {"samples": streams}
+    clip = dict(MiniMaxH3Continue.execute(previous=source, length=22, overlap=5)["LATENT"])
+    for latent, seed in ((source, first), (clip, second)):
+        if seed is not None:
+            latent["sampling_noise_seed"] = seed
+    return MiniMaxH3Join.execute(previous=source, continuation=clip)["LATENT"]
+
+
 @pytest.mark.parametrize(
-    "merge", (_combine, _concat, _composite, _replace, _batch, _rebatch, _audio_video)
+    "merge", (_combine, _concat, _composite, _replace, _batch, _rebatch, _audio_video, _join)
 )
 @pytest.mark.parametrize(
     "first,second,kept",
