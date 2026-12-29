@@ -37,7 +37,7 @@ class _SamplingSpace:
         return timestep
 
     def noise_scaling(
-        self, sigma: torch.Tensor, noise: torch.Tensor, latent: torch.Tensor, _maximum: bool
+        self, sigma: torch.Tensor, noise: torch.Tensor, latent: torch.Tensor, _maximum: bool = False
     ) -> torch.Tensor:
         return latent + sigma.reshape((-1,) + (1,) * (noise.ndim - 1)) * noise
 
@@ -280,6 +280,95 @@ def test_ksampler_runs_every_interval_of_a_schedule_longer_than_steps(
     # 0.85 * 0.8125 * 0.75 * 0.625 * 0.25.
     assert len(raw.inputs) == 5
     torch.testing.assert_close(result["samples"], (samples + noise) * 0.0809326171875)
+
+
+@pytest.mark.parametrize("sampler_name", ("euler", "lcm", "lcm_upscale"))
+@pytest.mark.parametrize("source_kind", ("random", "tensor_only", "disabled"))
+def test_dual_model_sampling_preserves_per_call_noise_stream(
+    sampler_name: str, source_kind: str
+) -> None:
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+    from dinkster_sampling.advanced_samplers import SamplerLCMUpscale
+    from dinkster_sampling.cfg_guiders import DualModelGuider
+    from dinkster_sampling.noise import RandomNoise
+
+    class NegativeModel(_TinyModel):
+        def apply_model(self, *args: Any, **kwargs: Any) -> torch.Tensor:
+            return super().apply_model(*args, **kwargs) * 2
+
+    model, positive = _model()
+    negative = NegativeModel()
+    negative_model = ModelPatcher(negative, torch.device("cpu"), torch.device("cpu"))
+    source = torch.arange(12, dtype=torch.float32).reshape(2, 1, 2, 3) / 7 - 0.8
+    latent = {"samples": source, "batch_index": (3, 5)}
+    random = RandomNoise.execute(noise_seed=739)["NOISE"]
+
+    class TensorOnly:
+        seed = 739
+
+        def generate_noise(self, latent: object) -> Any:
+            return random.generate_noise(latent)
+
+    noise = (
+        random
+        if source_kind == "random"
+        else TensorOnly()
+        if source_kind == "tensor_only"
+        else DisableNoise.execute()["NOISE"]
+    )
+    seed = noise.seed
+    stream = torch.Generator().manual_seed(seed)
+    if source_kind == "disabled":
+        initial = torch.zeros_like(source)
+    else:
+        draws = [torch.randn((1, 1, 2, 3), generator=stream) for _ in range(6)]
+        initial = torch.cat((draws[3], draws[5]))
+    # LCM has its own explicit noise sampler; churn and LCM Upscale use the
+    # initial-noise continuation, or the offset-two fallback for tensor-only sources.
+    if sampler_name == "lcm":
+        stream = torch.Generator().manual_seed(seed + 1)
+    elif source_kind != "random":
+        stream = torch.Generator().manual_seed(seed + 2)
+    expected = source + initial
+    for sigma, following in ((1.0, 0.5), (0.5, 0.0)):
+        if sampler_name == "euler":
+            raised = sigma * 2**0.5
+            expected += (
+                torch.randn(expected.shape, generator=stream) * (raised**2 - sigma**2) ** 0.5
+            )
+            expected += (expected - expected * -0.25) / raised * (following - raised)
+        else:
+            expected *= -0.25
+            if following:
+                expected += following * torch.randn(expected.shape, generator=stream)
+    sampler = (
+        SamplerLCMUpscale.execute(scale_ratio=1.0, scale_steps=-1, upscale_method="bilinear")[
+            "SAMPLER"
+        ]
+        if sampler_name == "lcm_upscale"
+        else samplers.ksampler(sampler_name, {"s_churn": 3.0} if sampler_name == "euler" else {})
+    )
+    guider = DualModelGuider.execute(
+        model=model,
+        model_negative=negative_model,
+        positive=_conditioning(),
+        negative=_conditioning(),
+        cfg=3.0,
+    )["GUIDER"]
+    before = torch.get_rng_state()
+    for _ in range(2):
+        actual = custom_sampling.SamplerCustomAdvanced.execute(
+            noise=noise,
+            guider=guider,
+            sampler=sampler,
+            sigmas=torch.tensor([1.0, 0.5, 0.0]),
+            latent_image=latent,
+        )["output"]["samples"]
+        torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+    assert positive.inputs and negative.inputs
+    assert torch.equal(torch.get_rng_state(), before)
 
 
 def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyPatch) -> None:
