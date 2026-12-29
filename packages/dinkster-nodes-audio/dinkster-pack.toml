@@ -1,11 +1,11 @@
 [pack]
 name = "dinkster-audio"
-version = "0.0.12"
+version = "0.0.13"
 engine = ">=0.0.21,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.audio"]
 type-namespaces = []
-requires = ["dinkster-pack-helpers>=0.0.18,<1", "av>=14", "numpy>=1.26", "torch", "dinkster-inference"]
+requires = ["dinkster-pack-helpers>=0.0.48,<1", "av>=14", "numpy>=1.26", "torch", "dinkster-inference"]
 
 [pack.sandbox]
 

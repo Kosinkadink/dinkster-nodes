@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import importlib
 import json
-import os
 import struct
-import tempfile
 import zlib
+from contextlib import nullcontext
 from fractions import Fraction
 from io import BytesIO
 from itertools import chain
-from typing import Any
+from typing import Any, BinaryIO
 
-from dinkster_api.v1 import MEBIBYTE
+from dinkster_api.v1 import ENCODED_MEDIA_LIMIT_BYTES, MEBIBYTE
+from dinkster_pack_helpers.media_output import media_output
 
 from . import image_color_conversion
 
@@ -404,79 +404,63 @@ def _copy_file_bytes(source: Any, destination: Any, size: int) -> None:
         remaining -= len(chunk)
 
 
-def inject_avif_metadata(path: str, metadata: JsonMapping) -> None:
-    if not metadata:
-        return
+def _inject_avif_metadata(source: BinaryIO, destination: BinaryIO, metadata: JsonMapping) -> None:
     exif = _exif(metadata)
-    file_size = os.path.getsize(path)
+    file_size = source.seek(0, 2)
     top: list[tuple[int, int, bytes, int, int]] = []
-    with open(path, "rb") as source:
-        pos = 0
-        while pos < file_size:
-            source.seek(pos)
-            header = source.read(8)
-            if len(header) != 8:
-                raise ValueError("Invalid AVIF box header.")
-            size, kind = struct.unpack(">I4s", header)
-            size_field, header_size = size, 8
-            if size == 1:
-                extended = source.read(8)
-                if len(extended) != 8:
-                    raise ValueError("Invalid AVIF extended-size box.")
-                size, header_size = struct.unpack(">Q", extended)[0], 16
-            elif size == 0:
-                size = file_size - pos
-            if size < header_size or pos + size > file_size:
-                raise ValueError("Invalid AVIF top-level box size.")
-            top.append((pos, size, kind, header_size, size_field))
-            pos += size
-        meta = next((box for box in top if box[2] == b"meta"), None)
-        mdat = next((box for box in top if box[2] == b"mdat"), None)
-        if meta is None or mdat is None or mdat[0] + mdat[1] != file_size or meta[0] > mdat[0]:
-            raise ValueError("Unsupported AVIF file layout for metadata.")
-        source.seek(meta[0])
-        original_meta = source.read(meta[1])
+    pos = 0
+    while pos < file_size:
+        source.seek(pos)
+        header = source.read(8)
+        if len(header) != 8:
+            raise ValueError("Invalid AVIF box header.")
+        size, kind = struct.unpack(">I4s", header)
+        size_field, header_size = size, 8
+        if size == 1:
+            extended = source.read(8)
+            if len(extended) != 8:
+                raise ValueError("Invalid AVIF extended-size box.")
+            size, header_size = struct.unpack(">Q", extended)[0], 16
+        elif size == 0:
+            size = file_size - pos
+        if size < header_size or pos + size > file_size:
+            raise ValueError("Invalid AVIF top-level box size.")
+        top.append((pos, size, kind, header_size, size_field))
+        pos += size
+    meta = next((box for box in top if box[2] == b"meta"), None)
+    mdat = next((box for box in top if box[2] == b"mdat"), None)
+    if meta is None or mdat is None or mdat[0] + mdat[1] != file_size or meta[0] > mdat[0]:
+        raise ValueError("Unsupported AVIF file layout for metadata.")
+    source.seek(meta[0])
+    original_meta = source.read(meta[1])
     delta = len(_add_exif(original_meta, 0, len(exif), 0)) - len(original_meta)
     updated = _add_exif(original_meta, mdat[0] + mdat[1] + delta, len(exif), delta)
-    fd, temporary = tempfile.mkstemp(
-        prefix=f".{os.path.basename(path)}.", dir=os.path.dirname(path) or "."
-    )
-    try:
-        with os.fdopen(fd, "wb") as destination, open(path, "rb") as source:
-            for pos, size, kind, header, size_field in top:
-                source.seek(pos)
-                if kind == b"ftyp":
-                    value = bytearray(source.read(size))
-                    value[8:12] = (
-                        b"avif"
-                        if bytes(value[8:12]) == b"avis" and b"avif" in value[16:]
-                        else value[8:12]
-                    )
-                    destination.write(value)
-                elif kind == b"meta":
-                    destination.write(updated)
-                elif kind == b"moov":
-                    destination.write(_adjust_offsets(source.read(size), delta))
-                elif kind == b"mdat":
-                    new_size = size + len(exif)
-                    if size_field == 1:
-                        destination.write(struct.pack(">I4sQ", 1, b"mdat", new_size))
-                    elif size_field == 0:
-                        destination.write(struct.pack(">I4s", 0, b"mdat"))
-                    elif new_size <= 0xFFFFFFFF:
-                        destination.write(struct.pack(">I4s", new_size, b"mdat"))
-                    else:
-                        raise ValueError("AVIF media-data box exceeds its 32-bit size field.")
-                    source.seek(pos + header)
-                    _copy_file_bytes(source, destination, size - header)
-                    destination.write(exif)
-                else:
-                    _copy_file_bytes(source, destination, size)
-        os.chmod(temporary, os.stat(path).st_mode)
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    for pos, size, kind, header_size, size_field in top:
+        source.seek(pos)
+        if kind == b"ftyp":
+            value = bytearray(source.read(size))
+            if bytes(value[8:12]) == b"avis" and b"avif" in value[16:]:
+                value[8:12] = b"avif"
+            destination.write(value)
+        elif kind == b"meta":
+            destination.write(updated)
+        elif kind == b"moov":
+            destination.write(_adjust_offsets(source.read(size), delta))
+        elif kind == b"mdat":
+            new_size = size + len(exif)
+            if size_field == 1:
+                destination.write(struct.pack(">I4sQ", 1, b"mdat", new_size))
+            elif size_field == 0:
+                destination.write(struct.pack(">I4s", 0, b"mdat"))
+            elif new_size <= 0xFFFFFFFF:
+                destination.write(struct.pack(">I4s", new_size, b"mdat"))
+            else:
+                raise ValueError("AVIF media-data box exceeds its 32-bit size field.")
+            source.seek(pos + header_size)
+            _copy_file_bytes(source, destination, size - header_size)
+            destination.write(exif)
+        else:
+            _copy_file_bytes(source, destination, size)
 
 
 def _set_avif_color_properties(target: Any, colorspace: str) -> None:
@@ -525,7 +509,23 @@ def _avif_frame(image: Any, bit_depth: str, colorspace: str, pixel_format: str) 
     return frame
 
 
-def encode_avif(
+# Independently installed video packs through 0.0.29 consume encoded bytes.
+def encode_avif(*args: Any, **kwargs: Any) -> bytes:
+    with media_output(ENCODED_MEDIA_LIMIT_BYTES) as output:
+        write_avif(output, *args, **kwargs)
+        output.seek(0)
+        return output.read()
+
+
+def encode_animation(*args: Any, **kwargs: Any) -> bytes:
+    with media_output(ENCODED_MEDIA_LIMIT_BYTES) as output:
+        write_animation(output, *args, **kwargs)
+        output.seek(0)
+        return output.read()
+
+
+def write_avif(
+    output: BinaryIO,
     images: Any,
     bit_depth: str,
     colorspace: str,
@@ -534,8 +534,8 @@ def encode_avif(
     loop_count: int | None = None,
     metadata: JsonMapping | None = None,
     ping_pong: bool = False,
-) -> bytes:
-    """AVIF bytes of one image or, with ``loop_count``, an animation (0 loops forever)."""
+) -> None:
+    """Write one image or, with ``loop_count``, an animation (0 loops forever)."""
     av = importlib.import_module("av")
     if images.shape[1] <= 8 and images.shape[2] <= 8:
         # The bundled SVT-AV1 corrupts its heap and takes the process down on these.
@@ -546,9 +546,8 @@ def encode_avif(
         ("yuv420p10le" if bit_depth == "10-bit YUV420" else "yuv420p"),
         ({"loop": str(loop_count)} if loop_count is not None else None),
     )
-    with tempfile.TemporaryDirectory() as directory:
-        output_path = os.path.join(directory, "image.avif")
-        with av.open(output_path, mode="w", format="avif", options=options) as container:
+    with media_output(ENCODED_MEDIA_LIMIT_BYTES) if metadata else nullcontext(output) as encoded:
+        with av.open(encoded, mode="w", format="avif", options=options) as container:
             stream = container.add_stream("libsvtav1", rate=Fraction(round(fps * 1000), 1000))
             stream.width, stream.height, stream.pix_fmt, stream.options = (
                 images.shape[2],
@@ -568,12 +567,11 @@ def encode_avif(
             for packet in stream.encode(None):
                 container.mux(packet)
         if metadata:
-            inject_avif_metadata(output_path, metadata)
-        with open(output_path, "rb") as encoded:
-            return encoded.read()
+            _inject_avif_metadata(encoded, output, metadata)
 
 
-def encode_animation(
+def write_animation(
+    stream: BinaryIO,
     images: Any,
     file_format: str,
     fps: float,
@@ -581,8 +579,8 @@ def encode_animation(
     options: JsonMapping,
     *,
     ping_pong: bool = False,
-) -> bytes:
-    """Animated gif, webp or png bytes. ``loop`` is total plays; 0 plays forever."""
+) -> None:
+    """Write animated gif, webp or png. ``loop`` is total plays; 0 plays forever."""
     pil, torch = importlib.import_module("PIL.Image"), _torch()
     pixels = (images.clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
     frames = [pil.fromarray(frame[..., 0] if frame.shape[-1] == 1 else frame) for frame in pixels]
@@ -603,12 +601,10 @@ def encode_animation(
     if ping_pong:
         # Reuse the forward PIL pictures; do not allocate a reversed pixel batch.
         frames.extend(frames[-2:0:-1])
-    with BytesIO() as stream:
-        frames[0].save(
-            stream,
-            format=file_format.upper(),
-            save_all=True,
-            append_images=frames[1:],
-            **settings,
-        )
-        return stream.getvalue()
+    frames[0].save(
+        stream,
+        format=file_format.upper(),
+        save_all=True,
+        append_images=frames[1:],
+        **settings,
+    )
