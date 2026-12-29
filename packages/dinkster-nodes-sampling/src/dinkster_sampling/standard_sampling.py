@@ -44,7 +44,7 @@ from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
-from .noise import noise_with_stream, seeded_noise
+from .noise import noise_and_generator, seeded_noise
 from .progress import sampling_callback
 from .sampler_factories import SAMPLER_NAMES, samplers_for
 from .sigma_schedulers import SCHEDULER_NAMES
@@ -245,7 +245,8 @@ def _sample(
     if disable_noise:
         noise, stream = sampling.prepare_empty_noise(latent), {}
     else:
-        noise, stream = noise_with_stream(latent, seed, source.get("batch_index"))
+        noise, generator = noise_and_generator(latent, seed, source.get("batch_index"))
+        stream = {"noise_generator": generator}
     with sampling_callback() as callback:
         result = sampling.sample(
             model,

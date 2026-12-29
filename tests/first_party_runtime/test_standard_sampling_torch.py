@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -166,7 +167,15 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
     assert torch.equal(source["samples"], original)
 
 
-@pytest.mark.parametrize("node", ("custom", "advanced", "advanced with a guider of old"))
+@pytest.mark.parametrize(
+    "node",
+    (
+        "custom",
+        "advanced",
+        "advanced with a guider of old",
+        "advanced with a source of noise alone",
+    ),
+)
 @pytest.mark.parametrize("batch_index", (None, (2, 0)))
 def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
     batch_index: tuple[int, ...] | None, node: str
@@ -196,6 +205,15 @@ def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
                 noise, latent_image, sampler, sigmas, denoise_mask, callback, disable_pbar, seed
             )
 
+    @dataclass(frozen=True)
+    class NoiseAlone:
+        """A noise source of another pack: it gives noise and offers no generator."""
+
+        seed: int
+
+        def generate_noise(self, latent: object) -> Any:
+            return RandomNoise.execute(noise_seed=self.seed)["NOISE"].generate_noise(latent)
+
     samples = torch.zeros((2, 1, 2, 3))
     stream = torch.Generator().manual_seed(739)
     if batch_index is None:
@@ -204,8 +222,9 @@ def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
         draws = [torch.randn((1, *samples.shape[1:]), generator=stream) for _ in range(3)]
         noise = torch.cat((draws[2], draws[0]))
     added = torch.randn(samples.shape, generator=stream)
-    if node == "advanced with a guider of old":
-        # That guider cannot take the stream, and the added noise is the seed's fallback.
+    if node in ("advanced with a guider of old", "advanced with a source of noise alone"):
+        # No stream passes from that source or to that guider, and the added noise is the
+        # seed's fallback.
         added = torch.randn(samples.shape, generator=torch.Generator().manual_seed(739 + 2))
     latent: dict[str, object] = {"samples": samples}
     if batch_index is not None:
@@ -230,10 +249,16 @@ def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
             latent_image=latent,
         )
     else:
-        guider = (samplers.CFGGuider if node == "advanced" else OldGuider)(model)
+        guider = (OldGuider if node == "advanced with a guider of old" else samplers.CFGGuider)(
+            model
+        )
         guider.set_conds(_conditioning(), _conditioning())
         # One noise source feeds two samplings, and each starts the stream of the seed anew.
-        source = RandomNoise.execute(noise_seed=739)["NOISE"]
+        source = (
+            NoiseAlone(739)
+            if node == "advanced with a source of noise alone"
+            else RandomNoise.execute(noise_seed=739)["NOISE"]
+        )
         for _ in range(2):
             custom_sampling.SamplerCustomAdvanced.execute(
                 noise=source, guider=guider, sampler=sampler, sigmas=sigmas, latent_image=latent

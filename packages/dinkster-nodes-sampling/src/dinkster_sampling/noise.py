@@ -37,10 +37,16 @@ class _RandomNoise:
     seed: int
 
     def generate_noise(self, latent: object) -> Any:
-        return self.with_stream(latent)[0]
+        return self.generate_noise_with_generator(latent)[0]
 
-    def with_stream(self, latent: object) -> tuple[Any, dict[str, Any]]:
-        """Return the noise and the keyword that hands its stream to the sampling it starts."""
+    def generate_noise_with_generator(self, latent: object) -> tuple[Any, Any]:
+        """Return the noise and the CPU generator it was drawn from, advanced past it.
+
+        A sampler that takes its initial noise from this method hands the generator to
+        sampling as noise_generator. The value holds a seed, not a generator: every call
+        makes a generator of its own, so a value that feeds several samplers never hands
+        one of them a stream another has drawn from.
+        """
         materialized = materialize_latent(latent)
         if not isinstance(materialized, Mapping):
             raise TypeError("latent must be a mapping")
@@ -49,8 +55,10 @@ class _RandomNoise:
         if samples is None:
             raise ValueError("latent is missing samples")
         initialize_inference_process()
-        noise, stream = noise_with_stream(to_runtime(samples), self.seed, source.get("batch_index"))
-        return to_public(noise, samples), stream
+        noise, generator = noise_and_generator(
+            to_runtime(samples), self.seed, source.get("batch_index")
+        )
+        return to_public(noise, samples), generator
 
 
 @dataclass(frozen=True)
@@ -70,29 +78,17 @@ class _EmptyNoise:
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
 
 
-def noise_with_stream(samples: Any, seed: int, batch_index: object) -> tuple[Any, dict[str, Any]]:
-    """Return a sampling call's initial noise and the keyword that hands its stream to sampling.
+def noise_and_generator(samples: Any, seed: int, batch_index: object) -> tuple[Any, Any]:
+    """Return a sampling call's initial noise and the CPU generator it was drawn from.
 
-    A sampler that draws noise during its steps continues the stream the initial noise
-    came from, as it did when both came from the stream the seed had set. The stream
-    belongs to this call: nothing else draws from it.
+    The caller hands the generator to sampling as noise_generator. A sampler that draws
+    noise during its steps then continues the stream the initial noise came from, as it
+    did when both came from the stream the seed had set. The generator belongs to this
+    call: nothing else draws from it.
     """
     generator = importlib.import_module("dinkster_inference.sampling_seed").generator(seed)
     sample = importlib.import_module("dinkster_inference.sample")
-    noise = sample.prepare_noise(samples, seed, batch_index, generator=generator)
-    return noise, {"noise_generator": generator}
-
-
-def source_noise(noise: Any, latent: object) -> tuple[Any, dict[str, Any]]:
-    """Return a noise source's noise for one sampling call, with its stream when it has one.
-
-    Random Noise holds a seed, not a stream: every call starts a stream of its own, so a
-    source that feeds several samplers never hands one of them a stream another has drawn
-    from. Any other source gives noise alone, and step noise falls back to the seed.
-    """
-    if isinstance(noise, _RandomNoise):
-        return noise.with_stream(latent)
-    return noise.generate_noise(latent), {}
+    return sample.prepare_noise(samples, seed, batch_index, generator=generator), generator
 
 
 def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:
