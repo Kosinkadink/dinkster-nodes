@@ -1370,7 +1370,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-models"
-version = "0.0.42"
+version = "0.0.43"
 source = { editable = "packages/dinkster-nodes-models" }
 dependencies = [
     { name = "comfy-kitchen" },
