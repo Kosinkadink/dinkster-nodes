@@ -48,6 +48,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     Use,
     ValueTransform,
+    bind_media_value,
     materialize_image,
     repeat_edit,
     reverse_edit,
@@ -424,6 +425,9 @@ class SplitBatch(Node):
         if is_non_cpu_tensor(batch):
             first, second = batch[:cut], batch[cut:]
         else:
+            # Share immutable backing before branching so wrapping the outputs
+            # cannot snapshot or stage the same dense source twice.
+            batch = bind_media_value(record_media_edits(batch, (), is_mask=mask))
             first = record_media_edits(batch, (select_range_edit(0, cut, 1),), is_mask=mask)
             second = record_media_edits(batch, (select_range_edit(cut, size, 1),), is_mask=mask)
         return cls.outputs(first=first, second=second)
