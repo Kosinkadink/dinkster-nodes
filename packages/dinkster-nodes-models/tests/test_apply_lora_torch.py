@@ -28,6 +28,8 @@ def test_connected_targets_without_model_hooks(monkeypatch: pytest.MonkeyPatch) 
     assert ApplyLora.execute(clip=target, loras=rows) == {"MODEL": ABSENT, "CLIP": target}
     with pytest.raises(ValueError, match="Connect"):
         ApplyLora.execute(loras=rows)
+    zero = Record("1", {"strength_model": 1.0, "curve": Curve(((0.25, 0.0),), "step")})
+    assert ApplyLora.execute(model=target, loras=Members([zero]))["MODEL"] is target
     # No asset is available. Report the incompatible sampler before resolving the file.
     active = Record("1", {"strength_model": 1.0, "curve": Curve(((0.25, 1.0),), "step")})
     with pytest.raises(RuntimeError, match="dinkster-inference.*model_hooks"):
@@ -110,8 +112,8 @@ def test_ordered_predictions(tmp_path: Path, order: str) -> None:
         ]
         expected = [(10.0, 3.0), (5.0, 16777218.0), (2.0, 3.0)]
     else:
-        # Constant A cancels the base. At 50% B adds 1, lost in float32 if B runs first.
-        first_a = row("1", a, -1.0, -0.25, constant)
+        # An empty schedule keeps A's gain. B's +1 is lost in float32 if B runs first.
+        first_a = row("1", a, -1.0, -0.25, Curve((), "step"))
         second_b = row("2", b, 0.25, 1.5, Curve(((0.25, 0.0), (0.5, 2.0)), "step"))
         rows = [first_a, second_b] if order == "AB" else [second_b, first_a]
         active = 1.0 if order == "AB" else 0.0

@@ -301,7 +301,7 @@ class ApplyLora(Node):
                 curve = cast(Curve, row["curve"])
                 if curve.interpolation != "step":
                     raise ValueError("Model schedules require a step curve.")
-                points = curve.points
+                points = curve.points or ((0.0, 1.0),)
                 if any(not 0 <= start <= 1 for start, _ in points):
                     raise ValueError("Model schedule positions must be between 0 and 1.")
                 if len({start for start, _ in points}) != len(points):
