@@ -640,6 +640,69 @@ def test_service_switch_preserves_both_catalog_caches_without_epoch_conflicts(
     asyncio.run(scenario())
 
 
+def test_partner_metadata_uses_announced_snapshot_during_refresh_and_outage(tmp_path: Path) -> None:
+    schema = remote_schema()
+
+    def document(epoch: int, generation: bool) -> dict[str, object]:
+        payload = catalog_payload(schema, epoch=epoch)
+        nodes = cast(dict[str, dict[str, object]], payload["nodes"])
+        versions = cast(dict[str, dict[str, object]], nodes[schema.node_type]["schemaVersions"])
+        versions["1"]["partner"] = {
+            "version": 1,
+            "generation": generation,
+            "selectors": [],
+            "presence": ["source"],
+            "nativeAssetInputs": {"source": IMAGE_TYPE},
+            "unit": "image",
+        }
+        return payload
+
+    async def scenario() -> None:
+        cache = tmp_path / "catalog.json"
+        async with FakeGateway() as gateway:
+            gateway.recording = {"catalog": document(1, True)}
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, cache, token="")
+            )
+            announced = runtime.snapshot.partner_catalog()
+            announced_nodes = cast(dict[str, dict[str, object]], announced["nodes"])
+            assert announced["epoch"] == 1
+            assert announced_nodes[schema.node_type]["schema"] == schema_to_wire(
+                schema, wire_version=2
+            )
+            assert announced_nodes[schema.node_type]["signature"] == schema_signature(schema)
+            assert (
+                cast(dict[str, object], announced_nodes[schema.node_type]["partner"])["generation"]
+                is True
+            )
+            gateway.replace_catalog(schema)
+            gateway.recording = {"catalog": document(2, False)}
+            await asyncio.wait_for(runtime.wait_for_schema_reload(), 2)
+            assert runtime.snapshot.partner_catalog() == announced
+            replacement = runtime.catalog.snapshot.partner_catalog()
+            assert replacement["epoch"] == 2 and replacement != announced
+            replacement_nodes = cast(dict[str, dict[str, object]], replacement["nodes"])
+            assert (
+                cast(dict[str, object], replacement_nodes[schema.node_type]["partner"])[
+                    "generation"
+                ]
+                is False
+            )
+            assert (
+                runtime.catalog.snapshot.schemas[0].signature
+                == runtime.snapshot.schemas[0].signature
+            )
+            gateway.catalog_status = 503
+            fallback = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, cache, token="")
+            )
+            assert fallback.snapshot.partner_catalog() == replacement
+            cast(dict[str, object], replacement["nodes"]).clear()
+            assert fallback.snapshot.partner_catalog() != replacement
+
+    asyncio.run(scenario())
+
+
 def test_catalog_cache_degrades_startup_and_epoch_reload_uses_etags(tmp_path: Path) -> None:
     async def scenario() -> None:
         cache = tmp_path / "catalog.json"
@@ -1178,14 +1241,6 @@ class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
 
 
-@dataclass(frozen=True)
-class PartnerContext(ExecutionContext):
-    partner_operation: (
-        Callable[[str, Mapping[str, object], bytes], Awaitable[tuple[dict[str, object], bytes]]]
-        | None
-    ) = None
-
-
 @pytest.mark.parametrize("seed", [0, 37])
 @pytest.mark.parametrize("mode", ["initial", "poll", "lost", "refresh"])
 def test_same_invocation_continuation_preserves_submission_and_refreshes_credentials(
@@ -1678,15 +1733,15 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
             }
             refused = False
 
-            async def operation(
-                name: str,
+            async def partner_operation(
+                operation: str,
                 document: Mapping[str, object],
                 payload: bytes = b"",
             ) -> tuple[dict[str, object], bytes]:
                 assert document["gateway"] == gateway.base_url and payload == b""
                 if refused:
                     raise RuntimeError("synthetic-engine-private-canary")
-                if name == "submit":
+                if operation == "submit":
                     return {
                         "job": {
                             "jobId": "engine-job",
@@ -1694,11 +1749,11 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
                             "outputs": {"image": descriptor},
                         }
                     }, b""
-                assert name == "read" and document["digest"] == digest
+                assert operation == "read" and document["digest"] == digest
                 offset = cast(int, document["offset"])
                 return {"size": len(data)}, data[offset : offset + 1024 * 1024]
 
-            context = PartnerContext("native", None, partner_operation=operation)
+            context = ExecutionContext("native", None, partner_operation=partner_operation)
             with use_execution_context(context):
                 result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "bound"})
                 assert cast(AssetRef, result["image"]).read_bytes() == data

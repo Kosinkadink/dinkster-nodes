@@ -16,4 +16,8 @@ async def wait_for_schema_reload() -> None:
     await REMOTE_RUNTIME.wait_for_schema_reload()
 
 
+def partner_catalog() -> dict[str, object]:
+    return REMOTE_RUNTIME.snapshot.partner_catalog()
+
+
 __all__ = ["REMOTE_NODES", "register_remote_types", "wait_for_schema_reload"]
