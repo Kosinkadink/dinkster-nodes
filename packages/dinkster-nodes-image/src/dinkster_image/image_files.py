@@ -83,6 +83,7 @@ from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MASK as _MASK
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.media_output import media_output
 
 from .ported import advanced_image_encoding as encoders
 from .ported.image_file_tools import check_save_shape, image_writer, load_image, load_image_batch
@@ -1525,7 +1526,7 @@ class SaveImage(Node):
                     else None
                 )
                 for frame in frames:
-                    with BytesIO() as stream:
+                    with media_output(ENCODED_MEDIA_LIMIT_BYTES) as stream:
                         if format.key == "exr":
                             encoded = encoders.encode_image(frame, "exr", bit_depth, color_space)
                             stream.write(
@@ -1547,14 +1548,13 @@ class SaveImage(Node):
                             )
                             del encoded
                         elif format.key == "avif" and bit_depth == "10-bit":
-                            stream.write(
-                                encoders.encode_avif(
-                                    frame.unsqueeze(0),
-                                    "10-bit YUV420",
-                                    color_space,
-                                    avif_crf(cast(int, format.get("quality", 80))),
-                                    metadata=metadata,
-                                )
+                            encoders.write_avif(
+                                stream,
+                                frame.unsqueeze(0),
+                                "10-bit YUV420",
+                                color_space,
+                                avif_crf(cast(int, format.get("quality", 80))),
+                                metadata=metadata,
                             )
                         else:
                             pixels = (

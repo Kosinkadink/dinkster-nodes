@@ -61,6 +61,7 @@ from dinkster_workers import InProcessWorker
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 pytestmark = pytest.mark.usefixtures("saved_artifact_context")
 
@@ -1668,7 +1669,7 @@ def test_file3d_sources_and_sidecars_survive_workers_and_persistent_cache(
                 cache_dir=tmp_path / "cache",
                 pack_scratch_root=tmp_path / "scratch",
                 worker_env={
-                    "CUDA_VISIBLE_DEVICES": "",
+                    "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                     "DINKSTER_ACCELERATOR": "cpu",
                     "PYTHONPATH": os.pathsep.join((str(tmp_path), str(Path(__file__).parent))),
                 },

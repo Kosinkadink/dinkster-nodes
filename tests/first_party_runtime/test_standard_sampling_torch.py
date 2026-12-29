@@ -165,6 +165,27 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
     assert torch.equal(source["samples"], original)
 
 
+def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyPatch) -> None:
+    model, raw = _model()
+    from dinkster_inference import samplers
+
+    monkeypatch.setattr(samplers.KSampler, "SAMPLERS", ["euler"])
+    with pytest.raises(ValueError, match="ab3"):
+        KSampler.execute(
+            model=model,
+            seed=739,
+            steps=4,
+            cfg=1.0,
+            sampler_name="ab3",
+            scheduler="normal",
+            positive=_conditioning(),
+            negative=_conditioning(),
+            latent_image=_latent(),
+            denoise=1.0,
+        )
+    assert not raw.inputs
+
+
 @pytest.mark.parametrize("sampler", ("dpm_2", "dpm_2_ancestral", "uni_pc", "uni_pc_bh2"))
 def test_sampler_schedule_uses_extra_interval_before_advanced_cutoffs(sampler: str) -> None:
     model, _ = _model()

@@ -38,6 +38,12 @@
     },
     "dinkster.minimax.reference_timbre_audio": {
       "displayName": "Set Reference Audio"
+    },
+    "dinkster.minimax.continue_h3": {
+      "displayName": "Continue MiniMax H3"
+    },
+    "dinkster.minimax.join_h3": {
+      "displayName": "Join MiniMax H3"
     }
   },
   "searchTerms": {

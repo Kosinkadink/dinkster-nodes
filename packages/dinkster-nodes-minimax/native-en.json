@@ -8,12 +8,6 @@
   "dinkster.minimax.decode_h3_video": {
     "displayName": "Decode MiniMax H3 Video"
   },
-  "dinkster.minimax.continue_h3": {
-    "displayName": "Continue MiniMax H3"
-  },
-  "dinkster.minimax.join_h3": {
-    "displayName": "Join MiniMax H3"
-  },
   "dinkster.minimax.load_native_h3": {
     "displayName": "Load Native MiniMax H3"
   }

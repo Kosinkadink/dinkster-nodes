@@ -1,5 +1,7 @@
 """Torch-free schemas for native LTXV video conditioning nodes."""
 
+import subprocess
+import sys
 from typing import Any, cast
 
 from dinkster_api.v1 import (
@@ -20,6 +22,23 @@ from dinkster_ltx.ltx_video_conditioning import (
     LTXVImgToVideo,
     LTXVImgToVideoInplace,
 )
+
+
+def test_ltx_registers_without_other_node_packs() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+for name in ("dinkster_latent", "dinkster_llm", "dinkster_models"):
+    sys.modules[name] = None
+from dinkster_ltx import NODES
+assert NODES and all(node.schema().node_type for node in NODES)
+""",
+        ],
+        check=True,
+    )
 
 
 def test_ltx_video_conditioning_schemas() -> None:

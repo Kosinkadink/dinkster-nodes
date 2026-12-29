@@ -39,7 +39,7 @@ from packaging.utils import canonicalize_name
 from dinkster.registries import NamedRegistry, RegistryPublishError, publish_release
 from scripts.base_manifest import read_base_manifest
 from scripts.build_official_packs import library_metadata
-from scripts.select_official_packs import published_versions
+from scripts.select_official_packs import published_versions, require_library_target
 from tools.upstream_node_prerequisites import verify_pack_prerequisites
 
 # Principals the registry records as publishing versions of publisher "dinkster": the
@@ -47,6 +47,38 @@ from tools.upstream_node_prerequisites import verify_pack_prerequisites
 # account bound as that publisher's owner. The registry's public API does not expose the
 # binding, so it is pinned here.
 OFFICIAL_PRINCIPALS = frozenset({"dinkster", "u_01a192bb-a823-7cc0-9a96-4d49ecfd7d5a"})
+
+
+def official_release(endpoint: str, pack: LockedPack, size: int) -> dict | None:
+    subject = f"{pack.pack}@{pack.version}"
+    url = (
+        endpoint.rstrip("/")
+        + f"/v1/packs/{quote(pack.pack, safe='')}/versions/{quote(pack.version, safe='')}"
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            published = json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise RegistryPublishError(f"{subject}: registry lookup failed: {exc}") from exc
+    except (OSError, ValueError) as exc:
+        raise RegistryPublishError(f"{subject}: registry lookup failed: {exc}") from exc
+    principal = published.get("publishedBy", {}).get("principalId")
+    if principal not in OFFICIAL_PRINCIPALS:
+        raise RegistryPublishError(
+            f"{subject}: published by {principal!r}, "
+            f"not by publisher {pack.publisher} or its bound owner"
+        )
+    if (
+        published.get("state") != "active"
+        or published.get("packName") != pack.pack
+        or published.get("version") != pack.version
+        or published.get("artifact", {}).get("digest") != pack.artifact_digest
+        or published.get("artifact", {}).get("size") != size
+    ):
+        raise RegistryPublishError(f"{subject}: active archive differs; bump the pack version")
+    return published
 
 
 def _wait_active(
@@ -259,6 +291,10 @@ def publish_official_packs(
                     raise ValueError(
                         f"official publication dependency lock identity mismatch: {name}"
                     )
+                if pack.pack in libraries:
+                    require_library_target(
+                        pack.pack, pack.version, lock.engine, libraries[pack.pack], engine
+                    )
                 if not SpecifierSet(lock.requires_python).contains(
                     base["python"], prereleases=True
                 ):
@@ -323,46 +359,17 @@ def publish_official_packs(
     endpoint = registry.endpoint if registry is not None else preflight_registry
     if endpoint is not None:
         for pack in catalog.packs:
-            url = (
-                endpoint.rstrip("/")
-                + f"/v1/packs/{quote(pack.pack, safe='')}/versions/{quote(pack.version, safe='')}"
-            )
-            try:
-                with urllib.request.urlopen(url, timeout=60) as response:
-                    published = json.load(response)
-            except urllib.error.HTTPError as exc:
-                if exc.code == 404:
-                    if pack.pack in required_active:
-                        raise RegistryPublishError(
-                            f"{pack.pack}@{pack.version}: required provider is not active"
-                        ) from exc
-                    continue
-                raise RegistryPublishError(
-                    f"{pack.pack}@{pack.version}: registry lookup failed: {exc}"
-                ) from exc
-            except (OSError, ValueError) as exc:
-                raise RegistryPublishError(
-                    f"{pack.pack}@{pack.version}: registry lookup failed: {exc}"
-                ) from exc
+            archive = sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
+            published = official_release(endpoint, pack, archive.stat().st_size)
+            if published is None:
+                if pack.pack in required_active:
+                    raise RegistryPublishError(
+                        f"{pack.pack}@{pack.version}: required provider is not active"
+                    )
+                continue
             bindings = json.loads((output / f"{pack.pack}-{pack.version}.json").read_bytes())
             actual = published.get("installLocks", {})
-            principal = published.get("publishedBy", {}).get("principalId")
-            if principal not in OFFICIAL_PRINCIPALS:
-                raise RegistryPublishError(
-                    f"{pack.pack}@{pack.version}: published by {principal!r}, "
-                    f"not by publisher {pack.publisher} or its bound owner"
-                )
-            if (
-                published.get("state") != "active"
-                or published.get("packName") != pack.pack
-                or published.get("version") != pack.version
-                or published.get("artifact", {}).get("digest") != pack.artifact_digest
-                or published.get("artifact", {}).get("size")
-                != (sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl")
-                .stat()
-                .st_size
-                or actual.keys() != bindings.keys()
-            ):
+            if actual.keys() != bindings.keys():
                 raise RegistryPublishError(
                     f"{pack.pack}@{pack.version}: published archive or install locks differ; "
                     "bump the pack version"

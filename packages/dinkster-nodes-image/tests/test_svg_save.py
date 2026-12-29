@@ -26,6 +26,7 @@ from dinkster_graph import Graph, GraphNode, Link, TypedLiteral
 from dinkster_image.ported.svg_save import SaveSVGNode
 
 from dinkster.compose import PackSpec, ServingComposer
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 _FIRST = b'<svg width="7" height="3"><path d="M1 2L5 1"/></svg>'
 _VALUES = (_FIRST, b"plain UTF-8 text", b"", _FIRST)
@@ -122,7 +123,7 @@ def test_svg_save_publishes_ordered_streams_and_submission_metadata(
                 "DINKSTER_MOUNTS_SNAPSHOT": str(mounts),
                 "PYTHONPATH": os.pathsep.join(paths),
                 "DINKSTER_ACCELERATOR": "cpu",
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
             }
         )
         try:

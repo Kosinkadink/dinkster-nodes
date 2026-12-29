@@ -1,4 +1,4 @@
-"""Ordinary main push publication policy. No workflow or CLI enables this path."""
+"""Ordinary main push publication policy. CI can only inspect the selection."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import time
 import urllib.request
 import zipfile
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
 from dinkster_registry import Lockfile, artifact_digest
@@ -26,10 +27,14 @@ from dinkster.registries import (
     RegistryPublishError,
     StaticPackIndex,
     publish_release,
+    resolve_release,
+    static_pack_release,
+    static_release_wheel,
 )
 from scripts.check_candidate_receipts import _read, check_receipts
 from scripts.check_default_pack_admission import admission_groups
-from scripts.publish_official_packs import _wait_active, publish_official_packs
+from scripts.prepare_official_publication import publication_target
+from scripts.publish_official_packs import _wait_active, official_release, publish_official_packs
 from scripts.select_official_packs import candidate_groups
 
 REPOSITORY = "Kosinkadink/dinkster-nodes"
@@ -86,6 +91,25 @@ def job_proof(job: str, *digests: str, packs: tuple[str, ...] = (), conflict: bo
     }
 
 
+def validation_shards(bundle: Path) -> list[list[str]]:
+    """Test every affected node pack, including reverse consumers, on the full selection."""
+    groups = _read(bundle / "plan.json")["groups"]
+    required = {name for group in groups.values() for name in group["validation"]}
+    sources = bundle / "selected/sources"
+    names = []
+    for pack in Lockfile.from_record_json((sources / "official-packs.lock").read_text()).packs:
+        if pack.pack not in required:
+            continue
+        with zipfile.ZipFile(
+            sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
+        ) as wheel:
+            if any(Path(path).name == "dinkster-pack.toml" for path in wheel.namelist()):
+                names.append(pack.pack)
+    if not names:
+        raise ValueError("missing installed tests")
+    return admission_groups(names)
+
+
 def _check_jobs(bundle: Path, needs: dict, digest: str) -> None:
     inputs = qualification_digest(bundle / "inputs")
     expected = {
@@ -114,17 +138,7 @@ def _check_jobs(bundle: Path, needs: dict, digest: str) -> None:
         directory = bundle / "native" / variant
         conflict = any("error" in row for row in _read(directory / "results.json"))
         expected[job] = job_proof(job, inputs, qualification_digest(directory), conflict=conflict)
-    sources = bundle / "selected/sources"
-    names = []
-    for pack in Lockfile.from_record_json((sources / "official-packs.lock").read_text()).packs:
-        with zipfile.ZipFile(
-            sources / f"{pack.pack.replace('-', '_')}-{pack.version}-py3-none-any.whl"
-        ) as wheel:
-            if any(Path(path).name == "dinkster-pack.toml" for path in wheel.namelist()):
-                names.append(pack.pack)
-    if not names:
-        raise ValueError("missing installed tests")
-    for index, packs in enumerate(admission_groups(names), 1):
+    for index, packs in enumerate(validation_shards(bundle), 1):
         job = f"admission/{index}"
         expected[job] = job_proof(job, digest, packs=tuple(packs))
     if needs.keys() != expected.keys():
@@ -151,7 +165,21 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
     _check_jobs(bundle, needs, digest)
 
     native = bundle / "native"
-    result = check_receipts(root, before, bundle / "inputs", native, bundle / "gates.json")
+    # Gate verdicts come from the direct job proofs, never an uploaded pass flag.
+    gates = _read(bundle / "plan.json")
+    if gates["engineRelease"] != publication_target(root):
+        raise ValueError("plan differs from the pinned publication target")
+    if gates.keys() != {"head", "before", "engineRelease", "native", "groups"}:
+        raise ValueError("unexpected publication plan fields")
+    gates["shared"] = dict(sources="pass", contracts="pass", tests="pass")
+    for group in gates["groups"].values():
+        if group.keys() != {"validation", "unpublished"}:
+            raise ValueError("unexpected group plan fields")
+        group.update(providers="pass", preflight="pass", scanner="pass", installed="pass")
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "gates.json"
+        path.write_text(json.dumps(gates))
+        result = check_receipts(root, before, bundle / "inputs", native, path)
     catalog = candidate_groups(root, before)
     selected = bundle / "selected"
     packs = Lockfile.from_record_json((selected / "sources/official-packs.lock").read_text()).packs
@@ -168,7 +196,13 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
             # Never classify those, or a conflict in a shared provider, as independent.
             if catalog.shared or not errors.keys() <= result["native"].keys():
                 raise ValueError("shared or unattributed failure")
-            for error in errors.values():
+            if "unmetRequirement" in group:
+                failed.update(releases)
+                continue
+            for variant, error in errors.items():
+                # Some Windows runtimes decode uv's UTF-8 diagnostics as ANSI.
+                if variant.startswith("win-") and "\u00c3\u2014" in error:
+                    error = error.encode("cp1252").decode("utf-8")
                 conflict = re.fullmatch(
                     r"pack ([a-z0-9-]+) dependency conflict: (?:\u00d7 |error: )"
                     r"No solution found when resolving dependencies:?\s+"
@@ -190,6 +224,10 @@ def _qualify(root: Path, bundle: Path, needs: dict) -> tuple[dict, list[str]]:
                 bundle / "inputs/sources" / wheel
             ).read_bytes():
                 raise ValueError("qualified wheel changed")
+            # Retained dependencies use the immutable ACTIVE bindings checked by
+            # both preflight and static readback, not a fresh resolution today.
+            if name not in group["eligible"]:
+                continue
             for variant in result["native"]:
                 filename = f"{name}-{version}-{variant}.pack-lock.json"
                 if (selected / "locks" / filename).read_bytes() != (
@@ -225,9 +263,29 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
     index = StaticPackIndex()
     entries = index.catalog(public, include_libraries=True)
     latest = {r["name"]: r for r in entries}
-    selected = {r["pack"] for r in rows}
+    selected = {r["pack"]: r["version"] for r in rows}
     if any(r["publisher"] == "dinkster" and r["name"] not in selected for r in entries):
         raise RegistryPublishError("official selection expanded since qualification")
+
+    @cache
+    def retained_library(provider: str, pin: str) -> dict:
+        release = static_pack_release(public, provider, pin, index=index)
+        pack = resolve_release(public, provider, pin, index=index)
+        if pack.publisher != "dinkster" or release.get("library") is not True:
+            raise RegistryPublishError(f"invalid retained library: {provider}@{pin}")
+        wheel, digest = static_release_wheel(public, release)
+        published = official_release(public.endpoint, pack, wheel.size)
+        if published is None or published.get("manifest", {}).get("kind") != "library":
+            raise RegistryPublishError(f"invalid retained library: {provider}@{pin}")
+        data = _static(f"wheels/{wheel.sha256}/{wheel.filename}", wheel.size)
+        if (
+            len(data) != wheel.size
+            or hashlib.sha256(data).hexdigest() != wheel.sha256
+            or artifact_digest(data) != digest
+        ):
+            raise RegistryPublishError(f"retained library archive differs: {provider}@{pin}")
+        return dict(filename=wheel.filename, size=wheel.size, sha256=wheel.sha256, url=wheel.url)
+
     missing = []
     wheels = {}
     for row in rows:
@@ -252,9 +310,14 @@ def _readback(rows: list[dict], sources: Path, previous: dict, pending: list[str
                     continue
                 package = packages[provider]
                 (locked,) = package["wheels"]
-                if package["version"] not in req.specifier or any(
-                    locked[k] != v for k, v in wheels[provider].items()
-                ):
+                pin = package["version"]
+                identity = wheels[provider]
+                # Only an unchanged release may keep a different, still-active library.
+                if pin != selected[provider]:
+                    if name in pending:
+                        raise ValueError(f"{name}: helper binding differs from selection")
+                    identity = retained_library(provider, pin)
+                if pin not in req.specifier or any(locked[k] != v for k, v in identity.items()):
                     raise ValueError(f"{name}: helper binding differs from selection")
         absent = row["state"] == "absent"
         if absent:
@@ -352,46 +415,82 @@ def record_intent(intent: Path, identity: dict) -> None:
     _sync_directory(intent.parent)
 
 
+def _preflight(
+    bundle: Path, result: dict, pending: list[str], maps: Path, allowance: str | None
+) -> tuple[list[str], dict, str | None]:
+    inputs = bundle / "inputs"
+    selected = bundle / "selected"
+    sources = selected / "sources"
+    rows = publish_official_packs(
+        inputs / "engine",
+        sources,
+        sorted(inputs.glob("bases/*/manifest.json")),
+        sorted(selected.glob("locks/*.pack-lock.json")),
+        maps,
+        preflight_registry=REGISTRY,
+        candidate_releases=frozenset(pending),
+    )
+    remaining = _readback(rows, sources, _read(bundle / "previous.json"), pending)
+    if qualification_digest(bundle) != result["qualification"]:
+        raise ValueError("qualification changed during preflight")
+    identities = {
+        str(r["pack"]): {k: str(r[k]) for k in ("pack", "version", "artifactDigest")}
+        | {"bindings": content_digest(Path(str(r["locks"])))}
+        for r in rows
+    }
+    proposal = None
+    if len(pending) == 1:
+        name = pending[0]
+        identity = json.dumps([REGISTRY, result["engineRelease"], identities], sort_keys=True)
+        digest = hashlib.sha256(identity.encode()).hexdigest()
+        proposal = f"{name}@{identities[name]['version']}#sha256:{digest}"
+    if allowance is not None and allowance != proposal:
+        raise RegistryPublishError("expected one exact reviewed release")
+    if remaining and remaining != pending[-len(remaining) :]:
+        raise RegistryPublishError("active releases are not a provider-first prefix")
+    return remaining, identities, proposal
+
+
+def review_main(root: Path, bundle: Path, needs: dict, allowance: str) -> dict:
+    """Compare public bytes only. This is neither writer authorization nor journal recovery."""
+    if not allowance or not allowance.strip():
+        raise ValueError("missing reviewed allowance")
+    result, pending = _qualify(root, bundle, needs)
+    with tempfile.TemporaryDirectory() as directory:
+        remaining, _, proposal = _preflight(
+            bundle, result, pending, Path(directory) / "maps", allowance
+        )
+    return result | {"submitted": [], "proposal": proposal, "remaining": remaining}
+
+
 def publish_main(
-    root: Path, bundle: Path, needs: dict, registry: NamedRegistry | None, journal: Path
+    root: Path,
+    bundle: Path,
+    needs: dict,
+    registry: NamedRegistry | None,
+    journal: Path,
+    *,
+    allowance: str | None = None,
 ) -> dict:
     """Without a registry credential object, inspect only. Never advance recovery state."""
     if registry is not None and registry.endpoint != REGISTRY:
         raise ValueError("unexpected official registry")
     with publication_writer(journal, reconcile=True) as intent:
         result, pending = _qualify(root, bundle, needs)
-        previous = _read(bundle / "previous.json")
         inputs = bundle / "inputs"
-        selected = bundle / "selected"
-        sources = selected / "sources"
+        sources = bundle / "selected/sources"
         submitted = []
         while True:
             with tempfile.TemporaryDirectory() as directory:
-                rows = publish_official_packs(
-                    inputs / "engine",
-                    sources,
-                    sorted(inputs.glob("bases/*/manifest.json")),
-                    sorted(selected.glob("locks/*.pack-lock.json")),
-                    Path(directory) / "maps",
-                    preflight_registry=REGISTRY,
-                    candidate_releases=frozenset(pending),
+                remaining, identities, proposal = _preflight(
+                    bundle, result, pending, Path(directory) / "maps", allowance
                 )
-                remaining = _readback(rows, sources, previous, pending)
-                if qualification_digest(bundle) != result["qualification"]:
-                    raise ValueError("qualification changed during preflight")
-                identities = {
-                    str(r["pack"]): {k: str(r[k]) for k in ("pack", "version", "artifactDigest")}
-                    | {"bindings": content_digest(Path(str(r["locks"])))}
-                    for r in rows
-                }
                 for name, identity in identities.items():
                     confirmed = journal / f"{name}-{identity['version']}.active.json"
                     if _record_exists(confirmed) and (
                         name in remaining or _read(confirmed) != identity
                     ):
                         raise RegistryPublishError(f"{name}: confirmed release changed or vanished")
-                if remaining and remaining != pending[-len(remaining) :]:
-                    raise RegistryPublishError("active releases are not a provider-first prefix")
                 if _record_exists(intent):
                     prior = _read(intent)
                     if identities.get(prior["pack"]) != prior or prior["pack"] in remaining:
@@ -402,6 +501,7 @@ def publish_main(
                 if registry is None:
                     return result | {
                         "submitted": [],
+                        "proposal": proposal,
                         "active": pending[: len(pending) - len(remaining)],
                         "remaining": remaining,
                     }

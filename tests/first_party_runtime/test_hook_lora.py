@@ -26,6 +26,7 @@ from dinkster_graph import Graph, GraphNode, Link
 from dinkster_models.hook_lora import CreateHookLora, CreateHookLoraModelOnly
 
 from dinkster.compose import PackSpec, ServingComposer
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 HOOK_LORA_NODES = (CreateHookLora, CreateHookLoraModelOnly)
 
@@ -218,7 +219,7 @@ def test_lora_hooks_execute_through_fixture_pack_on_both_hosts(
         manifests = (native, manifest)
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "DINKSTER_MOUNTS_SNAPSHOT": str(snapshot),
                 "PYTHONPATH": os.pathsep.join((str(root), str(root / "src"))),

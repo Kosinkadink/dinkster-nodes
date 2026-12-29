@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import inspect
 import json
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -58,14 +60,9 @@ def embedding_roots() -> list[str]:
     return [str(root) for root in mount_roots_for_kind("model/embedding")]
 
 
-def load_checkpoint_components(
-    path: str,
-    *,
-    embedding_directory: Iterable[str],
-    output_clip: bool = True,
-    output_clipvision: bool = False,
-) -> tuple[Any, Any, Any, Any]:
-    sd = importlib.import_module("dinkster_inference.sd")
+@contextmanager
+def _legacy_checkpoint_warnings() -> Generator[None, None, None]:
+    """Older inference wheels only report absent components through logging."""
     thread = threading.get_ident()
 
     def keep_record(record: logging.LogRecord) -> bool:
@@ -85,18 +82,33 @@ def load_checkpoint_components(
     logger = logging.getLogger()
     logger.addFilter(keep_record)
     try:
-        model, clip, vae, vision = sd.load_checkpoint_guess_config(
+        yield
+    finally:
+        logger.removeFilter(keep_record)
+
+
+def load_checkpoint_components(
+    path: str,
+    *,
+    embedding_directory: Iterable[str],
+    output_clip: bool = True,
+    output_clipvision: bool = False,
+) -> tuple[Any, Any, Any, Any]:
+    load = importlib.import_module("dinkster_inference.sd").load_checkpoint_guess_config
+    missing: set[str] = set()
+    structured = "on_missing_component" in inspect.signature(load).parameters
+    with nullcontext() if structured else _legacy_checkpoint_warnings():
+        model, clip, vae, vision = load(
             path,
             output_vae=True,
             output_clip=output_clip,
             output_clipvision=output_clipvision,
             embedding_directory=list(embedding_directory),
+            **({"on_missing_component": missing.add} if structured else {}),
         )
-    finally:
-        logger.removeFilter(keep_record)
-    if vae is None or vae.first_stage_model is None:
+    if "vae" in missing or vae is None or vae.first_stage_model is None:
         vae = BLOCKED("This checkpoint has no VAE")
-    if clip is None:
+    if "clip" in missing or clip is None:
         clip = BLOCKED("This checkpoint has no CLIP")
     return model, clip, vae, vision
 

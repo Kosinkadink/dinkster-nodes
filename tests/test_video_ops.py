@@ -28,6 +28,7 @@ from dinkster_video_runtime import save_video_stream
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 def test_native_video_registration_is_torch_free_and_preserves_first_authority() -> None:
@@ -184,7 +185,7 @@ def test_video_edit_literal_crosses_ordinary_hosts(tmp_path: Path, in_process: b
             cache_mode="layered",
             cache_dir=tmp_path / "cache",
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": os.pathsep.join(map(str, paths)),
             },

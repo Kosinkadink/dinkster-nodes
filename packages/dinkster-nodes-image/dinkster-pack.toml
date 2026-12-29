@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-image"
-version = "0.0.45"
+version = "0.0.47"
 engine = ">=0.0.23.dev1847,!=0.0.23,<0.1"
 publisher = "dinkster"
 requires = [
@@ -16,7 +16,7 @@ requires = [
     "scipy",
     "kornia",
     "dinkster-inference",
-    "dinkster-pack-helpers>=0.0.19,<1",
+    "dinkster-pack-helpers>=0.0.48,<1",
 ]
 namespaces = ["dinkster.image", "dinkster.pose"]
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Mapping
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 from dinkster_api.v1 import (
@@ -28,6 +29,18 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 _CATEGORY = "model/sampling/samplers"
 
 
+def _ab3_choices() -> tuple[str, ...]:
+    # AB3 landed on the development line, not the later stable release branches.
+    # Registration must not import inference or Torch, even on a native worker.
+    try:
+        release, _, build = version("dinkster-inference").partition(".dev")
+    except PackageNotFoundError:
+        return ()
+    if release == "0.1.19" and build.isdecimal() and int(build) >= 6365:
+        return ("ab3",)
+    return ()
+
+
 SAMPLER_NAMES = (
     "euler",
     "euler_cfg_pp",
@@ -40,7 +53,7 @@ SAMPLER_NAMES = (
     "dpm_2",
     "dpm_2_ancestral",
     "lms",
-    "ab3",
+    *_ab3_choices(),
     "dpm_fast",
     "dpm_adaptive",
     "dpmpp_2s_ancestral",
@@ -81,6 +94,14 @@ SAMPLER_NAMES = (
 def _runtime_samplers() -> Any:
     initialize_inference_process()
     return importlib.import_module("dinkster_inference.samplers")
+
+
+def samplers_for(name: str) -> Any:
+    # KSampler silently substitutes its first sampler for an unknown name.
+    samplers = _runtime_samplers()
+    if name not in samplers.KSampler.SAMPLERS:
+        raise ValueError(f"Installed dinkster-inference does not support sampler {name!r}")
+    return samplers
 
 
 def _sampler_output(sampler: Any) -> Mapping[str, object]:
@@ -140,7 +161,7 @@ class KSamplerSelect(Node):
 
     @classmethod
     def execute(cls, *, sampler_name: str) -> Mapping[str, object]:
-        return _sampler_output(_runtime_samplers().sampler_object(sampler_name))
+        return _sampler_output(samplers_for(sampler_name).sampler_object(sampler_name))
 
 
 class SamplerEulerAncestral(Node):

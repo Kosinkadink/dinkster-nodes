@@ -11,6 +11,8 @@ import pytest
 import torch
 from dinkster_sampling import custom_sampling
 
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
+
 # Expected values are hand-derived from the explicit fixture tensors, masks,
 # and linear model/noise transforms below, not recorded ComfyUI outputs.
 
@@ -130,7 +132,7 @@ def test_custom_sampling_on_ordinary_hosts(mode: str, in_process: bool) -> None:
         manifests = tuple(Path(spec.manifest) for spec in specs)
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": os.pathsep.join((str(root), str(root / "fixtures/custom_sampling"))),
             }

@@ -132,6 +132,17 @@ def test_loop_decode_splices_video_and_leaves_short_video_alone(tiny_vae: Any) -
             torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
 
 
+def test_vae_encode_uses_backend_frame_spans(tiny_vae: Any) -> None:
+    torch = pytest.importorskip("torch")
+    tiny_vae.video_frame_spans = lambda shape: [1, 4, 2][: shape[2]]
+    result = cast(
+        dict[str, Any],
+        VAEEncode.execute(vae=tiny_vae, pixels=torch.zeros(3, 5, 7, 3))["LATENT"],
+    )
+    assert result["description"]["temporal"] == {"axis": 2, "sizes": [1, 4, 2]}
+    assert result["picture_frames"] == 7
+
+
 def test_vae_encode_preserves_scale_and_exact_video_frames(tiny_vae: Any) -> None:
     torch = pytest.importorskip("torch")
     pixels = torch.linspace(0, 1, 3 * 5 * 7 * 3).reshape(3, 5, 7, 3)

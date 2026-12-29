@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from dinkster_latent.image_dimensions import GetLatentSize
 from dinkster_ltx.ltx_guides import LTXVAddLatentGuide
 from dinkster_ltx.ltx_video_conditioning import LTXVCropGuides
+from dinkster_pack_helpers.latent_scale import latent_scale
 
 
 @pytest.mark.parametrize(
@@ -49,12 +49,12 @@ def test_latent_guide_preserves_timeline_conditioning_and_sources(index, time_bo
     assert torch.equal(latent["samples"][:, :, 5:], guide_before)
     assert torch.equal(latent["noise_mask"][:, :, :5], mask_before)
     assert torch.equal(latent["noise_mask"][:, :, 5:], torch.full((1, 1, 2, 1, 1), 0.75))
-    assert GetLatentSize.execute(latent=latent)["picture_frames"] == 33
+    assert latent_scale(latent) == (32, 33)
     assert latent["description"]["temporal"]["sizes"] == [1, 8, 8, 8, 8, 0, 0]
     cropped = LTXVCropGuides.execute(
         positive=output["positive"], negative=output["negative"], latent=latent
     )["latent"]
-    assert GetLatentSize.execute(latent=cropped)["picture_frames"] == 33
+    assert latent_scale(cropped) == (32, 33)
     assert torch.equal(cropped["samples"], before)
     assert torch.equal(cropped["noise_mask"], mask_before)
     assert cropped["extra"] == {"keep": 17}

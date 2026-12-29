@@ -16,7 +16,9 @@ from pathlib import Path
 
 from dinkster_registry import LockedPack, Lockfile, artifact_digest, unpack_artifact
 from dinkster_registry.archive_admission import (
+    ProbeSettings,
     StageResult,
+    _run_probe_process,
     admission_timing,
     run_doctor_static,
     run_fast_security,
@@ -27,8 +29,10 @@ from dinkster_registry.archive_admission import (
 from dinkster_registry.install import InstallError
 from dinkster_store import pack_archive_path
 from dinkster_workers import load_manifest
+from dinkster_workers.pack_environment import venv_python
 from dinkster_workers.pack_lock import LockedDistribution, LockedWheel, PackLock
 from dinkster_workers.pack_wheel import pack_manifest_path
+from dinkster_workers.sandbox import build_probe_bwrap_command, detect_probe_jail
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
@@ -67,6 +71,76 @@ def _require_accepted(result: StageResult, identity: str) -> None:
             )
         findings = "; ".join(f"{finding.code}: {finding.message}" for finding in result.findings)
         raise ValueError(f"default {identity} admission refused: {findings}")
+
+
+def check_installed_entry(
+    python: Path, entry: str, providers: tuple[Path, ...], versions: dict[str, str]
+) -> None:
+    """Import the installed consumer, without the test checkout or a library overlay."""
+    jail = detect_probe_jail()
+    if not jail.user_namespaces:
+        raise ValueError("installed imports require the full probe jail")
+    # The doctor checks unpacked sources and sanitizes exceptions. Trace the actual
+    # installed import separately so a direct dependency cannot mask a longer path.
+    settings = ProbeSettings()
+    with tempfile.TemporaryFile() as empty:
+        command = build_probe_bwrap_command(
+            str(python),
+            python.parent.parent,
+            bwrap=jail.bwrap,
+            env_fd=empty.fileno(),
+            source_roots=providers,
+        )
+        result = _run_probe_process(
+            [
+                *command,
+                str(python),
+                "-I",
+                "-B",
+                "-c",
+                _IMPORT_ENTRY,
+                entry,
+                json.dumps(versions),
+                *map(str, providers),
+            ],
+            pass_fds=(empty.fileno(),),
+            timeout_seconds=settings.probe_timeout_seconds,
+            output_limit_bytes=settings.probe_output_limit_bytes,
+        )
+    if result.timed_out or result.output_limit:
+        raise ValueError(f"installed {entry} import exceeded probe time or output limits")
+    if result.returncode or result.stdout.strip() != b"imported":
+        detail = result.stderr[-settings.probe_operator_tail_bytes :].decode(errors="replace")
+        raise ValueError(f"installed {entry} import failed: {detail.strip()}")
+
+
+_IMPORT_ENTRY = """
+import importlib, json, sys, traceback
+from pathlib import Path
+
+entry, versions = sys.argv[1], json.loads(sys.argv[2])
+sys.path[:0] = sys.argv[3:]
+module, _, attribute = entry.partition(':')
+try:
+    consumer = importlib.import_module(module)
+    if not Path(consumer.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        raise ImportError(f'{module} did not load from the installed consumer environment')
+    getattr(consumer, attribute)
+except BaseException as error:
+    modules = [module]
+    for frame, _ in traceback.walk_tb(error.__traceback__):
+        modules.append(frame.f_globals.get('__name__', ''))
+    if isinstance(error, ImportError) and error.name:
+        modules.append(error.name)
+    path = []
+    for module in modules:
+        name = module.partition('.')[0].replace('_', '-')
+        if name in versions and (not path or path[-1] != name):
+            path.append(name)
+    print(' -> '.join(f'{name}@{versions[name]}' for name in path), file=sys.stderr)
+    raise SystemExit(f'{type(error).__name__}: {error}')
+print('imported')
+"""
 
 
 def prepare_library_sources(
@@ -194,6 +268,7 @@ def check_defaults(
     runtime: Path,
     candidate_base: str | None = None,
     candidate_sources: Path | None = None,
+    stable_selection: Path | None = None,
     published_sources: Path | None = None,
     prepare_output: Path | None = None,
     prepared_sources: Path | None = None,
@@ -211,7 +286,13 @@ def check_defaults(
     if (
         sum(
             value is not None
-            for value in (candidate_base, candidate_sources, published_sources, prepared_sources)
+            for value in (
+                candidate_base,
+                candidate_sources,
+                stable_selection,
+                published_sources,
+                prepared_sources,
+            )
         )
         > 1
     ):
@@ -255,8 +336,12 @@ def check_defaults(
                     pack.pack: PackLock.read(prepared_sources / "pack-locks" / f"{pack.pack}.json")
                     for pack in selected.packs
                 }
-        elif candidate_base is not None or candidate_sources is not None:
-            output = candidate_sources
+        elif (
+            candidate_base is not None
+            or candidate_sources is not None
+            or stable_selection is not None
+        ):
+            output = stable_selection / "sources" if stable_selection else candidate_sources
             if candidate_sources is not None and (
                 json.loads((candidate_sources / "engine.json").read_text()) != engine_context
             ):
@@ -280,10 +365,10 @@ def check_defaults(
                     )
             if output is not None:
                 selected = Lockfile.from_record_json((output / "official-packs.lock").read_text())
-                if not selected.packs or any(
-                    pack.source != f"git:Kosinkadink/dinkster-nodes@{head}"
-                    for pack in selected.packs
-                ):
+                origins = {f"git:Kosinkadink/dinkster-nodes@{head}"}
+                if stable_selection:
+                    origins.add(f"registry:{registry.endpoint}")
+                if not selected.packs or any(pack.source not in origins for pack in selected.packs):
                     raise ValueError("candidate sources do not match the pack checkout")
                 for pack in selected.packs:
                     archive = output / (
@@ -294,8 +379,9 @@ def check_defaults(
                         raise ValueError(f"candidate source digest mismatch: {pack.pack}")
                     pack_archive_path(artifacts, pack.artifact_digest).write_bytes(data)
                     if generation_python is not None:
+                        directory = stable_selection / "locks" if stable_selection else output
                         locks[pack.pack] = PackLock.read(
-                            output / f"{pack.pack}-{pack.version}-{variant}.pack-lock.json"
+                            directory / f"{pack.pack}-{pack.version}-{variant}.pack-lock.json"
                         )
         elif published_sources is not None:
             published = Lockfile.from_record_json(published_sources.read_text())
@@ -340,7 +426,7 @@ def check_defaults(
                     else registry_source_lock(release, archive, engine_version=engine_version)
                 )
             selected = Lockfile.of(entries)
-        if prepared_sources is not None:
+        if prepared_sources is not None or stable_selection is not None:
             if missing := set(minimums) - {pack.pack for pack in selected.packs}:
                 raise ValueError(f"prepared sources omit defaults: {sorted(missing)}")
             catalog = selected
@@ -531,6 +617,22 @@ def check_defaults(
                             variant=variant,
                             source_roots=tuple(import_roots[item] for item in reachable),
                         )
+                        if (not probe.blocked and not probe.review) or any(
+                            finding.code == "entry.unresolvable" for finding in probe.findings
+                        ):
+                            lock = locks[name]
+                            versions = {item: entries[item].version for item in reachable}
+                            versions.update(
+                                (item.name, item.version)
+                                for item in lock.packages
+                                if item.name in libraries
+                            )
+                            check_installed_entry(
+                                venv_python(work / "packs" / lock.execution_id),
+                                load_manifest(source / "dinkster-pack.toml").nodes_entry,
+                                tuple(import_roots[item] for item in reachable[1:]),
+                                versions,
+                            )
                         _require_accepted(probe, identity)
                     with admission_timing(identity, "fast-security"):
                         _require_accepted(run_fast_security(data), identity)
@@ -538,7 +640,7 @@ def check_defaults(
                     {"pack": name, "version": pack.version, "artifactDigest": pack.artifact_digest}
                 )
         with admission_timing("defaults", "selected-tests"):
-            run_selected_tests(
+            executed = run_selected_tests(
                 root,
                 catalog,
                 artifacts,
@@ -547,7 +649,7 @@ def check_defaults(
                 variant=variant,
                 test_packs=test_packs,
             )
-        return {"engineVersion": engine_version, "packs": results}
+        return {"engineVersion": engine_version, "packs": results, "tested": executed}
 
 
 if __name__ == "__main__":
@@ -558,6 +660,7 @@ if __name__ == "__main__":
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--candidate-base")
     selection.add_argument("--candidate-sources", type=Path)
+    selection.add_argument("--stable-selection", type=Path)
     selection.add_argument("--published-sources", type=Path)
     selection.add_argument("--prepared-sources", type=Path)
     parser.add_argument("--prepare-output", type=Path)
@@ -572,6 +675,7 @@ if __name__ == "__main__":
                 engine_identity=args.engine_identity,
                 candidate_base=args.candidate_base,
                 candidate_sources=args.candidate_sources,
+                stable_selection=args.stable_selection,
                 published_sources=args.published_sources,
                 prepare_output=args.prepare_output,
                 prepared_sources=args.prepared_sources,

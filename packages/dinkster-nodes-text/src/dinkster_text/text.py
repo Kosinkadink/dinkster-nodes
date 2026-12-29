@@ -13,6 +13,7 @@ from typing import cast
 from dinkster_api.v1 import (
     ARRAY_TYPE,
     CORE_BOOLEAN,
+    CORE_COMBO,
     CORE_FLOAT,
     CORE_INT,
     CORE_STRING,
@@ -44,28 +45,29 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-from dinkster_pack_helpers.declaration_types import BOOLEAN as BOOLEAN
-from dinkster_pack_helpers.declaration_types import COMBO as COMBO
-from dinkster_pack_helpers.declaration_types import INT as INT
-from dinkster_pack_helpers.declaration_types import STRING as STRING
 
 _ASCII_CHARACTERS = {chr(code): True for code in range(128)}
 _ASCII_WHITESPACE = " \t\n\r\v\f\x1c\x1d\x1e\x1f"
 
 
 def _text(name: str, *, multiline: bool = True, default: str | None = None) -> Input:
-    return Input(name, STRING, default=default, widget=StringWidget(multiline=multiline))
+    return Input(
+        name,
+        TypeExpr.concrete(CORE_STRING),
+        default=default,
+        widget=StringWidget(multiline=multiline),
+    )
 
 
 def _combo(name: str, options: tuple[str, ...]) -> Input:
-    return Input(name, COMBO, widget=ComboWidget(options=options))
+    return Input(name, TypeExpr.concrete(CORE_COMBO), widget=ComboWidget(options=options))
 
 
 def _regex_inputs(*, optional: bool = False) -> tuple[Input, ...]:
     return tuple(
         Input(
             name,
-            BOOLEAN,
+            TypeExpr.concrete(CORE_BOOLEAN),
             required=not optional,
             default=default,
             widget=BooleanWidget(label_on="on", label_off="off"),
@@ -90,7 +92,7 @@ class StringFormat(Node):
             display_name="Format Text",
             category="text",
             body=(
-                Output("STRING", STRING, own_row=True),
+                Output("STRING", TypeExpr.concrete(CORE_STRING), own_row=True),
                 Group(
                     "values",
                     value=Input("value", TypeExpr.wildcard(), required=False),
@@ -113,14 +115,14 @@ class StringFormat(Node):
                         *(
                             Input(
                                 name,
-                                STRING,
+                                TypeExpr.concrete(CORE_STRING),
                                 required=False,
                                 default="",
                                 widget=StringWidget(multiline=False),
                             )
                             for name in ("prefix", "suffix")
                         ),
-                        Output("STRING", STRING),
+                        Output("STRING", TypeExpr.concrete(CORE_STRING)),
                     ),
                     cases=tuple(
                         ReplacementCase.build(
@@ -208,7 +210,11 @@ class StringConcatenate(Node):
                 _text("string_a"),
                 _text("string_b"),
                 _text("delimiter", multiline=False, default=""),
-                Output("STRING", STRING, mirror=Formula("string_a + delimiter + string_b")),
+                Output(
+                    "STRING",
+                    TypeExpr.concrete(CORE_STRING),
+                    mirror=Formula("string_a + delimiter + string_b"),
+                ),
             ),
         )
         schema = with_identity_replacement(schema, "StringConcatenate")
@@ -221,9 +227,21 @@ class StringConcatenate(Node):
                     migration=ReplacementMigration(("delimiter",)),
                     source_body=(
                         _text("delimiter", multiline=False, default=" "),
-                        Input("string1", STRING, required=False, default="", pin_first=True),
-                        Input("string2", STRING, required=False, default="", pin_first=True),
-                        Output("STRING", STRING),
+                        Input(
+                            "string1",
+                            TypeExpr.concrete(CORE_STRING),
+                            required=False,
+                            default="",
+                            pin_first=True,
+                        ),
+                        Input(
+                            "string2",
+                            TypeExpr.concrete(CORE_STRING),
+                            required=False,
+                            default="",
+                            pin_first=True,
+                        ),
+                        Output("STRING", TypeExpr.concrete(CORE_STRING)),
                     ),
                     cases=(
                         ReplacementCase.build(
@@ -258,11 +276,11 @@ class StringSubstring(Node):
             },
             body=(
                 _text("string"),
-                Input("start", INT),
-                Input("end", INT),
+                Input("start", TypeExpr.concrete(CORE_INT)),
+                Input("end", TypeExpr.concrete(CORE_INT)),
                 Output(
                     "STRING",
-                    STRING,
+                    TypeExpr.concrete(CORE_STRING),
                     mirror=Formula(
                         "join('', [string[offset] for offset in range(len(string))"
                         " if slice_start <= offset < slice_end])"
@@ -286,7 +304,7 @@ class StringLength(Node):
             category="text",
             body=(
                 _text("string"),
-                Output("length", INT, mirror=Formula("len(string)")),
+                Output("length", TypeExpr.concrete(CORE_INT), mirror=Formula("len(string)")),
             ),
         )
         return with_identity_replacement(schema, "StringLength")
@@ -323,7 +341,7 @@ class CaseConverter(Node):
                 _combo("mode", ("UPPERCASE", "lowercase", "Capitalize", "Title Case")),
                 Output(
                     "STRING",
-                    STRING,
+                    TypeExpr.concrete(CORE_STRING),
                     mirror=Formula(
                         "(upper(string) if mode == 'UPPERCASE' else lower(string)"
                         " if mode == 'lowercase' else first_upper if mode == 'Capitalize'"
@@ -381,7 +399,7 @@ class StringTrim(Node):
                 _combo("mode", ("Both", "Left", "Right")),
                 Output(
                     "STRING",
-                    STRING,
+                    TypeExpr.concrete(CORE_STRING),
                     mirror=Formula(
                         "join('', [string[offset] for offset in range(len(string))"
                         " if (mode not in ['Both', 'Left'] or offset >= first_text)"
@@ -417,7 +435,11 @@ class StringReplace(Node):
                 _text("string"),
                 _text("find"),
                 _text("replace"),
-                Output("STRING", STRING, mirror=Formula("replace(string, find, replace)")),
+                Output(
+                    "STRING",
+                    TypeExpr.concrete(CORE_STRING),
+                    mirror=Formula("replace(string, find, replace)"),
+                ),
             ),
         )
         return with_identity_replacement(schema, "StringReplace")
@@ -452,7 +474,7 @@ class StringContains(Node):
                     rows=(
                         Input(
                             "case_sensitive",
-                            BOOLEAN,
+                            TypeExpr.concrete(CORE_BOOLEAN),
                             default=True,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
@@ -460,7 +482,7 @@ class StringContains(Node):
                 ),
                 Output(
                     "contains",
-                    BOOLEAN,
+                    TypeExpr.concrete(CORE_BOOLEAN),
                     mirror=Formula(
                         "substring in string if case_sensitive"
                         " else lower(substring) in lower(string)"
@@ -506,7 +528,7 @@ class StringCompare(Node):
                     rows=(
                         Input(
                             "case_sensitive",
-                            BOOLEAN,
+                            TypeExpr.concrete(CORE_BOOLEAN),
                             default=True,
                             widget=BooleanWidget(label_on="on", label_off="off"),
                         ),
@@ -514,7 +536,7 @@ class StringCompare(Node):
                 ),
                 Output(
                     "BOOLEAN",
-                    BOOLEAN,
+                    TypeExpr.concrete(CORE_BOOLEAN),
                     mirror=Formula(
                         "(left_text == right_text if mode == 'Equal'"
                         " else startswith(left_text, right_text) if mode == 'Starts With'"
@@ -558,7 +580,7 @@ class RegexMatch(Node):
                 _text("string"),
                 _text("regex_pattern"),
                 Section("advanced", label="Advanced", collapsed=True, rows=(*_regex_inputs(),)),
-                Output("matches", BOOLEAN),
+                Output("matches", TypeExpr.concrete(CORE_BOOLEAN)),
             ),
         )
         return with_identity_replacement(schema, "RegexMatch")
@@ -606,13 +628,13 @@ class RegexExtract(Node):
                         *_regex_inputs(),
                         Input(
                             "group_index",
-                            INT,
+                            TypeExpr.concrete(CORE_INT),
                             default=1,
                             widget=NumberWidget(min=0, max=100),
                         ),
                     ),
                 ),
-                Output("STRING", STRING),
+                Output("STRING", TypeExpr.concrete(CORE_STRING)),
             ),
         )
         return with_identity_replacement(schema, "RegexExtract")
@@ -674,14 +696,14 @@ class RegexReplace(Node):
                         *_regex_inputs(optional=True),
                         Input(
                             "count",
-                            INT,
+                            TypeExpr.concrete(CORE_INT),
                             required=False,
                             default=0,
                             widget=NumberWidget(min=0, max=100),
                         ),
                     ),
                 ),
-                Output("STRING", STRING),
+                Output("STRING", TypeExpr.concrete(CORE_STRING)),
             ),
         )
         return with_identity_replacement(schema, "RegexReplace")
@@ -719,7 +741,7 @@ class JsonExtractString(Node):
             body=(
                 _text("json_string"),
                 _text("key", multiline=False),
-                Output("STRING", STRING),
+                Output("STRING", TypeExpr.concrete(CORE_STRING)),
             ),
         )
         return with_identity_replacement(schema, "JsonExtractString")
@@ -751,16 +773,26 @@ class ConvertToText(Node):
                     TypeExpr.union(CORE_STRING, CORE_INT, CORE_FLOAT, CORE_BOOLEAN, JSON_TYPE),
                     accepts_list=True,
                 ),
-                Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
-                Output("text", STRING),
+                Input(
+                    "indent",
+                    TypeExpr.concrete(CORE_INT),
+                    default=2,
+                    widget=NumberWidget(min=0, max=8),
+                ),
+                Output("text", TypeExpr.concrete(CORE_STRING)),
             ),
             replacements=tuple(
                 ReplacementRule(
                     from_type=source,
                     source_body=(
                         Input(name, TypeExpr.concrete(type_id)),
-                        Input("indent", INT, default=2, widget=NumberWidget(min=0, max=8)),
-                        Output("STRING", STRING),
+                        Input(
+                            "indent",
+                            TypeExpr.concrete(CORE_INT),
+                            default=2,
+                            widget=NumberWidget(min=0, max=8),
+                        ),
+                        Output("STRING", TypeExpr.concrete(CORE_STRING)),
                     ),
                     cases=(
                         ReplacementCase.build(

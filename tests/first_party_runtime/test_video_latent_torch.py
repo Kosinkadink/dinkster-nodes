@@ -29,6 +29,7 @@ from dinkster_latent.video_latent_ops import (
 from dinkster_ltx.video_latent_ops import LTXVFreezeLatent
 
 from dinkster.compose import PackSpec, ServingComposer, _installed_pack_spec
+from tools.cpu_environment import CPU_CUDA_VISIBLE_DEVICES
 
 
 def test_ar_video_conditioning_reports_output_pictures_without_a_vae_connection() -> None:
@@ -314,7 +315,7 @@ def test_ordinary_manifest_executes_video_latent_transforms_twice(
     async def scenario() -> None:
         composer = ServingComposer(
             worker_env={
-                "CUDA_VISIBLE_DEVICES": "",
+                "CUDA_VISIBLE_DEVICES": CPU_CUDA_VISIBLE_DEVICES,
                 "DINKSTER_ACCELERATOR": "cpu",
                 "PYTHONPATH": str(Path(__file__).parent),
             }
