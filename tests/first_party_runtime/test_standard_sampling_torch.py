@@ -9,7 +9,7 @@ import torch
 from dinkster_api.v1 import MultiStreamLatent, initialize_inference_process
 from dinkster_sampling import custom_sampling
 from dinkster_sampling.advanced_samplers import SamplerLCMUpscale
-from dinkster_sampling.noise import DisableNoise
+from dinkster_sampling.noise import DisableNoise, RandomNoise
 from dinkster_sampling.standard_sampling import KSampler, KSamplerAdvanced, PrepareSampling
 from dinkster_schema import use_reporter
 
@@ -166,15 +166,36 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
     assert torch.equal(source["samples"], original)
 
 
+@pytest.mark.parametrize("node", ("custom", "advanced", "advanced with a guider of old"))
 @pytest.mark.parametrize("batch_index", (None, (2, 0)))
 def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
-    batch_index: tuple[int, ...] | None,
+    batch_index: tuple[int, ...] | None, node: str
 ) -> None:
-    # Sampler Custom draws the initial noise and LCM Upscale adds noise after its first
-    # step. Both are draws of one stream of the seed, as when the seed set the stream
-    # every draw came from. With a batch index the initial noise is three draws of one
-    # latent, of which two are kept, and the added noise is the draw after them.
+    # The node draws the initial noise and LCM Upscale adds noise after its first step.
+    # Both are draws of one stream of the seed, as when the seed set the stream every
+    # draw came from. With a batch index the initial noise is three draws of one latent,
+    # of which two are kept, and the added noise is the draw after them.
     model, raw = _model()
+    from dinkster_inference import samplers
+
+    class OldGuider(samplers.CFGGuider):
+        """A guider whose sample was written before the stream argument existed."""
+
+        def sample(  # type: ignore[override]
+            self,
+            noise: Any,
+            latent_image: Any,
+            sampler: Any,
+            sigmas: Any,
+            denoise_mask: Any = None,
+            callback: Any = None,
+            disable_pbar: bool = False,
+            seed: Any = None,
+        ) -> Any:
+            return super().sample(
+                noise, latent_image, sampler, sigmas, denoise_mask, callback, disable_pbar, seed
+            )
+
     samples = torch.zeros((2, 1, 2, 3))
     stream = torch.Generator().manual_seed(739)
     if batch_index is None:
@@ -183,31 +204,47 @@ def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
         draws = [torch.randn((1, *samples.shape[1:]), generator=stream) for _ in range(3)]
         noise = torch.cat((draws[2], draws[0]))
     added = torch.randn(samples.shape, generator=stream)
+    if node == "advanced with a guider of old":
+        # That guider cannot take the stream, and the added noise is the seed's fallback.
+        added = torch.randn(samples.shape, generator=torch.Generator().manual_seed(739 + 2))
     latent: dict[str, object] = {"samples": samples}
     if batch_index is not None:
         latent["batch_index"] = batch_index
+    sampler = SamplerLCMUpscale.execute(scale_ratio=1.0, scale_steps=-1, upscale_method="bilinear")[
+        "SAMPLER"
+    ]
+    sigmas = torch.tensor([1.0, 0.5, 0.0])
 
     torch.manual_seed(5)
     before = torch.get_rng_state()
-    custom_sampling.SamplerCustom.execute(
-        model=model,
-        add_noise=True,
-        noise_seed=739,
-        cfg=1.0,
-        positive=_conditioning(),
-        negative=_conditioning(),
-        sampler=SamplerLCMUpscale.execute(
-            scale_ratio=1.0, scale_steps=-1, upscale_method="bilinear"
-        )["SAMPLER"],
-        sigmas=torch.tensor([1.0, 0.5, 0.0]),
-        latent_image=latent,
-    )
+    if node == "custom":
+        custom_sampling.SamplerCustom.execute(
+            model=model,
+            add_noise=True,
+            noise_seed=739,
+            cfg=1.0,
+            positive=_conditioning(),
+            negative=_conditioning(),
+            sampler=sampler,
+            sigmas=sigmas,
+            latent_image=latent,
+        )
+    else:
+        guider = (samplers.CFGGuider if node == "advanced" else OldGuider)(model)
+        guider.set_conds(_conditioning(), _conditioning())
+        # One noise source feeds two samplings, and each starts the stream of the seed anew.
+        source = RandomNoise.execute(noise_seed=739)["NOISE"]
+        for _ in range(2):
+            custom_sampling.SamplerCustomAdvanced.execute(
+                noise=source, guider=guider, sampler=sampler, sigmas=sigmas, latent_image=latent
+            )
 
     assert torch.equal(torch.get_rng_state(), before)
-    first, second = raw.inputs
-    torch.testing.assert_close(first, noise)
-    # The fixture model denoises x to x / 4; the sampler then adds sigma 0.5 of new noise.
-    torch.testing.assert_close(second, first * 0.25 + 0.5 * added)
+    assert len(raw.inputs) == (2 if node == "custom" else 4)
+    for first, second in zip(raw.inputs[::2], raw.inputs[1::2], strict=True):
+        torch.testing.assert_close(first, noise)
+        # The fixture model denoises x to x / 4; the sampler then adds sigma 0.5 of new noise.
+        torch.testing.assert_close(second, first * 0.25 + 0.5 * added)
 
 
 def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyPatch) -> None:

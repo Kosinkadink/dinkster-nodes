@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -31,7 +32,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
-from .noise import noise_with_stream
+from .noise import noise_with_stream, source_noise
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -218,9 +219,14 @@ class SamplerCustomAdvanced(Node):
         x0_output: dict[str, object] | None = (
             {} if needed is None or "denoised_output" in needed else None
         )
+        initial, stream = source_noise(noise, latent)
+        # A guider of another pack may define sample without the stream argument.
+        accepted = inspect.signature(guider.sample).parameters.values()
+        if not any(p.name == "noise_generator" or p.kind is p.VAR_KEYWORD for p in accepted):
+            stream = {}
         with sampling_callback(x0_output) as callback:
             sampled = guider.sample(
-                to_runtime(noise.generate_noise(latent)),
+                to_runtime(initial),
                 samples,
                 sampler,
                 materialize_latent(sigmas),
@@ -228,6 +234,7 @@ class SamplerCustomAdvanced(Node):
                 callback=callback,
                 disable_pbar=True,
                 seed=noise.seed,
+                **stream,
             )
         management = importlib.import_module("dinkster_inference.model_management")
         sampled = sampled.to(management.intermediate_device())

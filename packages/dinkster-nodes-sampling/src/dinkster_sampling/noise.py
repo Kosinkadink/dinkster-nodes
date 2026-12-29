@@ -37,6 +37,10 @@ class _RandomNoise:
     seed: int
 
     def generate_noise(self, latent: object) -> Any:
+        return self.with_stream(latent)[0]
+
+    def with_stream(self, latent: object) -> tuple[Any, dict[str, Any]]:
+        """Return the noise and the keyword that hands its stream to the sampling it starts."""
         materialized = materialize_latent(latent)
         if not isinstance(materialized, Mapping):
             raise TypeError("latent must be a mapping")
@@ -45,10 +49,8 @@ class _RandomNoise:
         if samples is None:
             raise ValueError("latent is missing samples")
         initialize_inference_process()
-        sample = importlib.import_module("dinkster_inference.sample")
-        return to_public(
-            sample.prepare_noise(to_runtime(samples), self.seed, source.get("batch_index")), samples
-        )
+        noise, stream = noise_with_stream(to_runtime(samples), self.seed, source.get("batch_index"))
+        return to_public(noise, samples), stream
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,18 @@ def noise_with_stream(samples: Any, seed: int, batch_index: object) -> tuple[Any
     sample = importlib.import_module("dinkster_inference.sample")
     noise = sample.prepare_noise(samples, seed, batch_index, generator=generator)
     return noise, {"noise_generator": generator}
+
+
+def source_noise(noise: Any, latent: object) -> tuple[Any, dict[str, Any]]:
+    """Return a noise source's noise for one sampling call, with its stream when it has one.
+
+    Random Noise holds a seed, not a stream: every call starts a stream of its own, so a
+    source that feeds several samplers never hands one of them a stream another has drawn
+    from. Any other source gives noise alone, and step noise falls back to the seed.
+    """
+    if isinstance(noise, _RandomNoise):
+        return noise.with_stream(latent)
+    return noise.generate_noise(latent), {}
 
 
 def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:
