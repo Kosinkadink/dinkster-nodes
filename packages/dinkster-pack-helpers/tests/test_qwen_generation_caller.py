@@ -1,6 +1,5 @@
 """Exercise the ordinary helper with real Qwen forwards and shared CPU admission.
 
-Requires the inference caller branch on PYTHONPATH, including its tools fixtures.
 Reduced deterministic weights prove integration, never model quality or speed.
 """
 # ruff: noqa: E402
@@ -36,7 +35,6 @@ llama = importlib.import_module("dinkster_inference.text_encoders.llama")
 stream_generated_tokens = importlib.import_module(
     "dinkster_inference.text_encoders.token_stream"
 ).stream_generated_tokens
-probe = importlib.import_module("tools.qwen_checkpoint_probe")
 
 
 class ConversationState(Protocol):
@@ -62,11 +60,34 @@ class MediaOptions(TypedDict, total=False):
     audios: Members[Item]
 
 
+def tiny_qwen(vocab_size: int, positions: int) -> Any:
+    torch.set_num_threads(1)
+    model = llama.Qwen3_8B(
+        dict(
+            vocab_size=vocab_size,
+            hidden_size=32,
+            intermediate_size=48,
+            num_hidden_layers=3,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            max_position_embeddings=positions,
+        ),
+        torch.float32,
+        "cpu",
+        ops.disable_weight_init,
+    )
+    generator = torch.Generator().manual_seed(2374)
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.02)
+            if "norm" in name:
+                parameter.add_(1)
+    return model.eval()
+
+
 @pytest.fixture
 def clip(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    torch.set_num_threads(1)
-    with probe.smoke_checkpoint() as directory:
-        model = probe.load_checkpoint(probe.checkpoint_inventory(directory, capacity=16))
+    model = tiny_qwen(67, 64)
 
     def model_class(*args: Any) -> Any:
         return model
@@ -119,28 +140,8 @@ def real_clip(request: pytest.FixtureRequest) -> Iterator[Any]:
         "dinkster_inference.text_encoders.flux"
     ).KleinTokenizer8B
 
-    torch.set_num_threads(1)
-    model = llama.Qwen3_8B(
-        dict(
-            vocab_size=151936,
-            hidden_size=32,
-            intermediate_size=48,
-            num_hidden_layers=3,
-            num_attention_heads=2,
-            num_key_value_heads=1,
-            max_position_embeddings=256,
-        ),
-        torch.float32,
-        "cpu",
-        ops.disable_weight_init,
-    )
+    model = tiny_qwen(151936, 256)
     model.model.config.stop_tokens = []
-    generator = torch.Generator().manual_seed(2374)
-    with torch.no_grad():
-        for name, parameter in model.named_parameters():
-            parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.02)
-            if "norm" in name:
-                parameter.add_(1)
 
     def tokenizer(**kwargs: Any) -> Any:
         return sd1_clip.SD1Tokenizer(name="qwen3_8b", tokenizer=Qwen3Tokenizer, **kwargs)
