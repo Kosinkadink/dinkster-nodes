@@ -358,12 +358,26 @@ def test_pending_only_resume_has_no_padding_or_new_template(
 
 @torch.inference_mode()
 @pytest.mark.parametrize("template", [False, True])
+@pytest.mark.parametrize(
+    "case", ["fresh", "new_text", "image", "video", "audio", "images", "videos", "audios"]
+)
 def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(
-    real_clip: Any, template: bool
+    real_clip: Any, template: bool, case: str
 ) -> None:
     from dinkster_llm.text_generation import TextGenerateV2
 
     clip = real_clip
+    tokenizer = clip.tokenizer.qwen3_8b.tokenizer
+
+    def prompt_ids(prompt: str) -> list[int]:
+        # These text-only tokenizers ignore media. Klein alone adds chat tokens.
+        if template and hasattr(clip.tokenizer, "llama_template"):
+            prompt = (
+                "<|im_start|>user\n" + prompt + "<|im_end|>\n"
+                "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            )
+        return cast(list[int], tokenizer.encode(prompt, add_special_tokens=False))
+
     state = cast(
         ConversationState,
         TextGenerateV2.execute(
@@ -377,22 +391,26 @@ def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(
     preserved = state.copy()
     pixels = torch.zeros(1, 2, 3, 3)
     audio: dict[str, object] = {"waveform": torch.zeros(1, 1, 16), "sample_rate": 16000}
-    cases: tuple[tuple[str, ConversationState | None, MediaOptions], ...] = (
-        ("", None, {}),
-        (" next", state, {}),
-        ("", state, {"image": pixels}),
-        ("", state, {"video": pixels}),
-        ("", state, {"audio": audio}),
-        ("", state, {"images": Members((Item("a", pixels), Item("b", pixels)))}),
-        ("", state, {"videos": Members((Item("a", pixels), Item("b", pixels)))}),
-        ("", state, {"audios": Members((Item("a", audio), Item("b", audio)))}),
-    )
-    for prompt, supplied, media in cases:
-        tokens = clip.tokenize(prompt, min_length=1, skip_template=not template, thinking=False)
-        expected_length = len(tokens["qwen3_8b"][0])
-        if supplied is not None:
-            expected_length += supplied.metadata["length"] + len(supplied.metadata["pending"])
-        result = TextGenerateV2.execute(
+    cases: dict[str, tuple[str, ConversationState | None, MediaOptions]] = {
+        "fresh": ("", None, {}),
+        "new_text": (" next", state, {}),
+        "image": ("", state, {"image": pixels}),
+        "video": ("", state, {"video": pixels}),
+        "audio": ("", state, {"audio": audio}),
+        "images": ("", state, {"images": Members((Item("a", pixels), Item("b", pixels)))}),
+        "videos": ("", state, {"videos": Members((Item("a", pixels), Item("b", pixels)))}),
+        "audios": ("", state, {"audios": Members((Item("a", audio), Item("b", audio)))}),
+    }
+    prompt, supplied, media = cases[case]
+    expected_ids = prompt_ids(prompt)
+    assert 151643 not in expected_ids
+    expected_length = len(expected_ids)
+    if supplied is not None:
+        assert supplied.metadata["length"] == len(prompt_ids("A red kite"))
+        expected_length += supplied.metadata["length"] + len(supplied.metadata["pending"])
+
+    def generate() -> Any:
+        return TextGenerateV2.execute(
             clip=clip,
             prompt=prompt,
             model_state=supplied,
@@ -401,9 +419,17 @@ def test_fresh_empty_new_text_and_media_keep_their_normal_tokenization(
             use_default_template=template,
             **media,
         )
+
+    if supplied is None and not expected_ids:
+        with pytest.raises(ValueError, match="^generation needs at least one valid prompt token$"):
+            generate()
+    else:
+        result = generate()
         result_state = cast(ConversationState, result["model_state"])
         assert result_state.tensors
         assert result_state.metadata["length"] == expected_length
+        assert result_state.metadata["position"] == expected_length
+        assert len(result_state.metadata["pending"]) == 1
     assert state.metadata == preserved.metadata
     for key, tensor in preserved.tensors.items():
         torch.testing.assert_close(state.tensors[key], tensor, rtol=0, atol=0)
