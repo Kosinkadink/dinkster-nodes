@@ -35,20 +35,27 @@ def _records(value: object) -> object:
     )
 
 
-def av_streams(value: object) -> tuple[EncodedLatentTensor, EncodedLatentTensor]:
-    value = _records(value)
-    if not isinstance(value, EncodedMultiStreamLatent) or value.roles != ("video", "audio"):
+def _av_payloads(value: object) -> tuple[Any, Any]:
+    if not isinstance(value, (MultiStreamLatent, EncodedMultiStreamLatent)) or value.roles != (
+        "video",
+        "audio",
+    ):
         raise ValueError("Expected MiniMax H3 video and audio")
-    video, audio = (x for _, x in value.streams)
+    if isinstance(value, MultiStreamLatent):
+        video, audio = (stream.payload for stream in cast(MultiStreamLatent[Any], value).streams)
+    else:
+        video, audio = value.streams[0][1], value.streams[1][1]
+    video, audio = cast(Any, video), cast(Any, audio)
     if (
-        not isinstance(video, EncodedLatentTensor)
-        or not isinstance(audio, EncodedLatentTensor)
+        any(not hasattr(x, "shape") or not hasattr(x, "dtype") for x in (video, audio))
         or len(video.shape) != 5
-        or video.shape[:2] != (1, 24)
+        or tuple(video.shape[:2]) != (1, 24)
         or len(audio.shape) != 4
-        or audio.shape[:3] != (1, 32, 2)
+        or tuple(audio.shape[:3]) != (1, 32, 2)
         or any(
-            x.dtype != "float32" or min(x.shape) < 1 or len(x.data) != math.prod(x.shape) * 4
+            str(x.dtype).removeprefix("torch.") != "float32"
+            or min(x.shape) < 1
+            or (isinstance(x, EncodedLatentTensor) and len(x.data) != math.prod(x.shape) * 4)
             for x in (video, audio)
         )
     ):
@@ -56,7 +63,15 @@ def av_streams(value: object) -> tuple[EncodedLatentTensor, EncodedLatentTensor]
     return video, audio
 
 
-def _frames(video: EncodedLatentTensor) -> int:
+def av_streams(value: object) -> tuple[EncodedLatentTensor, EncodedLatentTensor]:
+    video, audio = _av_payloads(value)
+    v, a = tensor_record(video), tensor_record(audio)
+    if v is None or a is None:
+        raise ValueError("Expected float32 MiniMax H3 video and stereo audio")
+    return v, a
+
+
+def _frames(video: Any) -> int:
     blocks, tail = divmod(video.shape[2], 5)
     if tail != 2:
         raise ValueError("Expected a complete MiniMax H3 clip")
@@ -103,9 +118,7 @@ def _mask(shape: tuple[int, ...], count: int) -> EncodedLatentTensor:
     )
 
 
-def prefix_lengths(
-    mask: object, video: EncodedLatentTensor, audio: EncodedLatentTensor
-) -> tuple[int, int]:
+def prefix_lengths(mask: object, video: Any, audio: Any) -> tuple[int, int]:
     mask = _records(mask)
     if not isinstance(mask, EncodedMultiStreamLatent) or mask.roles != ("video", "audio"):
         raise ValueError("Expected MiniMax H3 continuation masks")
@@ -158,7 +171,7 @@ class MiniMaxH3Continue(Node):
     ) -> Mapping[str, object]:
         import numpy as np
 
-        v, a = av_streams(previous["samples"])
+        v, a = _av_payloads(previous["samples"])
         old = _frames(v)
         end = _endpoint(previous, old)
         if "noise_mask" in previous:
@@ -187,8 +200,19 @@ class MiniMaxH3Continue(Node):
         vt, at = video_latent_frames(length), _ticks(next_end) - _ticks(end) + na
         video = np.zeros((1, 24, vt, h, w), dtype="f")
         audio = np.zeros((1, 32, 2, at), dtype="f")
-        video[:, :, :nv] = np.frombuffer(v.data, "f").reshape(v.shape)[:, :, -nv:]
-        audio[..., :na] = np.frombuffer(a.data, "f").reshape(a.shape)[..., -na:]
+        # Slice live tensors before moving to CPU and freezing their bytes.
+        for source, target, tail in (
+            (v, video[:, :, :nv], (slice(None), slice(None), slice(-nv, None))),
+            (a, audio[..., :na], (Ellipsis, slice(-na, None))),
+        ):
+            if isinstance(source, EncodedLatentTensor):
+                part = np.frombuffer(source.data, "f").reshape(source.shape)[tail]
+            else:
+                record = tensor_record(source[tail])
+                if record is None:
+                    raise ValueError("Expected float32 MiniMax H3 video and stereo audio")
+                part = np.frombuffer(record.data, "f").reshape(record.shape)
+            target[...] = part
         streams = EncodedMultiStreamLatent(
             tuple(
                 (role, EncodedLatentTensor("float32", x.shape, x.tobytes()))

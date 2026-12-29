@@ -197,6 +197,50 @@ def test_continuation_rounds_the_joined_audio_clock_and_checks_both_tails():
         data.flat[-1] -= 1
 
 
+@pytest.mark.parametrize("overlap", (5, 22, 39))
+def test_live_continuation_matches_records_and_preserves_decode_seed(overlap):
+    import torch
+    from dinkster_values.latent_codec import tensor_record
+
+    # Strided time and spatial axes expose slicing or contiguity mistakes.
+    video = torch.arange(24 * 12 * 2 * 8, dtype=torch.float32).reshape(1, 24, 12, 2, 8)
+    video = video[..., ::2]
+    audio = torch.arange(64 * 130, dtype=torch.float32).reshape(1, 32, 2, 130)[..., ::2]
+    live = MultiStreamLatent.from_pairs((("video", video), ("audio", audio)))
+    records = EncodedMultiStreamLatent(
+        tuple((stream.role, tensor_record(stream.payload)) for stream in live.streams)
+    )
+    expected = MiniMaxH3Continue.execute(previous={"samples": records}, length=56, overlap=overlap)[
+        "LATENT"
+    ]
+    actual = MiniMaxH3Continue.execute(previous={"samples": live}, length=56, overlap=overlap)[
+        "LATENT"
+    ]
+    assert actual == expected
+    assert live.by_role("video") is video and live.by_role("audio") is audio
+    assert torch.equal(video.flatten(), torch.arange(24 * 12 * 2 * 8)[::2].float())
+    assert torch.equal(audio.flatten(), torch.arange(64 * 130)[::2].float())
+
+    class Decoder:
+        def decode_options(self, *, seed):
+            return {"seed": seed}
+
+        def decode(self, tensor, *, vae_options):
+            assert vae_options == {"seed": 71}
+            if tensor.ndim == 5:
+                return tensor[:, :3].permute(0, 2, 3, 4, 1)
+            return tensor[:, 0].movedim(1, -1).clone() / 100000
+
+    for streams in (records, live):
+        latent = {"samples": streams, "sampling_noise_seed": 71, "sample_rate": 32000}
+        image = VAEDecode.execute(vae=Decoder(), samples=latent)["IMAGE"]
+        torch.testing.assert_close(image, video[:, :3].permute(0, 2, 3, 4, 1).flatten(0, 1))
+        decoded = VAEDecodeAudio.execute(vae=Decoder(), samples=latent)["AUDIO"]
+        assert isinstance(decoded, dict)
+        torch.testing.assert_close(decoded["waveform"], audio[:, 0] / 100000)
+        assert decoded["sample_rate"] == 32000
+
+
 def test_native_lora_preserves_order_strength_and_active_rank_cost(monkeypatch):
     monkeypatch.setattr(LocalAssetRef, "local_revision", lambda item: (Path(item.name), (1,)))
     runtime = SimpleNamespace(

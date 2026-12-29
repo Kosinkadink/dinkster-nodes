@@ -12,7 +12,6 @@ from dinkster_api.v1 import (
     NumberWidget,
     Output,
     initialize_inference_process,
-    materialize_latent,
     with_identity_replacement,
 )
 from dinkster_pack_helpers.declaration_types import AUDIO as _AUDIO
@@ -29,7 +28,7 @@ def _decode_audio(
     vae: Any, samples: object, tile: int | None = None, overlap: int | None = None
 ) -> dict[str, object]:
     initialize_inference_process()
-    samples = cast("Mapping[str, Any]", materialize_latent(samples))
+    samples = cast("Mapping[str, Any]", samples)
     latent = decode_stream(samples["samples"], "audio")
     options = decode_options(vae, samples)
     kwargs = {"vae_options": options} if options else {}

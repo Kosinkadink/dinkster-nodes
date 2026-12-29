@@ -36,6 +36,7 @@ from dinkster_api.v1 import (
 from dinkster_pack_helpers.latent_scale import encoded_latent, latent_scale
 from dinkster_pack_helpers.vae_decode import decode_options
 from dinkster_pack_helpers.vae_encode import encode_images
+from dinkster_values import EncodedMultiStreamLatent
 
 
 def _schema(*, encode: bool) -> NodeSchema:
@@ -181,16 +182,18 @@ def plan_reservations(invocation: InvocationView) -> tuple[ReservationRequest, .
 
 
 def decode_stream(latent: Any, role: str) -> Any:
-    if isinstance(latent, MultiStreamLatent):
+    if isinstance(latent, (MultiStreamLatent, EncodedMultiStreamLatent)):
         streams = cast(MultiStreamLatent[Any], latent)
         if role not in streams.roles:
             raise ValueError(
                 f"Missing {role} stream for VAE decode. Found: {', '.join(streams.roles)}."
             )
-        return streams.by_role(role)
+        if isinstance(latent, EncodedMultiStreamLatent):
+            return materialize_latent(dict(latent.streams)[role])
+        return materialize_latent(streams.by_role(role))
     if getattr(latent, "is_nested", False):
         return latent.unbind()[0 if role == "video" else -1]
-    return latent
+    return materialize_latent(latent)
 
 
 class VAEDecode(Node):
@@ -216,7 +219,7 @@ class VAEDecode(Node):
             if tiles or loop_overlap:
                 raise ValueError("Native video decode does not support tiles or loop overlap")
             return cls.outputs(IMAGE=native(samples, "video"))
-        latent = materialize_latent(samples)
+        latent = cast(Mapping[str, Any], samples)
         options = decode_options(vae, latent)
         tensor = materialize_image(decode_stream(latent["samples"], "video"))
         images = cls._decode(
