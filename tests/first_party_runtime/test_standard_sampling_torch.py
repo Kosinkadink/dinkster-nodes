@@ -252,6 +252,36 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
     assert torch.equal(source["samples"], original)
 
 
+@pytest.mark.parametrize("negative", (None, [[None, {}]]))
+def test_ksampler_runs_every_interval_of_a_schedule_longer_than_steps(
+    negative: list[list[object]] | None,
+) -> None:
+    model, raw = _model()
+    # ddim_uniform reads every second entry of this table for 4 steps:
+    # sigmas 1.0, 0.8, 0.6, 0.4, 0.2, 0.0, which is five intervals.
+    raw.model_sampling.sigmas = torch.linspace(0.1, 1.0, 10)
+    samples = torch.tensor([[[[0.25, -0.5, 1.0], [2.0, -3.0, 0.75]]]])
+
+    result = KSampler.execute(
+        model=model,
+        seed=739,
+        steps=4,
+        cfg=1.0,
+        sampler_name="euler",
+        scheduler="ddim_uniform",
+        positive=_conditioning(),
+        negative=negative,
+        latent_image={"samples": samples},
+        denoise=1.0,
+    )["LATENT"]
+
+    noise = torch.randn(samples.shape, generator=torch.Generator(device="cpu").manual_seed(739))
+    # Euler on x -> x / 4 scales x by 1 - 0.75 * (1 - next / sigma) per interval:
+    # 0.85 * 0.8125 * 0.75 * 0.625 * 0.25.
+    assert len(raw.inputs) == 5
+    torch.testing.assert_close(result["samples"], (samples + noise) * 0.0809326171875)
+
+
 def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyPatch) -> None:
     model, raw = _model()
     from dinkster_inference import samplers

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Mapping
 from dataclasses import replace
 from importlib.util import find_spec
@@ -27,7 +26,6 @@ from dinkster_api.v1 import (
     Rule,
     Section,
     ValueTransform,
-    materialize_latent,
     prepare_sampling_model,
     with_identity_replacement,
 )
@@ -42,7 +40,6 @@ from dinkster_pack_helpers.declaration_types import NOISE as _NOISE
 from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.declarations import integer_input as _integer
-from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
 from .noise import record_noise_seed, seeded_noise
 from .progress import sampling_callback
@@ -150,30 +147,63 @@ class PrepareSampling(Node):
         end_at_step: int,
         return_with_leftover_noise: bool,
     ) -> Mapping[str, object]:
-        samplers = samplers_for(sampler_name)
-        model = prepare_sampling_model(model)
-        schedule = samplers.KSampler(
+        model, noise, sampler, sigmas = _prepare(
             model,
-            steps=steps,
-            device=model.load_device,
-            sampler=sampler_name,
-            scheduler=scheduler,
+            noise_seed,
+            steps,
+            sampler_name,
+            scheduler,
             denoise=denoise,
-            model_options=model.model_options,
+            disable_noise=add_noise == "disable",
+            start_step=start_at_step,
+            last_step=end_at_step,
+            force_full_denoise=not return_with_leftover_noise,
         )
-        sigmas = schedule.sigmas
-        if end_at_step < len(sigmas) - 1:
-            sigmas = sigmas[: end_at_step + 1]
-            if not return_with_leftover_noise:
-                sigmas[-1] = 0
-        # A singleton is not a step. CFGGuider skips sampling for an empty schedule.
-        sigmas = sigmas[start_at_step:] if start_at_step < len(sigmas) - 1 else sigmas[:0]
-        return cls.outputs(
-            prepared_model=model,
-            noise=seeded_noise(noise_seed, add_noise != "disable"),
-            sampler=samplers.sampler_object(sampler_name),
-            sigmas=sigmas,
-        )
+        return cls.outputs(prepared_model=model, noise=noise, sampler=sampler, sigmas=sigmas)
+
+
+def _prepare(
+    model: Any,
+    seed: int,
+    steps: int,
+    sampler_name: str,
+    scheduler: str,
+    *,
+    denoise: float,
+    disable_noise: bool,
+    start_step: int,
+    last_step: int | None,
+    force_full_denoise: bool,
+) -> tuple[Any, Any, Any, Any]:
+    """Model, noise, sampler, and sigmas for one sampling call.
+
+    The sigmas are the scheduler's schedule cut to the steps the call covers.
+    Without a last step the call runs to the scheduler's end, which some
+    schedulers place more than ``steps`` intervals away.
+    """
+    samplers = samplers_for(sampler_name)
+    model = prepare_sampling_model(model)
+    sigmas = samplers.KSampler(
+        model,
+        steps=steps,
+        device=model.load_device,
+        sampler=sampler_name,
+        scheduler=scheduler,
+        denoise=denoise,
+        model_options=model.model_options,
+    ).sigmas
+    if last_step is not None and last_step < len(sigmas) - 1:
+        sigmas = sigmas[: last_step + 1]
+        if force_full_denoise:
+            sigmas[-1] = 0
+    # A singleton is not a step. CFGGuider skips sampling for an empty schedule.
+    sigmas = sigmas[start_step:] if start_step < len(sigmas) - 1 else sigmas[:0]
+    return (
+        model,
+        seeded_noise(seed, not disable_noise),
+        samplers.sampler_object(sampler_name),
+        sigmas,
+    )
 
 
 def _sample(
@@ -231,62 +261,30 @@ def _sample(
             )
         record_noise_seed(output, seed, applied=True)
         return output
-    samplers_for(sampler_name)
-    source = materialize_latent(latent_image)
-    if not isinstance(source, Mapping):
-        raise TypeError("latent_image must be a mapping")
-    source = cast(Mapping[str, Any], source)
-    public_latent = source["samples"]
-    latent = to_runtime(public_latent)
-    model = prepare_sampling_model(model)
-    sampling = importlib.import_module("dinkster_inference.sample")
-    latent = sampling.fix_empty_latent_channels(
+    from .cfg_guiders import OptionalCFGGuider
+    from .custom_sampling import SamplerCustomAdvanced
+
+    model, noise, sampler, sigmas = _prepare(
         model,
-        latent,
-        source.get("downscale_ratio_spacial"),
-        source.get("downscale_ratio_temporal"),
+        seed,
+        steps,
+        sampler_name,
+        scheduler,
+        denoise=denoise,
+        disable_noise=disable_noise,
+        start_step=start_step or 0,
+        last_step=last_step,
+        force_full_denoise=force_full_denoise,
     )
-    noise_generator = (
-        None
-        if disable_noise
-        else importlib.import_module("dinkster_inference.sampling_seed").generator(seed)
+    guider = OptionalCFGGuider.execute(model=model, positive=positive, negative=negative, cfg=cfg)
+    sampled = SamplerCustomAdvanced.execute(
+        noise=noise,
+        guider=guider["GUIDER"],
+        sampler=sampler,
+        sigmas=sigmas,
+        latent_image=latent_image,
     )
-    noise = (
-        sampling.prepare_empty_noise(latent)
-        if disable_noise
-        else sampling.prepare_noise(
-            latent, seed, source.get("batch_index"), generator=noise_generator
-        )
-    )
-    # The callback stores the prediction of every step, so it stays empty when no step ran.
-    predictions: dict[str, object] = {}
-    with sampling_callback(predictions) as callback:
-        result = sampling.sample(
-            model,
-            noise,
-            steps,
-            cfg,
-            sampler_name,
-            scheduler,
-            positive,
-            negative,
-            latent,
-            denoise=denoise,
-            disable_noise=disable_noise,
-            start_step=start_step,
-            last_step=last_step,
-            force_full_denoise=force_full_denoise,
-            noise_mask=to_runtime(source.get("noise_mask")),
-            callback=callback,
-            disable_pbar=True,
-            seed=seed,
-            noise_generator=noise_generator,
-        )
-    output = dict(source)
-    sampled_scale(output, model)
-    output["samples"] = to_public(result, public_latent)
-    record_noise_seed(output, seed, applied=bool(predictions))
-    return output
+    return cast(Mapping[str, object], sampled["output"])
 
 
 class KSampler(Node):
@@ -388,33 +386,6 @@ class KSampler(Node):
         latent_image: object,
         denoise: float,
     ) -> Mapping[str, object]:
-        if negative is None and not hasattr(model, "sample_native"):
-            from .cfg_guiders import OptionalCFGGuider
-            from .custom_sampling import SamplerCustomAdvanced
-
-            prepared = PrepareSampling.execute(
-                model=model,
-                noise_seed=seed,
-                steps=steps,
-                sampler_name=sampler_name,
-                scheduler=scheduler,
-                denoise=denoise,
-                add_noise="enable",
-                start_at_step=0,
-                end_at_step=steps,
-                return_with_leftover_noise=False,
-            )
-            guider = OptionalCFGGuider.execute(
-                model=prepared["prepared_model"], positive=positive, cfg=cfg
-            )
-            sampled = SamplerCustomAdvanced.execute(
-                noise=prepared["noise"],
-                guider=guider["GUIDER"],
-                sampler=prepared["sampler"],
-                sigmas=prepared["sigmas"],
-                latent_image=latent_image,
-            )
-            return cls.outputs(LATENT=sampled["output"])
         return cls.outputs(
             LATENT=_sample(
                 model,
