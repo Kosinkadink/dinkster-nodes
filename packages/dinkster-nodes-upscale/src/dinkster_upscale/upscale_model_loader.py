@@ -28,6 +28,12 @@ class UpscaleModelLoader(Node):
         schema = NodeSchema(
             node_type="dinkster.upscale.upscale_model_loader",
             display_name="Load Upscale Model",
+            tables={
+                "shared_compute_v1": {
+                    "scratch": "model_name.bytes * 2",
+                    "outputs": {"UPSCALE_MODEL": "model_name.bytes * 2"},
+                }
+            },
             category="model/loaders",
             body=(
                 Input(

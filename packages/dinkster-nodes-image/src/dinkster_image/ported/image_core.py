@@ -27,12 +27,14 @@ def _schema(
     display_name: str,
     category: str,
     inputs: tuple[Input, ...],
+    output_bytes: str,
     output: Output | None = None,
 ) -> NodeSchema:
     return NodeSchema(
         node_type=node_type,
         display_name=display_name,
         category=category,
+        tables={"shared_compute_v1": {"scratch": output_bytes, "outputs": {"IMAGE": output_bytes}}},
         body=(
             *inputs,
             output if output is not None else Output("IMAGE", _IMAGE, preserve_precision=False),
@@ -49,6 +51,7 @@ class ImageInvert(Node):
                 "Invert Image Colors",
                 "image/color",
                 (Input("image", _IMAGE, preserve_precision=False),),
+                "image.pixels * image.channels * 4",
             ),
             "ImageInvert",
         )
@@ -80,6 +83,7 @@ class EmptyImage(Node):
                         widget=NumberWidget(min=0, max=0xFFFFFF, step=1, display="color"),
                     ),
                 ),
+                "width * height * batch_size * 12",
                 Output(
                     "IMAGE",
                     _IMAGE,

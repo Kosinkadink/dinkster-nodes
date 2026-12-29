@@ -20,6 +20,14 @@ from .upscale_model_loader import UpscaleModelLoader
 NODES = (UpscaleModelLoader, ImageUpscaleWithModel)
 
 
+def _model_meta(model: object) -> dict[str, object]:
+    metadata = dict(comfy_resident_meta(model))
+    scale = getattr(model, "scale", None)
+    if type(scale) is int and scale > 0:
+        metadata["sharedComputeFacts"] = {"scale": scale}
+    return metadata
+
+
 def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
     """Keep model contents in the owning worker and carry only resident identity."""
     if ASSET_TYPE not in registry:
@@ -29,7 +37,7 @@ def register_types(registry: TypeRegistry) -> tuple[TypeSpec, ...]:
         registry.spec(UPSCALE_MODEL_TYPE)
         if UPSCALE_MODEL_TYPE in registry
         else register_resident_type(
-            registry, UPSCALE_MODEL_TYPE, table=default_pool(), meta=comfy_resident_meta
+            registry, UPSCALE_MODEL_TYPE, table=default_pool(), meta=_model_meta
         ),
     )
 
