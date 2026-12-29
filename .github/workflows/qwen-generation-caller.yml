@@ -22,24 +22,17 @@ jobs:
           repository: Kosinkadink/dinkster-inference
           ref: 9ea9792d4d2b52dc4b69874f0fec69de46330887
           path: inference
-      - uses: actions/checkout@v4
-        with:
-          repository: Kosinkadink/dinkster-nodes
-          ref: b4f0574704fd3dbc0ac24f6ce6bf2778796d4ef0
-          path: controls
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install CPU dependencies and both callers
         run: |
           python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          # Match the inference candidate's unpublished CPU Python API. No native offload proof.
-          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_DINKSTER_AIMDO=0.6.2.post2 python -m pip install git+https://github.com/Kosinkadink/dinkster-aimdo.git@2d6e23a1063734efdd1635963c9a29cffad724fd
           python -m pip install ./inference pytest ruff build pyright
           python -m pip install https://github.com/Kosinkadink/Dinkster/releases/download/v0.0.25/dinkster_api-0.0.25-py3-none-any.whl
           python -m pip install --no-deps -e packages/dinkster-pack-helpers
           python -m pip install --no-deps -e packages/dinkster-nodes-llm
-          python -m pip install --no-deps -e controls/packages/dinkster-nodes-models
+          python -m pip install --no-deps -e packages/dinkster-nodes-models
       - name: Format and lint changed helper files
         run: |
           python -m ruff format --check packages/dinkster-pack-helpers/src/dinkster_pack_helpers/text_generation.py packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
@@ -49,7 +42,6 @@ jobs:
           python -m pyright packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
           python -m pyright --pythonplatform Windows packages/dinkster-pack-helpers/tests/test_qwen_generation_caller.py
       - name: Verify shared device controls
-        working-directory: controls
         run: |
           python -c "import torch; n = torch.cuda.device_count(); available = torch.cuda.is_available(); print('CUDA devices:', n, 'available:', available); raise SystemExit(n != 0 or available)"
           python -m pytest -q tests/test_comfy_model_advanced_nodes.py

@@ -8,7 +8,6 @@ Reduced deterministic weights prove integration, never model quality or speed.
 import asyncio
 import copy
 import importlib
-import importlib.util
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -446,15 +445,8 @@ def test_clone_intent_node_continuation_and_saved_state(
     default_start: bool,
 ) -> None:
     from dinkster_llm.text_generation import TextGenerateV2
+    from dinkster_models import device_routing as controls
 
-    source = (
-        Path(__file__).resolve().parents[3]
-        / "controls/packages/dinkster-nodes-models/src/dinkster_models/device_routing.py"
-    )
-    spec = importlib.util.spec_from_file_location("qwen_shared_controls", source)
-    assert spec is not None and spec.loader is not None
-    controls = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(controls)
     monkeypatch.delenv("DINKSTER_DEVICE_HINTS", raising=False)
 
     def tokenize(self: Any, prompt: str, **kwargs: Any) -> dict[str, list[list[tuple[int, int]]]]:
