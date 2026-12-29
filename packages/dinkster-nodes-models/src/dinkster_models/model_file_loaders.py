@@ -705,12 +705,13 @@ class CLIPLoader(Node):
                     return cls.outputs(CLIP=native)
             initialize_inference_process()
             sd = importlib.import_module("dinkster_inference.sd")
-            clip = sd.load_clip(
-                ckpt_paths=[path],
-                embedding_directory=_embedding_roots(),
-                clip_type=_clip_type(type),
-                model_options=_clip_options(device),
-            )
+            with tracked_model_loading():
+                clip = sd.load_clip(
+                    ckpt_paths=[path],
+                    embedding_directory=_embedding_roots(),
+                    clip_type=_clip_type(type),
+                    model_options=_clip_options(device),
+                )
         return cls.outputs(CLIP=clip)
 
 
@@ -759,12 +760,13 @@ class DualCLIPLoader(Node):
         with loading("text encoders"):
             initialize_inference_process()
             sd = importlib.import_module("dinkster_inference.sd")
-            clip = sd.load_clip(
-                ckpt_paths=paths,
-                embedding_directory=_embedding_roots(),
-                clip_type=_clip_type(type),
-                model_options=_clip_options(device),
-            )
+            with tracked_model_loading():
+                clip = sd.load_clip(
+                    ckpt_paths=paths,
+                    embedding_directory=_embedding_roots(),
+                    clip_type=_clip_type(type),
+                    model_options=_clip_options(device),
+                )
         return cls.outputs(CLIP=clip)
 
 

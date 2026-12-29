@@ -28,6 +28,7 @@ from dinkster_pack_helpers.model_file_loaders import (
 from dinkster_pack_helpers.model_file_loaders import (
     embedding_roots as _embedding_roots,
 )
+from dinkster_pack_helpers.model_file_loaders import tracked_model_loading
 
 
 class LTXVAudioVAELoader(Node):
@@ -99,10 +100,11 @@ class LTXAVTextEncoderLoader(Node):
         paths = [_path(text_encoder, "text_encoder"), _path(ckpt_name, "ckpt_name")]
         initialize_inference_process()
         sd = importlib.import_module("dinkster_inference.sd")
-        clip = sd.load_clip(
-            ckpt_paths=paths,
-            embedding_directory=_embedding_roots(),
-            clip_type=sd.CLIPType.LTXV,
-            model_options=_clip_options("cpu") if device == "cpu" else {},
-        )
+        with tracked_model_loading():
+            clip = sd.load_clip(
+                ckpt_paths=paths,
+                embedding_directory=_embedding_roots(),
+                clip_type=sd.CLIPType.LTXV,
+                model_options=_clip_options("cpu") if device == "cpu" else {},
+            )
         return cls.outputs(CLIP=clip)

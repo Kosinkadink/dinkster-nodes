@@ -30,7 +30,7 @@ from dinkster_api.v1 import (
     initialize_inference_process,
     mount_roots_for_kind,
 )
-from dinkster_pack_helpers.model_file_loaders import combo_input
+from dinkster_pack_helpers.model_file_loaders import combo_input, tracked_model_loading
 
 from .model_file_loaders import (
     CLIP_TYPES,
@@ -70,10 +70,11 @@ def _load_clip(names: tuple[object, ...]) -> Any:
         paths.append(str(asset.local_path()))
     initialize_inference_process()
     sd = importlib.import_module("dinkster_inference.sd")
-    return sd.load_clip(
-        ckpt_paths=paths,
-        embedding_directory=[str(root) for root in mount_roots_for_kind("model/embedding")],
-    )
+    with tracked_model_loading():
+        return sd.load_clip(
+            ckpt_paths=paths,
+            embedding_directory=[str(root) for root in mount_roots_for_kind("model/embedding")],
+        )
 
 
 class OrderedCLIPLoader(Node):
