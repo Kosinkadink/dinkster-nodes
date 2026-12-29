@@ -255,6 +255,30 @@ def test_pending_only_resume_has_no_padding_or_new_template(
             torch.testing.assert_close(
                 state.tensors[f"layers.{index}.{name}"], tensor[:, :, :length]
             )
+    followup = " Then three blue birds arrived"
+    followup_tokens = clip.tokenize(
+        followup, min_length=1, skip_template=not template, thinking=False
+    )
+    history = prompt_ids + expected + [token[0] for token in followup_tokens["qwen3_8b"][0]]
+    expected_followup = model.generate(
+        embeds=model.get_input_embeddings()(torch.tensor([history])),
+        max_length=2,
+        do_sample=False,
+        stop_tokens=[],
+        execution_dtype=torch.float32,
+    )
+    preserved = state.copy()
+    result = TextGenerateV2.execute(
+        prompt=followup,
+        max_length=2,
+        model_state=state,
+        **{**options, "sampling_mode": Record("off", {})},
+    )
+    assert emitted == expected_followup
+    assert result["model_state"].metadata["length"] == len(history) + 1
+    assert state.metadata == preserved.metadata
+    for key, tensor in preserved.tensors.items():
+        torch.testing.assert_close(state.tensors[key], tensor, rtol=0, atol=0)
     if split:
         with pytest.raises(PlacementRefused, match="nonempty text"):
             clip.generate({"qwen3_8b": [[]]}, state=ModelState(), max_length=1)
