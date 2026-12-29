@@ -68,6 +68,19 @@ class _EmptyNoise:
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
 
 
+def noise_with_stream(samples: Any, seed: int, batch_index: object) -> tuple[Any, dict[str, Any]]:
+    """Return a sampling call's initial noise and the keyword that hands its stream to sampling.
+
+    A sampler that draws noise during its steps continues the stream the initial noise
+    came from, as it did when both came from the stream the seed had set. The stream
+    belongs to this call: nothing else draws from it.
+    """
+    generator = importlib.import_module("dinkster_inference.sampling_seed").generator(seed)
+    sample = importlib.import_module("dinkster_inference.sample")
+    noise = sample.prepare_noise(samples, seed, batch_index, generator=generator)
+    return noise, {"noise_generator": generator}
+
+
 def seeded_noise(seed: int, add_noise: bool) -> _RandomNoise | _EmptyNoise:
     # Stochastic samplers still use the seed when the initial noise is zero.
     return _RandomNoise(seed) if add_noise else _EmptyNoise(seed)

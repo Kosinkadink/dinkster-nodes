@@ -39,14 +39,17 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
     callback_records: list[dict[str, Any]] = []
     model_inputs: list[tuple[tuple[int, ...], torch.Tensor]] = []
 
-    def model(value: torch.Tensor, sigma: torch.Tensor, **extra_args: Any) -> torch.Tensor:
-        assert extra_args == {"marker": "preserved"}
-        model_inputs.append((tuple(value.shape), sigma.clone()))
-        return value * 0.5 + sigma.reshape((-1, 1, 1, 1))
+    class Model:
+        # A sampling call gives the sampler's model the stream its noise comes from.
+        noise_generator = torch.Generator().manual_seed(918)
 
-    torch.manual_seed(918)
+        def __call__(self, value: torch.Tensor, sigma: torch.Tensor, **extra: Any) -> torch.Tensor:
+            assert extra == {"marker": "preserved"}
+            model_inputs.append((tuple(value.shape), sigma.clone()))
+            return value * 0.5 + sigma.reshape((-1, 1, 1, 1))
+
     actual = sample_lcm_upscale(
-        model,
+        Model(),
         source,
         sigmas,
         extra_args={"marker": "preserved"},
@@ -56,7 +59,7 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
         upscale_steps=2,
     )
 
-    torch.manual_seed(918)
+    stream = torch.Generator().manual_seed(918)
     expected = source.clone()
     expected_shapes = ((1, 1, 2, 3), (1, 1, 3, 4), (1, 1, 4, 6))
     expected_sigmas = ((1.0,), (0.5,), (0.25,))
@@ -70,7 +73,7 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
         else:
             expected = denoised
         if sigmas[index + 1] > 0:
-            expected += sigmas[index + 1] * torch.randn_like(expected)
+            expected += sigmas[index + 1] * torch.randn(expected.shape, generator=stream)
 
     assert torch.equal(source, before)
     assert [shape for shape, _ in model_inputs] == list(expected_shapes)
@@ -79,50 +82,6 @@ def test_lcm_upscale_preserves_callback_order_noise_and_source_tensor() -> None:
     assert [tuple(record["x"].shape) for record in callback_records] == list(expected_shapes)
     assert [record["sigma_hat"] for record in callback_records] == [sigmas[0], sigmas[1], sigmas[2]]
     torch.testing.assert_close(actual, expected)
-
-
-@pytest.mark.parametrize("kept", (torch.float32, torch.float16, torch.bfloat16))
-def test_seeded_lcm_upscale_noise_follows_the_seed_and_not_the_global_stream(
-    kept: torch.dtype,
-) -> None:
-    sigmas = torch.tensor((1.0, 0.5, 0.25, 0.125, 0.0), dtype=torch.float32)
-
-    class Model:
-        """The sampler's model as a sampling call builds it: it carries the initial noise."""
-
-        def __init__(self, noise: torch.Tensor) -> None:
-            self.noise = noise
-
-        def __call__(self, value: torch.Tensor, sigma: torch.Tensor, **_: Any) -> torch.Tensor:
-            return torch.zeros_like(value)
-
-    def added_noise(noise: torch.Tensor) -> list[torch.Tensor]:
-        records: list[dict[str, Any]] = []
-        sample_lcm_upscale(
-            Model(noise),
-            noise.clone(),
-            sigmas,
-            extra_args={"seed": 918},
-            callback=records.append,
-            total_upscale=1.0,
-        )
-        return [record["x"] / record["sigma"] for record in records[1:]]
-
-    stream = torch.Generator().manual_seed(918)
-    # The initial noise is drawn in float32, kept in the latent's dtype and sampled in float32.
-    first = torch.randn((2, 4, 8, 8), generator=stream).to(kept).to(torch.float32)
-    continued = [torch.randn(first.shape, generator=stream) for _ in range(3)]
-
-    torch.manual_seed(7)
-    before = torch.get_rng_state()
-    actual = added_noise(first)
-    assert torch.equal(torch.get_rng_state(), before)
-    # Serially the added noise used to continue the stream that produced the initial noise.
-    assert all(torch.equal(a, b) for a, b in zip(actual, continued, strict=True))
-
-    # Initial noise that is not the first draw of its seed, as with a batch index, is
-    # never added a second time.
-    assert not any(torch.equal(draw, continued[0]) for draw in added_noise(continued[0]))
 
 
 @pytest.mark.parametrize(
@@ -332,7 +291,7 @@ class AdvancedSamplerConsumer(Node):
             upscale_records,
             model_options={"marker": "upscale"},
         )
-        # This initial noise is not a draw of the seed, so the CPU stream is the seed's offset one.
+        # No stream of initial noise is handed to this call: it draws from the seed's offset one.
         upscale_noise = torch.Generator().manual_seed(741)
         upscale_expected = original_latent + original_noise
         for index, size in enumerate(((2, 4), (3, 4), None)):

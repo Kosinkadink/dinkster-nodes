@@ -31,6 +31,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
+from .noise import noise_with_stream
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -163,11 +164,10 @@ class SamplerCustom(Node):
     ) -> Mapping[str, object]:
         sample = _runtime()
         latent, public_samples, samples, noise_mask = _prepare_latent(model, latent_image)
-        noise = (
-            sample.prepare_noise(samples, noise_seed, latent.get("batch_index"))
-            if add_noise
-            else sample.prepare_empty_noise(samples)
-        )
+        if add_noise:
+            noise, stream = noise_with_stream(samples, noise_seed, latent.get("batch_index"))
+        else:
+            noise, stream = sample.prepare_empty_noise(samples), {}
         x0_output: dict[str, object] = {}
         with sampling_callback(x0_output) as callback:
             sampled = sample.sample_custom(
@@ -183,6 +183,7 @@ class SamplerCustom(Node):
                 callback=callback,
                 disable_pbar=True,
                 seed=noise_seed,
+                **stream,
             )
         return cls.outputs(**_outputs(model, latent, public_samples, sampled, x0_output))
 

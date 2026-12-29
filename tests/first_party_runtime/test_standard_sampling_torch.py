@@ -8,6 +8,7 @@ import pytest
 import torch
 from dinkster_api.v1 import MultiStreamLatent, initialize_inference_process
 from dinkster_sampling import custom_sampling
+from dinkster_sampling.advanced_samplers import SamplerLCMUpscale
 from dinkster_sampling.noise import DisableNoise
 from dinkster_sampling.standard_sampling import KSampler, KSamplerAdvanced, PrepareSampling
 from dinkster_schema import use_reporter
@@ -163,6 +164,50 @@ def test_ksampler_runs_pinned_cpu_engine_with_seed_batch_mask_and_source_preserv
     torch.testing.assert_close(raw.inputs[0], expected_input)
     torch.testing.assert_close(result["samples"], expected)
     assert torch.equal(source["samples"], original)
+
+
+@pytest.mark.parametrize("batch_index", (None, (2, 0)))
+def test_noise_added_between_steps_continues_the_stream_of_the_initial_noise(
+    batch_index: tuple[int, ...] | None,
+) -> None:
+    # Sampler Custom draws the initial noise and LCM Upscale adds noise after its first
+    # step. Both are draws of one stream of the seed, as when the seed set the stream
+    # every draw came from. With a batch index the initial noise is three draws of one
+    # latent, of which two are kept, and the added noise is the draw after them.
+    model, raw = _model()
+    samples = torch.zeros((2, 1, 2, 3))
+    stream = torch.Generator().manual_seed(739)
+    if batch_index is None:
+        noise = torch.randn(samples.shape, generator=stream)
+    else:
+        draws = [torch.randn((1, *samples.shape[1:]), generator=stream) for _ in range(3)]
+        noise = torch.cat((draws[2], draws[0]))
+    added = torch.randn(samples.shape, generator=stream)
+    latent: dict[str, object] = {"samples": samples}
+    if batch_index is not None:
+        latent["batch_index"] = batch_index
+
+    torch.manual_seed(5)
+    before = torch.get_rng_state()
+    custom_sampling.SamplerCustom.execute(
+        model=model,
+        add_noise=True,
+        noise_seed=739,
+        cfg=1.0,
+        positive=_conditioning(),
+        negative=_conditioning(),
+        sampler=SamplerLCMUpscale.execute(
+            scale_ratio=1.0, scale_steps=-1, upscale_method="bilinear"
+        )["SAMPLER"],
+        sigmas=torch.tensor([1.0, 0.5, 0.0]),
+        latent_image=latent,
+    )
+
+    assert torch.equal(torch.get_rng_state(), before)
+    first, second = raw.inputs
+    torch.testing.assert_close(first, noise)
+    # The fixture model denoises x to x / 4; the sampler then adds sigma 0.5 of new noise.
+    torch.testing.assert_close(second, first * 0.25 + 0.5 * added)
 
 
 def test_saved_ab3_request_cannot_fall_back_to_euler(monkeypatch: pytest.MonkeyPatch) -> None:
