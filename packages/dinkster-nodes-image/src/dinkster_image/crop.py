@@ -78,6 +78,13 @@ from .support import is_non_cpu_tensor, media_dimensions, record_media_edits
 RATIOS = ("free", "1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16")
 RECTANGLE = ("x", "y", "width", "height")
 EDGES = ("left", "top", "right", "bottom")
+CROP_FIELDS = {
+    **{name: f"set_by.{name}" for name in (*RECTANGLE, *EDGES)},
+    "unit": "set_by.unit",
+    "multiple_of": "multiple_of",
+    "last_width": "last_width",
+    "last_height": "last_height",
+}
 
 type Box = tuple[int, int, int, int]
 """Left, top, right and bottom in whole pixels."""
@@ -708,13 +715,7 @@ class Crop(Node):
                         "CROP",
                         {"unfolded": True, "fromInputs": True},
                         reads={"input": "input"},
-                        writes={
-                            **{name: f"set_by.{name}" for name in (*RECTANGLE, *EDGES)},
-                            "unit": "set_by.unit",
-                            "multiple_of": "multiple_of",
-                            "last_width": "last_width",
-                            "last_height": "last_height",
-                        },
+                        writes=CROP_FIELDS,
                     ),
                 ),
                 *crop_controls(
