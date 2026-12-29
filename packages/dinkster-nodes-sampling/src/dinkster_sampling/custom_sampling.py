@@ -31,7 +31,7 @@ from dinkster_pack_helpers.declaration_types import SAMPLER as _SAMPLER
 from dinkster_pack_helpers.declaration_types import SIGMAS as _SIGMAS
 from dinkster_pack_helpers.sampling_boundary import sampled_scale, to_public, to_runtime
 
-from .noise import record_noise_seed
+from .noise import adds_noise, record_noise_seed
 from .progress import sampling_callback
 
 _MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -71,12 +71,17 @@ def _outputs(
     x0_output: Mapping[str, object] | None,
     seed: object,
     sigmas: Any,
+    noised: bool,
 ) -> Mapping[str, object]:
     output = dict(latent)
     sampled_scale(output, model)
     output["samples"] = to_public(samples, public_samples)
-    # A schedule of fewer than two sigmas has no step to run.
-    record_noise_seed(output, seed, stepped=sigmas.shape[-1] > 1)
+    # Steps run from the second sigma on. One sigma alone runs none, but the sampler still
+    # adds the initial noise scaled by it, which applies the seed unless the noise is
+    # disabled or that sigma is 0: every noise scaling multiplies the noise by its sigma.
+    count = sigmas.shape[-1]
+    applied = count > 1 or (count == 1 and noised and float(sigmas[0]) != 0.0)
+    record_noise_seed(output, seed, applied=applied)
     if x0_output is None:
         return {"output": output}
     if "x0" not in x0_output:
@@ -199,7 +204,9 @@ class SamplerCustom(Node):
                 noise_generator=noise_generator,
             )
         return cls.outputs(
-            **_outputs(model, latent, public_samples, sampled, x0_output, noise_seed, schedule)
+            **_outputs(
+                model, latent, public_samples, sampled, x0_output, noise_seed, schedule, add_noise
+            )
         )
 
 
@@ -264,5 +271,6 @@ class SamplerCustomAdvanced(Node):
                 x0_output,
                 noise.seed,
                 schedule,
+                adds_noise(noise),
             )
         )
