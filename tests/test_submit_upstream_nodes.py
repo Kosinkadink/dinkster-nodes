@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -170,3 +171,149 @@ def test_pack_sync_preserves_inventory_and_review_decisions(monkeypatch, scenari
             assert "NewNode" in body
         if scenario != "notes-only":
             assert "Human review notes" in body
+
+
+@pytest.mark.parametrize("refusal", ["head", "ready", "post-update", None])
+def test_arrivals_reports_refusal_and_updates_independent_pack(
+    monkeypatch, tmp_path: Path, capsys, refusal: str | None
+) -> None:
+    baseline, upstream, original, advanced, edited = (letter * 40 for letter in "abcde")
+    output, summary = tmp_path / "arrivals.md", tmp_path / "summary.md"
+    reference = tmp_path / "tools/data/comfy_core_reference.json"
+    reference.parent.mkdir(parents=True)
+    reference.write_text(json.dumps({"source_commit": baseline}))
+    issue = {
+        "number": 10,
+        "state": "open",
+        "body": f"<!-- upstream-node-intake: {baseline} -->\n<!-- intake-report-end -->\nNotes",
+    }
+    pulls = [
+        {
+            "number": number,
+            "html_url": f"https://github.com/{intake.REPOSITORY}/pull/{number}",
+            "head": {
+                "ref": f"upstream-nodes-{pack}",
+                "sha": original,
+                "repo": {"full_name": intake.REPOSITORY},
+            },
+            "base": {"ref": "main"},
+            "body": "<!-- upstream-node-intake -->\nHuman notes",
+            "state": "open",
+            "merged_at": None,
+        }
+        for number, pack in [(42, "image"), (43, "video")]
+    ]
+    views = {42: 0, 43: 0}
+
+    def gh(*args, data=None):
+        if args[:2] == ("label", "list"):
+            return [{"name": args[args.index("--search") + 1]}]
+        if args[:2] == ("issue", "list"):
+            return [deepcopy(issue)]
+        if args[:3] == ("api", "--paginate", "--slurp"):
+            return [deepcopy(pulls)] if "/pulls?" in args[-1] else [[]]
+        if args[:2] == ("pr", "view"):
+            number = int(args[2])
+            pull = pulls[number - 42]
+            views[number] += 1
+            if number == 42 and refusal == "head" and views[number] == 2:
+                pull["head"]["sha"] = edited
+            return {
+                "state": "OPEN",
+                "isDraft": True,
+                "headRefOid": original
+                if number == 42 and refusal == "post-update"
+                else pull["head"]["sha"],
+                "body": pull["body"],
+                "labels": [{"name": "ready-to-land"}]
+                if number == 42 and refusal == "ready"
+                else [],
+            }
+        if args == ("api", f"repos/{intake.REPOSITORY}/issues/10"):
+            return deepcopy(issue)
+        assert args[:3] == ("api", "--method", "PATCH")
+        assert data is not None
+        if "/git/refs/heads/" in args[-1]:
+            pull = next(pull for pull in pulls if args[-1].endswith(pull["head"]["ref"]))
+            assert data == {"sha": advanced, "force": False}
+            pull["head"]["sha"] = data["sha"]
+        elif "/pulls/" in args[-1]:
+            pulls[int(args[-1].split("/")[-1]) - 42]["body"] = data["body"]
+        else:
+            assert args[-1].endswith("/issues/10")
+            issue["body"] = data["body"]
+
+    def api(path, data):
+        if path == "git/trees":
+            return {"sha": "new-tree"}
+        if path == "git/commits":
+            assert data["parents"] == [original]
+            return {"sha": advanced}
+        assert path == "issues/10/comments"
+        return {}
+
+    rows = [
+        {
+            "name": f"New{pack}",
+            "pack": pack,
+            "change": "added",
+            "mechanical": True,
+            "reason": "native",
+            "consolidation": "keep",
+        }
+        for pack in ["image", "video"]
+    ]
+    monkeypatch.setattr(intake, "gh", gh)
+    monkeypatch.setattr(intake, "api", api)
+    monkeypatch.setattr(intake, "git", lambda *args: "tree")
+    monkeypatch.setattr(intake.subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(intake, "changed_files", lambda *args: {"new.py": "new node"})
+    monkeypatch.setattr(
+        intake,
+        "inspect_changes",
+        lambda *args: {"nodes": rows, "upstream": upstream, "inference": "f" * 40, "removed": []},
+    )
+    monkeypatch.setattr(intake, "published_api", lambda *args: {"version": "1", "url": "api"})
+    monkeypatch.setattr(intake, "published_inference", lambda *args: None)
+    monkeypatch.setattr(intake, "publication_records", lambda *args: [])
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "intake",
+            "--root",
+            str(tmp_path),
+            "--inference",
+            ".",
+            "--output",
+            str(output),
+            "--submit",
+        ],
+    )
+
+    assert intake.main() == (1 if refusal else 0)
+    assert pulls[1]["head"]["sha"] == advanced
+    assert "Human notes" in pulls[1]["body"] and "Newvideo" in pulls[1]["body"]
+    assert "Preserved proposals" not in pulls[1]["body"]
+    state = intake.STATE.search(issue["body"])
+    assert state is not None and state[1] == (baseline if refusal else upstream)
+    assert issue["body"].endswith("\nNotes")
+    assert summary.read_text() == output.read_text()
+    if refusal:
+        assert pulls[0]["body"] == "<!-- upstream-node-intake -->\nHuman notes"
+        assert (
+            pulls[0]["head"]["sha"]
+            == {
+                "head": edited,
+                "ready": original,
+                "post-update": advanced,
+            }[refusal]
+        )
+        reason = "ready-to-land label is present" if refusal == "ready" else "head is "
+        for text in [output.read_text(), issue["body"], capsys.readouterr().out]:
+            assert pulls[0]["html_url"] in text and reason in text
+        if refusal != "ready":
+            assert (
+                f"expected {advanced if refusal == 'post-update' else original}"
+                in output.read_text()
+            )

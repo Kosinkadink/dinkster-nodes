@@ -33,6 +33,10 @@ LABEL = "upstream-node-intake"
 STATE = re.compile(r"<!-- upstream-node-intake: ([0-9a-f]{40}) -->")
 
 
+class ProposalRefused(ValueError):
+    """An existing proposal needs human review before intake can advance it."""
+
+
 def gh(*args: str, data: object = None) -> object:
     command = ["gh", *args]
     if data is not None:
@@ -94,6 +98,17 @@ def report(result: dict, links: dict[str, str] | None = None) -> str:
                 "",
                 "Removed upstream IDs (no automatic native deletion): "
                 + ", ".join(result["removed"]),
+            ]
+        )
+    if refusals := result.get("refusals"):
+        lines.extend(["", "## Preserved proposals needing review", ""])
+        lines.extend(f"- {pack}: {reason}" for pack, reason in refusals.items())
+        lines.extend(
+            [
+                "",
+                "Review the preserved proposals before retrying intake. "
+                "Other packs were processed; the processed upstream point is unchanged "
+                "so refused arrivals will be retried.",
             ]
         )
     lines.extend(
@@ -354,18 +369,26 @@ def draft_proposal(number: int, head: str) -> dict:
         "--json",
         "isDraft,labels,headRefOid,body,state",
     )
-    if (
-        detail["state"] != "OPEN"
-        or not detail["isDraft"]
-        or detail["headRefOid"] != head
-        or "<!-- upstream-node-intake -->" not in detail["body"]
-        or any(label["name"] == "ready-to-land" for label in detail["labels"])
-    ):
-        raise ValueError("proposal head or review state changed; preserve it for review")
+    reasons = []
+    if detail["state"] != "OPEN":
+        reasons.append(f"state is {detail['state']}, expected OPEN")
+    if not detail["isDraft"]:
+        reasons.append("proposal is no longer draft")
+    if detail["headRefOid"] != head:
+        reasons.append(f"head is {detail['headRefOid']}, expected {head}")
+    if "<!-- upstream-node-intake -->" not in detail["body"]:
+        reasons.append("intake ownership marker is missing")
+    if any(label["name"] == "ready-to-land" for label in detail["labels"]):
+        reasons.append("ready-to-land label is present")
+    if reasons:
+        raise ProposalRefused(
+            f"https://github.com/{REPOSITORY}/pull/{number}: "
+            "proposal head or review state changed; preserve it for review: " + "; ".join(reasons)
+        )
     return detail
 
 
-def append_report(previous: str, generated: str, upstream: str) -> str:
+def append_report(previous: str, generated: str, upstream: str, url: str) -> str:
     """Retain reports and human edits verbatim, including legacy unbounded bodies."""
     marker = "\n<!-- intake-report-end -->"
     point = f"https://github.com/Comfy-Org/ComfyUI/commit/{upstream}"
@@ -377,7 +400,7 @@ def append_report(previous: str, generated: str, upstream: str) -> str:
     else:
         body = previous + "\n\n" + generated + marker
     if len(body.encode("utf-8")) > 60_000:
-        raise ValueError("accumulated proposal report needs review before it grows")
+        raise ProposalRefused(f"{url}: accumulated proposal report needs review before it grows")
     return body
 
 
@@ -415,20 +438,25 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
     decided = [item for item in inventory if item["headRefName"] == branch or point in item["body"]]
     for item in decided:
         if "<!-- upstream-node-intake -->" not in item["body"]:
-            raise ValueError(f"{pack}: branch is not an intake-owned proposal")
+            raise ProposalRefused(f"{item['url']}: branch is not an intake-owned proposal")
         if item["state"] == "MERGED":
             return item["url"]
         if item["state"] != "OPEN":
-            raise ValueError(f"{pack}: proposal was closed; preserve the review decision")
+            raise ProposalRefused(
+                f"{item['url']}: proposal was closed; preserve the review decision"
+            )
     pulls = [item for item in inventory if item["state"] == "OPEN"]
     if pulls:
         # The workflow owns only its marked draft PRs, never an accepted head.
         if len(pulls) != 1:
-            raise ValueError(f"{pack}: multiple open proposals need consolidation before intake")
+            raise ProposalRefused(
+                "multiple open proposals need consolidation before intake: "
+                + ", ".join(item["url"] for item in pulls)
+            )
         pull = pulls[0]
         branch = pull["headRefName"]
         if "<!-- upstream-node-intake -->" not in pull["body"]:
-            raise ValueError(f"{pack}: branch is not an intake-owned proposal")
+            raise ProposalRefused(f"{pull['url']}: branch is not an intake-owned proposal")
         current = draft_proposal(pull["number"], pull["headRefOid"])
         subprocess.run(["git", "-C", str(root), "fetch", "--no-tags", "origin", branch], check=True)
         parent = pull["headRefOid"]
@@ -440,7 +468,9 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
             )
             parent = existing.split()[0]
             if git(root, "log", "-1", "--format=%B", parent).strip() != commit_message.strip():
-                raise ValueError(f"{pack}: existing branch is not an intake-owned proposal")
+                raise ProposalRefused(
+                    f"branch {branch}: existing branch is not an intake-owned proposal"
+                )
         else:
             parent = git(root, "rev-parse", "origin/main").strip()
     changes = changed_files(root, parent, rows, result["upstream"], result["prerequisites"])
@@ -448,7 +478,7 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
     body = "Refs Kosinkadink/comfy-vibe-station#903\n<!-- upstream-node-intake -->\n\n"
     body += generated
     if pulls:
-        append_report(current["body"], generated, result["upstream"])
+        append_report(current["body"], generated, result["upstream"], pull["url"])
     base_tree = git(root, "rev-parse", parent + "^{tree}").strip()
     tree = api(
         "git/trees",
@@ -486,7 +516,7 @@ def submit_pack(root: Path, pack: str, rows: list[dict], result: dict) -> str:
         current = draft_proposal(
             pull["number"], commit["sha"] if tree["sha"] != base_tree else parent
         )
-        body = append_report(current["body"], generated, result["upstream"])
+        body = append_report(current["body"], generated, result["upstream"], pull["url"])
         gh(
             "api",
             "--method",
@@ -606,21 +636,30 @@ def main() -> int:
     groups: dict[str, list[dict]] = defaultdict(list)
     for row in result["nodes"]:
         groups[row["pack"]].append(row)
-    links = {
-        pack: submit_pack(args.root, pack, rows, result) for pack, rows in sorted(groups.items())
-    }
+    links = {}
+    refusals = {}
+    for pack, rows in sorted(groups.items()):
+        try:
+            links[pack] = submit_pack(args.root, pack, rows, result)
+        except ProposalRefused as error:
+            refusals[pack] = str(error)
+            print(f"Preserved {pack}: {error}")
+    result["refusals"] = refusals
     digest = report(result, links) + "\n" + publication_report(records)
     args.output.write_text(digest)
     # GitHub issue bodies have a size limit; the full list lives in bounded comments.
     summary = "# ComfyUI node arrivals\n\n" + "\n".join(
         f"- [{pack}]({links[pack]}): {len(rows)} added or changed nodes"
+        if pack in links
+        else f"- {pack}: preserved for review. {result['refusals'][pack]}"
         for pack, rows in sorted(groups.items())
     )
     summary += (
         "\n\nThe comments below contain every node and its translation/consolidation reason.\n"
     )
     end_marker = "\n<!-- intake-report-end -->"
-    body = f"<!-- upstream-node-intake: {result['upstream']} -->\n\n" + summary + end_marker
+    processed = baseline if result["refusals"] else result["upstream"]
+    body = f"<!-- upstream-node-intake: {processed} -->\n\n" + summary + end_marker
     if issue is None:
         issue = api(
             "issues",
@@ -665,7 +704,7 @@ def main() -> int:
         with open(summary, "a") as stream:
             stream.write(digest)
     print(f"Node arrivals: https://github.com/{REPOSITORY}/issues/{issue['number']}")
-    return 0
+    return 1 if result["refusals"] else 0
 
 
 if __name__ == "__main__":
