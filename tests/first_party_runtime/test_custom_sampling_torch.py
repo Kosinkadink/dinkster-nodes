@@ -129,35 +129,95 @@ def test_advanced_sampling_marks_its_results_only_with_a_seed_it_knows(seed: obj
     guider.set_conds([], [])
     # The source was sampled before with another seed.
     source = {"samples": torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]]), "sampling_noise_seed": 91}
-    results = custom_sampling.SamplerCustomAdvanced.execute(
-        noise=Noise(),
-        guider=guider,
-        sampler=samplers.ksampler("euler"),
-        sigmas=torch.tensor([1.0, 0.0]),
-        latent_image=source,
-    )
-    for name in ("output", "denoised_output"):
-        if type(seed) is int:
-            assert results[name]["sampling_noise_seed"] == seed
-        else:
-            # No seed or not a seed: unknown, and the earlier sampling's seed must not stand in.
-            assert "sampling_noise_seed" not in results[name]
+    # A step, and one sigma alone, which runs no step but adds the noise of this source: a
+    # source of another pack is taken to give noise.
+    for sigmas in ([1.0, 0.0], [1.0]):
+        results = custom_sampling.SamplerCustomAdvanced.execute(
+            noise=Noise(),
+            guider=guider,
+            sampler=samplers.ksampler("euler"),
+            sigmas=torch.tensor(sigmas),
+            latent_image=source,
+        )
+        for name in ("output", "denoised_output"):
+            if type(seed) is int:
+                assert results[name]["sampling_noise_seed"] == seed
+            else:
+                # No seed or not a seed: unknown, and the earlier sampling's seed must not stand in.
+                assert "sampling_noise_seed" not in results[name]
     assert source["sampling_noise_seed"] == 91 and set(source) == {"samples", "sampling_noise_seed"}
 
-    # A schedule without a step is no sampling: the latent stays marked, or unmarked, as it came.
-    for sigmas in ([], [1.0]):
-        for earlier in ({"sampling_noise_seed": 91}, {}):
-            results = custom_sampling.SamplerCustomAdvanced.execute(
-                noise=Noise(),
-                guider=guider,
+    # An empty schedule is no sampling: the latent stays marked, or unmarked, as it came.
+    for earlier in ({"sampling_noise_seed": 91}, {}):
+        results = custom_sampling.SamplerCustomAdvanced.execute(
+            noise=Noise(),
+            guider=guider,
+            sampler=samplers.ksampler("euler"),
+            sigmas=torch.tensor([]),
+            latent_image={"samples": source["samples"], **earlier},
+        )
+        for name in ("output", "denoised_output"):
+            seen = results[name]
+            assert ("sampling_noise_seed" in seen) == bool(earlier)
+            assert seen.get("sampling_noise_seed") == earlier.get("sampling_noise_seed")
+
+
+@pytest.mark.parametrize("advanced", (False, True))
+def test_one_sigma_marks_its_result_only_when_it_adds_seeded_noise(advanced: bool) -> None:
+    from dinkster_api.v1 import initialize_inference_process
+    from dinkster_sampling.noise import DisableNoise, RandomNoise
+
+    initialize_inference_process()
+    from dinkster_inference import samplers
+    from dinkster_inference.model_patcher import ModelPatcher
+
+    patcher = ModelPatcher(_RealModel(), torch.device("cpu"), torch.device("cpu"))
+    patcher.model.current_patcher = patcher
+    samples = torch.tensor([[[[2.0, -4.0]]], [[[8.0, 1.0]]]])
+
+    def run(seed: int, sigma: float, add_noise: bool, earlier: dict[str, int]) -> Any:
+        latent = {"samples": samples.clone(), **earlier}
+        if not advanced:
+            return custom_sampling.SamplerCustom.execute(
+                model=patcher,
+                add_noise=add_noise,
+                noise_seed=seed,
+                cfg=1.0,
+                positive=[],
+                negative=[],
                 sampler=samplers.ksampler("euler"),
-                sigmas=torch.tensor(sigmas),
-                latent_image={"samples": source["samples"], **earlier},
+                sigmas=torch.tensor([sigma]),
+                latent_image=latent,
             )
+        guider = samplers.CFGGuider(patcher)
+        guider.set_conds([], [])
+        source = RandomNoise.execute(noise_seed=seed) if add_noise else DisableNoise.execute()
+        return custom_sampling.SamplerCustomAdvanced.execute(
+            noise=source["NOISE"],
+            guider=guider,
+            sampler=samplers.ksampler("euler"),
+            sigmas=torch.tensor([sigma]),
+            latent_image=latent,
+        )
+
+    for earlier in ({"sampling_noise_seed": 91}, {}):
+        # One sigma runs no step, but its noise goes into the latent: the fixture's model adds
+        # sigma times the noise and its latent format scales the result by 3.
+        for seed in (7, 41):
+            results = run(seed, 1.0, True, earlier)
+            noise = torch.randn(samples.shape, generator=torch.Generator().manual_seed(seed))
             for name in ("output", "denoised_output"):
-                seen = results[name]
-                assert ("sampling_noise_seed" in seen) == bool(earlier)
-                assert seen.get("sampling_noise_seed") == earlier.get("sampling_noise_seed")
+                torch.testing.assert_close(results[name]["samples"], (samples + noise) * 3)
+                assert results[name]["sampling_noise_seed"] == seed
+        # Without noise, or with a sigma of 0 that scales it away, no seed reaches the latent,
+        # and the latent stays marked, or unmarked, as it came.
+        for sigma, add_noise in ((1.0, False), (0.0, True)):
+            first, second = (run(seed, sigma, add_noise, earlier) for seed in (7, 41))
+            for name in ("output", "denoised_output"):
+                assert torch.equal(first[name]["samples"], second[name]["samples"])
+                for seen in (first[name], second[name]):
+                    assert ("sampling_noise_seed" in seen) == bool(earlier)
+                    assert seen.get("sampling_noise_seed") == earlier.get("sampling_noise_seed")
 
 
 @pytest.mark.parametrize(

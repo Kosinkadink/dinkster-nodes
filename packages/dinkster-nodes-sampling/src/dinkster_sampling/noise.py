@@ -68,15 +68,21 @@ class _EmptyNoise:
         return to_public(sample.prepare_empty_noise(to_runtime(samples)), samples)
 
 
-def record_noise_seed(latent: dict[str, object], seed: object, *, stepped: bool) -> None:
+def adds_noise(noise: object) -> bool:
+    """Say whether a noise source gives a sampler noise to add: all but the disabled one do."""
+    return not isinstance(noise, _EmptyNoise)
+
+
+def record_noise_seed(latent: dict[str, object], seed: object, *, applied: bool) -> None:
     """Mark a sampled latent with the noise seed its sampling ran with.
 
     Decoders that draw noise read the mark, so decoding a sampled latent repeats with its
     sampling. Anything but an integer of the seed range means the seed is not known, and the
     mark is removed: one copied from the sampling's input belongs to an earlier sampling.
-    A sampling that ran no step leaves the latent as its input had it, marked or not.
+    A sampling that did not apply its seed, because it ran no step and added no noise, leaves
+    the latent as its input had it, marked or not.
     """
-    if not stepped:
+    if not applied:
         return
     if type(seed) is int and 0 <= seed <= _MAX_SEED:
         latent["sampling_noise_seed"] = seed
