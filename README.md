@@ -11,7 +11,8 @@ The `dinkster-api` URL in the same table is for upstream proposal provenance.
 
 ## Development
 
-Install uv, then run:
+Install uv, then run the checks and tests on standard GIL Python 3.14
+(selected by `.python-version`):
 
 ```sh
 uv sync --locked --all-packages
@@ -37,7 +38,8 @@ use their claimed visibility mask and a non-CPU accelerator setting.
 
 Hosted pull-request and main checks use the same locked workspace. Root and
 package tests each run in two disjoint file shards. Shader tests use the CPU
-software renderer.
+software renderer. Testing on Python 3.14 does not raise package Python minimums
+or change the published runtime pins.
 
 ## Native MiniMax worker
 

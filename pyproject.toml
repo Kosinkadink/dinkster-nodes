@@ -69,7 +69,7 @@ testpaths = ["tests"]
 pythonpath = [".", "tests/first_party_runtime"]
 
 [tool.pyright]
-pythonVersion = "3.12"
+pythonVersion = "3.14"
 venvPath = "."
 venv = ".venv"
 include = ["packages", "scripts", "tests"]
