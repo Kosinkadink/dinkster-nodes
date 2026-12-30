@@ -1003,7 +1003,7 @@ def test_upload_submit_poll_preview_and_verified_vault_round_trip(
                 },
                 "routing": {"mode": "pooled"},
                 "resultDelivery": "client",
-                "waitSeconds": 30,
+                "waitSeconds": 0,
             }
             output = result["image"]
             assert isinstance(output, AssetRef)
@@ -1682,7 +1682,7 @@ def test_rotated_structured_credentials_stop_network_activity(
                     )
                     await asyncio.wait_for(reached.wait(), 2)
                     task.cancel()
-                    with pytest.raises(asyncio.CancelledError):
+                    with pytest.raises(GatewayError, match="cancellation is unconfirmed"):
                         await task
                 else:
                     with pytest.raises(GatewayError, match="not a bearer token") as error:
@@ -1897,6 +1897,58 @@ def test_execution_context_cancellation_deletes_the_remote_job(
             with pytest.raises(RuntimeError, match="cancelled by the client"):
                 await task
             await asyncio.wait_for(gateway.cancelled.wait(), 1)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("state", ["cancelled", "completed"])
+def test_cancellation_before_submission_response_deletes_the_accepted_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    async def scenario() -> None:
+        accepted, deliver = asyncio.Event(), asyncio.Event()
+        deleting, settle = asyncio.Event(), asyncio.Event()
+
+        class DelayedGateway(FakeGateway):
+            deletes = 0
+
+            async def _submit(self, request: web.Request) -> web.Response:
+                response = await super()._submit(request)
+                accepted.set()
+                await deliver.wait()
+                return response
+
+            async def _cancel(self, request: web.Request) -> web.Response:
+                self.deletes += 1
+                deleting.set()
+                await settle.wait()
+                await super()._cancel(request)
+                return web.json_response({"jobId": request.match_info["job_id"], "state": state})
+
+        async with DelayedGateway() as gateway:
+            gateway.run_forever = True
+            runtime = await asyncio.to_thread(
+                RemoteRuntime, config(gateway.base_url, tmp_path / "catalog.json")
+            )
+            monkeypatch.setenv("DINKSTER_ASSET_VAULT", str(tmp_path / "vault"))
+            task = asyncio.create_task(
+                runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "cancel before receipt"})
+            )
+            await asyncio.wait_for(accepted.wait(), 1)
+            task.cancel()
+            deliver.set()
+            await asyncio.wait_for(deleting.wait(), 1)
+            task.cancel()
+            settle.set()
+            if state == "cancelled":
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(GatewayError, match="cancellation is unconfirmed"):
+                    await task
+            assert gateway.cancelled.is_set()
+            assert gateway.deletes == 1
+            assert len(gateway.submissions) == 1
 
     asyncio.run(scenario())
 

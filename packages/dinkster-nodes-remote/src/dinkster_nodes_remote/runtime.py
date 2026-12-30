@@ -993,14 +993,28 @@ class RemoteRuntime:
     async def _cancel_job(
         self, client: httpx.AsyncClient, token: Callable[[], str], job_id: str
     ) -> None:
-        with contextlib.suppress(Exception):
+        try:
             if self._partner_operation() is not None:
-                await self._partner_call("cancel", {"jobId": job_id})
-                return
-            await client.delete(
-                f"{self.config.gateway_base}/v1/jobs/{job_id}",
-                headers={"Authorization": f"Bearer {token()}"},
-            )
+                result, _ = await self._partner_call("cancel", {"jobId": job_id})
+            else:
+                response = await client.delete(
+                    f"{self.config.gateway_base}/v1/jobs/{job_id}",
+                    headers={"Authorization": f"Bearer {token()}"},
+                )
+                if response.status_code != 200:
+                    raise _gateway_error(response)
+                result = _json(response, "job cancellation response")
+            job = result.get("job", result)
+            if not _is_string_mapping(job) or job.get("state") != "cancelled":
+                raise RuntimeError("The remote job has not confirmed cancellation")
+        except Exception as exc:
+            raise GatewayError(
+                "cancellation_unconfirmed",
+                "gateway",
+                False,
+                "Remote cancellation is unconfirmed; accepted work may still complete and charge.",
+                job_id=job_id,
+            ) from exc
 
     async def invoke(
         self,
@@ -1043,6 +1057,7 @@ class RemoteRuntime:
             )
         invocation_key = str(uuid.uuid4())
         job_id: str | None = None
+        submitting: asyncio.Task[httpx.Response] | None = None
         is_video = self._is_video(remote.schema)
         poll_interval = (
             self.config.video_poll_interval if is_video else self.config.image_poll_interval
@@ -1059,7 +1074,7 @@ class RemoteRuntime:
                     "inputs": prepared,
                     "routing": {"mode": "pooled"},
                     "resultDelivery": "client",
-                    "waitSeconds": 0 if is_video else 30,
+                    "waitSeconds": 0,
                 }
                 headers = {
                     "Idempotency-Key": invocation_key,
@@ -1075,15 +1090,25 @@ class RemoteRuntime:
                 }
                 continuations = 0
                 project_id: object = None
-                response = await self._request(
-                    client,
-                    "POST",
-                    f"{self.config.gateway_base}/v1/jobs",
-                    token,
-                    json_body=submission,
-                    extra_headers=headers,
-                    accepted=(200, 202),
+                submitting = asyncio.create_task(
+                    self._request(
+                        client,
+                        "POST",
+                        f"{self.config.gateway_base}/v1/jobs",
+                        token,
+                        json_body=submission,
+                        extra_headers=headers,
+                        accepted=(200, 202),
+                    )
                 )
+                cancelled = False
+                while not submitting.done():
+                    try:
+                        await asyncio.shield(submitting)
+                    except asyncio.CancelledError:
+                        # Keep the original request until it identifies any admitted job.
+                        cancelled = True
+                response = submitting.result()
                 document = _json(response, "job submission response")
                 raw_job = document.get("job", document)
                 if not _is_string_mapping(raw_job):
@@ -1108,6 +1133,8 @@ class RemoteRuntime:
                             "Remote response changed the original job or project.",
                             job_id=job_id,
                         )
+                    if cancelled:
+                        raise asyncio.CancelledError
                     _ensure_running()
                     previous_progress = await self._forward_status(
                         client, job, previous_progress, seen_previews
@@ -1207,8 +1234,18 @@ class RemoteRuntime:
             except (asyncio.CancelledError, RemoteCancelled):
                 if job_id is not None:
                     task = asyncio.create_task(self._cancel_job(client, token, job_id))
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await asyncio.shield(task)
+                    while not task.done():
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await asyncio.shield(task)
+                    task.result()
+                elif submitting is not None:
+                    raise GatewayError(
+                        "cancellation_unconfirmed",
+                        "gateway",
+                        False,
+                        "Remote submission has no cancellation receipt; "
+                        "accepted work may still charge.",
+                    ) from None
                 raise
 
 
