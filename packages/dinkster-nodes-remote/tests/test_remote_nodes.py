@@ -1901,9 +1901,12 @@ def test_execution_context_cancellation_deletes_the_remote_job(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("state", ["cancelled", "completed"])
+@pytest.mark.parametrize(
+    "state,receipt_job_id",
+    [("cancelled", "original"), ("completed", "original"), ("cancelled", "unrelated")],
+)
 def test_cancellation_before_submission_response_deletes_the_accepted_job(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, receipt_job_id: str
 ) -> None:
     async def scenario() -> None:
         accepted, deliver = asyncio.Event(), asyncio.Event()
@@ -1923,7 +1926,10 @@ def test_cancellation_before_submission_response_deletes_the_accepted_job(
                 deleting.set()
                 await settle.wait()
                 await super()._cancel(request)
-                return web.json_response({"jobId": request.match_info["job_id"], "state": state})
+                identifier = (
+                    request.match_info["job_id"] if receipt_job_id == "original" else receipt_job_id
+                )
+                return web.json_response({"jobId": identifier, "state": state})
 
         async with DelayedGateway() as gateway:
             gateway.run_forever = True
@@ -1940,7 +1946,7 @@ def test_cancellation_before_submission_response_deletes_the_accepted_job(
             await asyncio.wait_for(deleting.wait(), 1)
             task.cancel()
             settle.set()
-            if state == "cancelled":
+            if state == "cancelled" and receipt_job_id == "original":
                 with pytest.raises(asyncio.CancelledError):
                     await task
             else:

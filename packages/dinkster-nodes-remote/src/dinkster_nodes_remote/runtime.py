@@ -1005,7 +1005,11 @@ class RemoteRuntime:
                     raise _gateway_error(response)
                 result = _json(response, "job cancellation response")
             job = result.get("job", result)
-            if not _is_string_mapping(job) or job.get("state") != "cancelled":
+            if (
+                not _is_string_mapping(job)
+                or job.get("jobId") != job_id
+                or job.get("state") != "cancelled"
+            ):
                 raise RuntimeError("The remote job has not confirmed cancellation")
         except Exception as exc:
             raise GatewayError(
