@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-nodes-remote"
-version = "0.0.25"
+version = "0.0.27"
 description = "Dinkster catalog-driven remote node client pack"
 requires-python = ">=3.12"
 dependencies = [
@@ -17,5 +17,4 @@ build-backend = "hatchling.build"
 packages = ["src/dinkster_nodes_remote"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"dinkster-pack.toml" = "dinkster_nodes_remote_pack/dinkster-pack.toml"
-"src/dinkster_nodes_remote" = "dinkster_nodes_remote_pack/dinkster_nodes_remote"
+"dinkster-pack.toml" = "dinkster_nodes_remote/dinkster-pack.toml"

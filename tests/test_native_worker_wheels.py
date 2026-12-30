@@ -11,6 +11,41 @@ from packaging.requirements import Requirement
 from scripts.build_native_worker import build, managed_source
 
 
+def test_remote_pip_wheel_supports_installed_discovery(tmp_path: Path) -> None:
+    from dinkster_workers.pack_wheel import validate_pack_wheel
+
+    subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(tmp_path), "packages/dinkster-nodes-remote"],
+        check=True,
+    )
+    wheel = next(tmp_path.glob("*.whl"))
+    installed = tmp_path / "installed"
+    with ZipFile(wheel) as archive:
+        validate_pack_wheel(archive)
+        archive.extractall(installed)
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+from dinkster_workers.pack_wheel import installed_pack_manifests
+[(distribution, manifest)] = installed_pack_manifests(root)
+assert distribution.metadata['Name'] == 'dinkster-nodes-remote'
+import dinkster_nodes_remote
+assert manifest.parent == Path(dinkster_nodes_remote.__file__).parent
+assert manifest.is_relative_to(root)
+""",
+            str(installed),
+        ],
+        check=True,
+    )
+
+
 def test_installed_packs_charge_shared_native_pages_once(tmp_path: Path) -> None:
     from dinkster_workers import load_manifest
     from dinkster_workers.pack_wheel import build_pack_archive, wheel_filename
