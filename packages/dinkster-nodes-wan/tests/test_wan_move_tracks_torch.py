@@ -3,6 +3,7 @@
 import pytest
 import torch
 from dinkster_api.v1 import Point, Points
+from dinkster_wan.wan_move_conditioning import WanMoveTrackToVideo
 from dinkster_wan.wan_move_tracks import GenerateTracks, WanMoveConcatTrack, WanMoveTracksFromCoords
 
 
@@ -76,3 +77,35 @@ def test_generate_tracks_timing_and_bezier(interpolation, midpoint) -> None:
     assert path.frames[1] == (Point(midpoint, 0),)
     bezier = GenerateTracks.execute(**arguments, bezier=True, mid_x=1.0, mid_y=0.5)["points"]
     assert bezier.frames[1] == (Point(75, 50),)
+
+
+def test_track_conditioning_repeats_whatever_the_global_stream_holds() -> None:
+    class Vae:
+        def encode(self, pixels: torch.Tensor) -> torch.Tensor:
+            frames = (pixels.shape[0] - 1) // 4 + 1
+            return torch.arange(16.0 * frames * 6 * 10).reshape(1, 16, frames, 6, 10)
+
+    # Six tracks start in cells of their own and meet in one cell, where the last one written stays.
+    frames = tuple(
+        tuple(Point(8 * track + 4, 12) if frame == 0 else Point(44, 28) for track in range(6))
+        for frame in range(9)
+    )
+    results = []
+    for global_seed in range(8):
+        torch.manual_seed(global_seed)
+        before = torch.get_rng_state()
+        result = WanMoveTrackToVideo.execute(
+            positive=[["positive", {}]],
+            negative=[["negative", {}]],
+            vae=Vae(),
+            width=80,
+            height=48,
+            length=9,
+            batch_size=1,
+            strength=1.0,
+            tracks=Points(80, 48, frames),
+            start_image=torch.full((1, 48, 80, 3), 0.5),
+        )
+        assert torch.equal(torch.get_rng_state(), before)
+        results.append(result["positive"][0][1]["concat_latent_image"])
+    assert all(torch.equal(results[0], other) for other in results[1:])

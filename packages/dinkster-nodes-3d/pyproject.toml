@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-3d"
-version = "0.0.17"
+version = "0.0.18"
 description = "ComfyUI-origin 3d nodes"
 requires-python = ">=3.12"
 dependencies = [

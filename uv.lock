@@ -908,7 +908,7 @@ provides-extras = ["collab", "default", "inference", "supervisor"]
 
 [[package]]
 name = "dinkster-3d"
-version = "0.0.17"
+version = "0.0.18"
 source = { editable = "packages/dinkster-nodes-3d" }
 dependencies = [
     { name = "dinkster-api" },
@@ -1996,7 +1996,7 @@ requires-dist = [
 
 [[package]]
 name = "dinkster-wan"
-version = "0.0.29"
+version = "0.0.30"
 source = { editable = "packages/dinkster-nodes-wan" }
 dependencies = [
     { name = "dinkster-api" },

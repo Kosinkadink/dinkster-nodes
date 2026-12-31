@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
+import zlib
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
@@ -47,8 +48,32 @@ def _gather(input_value: Any, dim: int, index: Any) -> Any:
     return torch.gather(input_value, dim, index)
 
 
+def _call_generator(extra_options: Mapping[str, Any]) -> Any:
+    """A generator for one attention call: the same for the same sampling seed, step and block.
+
+    Sampling gives model calls the seed of their sampling call beside its sigmas. Without one,
+    as outside sampling, the seed is 0. Draws are made on CPU so they do not depend on the device.
+    """
+    torch = importlib.import_module("torch")
+    sigmas = extra_options.get("sigmas")
+    place = (
+        extra_options.get("block"),
+        extra_options.get("block_index"),
+        None if sigmas is None else float(sigmas[0]),
+    )
+    seed = int(extra_options.get("sample_seed") or 0) + zlib.crc32(repr(place).encode())
+    return torch.Generator().manual_seed(seed % (1 << 64))
+
+
 def bipartite_soft_matching_random2d(
-    metric: Any, width: int, height: int, stride_x: int, stride_y: int, remove: int, no_rand: bool
+    metric: Any,
+    width: int,
+    height: int,
+    stride_x: int,
+    stride_y: int,
+    remove: int,
+    no_rand: bool,
+    generator: Any,
 ) -> tuple[Callable[[Any, str], Any], Callable[[Any], Any]]:
     """Build the random two-dimensional token merge and inverse callbacks."""
     torch = importlib.import_module("torch")
@@ -67,8 +92,8 @@ def bipartite_soft_matching_random2d(
             random_index = torch.randint(
                 stride_y * stride_x,
                 size=(height_regions, width_regions, 1),
-                device=metric.device,
-            )
+                generator=generator,
+            ).to(metric.device)
         index_view = torch.zeros(
             height_regions,
             width_regions,
@@ -165,7 +190,7 @@ def bipartite_soft_matching_random2d(
 
 
 def _tome_functions(
-    value: Any, ratio: float, original_shape: Any
+    value: Any, ratio: float, original_shape: Any, generator: Any
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
     _, _, original_height, original_width = cast(tuple[int, int, int, int], original_shape)
     original_tokens = original_height * original_width
@@ -174,7 +199,7 @@ def _tome_functions(
         width = int(math.ceil(original_width / downsample))
         height = int(math.ceil(original_height / downsample))
         return bipartite_soft_matching_random2d(
-            value, width, height, 2, 2, int(value.shape[1] * ratio), False
+            value, width, height, 2, 2, int(value.shape[1] * ratio), False, generator
         )
     return _nothing, _nothing
 
@@ -209,7 +234,9 @@ class TomePatchModel(Node):
             query: Any, key: Any, value: Any, extra_options: Mapping[str, Any]
         ) -> tuple[Any, Any, Any]:
             nonlocal unmerge
-            merge, unmerge = _tome_functions(query, ratio, extra_options["original_shape"])
+            merge, unmerge = _tome_functions(
+                query, ratio, extra_options["original_shape"], _call_generator(extra_options)
+            )
             return merge(query), key, value
 
         def tome_output(value: Any, extra_options: Mapping[str, Any]) -> Any:
@@ -223,13 +250,13 @@ class TomePatchModel(Node):
         return cls.outputs(MODEL=patched)
 
 
-def _random_divisor(value: int, minimum: int, maximum_options: int = 1) -> int:
+def _random_divisor(value: int, minimum: int, maximum_options: int, generator: Any) -> int:
     torch = importlib.import_module("torch")
     minimum = min(minimum, value)
     divisors = [candidate for candidate in range(minimum, value + 1) if value % candidate == 0]
     options = [value // candidate for candidate in divisors[:maximum_options]]
     if len(options) - 1 > 0:
-        index = torch.randint(low=0, high=len(options) - 1, size=(1,)).item()
+        index = torch.randint(low=0, high=len(options) - 1, size=(1,), generator=generator).item()
     else:
         index = 0
     return options[index]
@@ -307,8 +334,9 @@ class HyperTile(Node):
                 round(math.sqrt(tokens / aspect_ratio)),
             )
             factor = 2 ** apply_to.index(model_channels) if scale_depth else 1
-            tiles_height = _random_divisor(height, latent_tile_size * factor, swap_size)
-            tiles_width = _random_divisor(width, latent_tile_size * factor, swap_size)
+            generator = _call_generator(extra_options)
+            tiles_height = _random_divisor(height, latent_tile_size * factor, swap_size, generator)
+            tiles_width = _random_divisor(width, latent_tile_size * factor, swap_size, generator)
             if tiles_height * tiles_width > 1:
                 batch, _, channels = query.shape
                 query = (
