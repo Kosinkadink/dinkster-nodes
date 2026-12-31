@@ -152,7 +152,9 @@ class ImageAddNoise(Node):
     def execute(cls, *, image: Any, seed: int, strength: float) -> Mapping[str, object]:
         torch = importlib.import_module("torch")
         image = materialize_image(image)
-        generator = torch.manual_seed(seed)
+        # A generator of its own yields the values the seeded global stream did
+        # and leaves that stream alone.
+        generator = torch.Generator(device="cpu").manual_seed(seed)
         output = torch.clip(
             image
             + strength * torch.randn(image.size(), generator=generator, device="cpu").to(image),
