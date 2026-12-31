@@ -152,6 +152,38 @@ def apply_model_preferences(
     prefer = getattr(model, "with_execution_preferences", None)
     if prefer is not None:
         return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
+    if strategy == "ring_fp8":
+        raise ValueError("Python Ring requires uncompressed transfer. Select BF16 instead of FP8.")
+    if strategy in ("ring", "sequence"):
+        mode = "ring" if strategy == "ring" else "ulysses"
+        if attention is not None:
+            raise ValueError(f"Select default attention for Python {mode}.")
+        devices = _model_management().get_all_torch_devices()
+        limit = len(devices) if max_gpus is None else min(max_gpus, len(devices))
+        if limit < 2 or model.load_device not in devices:
+            raise ValueError(f"Python {mode} requires a GPU model and at least two enabled GPUs.")
+        diffusion = model.get_model_object("diffusion_model")
+        h3 = importlib.import_module("dinkster_inference.ldm.minimax.model")
+        flux = importlib.import_module("dinkster_inference.ldm.flux.model")
+        if isinstance(diffusion, h3.MiniMaxH3Model):
+            family = "minimax"
+        elif isinstance(diffusion, flux.Flux) and not diffusion.params.global_modulation:
+            family = "flux"
+        else:
+            raise ValueError(f"Python {mode} does not support {type(diffusion).__name__}.")
+        try:
+            adapter = importlib.import_module(f"dinkster_inference.ldm.{family}.sequence_split")
+        except ModuleNotFoundError as error:
+            raise RuntimeError(f"Python {mode} needs dinkster-inference >= 0.1.22.") from error
+        multigpu = importlib.import_module("dinkster_inference.multigpu")
+        model = multigpu.create_multigpu_deepclones(model, limit, reuse_loaded=True)
+        if len(model.get_additional_models_with_key("multigpu")) >= limit:
+            raise ValueError("Existing GPU copies exceed the limit. Use the original model.")
+        partial = None
+        if mode == "ring":
+            exchange = importlib.import_module("dinkster_inference.ldm.modules.sequence_exchange")
+            partial = exchange.flash_part
+        return adapter.split_sequence(model, mode, partial=partial)[0]
     if attention is not None:
         initialize_inference_process()
         module = importlib.import_module("dinkster_inference.ldm.modules.attention")
@@ -229,8 +261,9 @@ class ExecutionPreferences(Node):
                     tooltip=(
                         "Automatic uses active windows first, then splits positive and negative "
                         "predictions when CFG needs both. Ulysses splits attention heads. "
-                        "Ring attention passes keys and values between GPUs. Both require a full "
-                        "clip without controls on the Rust MiniMax backend."
+                        "Ring attention passes keys and values between GPUs. On Python, both "
+                        "require at least two GPUs, MiniMax H3 or compatible Flux, and default "
+                        "attention. Rust MiniMax requires a full clip without controls."
                     ),
                 ),
                 Input(
