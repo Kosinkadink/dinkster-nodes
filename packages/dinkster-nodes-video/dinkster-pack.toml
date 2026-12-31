@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-video"
-version = "0.0.30"
+version = "0.0.31"
 engine = ">=0.0.23.dev1857,!=0.0.23,<0.1"
 publisher = "dinkster"
 namespaces = ["dinkster.video"]
@@ -15,7 +15,7 @@ host = "dinkster-pack-host/1"
 api = "dinkster-api/v1"
 
 [pack.dependencies]
-dinkster-image = ">=0.0.45,<1"
+dinkster-image = ">=0.0.46,<1"
 dinkster-utilities = ">=0.0.27,<1"
 
 [pack.entry]

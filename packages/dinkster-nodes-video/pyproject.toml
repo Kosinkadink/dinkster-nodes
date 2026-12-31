@@ -1,6 +1,6 @@
 [project]
 name = "dinkster-video"
-version = "0.0.30"
+version = "0.0.31"
 description = "Dinkster video input, editing, interpolation and output nodes"
 requires-python = ">=3.12"
 dependencies = [
@@ -11,7 +11,7 @@ dependencies = [
     "torch",
     "torchvision",
     "dinkster-inference",
-    "dinkster-image>=0.0.45,<1",
+    "dinkster-image>=0.0.46,<1",
     "dinkster-utilities>=0.0.27,<1",
 ]
 

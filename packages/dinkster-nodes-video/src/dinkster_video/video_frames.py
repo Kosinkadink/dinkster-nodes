@@ -12,6 +12,7 @@ from dinkster_api.v1 import (
     IMAGE_TYPE,
     LATENT_TYPE,
     VAE_TYPE,
+    AssetRef,
     Choice,
     ComboWidget,
     CustomWidgetDescriptor,
@@ -146,7 +147,30 @@ def warn_estimated_timing(facts: Mapping[str, object]) -> None:
         )
 
 
-def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
+FRAME_FIELDS = (
+    "start_frame",
+    "frame_count",
+    "pick",
+    "pick.nth",
+    "pick.count",
+    "pick.seed",
+    "fps",
+    "width",
+    "height",
+    "fit_to",
+    "fit_to.size_multiple",
+    "fit_to.frame_step",
+    "fit_to.frame_extra",
+)
+FRAME_PARAMS: dict[str, Any] = {"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}}
+
+
+def window_rows(
+    source: str, *, cut_frames: Formula | None = None
+) -> tuple[Section | Input | Choice, ...]:
+    edited = cut_frames is not None
+    count = f"({cut_frames.text})" if cut_frames else f"frames({source})"
+    defer_size = f"linked({source})" + (" or (known(crop) and crop == 'on')" if edited else "")
     multiple = (
         "fit_to.size_multiple if fit_to == 'custom' else "
         + "".join(
@@ -182,7 +206,7 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                     label="frame count",
                     automatic_fallback_safe=True,
                     automatic=Formula(
-                        f"ceil(max(0, ceil(frames({source}) * "
+                        f"ceil(max(0, ceil({count} * "
                         f"(fps if fps > 0 else fps({source})) / fps({source})) - start_frame) / "
                         "(pick.nth if pick == 'every-nth' else 1))"
                     ),
@@ -232,7 +256,7 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                         default=0,
                         # Saved files omit a source-sized side. A wire has no file
                         # facts at admission, so its omitted side already used zero.
-                        automatic=Formula(f"0 if linked({source}) else {side}({source})"),
+                        automatic=Formula(f"0 if {defer_size} else {side}({source})"),
                         automatic_fallback_safe=True,
                         widget=NumberWidget(
                             min=0,
@@ -240,7 +264,10 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
                             step=1,
                             special={0: "auto"},
                             chain=NumberChain(("width", "height"), "follow_picture"),
-                            auto_value=Formula(fitted),
+                            auto_value=Formula(
+                                ("0 if known(crop) and crop == 'on' else " if edited else "")
+                                + fitted
+                            ),
                         ),
                     )
                     for side, fitted in (("width", fitted_width), ("height", fitted_height))
@@ -254,51 +281,27 @@ def window_rows(source: str) -> tuple[Section | Input | Editor | Choice, ...]:
             default="lanczos",
             widget=ComboWidget((*RESIZE_METHODS, "bicubic (ffmpeg)")),
             disabled=Formula(
-                f"width({source}) > 0 and height({source}) > 0 and "
+                ("not (known(crop) and crop == 'on') and " if edited else "")
+                + f"width({source}) > 0 and height({source}) > 0 and "
                 f"width({source}) == {fitted_width} and "
                 f"height({source}) == {fitted_height}"
             ),
             disabled_reason="The picture size is unchanged.",
         ),
-        Editor(
-            "picture",
-            CustomWidgetDescriptor(
-                "VIDEO_FRAMES",
-                params={"fit_rules": {name: list(rule) for name, rule in FIT_RULES.items()}},
-                reads={
-                    "video": source,
-                    **{
-                        name: name
-                        for name in (
-                            "start_frame",
-                            "frame_count",
-                            "pick",
-                            "pick.nth",
-                            "pick.count",
-                            "pick.seed",
-                            "fps",
-                            "width",
-                            "height",
-                            "fit_to",
-                            "fit_to.size_multiple",
-                            "fit_to.frame_step",
-                            "fit_to.frame_extra",
-                        )
-                    },
-                },
-            ),
-        ),
     )
 
 
 def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
+    count = "cut_frames" if prefix else f"frames({source})"
+    whole_rate = f"fps({source}) if frames == 'off' else " if prefix else ""
+    whole_count = f"{count} if frames == 'off' else " if prefix else ""
     rate = f"({prefix}fps if {prefix}fps > 0 else fps({source}))"
     window = (
         f"(min(available_frames, {prefix}frame_count) "
         f"if {prefix}frame_count > 0 else available_frames)"
     )
     remaining = (
-        f"max(0, ceil(frames({source}) * "
+        f"max(0, ceil({count} * "
         f"({prefix}fps if {prefix}fps > 0 else fps({source})) / fps({source})) "
         f"- {prefix}start_frame)"
     )
@@ -321,14 +324,14 @@ def frame_estimates(source: str, prefix: str = "") -> dict[str, Formula]:
         "available_frames": Formula(remaining),
         "selected_frames": Formula(selected),
         "selected_fps": Formula(
-            f"{rate} if {prefix}pick == 'every-frame' else "
+            f"{whole_rate}{rate} if {prefix}pick == 'every-frame' else "
             f"{rate} / {prefix}pick.nth if {prefix}pick == 'every-nth' "
             f"else {rate} * selected_frames / {window}"
         ),
         "fit_step": Formula(step),
         "fit_extra": Formula(extra),
         "fitted_frame_count": Formula(
-            "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
+            whole_count + "max(0, selected_frames - (selected_frames - fit_extra) % fit_step)"
         ),
     }
 
@@ -355,7 +358,7 @@ def frame_outputs() -> tuple[Choice | Output, ...]:
             "images",
             TypeExpr.concrete(IMAGE_TYPE),
             optional=True,
-            visible=Formula("load_as == 'images'"),
+            visible=Formula("load_as != 'latent'"),
             preserve_precision=False,
         ),
         Output("audio", TypeExpr.concrete(AUDIO_TYPE), optional=True),
@@ -468,9 +471,18 @@ def window_outputs(
     if "video" in requested:
         result["video"] = value
     if want_images or want_latent or "audio" in requested:
-        bound = bind_video_value(
-            value, resolver_from_env(), for_audio_extraction="audio" in requested
+        # An admitted whole file already has its grant. Opening an unrelated
+        # process vault just to rebind that source creates storage on a read.
+        source = value.get("source")
+        resolver = (
+            source.resolver
+            if isinstance(source, AssetRef)
+            and source.resolver is not None
+            and not value["edits"]
+            and "complete_audio" not in value
+            else resolver_from_env()
         )
+        bound = bind_video_value(value, resolver, for_audio_extraction="audio" in requested)
         components = disassemble_video(bound, images=want_images or want_latent, deferred=True)
         if want_latent:
             assert load_as is not None
@@ -507,6 +519,14 @@ class GetVideoFrames(Node):
             body=(
                 Input("video", _VIDEO),
                 *window_rows("video"),
+                Editor(
+                    "picture",
+                    CustomWidgetDescriptor(
+                        "VIDEO_FRAMES",
+                        params=FRAME_PARAMS,
+                        reads={"video": "video", **{name: name for name in FRAME_FIELDS}},
+                    ),
+                ),
                 Output("video", _VIDEO, preview=True),
                 *frame_outputs(),
             ),
