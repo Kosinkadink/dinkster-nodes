@@ -1,9 +1,14 @@
 # dinkster-image
 
-`dinkster-image` supplies Dinkster's deterministic first-party image and mask
-operations. Implementations use channels-last NumPy arrays on CPU and do not
-import a tensor framework. `dinkster.image` values use BHWC layout and
-`dinkster.mask` values use BHW layout.
+Use `dinkster-image` for image and mask workflows in
+[Dinkster](https://github.com/Kosinkadink/Dinkster). Start with Load Image,
+connect its image output to Crop, then send the cropped image to Save Image.
+See [pack installation and updates](../../README.md#find-and-update-packs)
+for released versions. The details below describe this checkout.
+
+The [manifest](dinkster-pack.toml) points to the [node collection](src/dinkster_image/__init__.py).
+Implementations include NumPy and PyTorch paths; see the [Crop tests](tests/test_crop_torch.py).
+`dinkster.image` values use BHWC layout and `dinkster.mask` values use BHW layout.
 
 The pack provides construction, selection, drawing and mask conversion for
 `REGION`: areas grouped by frame, each with a box and optional label, score,
@@ -11,9 +16,7 @@ soft or packed mask, and stable tracking id. The value classes and byte codec
 live in `dinkster-values`. The pack also provides `dinkster.pose`, an immutable
 per-frame keypoint and skeleton value whose nodes import and export
 OpenPose/controlnet_aux JSON and render human or AP10K animal control images.
-Image and mask array
-codecs remain owned by `dinkster-nodes-media-io` and compose
-through their registered type ids.
+The pack calls the engine's `register_media_types` for image and mask codecs.
 
 The pack provides image and mask I/O, resizing, batch editing, composition,
 filtering, color conversion, stitching and overlapping tiles. Mask operations

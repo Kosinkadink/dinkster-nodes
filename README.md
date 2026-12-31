@@ -1,6 +1,48 @@
 # dinkster-nodes
 
-First-party Dinkster node packs and their shared helper library. The development
+This repository contains [Dinkster](https://github.com/Kosinkadink/Dinkster)'s
+first-party node packs and their [shared helpers](packages/dinkster-pack-helpers/).
+To run workflows, start with [Dinkster setup](https://github.com/Kosinkadink/Dinkster/blob/main/docs/install.md#install-from-pip).
+Setup obtains compatible default packs and dependency locks from the registry.
+You do not need this checkout. Code on `main` can be ahead of published packs.
+
+## Find and update packs
+
+In the environment where you installed the Dinkster CLI, search the official
+registry by pack name or node type. For example, the [Image](packages/dinkster-nodes-image/)
+directory is named `dinkster-nodes-image`, but its registry name is `dinkster-image`:
+
+```sh
+dinkster pack --registry https://registry.dinkster.org search dinkster-image
+```
+
+For an active managed installation, replace `ROOT` with the environment root
+and `VERSION` with a published version. Use `install` for an addition or exact
+replacement, or `update` for an installed registry pack. Review the proposed
+snapshot before confirming. These operations keep the engine and base fixed.
+
+```sh
+dinkster pack --root ROOT --registry https://registry.dinkster.org install dinkster-image@VERSION
+dinkster pack --root ROOT update dinkster-image
+```
+
+For a channel update, review `dinkster update --plan` before `dinkster update`.
+See [registry selection and compatibility](https://github.com/Kosinkadink/Dinkster/blob/main/docs/install.md#prepare-compatible-registry-pack-sources)
+for the difference between a pack update and a runtime update.
+
+## Write a node
+
+For an independent pack, start with the [pack template](https://github.com/Kosinkadink/dinkster-pack-template)
+and [authoring guide](https://github.com/Kosinkadink/Dinkster/blob/main/docs/pack-authoring.md).
+For a first-party change, find the pack in [packages](packages/). Follow
+`[pack.entry] nodes` in its `dinkster-pack.toml` to the node collection, add
+the class there, update the English locale and add tests under that pack's
+`tests/`. See [contributor conventions](AGENTS.md) for shared declarations,
+type registration, GPU scheduling and version requirements.
+
+## Development
+
+Use Python 3.12+ and [uv](https://docs.astral.sh/uv/). The development
 lock installs matching engine, API and supervisor release wheels. The engine's
 `dinkster[inference]` extra selects the inference version for CI. When updating
 the development URLs, run `uv lock` and commit the result. Package-only test
@@ -9,9 +51,7 @@ to the SHA256 identity of one indexed engine manifest. That manifest pins the
 admission artifacts, including each variant's inference, Kitchen and AIMDO wheels.
 The `dinkster-api` URL in the same table is for upstream proposal provenance.
 
-## Development
-
-Install uv, then run:
+From the repository root on Linux:
 
 ```sh
 uv sync --locked --all-packages
@@ -91,7 +131,7 @@ changed providers and consumers connected to it, in provider-first order. Omit
 `pack` to see all groups. Use `validation` for preparation, never for submission:
 it includes reverse consumers and their providers. Shared helper, tooling, engine
 or dependency changes require broad validation. Matching project and editable
-lock version bumps alone do not. The snapshot workflow still selects all 36
+lock version bumps alone do not. The snapshot workflow still selects all
 defaults and the helper independently of this push plan.
 
 For read-only candidate checks, use a clean checkout and a new output directory:

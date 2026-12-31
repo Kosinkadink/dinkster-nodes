@@ -1,6 +1,14 @@
 # dinkster-nodes-remote
 
-Default-installed client pack for catalog-driven remote nodes. It loads the
+This [Dinkster](https://github.com/Kosinkadink/Dinkster) client pack discovers
+remote nodes. [Installing or updating the pack](../../README.md#find-and-update-packs)
+does not grant service access. An empty catalog can leave the pack installed
+with no visible nodes. Check the selected service environment and sign-in
+before reinstalling. Running a remote node can send input assets to the gateway.
+
+The [manifest](dinkster-pack.toml) and [client tests](tests/test_remote_nodes.py)
+describe this checkout. Available operations depend on the installed engine,
+pack and service. The client loads the
 current `NodeSchema` catalog, exposes valid `dinkster.remote.*` nodes, uploads
 asset inputs, submits authenticated jobs, forwards progress and previews, and
 verifies downloaded output digests before adding them to Dinkster's asset vault.
@@ -35,7 +43,8 @@ recovery. QA invocation errors explicitly name QA services.
 The equivalent environment variables are `DINKSTER_REMOTE_CATALOG_BASE`,
 `DINKSTER_REMOTE_GATEWAY_BASE`, `DINKSTER_REMOTE_AUTH_TOKEN_FILE`, and
 `DINKSTER_REMOTE_CATALOG_POLL_INTERVAL`. The gateway base defaults to the catalog
-base. No network request is made when the catalog base is unset. Job polling
+base. The engine uses the selected services when no override is set. Pass
+`--remote-catalog-base ""` to disable discovery explicitly. Job polling
 defaults to one second for image nodes and five seconds for
 video nodes; `DINKSTER_REMOTE_IMAGE_POLL_INTERVAL` and
 `DINKSTER_REMOTE_VIDEO_POLL_INTERVAL` override those intervals. The bearer token
