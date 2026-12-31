@@ -1,6 +1,6 @@
 [pack]
 name = "dinkster-image"
-version = "0.0.46"
+version = "0.0.47"
 engine = ">=0.0.23.dev1847,!=0.0.23,<0.1"
 publisher = "dinkster"
 requires = [

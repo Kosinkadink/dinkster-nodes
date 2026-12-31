@@ -12,11 +12,14 @@ from typing import Any
 import pytest
 import torch
 from dinkster_api.v1 import (
+    UPSCALE_MODEL_TYPE,
     AssetError,
     AssetRef,
     LocalAssetRef,
+    TypeRegistry,
 )
 from dinkster_assets import MountDef, MountTable
+from dinkster_upscale import register_types
 from dinkster_upscale.upscale_model_loader import UpscaleModelLoader
 from safetensors.torch import save_file
 from spandrel import (
@@ -54,6 +57,10 @@ def check_model(model: Any) -> None:
     assert model.patcher.model is model.model
     assert not model.model.training
     assert model.scale == 2
+    registry = TypeRegistry()
+    register_types(registry)
+    resident = registry.wrap(UPSCALE_MODEL_TYPE, model)
+    assert resident.meta.get("sharedComputeFacts") == {"scale": 2}
     assert model.patcher.load_device.type == "cpu"
     assert model.patcher.offload_device.type == "cpu"
     image = torch.arange(18, dtype=torch.float32).reshape(1, 3, 2, 3) / 64

@@ -295,6 +295,17 @@ class SplitImageChannels(Node):
             NodeSchema(
                 node_type="dinkster.image.split_image_channels",
                 display_name="Split Image Channels",
+                tables={
+                    "shared_compute_v1": {
+                        "scratch": "0",
+                        "outputs": {
+                            "red": "image.pixels * 12",
+                            "green": "image.pixels * 12",
+                            "blue": "image.pixels * 12",
+                            "alpha": "image.pixels * 4",
+                        },
+                    }
+                },
                 category="image/compositing",
                 description="Splits an image into red, green, and blue images and an alpha mask.",
                 search_terms=("grayscale", "extract channels", "RGB channels"),

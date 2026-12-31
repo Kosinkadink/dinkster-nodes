@@ -41,6 +41,17 @@ class ImageUpscaleWithModel(Node):
         schema = NodeSchema(
             node_type="dinkster.upscale.image_upscale_with_model",
             display_name="Upscale Image (using Model)",
+            tables={
+                "shared_compute_v1": {
+                    "scratch": "512 * 512 * 3 * 4 * 384 * upscale_model.scale",
+                    "outputs": {
+                        "IMAGE": (
+                            "image.pixels * max(image.channels, 3) * 4 "
+                            "* upscale_model.scale * upscale_model.scale"
+                        )
+                    },
+                }
+            },
             category="image/upscaling",
             search_terms=(
                 "upscale",

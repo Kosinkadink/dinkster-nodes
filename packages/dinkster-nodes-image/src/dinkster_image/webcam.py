@@ -29,6 +29,12 @@ class WebcamCapture(Node):
         schema = NodeSchema(
             node_type="dinkster.image.webcam_capture",
             display_name="Webcam Capture",
+            tables={
+                "shared_compute_v1": {
+                    "scratch": "0",
+                    "outputs": {"IMAGE": "image.pixels * image.channels * 4"},
+                }
+            },
             category="image",
             search_terms=(
                 "WebcamCapture",

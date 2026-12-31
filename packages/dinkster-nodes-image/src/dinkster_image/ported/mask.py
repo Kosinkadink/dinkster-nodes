@@ -25,6 +25,9 @@ class MaskToImage(Node):
             NodeSchema(
                 "dinkster.image.mask_to_image",
                 display_name="Convert Mask to Image",
+                tables={
+                    "shared_compute_v1": {"scratch": "0", "outputs": {"IMAGE": "mask.pixels * 12"}}
+                },
                 category="image/mask",
                 body=(
                     Input("mask", _MASK, preserve_precision=False),
@@ -48,6 +51,9 @@ class InvertMask(Node):
             NodeSchema(
                 "dinkster.image.invert_mask",
                 display_name="Invert Mask",
+                tables={
+                    "shared_compute_v1": {"scratch": "0", "outputs": {"MASK": "mask.pixels * 4"}}
+                },
                 category="image/mask",
                 body=(
                     Input("mask", _MASK, preserve_precision=False),
