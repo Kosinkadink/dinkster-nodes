@@ -63,7 +63,7 @@ jobs:
       - &uv
         uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -116,7 +116,7 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/feature/node-declaration
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -208,7 +208,7 @@ jobs:
         with:
           # Match the scanner installer; uv 0.14 rejects ROCm's amdclang++ entry point.
           version: "0.12.8"
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -268,7 +268,7 @@ jobs:
           path: .admission-inputs/sources
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -343,7 +343,7 @@ jobs:
           path: admission-sources
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -443,7 +443,7 @@ jobs:
           path: .admission-inputs
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -508,7 +508,7 @@ jobs:
       - &publisher-uv
         uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -625,7 +625,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -669,7 +669,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -743,7 +743,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.12.8"
-          python-version: "3.12"
+          python-version: "3.14"
           activate-environment: true
       - run: uv sync --locked --all-packages
       - *prove
