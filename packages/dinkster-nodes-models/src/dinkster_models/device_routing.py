@@ -28,15 +28,12 @@ from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
+from dinkster_pack_helpers.device_routing import apply_native_preferences, device_hints_enabled
 
 
 def _model_management() -> Any:
     initialize_inference_process()
     return importlib.import_module("dinkster_inference.model_management")
-
-
-def device_hints_enabled() -> bool:
-    return os.environ.get("DINKSTER_DEVICE_HINTS") != "off"
 
 
 def _device_input(choice_id: str) -> Input:
@@ -147,11 +144,12 @@ def apply_model_preferences(
     attention: str | None = None,
     strategy: str | None = None,
 ) -> Any:
+    if getattr(model, "with_execution_preferences", None) is not None:
+        return apply_native_preferences(
+            model, max_gpus=max_gpus, attention=attention, strategy=strategy
+        )
     if not device_hints_enabled():
         return model
-    prefer = getattr(model, "with_execution_preferences", None)
-    if prefer is not None:
-        return prefer(max_gpus=max_gpus, attention=attention, strategy=strategy)
     if strategy == "ring_fp8":
         raise ValueError("Python Ring requires uncompressed transfer. Select BF16 instead of FP8.")
     if strategy in ("ring", "sequence"):

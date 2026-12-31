@@ -43,7 +43,6 @@ from dinkster_inference_wire.conditioning_wire import (
     PayloadBinding,
     make_conditioning_carrier,
 )
-from dinkster_models.device_routing import apply_model_preferences
 from dinkster_pack_helpers.conditioning import single_text_conditioning
 from dinkster_pack_helpers.declaration_types import (
     ASSET,
@@ -56,6 +55,7 @@ from dinkster_pack_helpers.declaration_types import (
     MODEL,
 )
 from dinkster_pack_helpers.declarations import integer_input
+from dinkster_pack_helpers.device_routing import apply_native_preferences
 from dinkster_pack_helpers.model_file_loaders import local_model_revision
 from dinkster_pack_helpers.native_memory import native_pool, planned_device_count
 from dinkster_values import EncodedLatentTensor, EncodedMultiStreamLatent, image_input
@@ -1183,6 +1183,6 @@ class LoadNativeMiniMaxH3(Node):
         if devices not in (1, 2):
             raise ValueError("Expected one or two assigned CUDA devices")
         return cls.outputs(
-            MODEL=apply_model_preferences(_load_model(model), max_gpus=devices),
+            MODEL=apply_native_preferences(_load_model(model), max_gpus=devices),
             CLIP=_load_clip(encoder, tokenizer),
         )

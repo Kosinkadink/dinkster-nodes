@@ -30,6 +30,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
+from dinkster_pack_helpers.advanced_image_encoding import srgb_to_linear as _srgb_to_linear
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
@@ -105,12 +106,6 @@ def _combo(name: str, options: tuple[str, ...], default: str) -> Input:
         default=default,
         widget=ComboWidget(tuple(ComboOption(option) for option in options)),
     )
-
-
-def _srgb_to_linear(value: Any, torch: Any) -> Any:
-    low = value / 12.92
-    high = ((value.clamp(min=0.0) + 0.055) / 1.055) ** 2.4
-    return torch.where(value <= 0.04045, low, high)
 
 
 def _convert_primaries(rgb: Any, matrix: tuple[tuple[float, float, float], ...], torch: Any) -> Any:

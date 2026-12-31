@@ -2,7 +2,7 @@ import importlib
 import logging
 from typing import Any, cast
 
-from dinkster_video.optical_flow import RaftOpticalFlow
+from dinkster_pack_helpers.optical_flow import RaftOpticalFlow
 
 
 def _torch_resize_chw(

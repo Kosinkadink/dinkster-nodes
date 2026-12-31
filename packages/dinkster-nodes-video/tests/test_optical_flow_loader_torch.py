@@ -6,8 +6,9 @@ import torch
 import torch.nn.functional as functional
 from dinkster_api.v1 import AssetRef, initialize_inference_process
 from dinkster_assets import digest_file
+from dinkster_pack_helpers.optical_flow import RaftOpticalFlow
 from dinkster_video.deflicker import VideoDeflicker
-from dinkster_video.optical_flow import OpticalFlowLoader, RaftOpticalFlow
+from dinkster_video.optical_flow import OpticalFlowLoader
 from safetensors.torch import save_file
 from torchvision.models.optical_flow import raft_large
 

@@ -7,13 +7,14 @@ from dinkster_api.v1 import (
     BooleanWidget,
     ComboWidget,
     Input,
+    Node,
     NodeSchema,
     NumberWidget,
     Output,
     Section,
     with_identity_replacement,
 )
-from dinkster_models.context_windows import ContextWindowsManual
+from dinkster_pack_helpers.context_windows import apply_context_windows
 from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOLEAN
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import INT as _INT
@@ -24,7 +25,7 @@ _SCHEDULES = ("standard_static", "standard_uniform", "looped_uniform", "batched"
 _FUSE_METHODS = ("pyramid", "relative", "flat", "overlap-linear")
 
 
-class WanContextWindowsManual(ContextWindowsManual):
+class WanContextWindowsManual(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
@@ -94,10 +95,11 @@ class WanContextWindowsManual(ContextWindowsManual):
         retain_first_frame: bool = False,
         **kwargs: Any,
     ) -> Mapping[str, object]:
-        return super().execute(
+        model = apply_context_windows(
             context_length=max(((context_length - 1) // 4) + 1, 1),
             context_overlap=max(context_overlap // 4, 0),
             dim=2,
             cond_retain_index_list="0" if retain_first_frame else "",
             **kwargs,
         )
+        return cls.outputs(MODEL=model)

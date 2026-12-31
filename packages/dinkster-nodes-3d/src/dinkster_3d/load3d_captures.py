@@ -36,7 +36,7 @@ from dinkster_api.v1 import (
     resolver_from_env,
     with_identity_replacement,
 )
-from dinkster_image.ported.image_file_tools import load_image
+from dinkster_pack_helpers.image_file_tools import load_image
 
 EARLIER_VIEW = (
     "These pictures show an earlier view. Queue the run from the editor to take new ones."

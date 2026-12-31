@@ -20,7 +20,7 @@ from dinkster_api.v1 import (
     TypeExpr,
     with_identity_replacement,
 )
-from dinkster_models.context_windows import ContextWindowsManual
+from dinkster_pack_helpers.context_windows import apply_context_windows
 
 from .minimax_h3_latent import video_latent_frames
 
@@ -111,7 +111,7 @@ class MiniMaxH3ContextWindows(Node):
     ) -> Mapping[str, object]:
         length = video_latent_frames(context_length)
         overlap = video_latent_frames(context_overlap)
-        return ContextWindowsManual.execute(
+        model = apply_context_windows(
             model=model,
             context_length=length,
             context_overlap=min(overlap, length - 5),
@@ -126,3 +126,4 @@ class MiniMaxH3ContextWindows(Node):
             split_conds_to_windows=split_conds_to_windows,
             causal_window_fix=False,
         )
+        return cls.outputs(MODEL=model)

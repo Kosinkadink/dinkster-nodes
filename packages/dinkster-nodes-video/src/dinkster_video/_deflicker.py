@@ -6,8 +6,7 @@ from typing import Any
 
 from dinkster_api.v1 import report_progress
 from dinkster_pack_helpers.batch_resize import match_image_channels
-
-from .optical_flow import RaftOpticalFlow
+from dinkster_pack_helpers.optical_flow import RaftOpticalFlow
 
 torch = importlib.import_module("torch")
 functional = importlib.import_module("torch.nn.functional")
