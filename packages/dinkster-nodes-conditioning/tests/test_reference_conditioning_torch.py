@@ -48,6 +48,11 @@ def test_reference_multi_latent_without_vae_ignores_images_and_defaults_negative
     )
     assert supplied["positive"] is positive
     assert supplied["negative"] is negative
+    latent = supplied["empty_latent"]
+    assert latent["samples"].shape == (1, 4, 128, 128)
+    assert torch.count_nonzero(latent["samples"]) == 0
+    assert latent["description"] == {"kind": "picture"}
+    assert latent["downscale_ratio_spacial"] == 8
     defaulted = ReferenceMultiLatent.execute(
         positive=positive, resolution=Record("keep resolution", {}), images=images
     )

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from dinkster_api.v1 import (
     Input,
+    Node,
     NodeSchema,
     NumberWidget,
     Output,
@@ -16,7 +20,7 @@ from dinkster_pack_helpers.declaration_types import MASK as _MASK
 from dinkster_pack_helpers.declaration_types import MODEL as _MODEL
 from dinkster_pack_helpers.declaration_types import MODEL_PATCH as _MODEL_PATCH
 from dinkster_pack_helpers.declaration_types import VAE as _VAE
-from dinkster_qwen.image_control_patches import QwenImageDiffsynthControlnet
+from dinkster_pack_helpers.diffsynth_control import apply_image_control
 
 
 def _range() -> tuple[Input, Input]:
@@ -38,7 +42,7 @@ def _range() -> tuple[Input, Input]:
     )
 
 
-class ZImageFunControlnet(QwenImageDiffsynthControlnet):
+class ZImageFunControlnet(Node):
     @classmethod
     def define_schema(cls) -> NodeSchema:
         schema = NodeSchema(
@@ -69,3 +73,30 @@ class ZImageFunControlnet(QwenImageDiffsynthControlnet):
             ),
         )
         return with_identity_replacement(schema, "ZImageFunControlnet")
+
+    @classmethod
+    def execute(
+        cls,
+        *,
+        model: Any,
+        model_patch: Any,
+        vae: Any,
+        image: object | None = None,
+        strength: float = 1.0,
+        inpaint_image: object | None = None,
+        mask: object | None = None,
+        start_percent: float = 0.0,
+        end_percent: float = 1.0,
+    ) -> Mapping[str, object]:
+        patched = apply_image_control(
+            model=model,
+            model_patch=model_patch,
+            vae=vae,
+            image=image,
+            strength=strength,
+            inpaint_image=inpaint_image,
+            mask=mask,
+            start_percent=start_percent,
+            end_percent=end_percent,
+        )
+        return cls.outputs(MODEL=patched)

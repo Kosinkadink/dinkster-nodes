@@ -320,9 +320,11 @@ def test_repeated_small_blends_keep_the_measured_storage_difference(
 def test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dinkster_image.ported import image_file_tools
+    from dinkster_image import image_batch_loading
+    from dinkster_pack_helpers import image_file_tools
 
     monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 6 * 1024**2)
+    monkeypatch.setattr(image_batch_loading, "IMAGE_WORKING_SET_LIMIT_BYTES", 6 * 1024**2)
     for name in ("a.png", "b.png"):
         Image.new("RGBA", (384, 216), (12, 34, 56, 77)).save(tmp_path / name)
     table = _mount(tmp_path, monkeypatch)
@@ -341,6 +343,7 @@ def test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels(
         LoadImages.execute(place="mounts/images", load_as=batch)
 
     monkeypatch.setattr(image_file_tools, "IMAGE_WORKING_SET_LIMIT_BYTES", 256 * 1024)
+    monkeypatch.setattr(image_batch_loading, "IMAGE_WORKING_SET_LIMIT_BYTES", 256 * 1024)
     frames = [Image.new("RGB", (32, 16), (index * 7, 41, 97)) for index in range(24)]
     for name, count in (("short.gif", 2), ("long.gif", 24)):
         frames[0].save(tmp_path / name, save_all=True, append_images=frames[1:count], duration=100)
@@ -350,7 +353,7 @@ def test_single_and_folder_loads_budget_decoder_separately_from_retained_pixels(
     torch.testing.assert_close(short[1, -1, -1], torch.tensor([7, 41, 97, 255]) / 255)
     for operation in (
         lambda: LoadImage.execute(image=table.ref("mounts/images/long.gif")),
-        lambda: image_file_tools.load_image_batch(
+        lambda: image_batch_loading.load_image_batch(
             [table.ref("mounts/images/long.gif")], include_masks=True, keep_alpha=False
         ),
     ):
@@ -684,7 +687,7 @@ def test_save_image_writes_formats_names_metadata_and_captions(
 def test_png_budget_is_per_frame_for_plain_and_edited_batches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dinkster_image.ported import image_file_tools
+    from dinkster_pack_helpers import image_file_tools
 
     _mount(tmp_path, monkeypatch)
     # Scale the 4K case and working budget down by the same area factor.

@@ -1,4 +1,4 @@
-"""Pack and helper sources do not carry the same code in two files."""
+"""Packs share code through libraries, without copying it or importing peer nodes."""
 
 from __future__ import annotations
 
@@ -18,6 +18,22 @@ _SKIPPED_TOKENS = {
     tokenize.ENDMARKER,
     tokenize.ENCODING,
 }
+
+
+def test_pack_implementations_are_independently_importable() -> None:
+    packs = {p.parent.name for p in Path("packages").glob("dinkster-nodes-*/src/*/__init__.py")}
+    for path in Path("packages").glob("*/src/**/*.py"):
+        own = path.parts[3]
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                modules = [node.module]
+            else:
+                continue
+            for module in modules:
+                root = module.partition(".")[0]
+                assert root == own or root not in packs, f"{path}:{node.lineno} imports {module}"
 
 
 def _logical_lines(path: Path) -> list[tuple[int, str]]:

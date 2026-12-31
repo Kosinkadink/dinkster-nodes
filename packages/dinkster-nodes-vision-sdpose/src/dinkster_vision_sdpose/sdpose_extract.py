@@ -24,7 +24,7 @@ from dinkster_api.v1 import (
     materialize_image,
     with_identity_replacement,
 )
-from dinkster_misc_models.lotus import LotusConditioning
+from dinkster_pack_helpers.lotus_embedding import lotus_conditioning
 from dinkster_pack_helpers.pose import (
     BODY_EDGES,
     FOOT_EDGES,
@@ -141,7 +141,7 @@ class SDPoseKeypointExtractor(Node):
         sample = importlib.import_module("dinkster_inference.sample")
         image = materialize_image(image)
         height, width = image.shape[-3:-1]
-        context = LotusConditioning.execute()["conditioning"]
+        context = lotus_conditioning()
         captured = None
 
         def output_patch(h: Any, hsp: Any, transformer_options: Any) -> tuple[Any, Any]:

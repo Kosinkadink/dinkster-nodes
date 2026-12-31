@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,6 @@ from dinkster_api.v1 import (
 )
 from dinkster_graph import Graph, GraphNode, Link
 from dinkster_sd.clip_sdxl import CLIPTextEncodeSDXL, CLIPTextEncodeSDXLRefiner
-from dinkster_server import PackInfo
 
 from dinkster.compose import PackSpec, ServingComposer
 from tests.async_scenarios import run_scenario
@@ -143,19 +141,6 @@ def test_manifest_preserves_sdxl_prompt_streams_and_refiner_metadata(
                 .replace("dinkster_sd:register_types", "sdxl_fixture:register_types"),
                 encoding="ascii",
             )
-            for dependency in ("latent", "conditioning", "sampling"):
-                dependency_manifest = (
-                    manifest.parent.parent / f"dinkster-nodes-{dependency}/dinkster-pack.toml"
-                )
-                release = tomllib.loads(dependency_manifest.read_text(encoding="ascii"))["pack"]
-                await composer.add_pack(
-                    PackSpec(
-                        manifest=dependency_manifest,
-                        in_process=in_process,
-                        trust_reserved=True,
-                        packs={release["name"]: PackInfo(dependency, version=release["version"])},
-                    )
-                )
             await composer.add_pack(
                 PackSpec(manifest=source_manifest, in_process=in_process, trust_reserved=True)
             )

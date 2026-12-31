@@ -31,6 +31,7 @@ from dinkster_pack_helpers.declaration_types import CONDITIONING as _CONDITIONIN
 from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
 from dinkster_pack_helpers.declaration_types import IMAGE as _IMAGE
 from dinkster_pack_helpers.declaration_types import LATENT as _LATENT
+from dinkster_pack_helpers.empty_picture_latent import empty_picture_latent
 
 
 class ReferenceLatent(Node):
@@ -169,14 +170,10 @@ class ReferenceMultiLatent(Node):
         if references:
             empty_latent: Mapping[str, object] = {"samples": references[0] * 0.0}
         else:
-            from dinkster_latent.latent import EmptyLatentImage
-
             size = 1024
             if resolution.key == "resize":
                 size = round(math.sqrt(cast("float", resolution["megapixels"]) * 1024.0 * 1024.0))
-            empty_latent = materialize_latent(
-                EmptyLatentImage.execute(width=size, height=size, batch_size=1)["LATENT"]
-            )
+            empty_latent = empty_picture_latent(width=size, height=size)
 
         def append_references(conditioning: Sequence[Sequence[Any]]) -> list[list[Any]]:
             result: list[list[Any]] = []

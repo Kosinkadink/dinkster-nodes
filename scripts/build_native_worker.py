@@ -57,12 +57,14 @@ def managed_source(output: Path) -> None:
         locale["nodes"][key] = extras[key]
     english.write_text(json.dumps(locale))
     config = tomllib.loads((source / "pyproject.toml").read_text())
-    config["project"]["dependencies"].append(RUNTIME)
+    # Only the managed catalog registers load_h3 with the Models loader.
+    config["project"]["dependencies"].extend([RUNTIME, "dinkster-models>=0.0.35"])
     config["project"]["classifiers"] = ["Private :: Do Not Upload"]
     config["tool"].pop("uv", None)
     (output / "pyproject.toml").write_text(tomli_w.dumps(config))
     manifest = tomllib.loads((source / "dinkster-pack.toml").read_text())
     manifest["pack"]["requires"].append(RUNTIME)
+    manifest["pack"]["dependencies"] = {"dinkster-models": ">=0.0.35"}
     manifest["pack"]["entry"]["nodes"] = "dinkster_minimax.managed_catalog:NODES"
     (output / "dinkster-pack.toml").write_text(tomli_w.dumps(manifest))
     (output / "src/dinkster_minimax/managed_catalog.py").write_text(
@@ -106,15 +108,11 @@ def build(output: Path) -> None:
                     ]
                 requirements.extend(manifest["requires"])
                 if name == "minimax":
-                    requirements.append(versions["models"])
                     # Its template uses nodes outside the restricted native interface.
                     del manifest["templates"]
                     del config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"][
                         "templates"
                     ]
-                if name == "conditioning":
-                    # Only the Torch reference-conditioning nodes use the latent pack.
-                    del manifest["dependencies"]
                 if name == "models":
                     del manifest["entry"]["choices"], manifest["entry"]["telemetry"]
                 manifest["entry"]["nodes"] = f"{module}.native_catalog:NODES"

@@ -13,9 +13,8 @@ from itertools import chain
 from typing import Any, BinaryIO
 
 from dinkster_api.v1 import ENCODED_MEDIA_LIMIT_BYTES, MEBIBYTE
-from dinkster_pack_helpers.media_output import media_output
 
-from . import image_color_conversion
+from dinkster_pack_helpers.media_output import media_output
 
 JsonMapping = dict[str, Any]
 
@@ -60,9 +59,14 @@ def hlg_to_linear(value: Any) -> Any:
     return torch.where(value <= 0.5, low, high)
 
 
+def srgb_to_linear(value: Any, torch: Any) -> Any:
+    low = value / 12.92
+    high = ((value.clamp(min=0.0) + 0.055) / 1.055) ** 2.4
+    return torch.where(value <= 0.04045, low, high)
+
+
 def to_scene_linear(image: Any, colorspace: str) -> Any:
     if colorspace == "sRGB":
-        srgb_to_linear = vars(image_color_conversion)["_srgb_to_linear"]
         if image.shape[-1] == 4:
             return _torch().cat([srgb_to_linear(image[..., :3], _torch()), image[..., 3:]], dim=-1)
         return srgb_to_linear(image, _torch())

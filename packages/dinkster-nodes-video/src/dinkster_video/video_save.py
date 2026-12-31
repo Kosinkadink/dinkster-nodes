@@ -68,9 +68,7 @@ from dinkster_api.v1 import (
     resolver_from_env,
     save_video_stream,
 )
-from dinkster_image.image_files import avif_crf, chosen_encoding, encoding_rows
-from dinkster_image.ported import advanced_image_encoding as encoders
-from dinkster_image.support import media_dimensions
+from dinkster_pack_helpers import advanced_image_encoding as encoders
 from dinkster_pack_helpers.declaration_types import BOOLEAN as _BOOL
 from dinkster_pack_helpers.declaration_types import COMBO as _COMBO
 from dinkster_pack_helpers.declaration_types import FLOAT as _FLOAT
@@ -79,6 +77,8 @@ from dinkster_pack_helpers.declaration_types import INT as _INT
 from dinkster_pack_helpers.declaration_types import STRING as _STRING
 from dinkster_pack_helpers.declaration_types import VIDEO as _VIDEO
 from dinkster_pack_helpers.declarations import integer_input as _integer
+from dinkster_pack_helpers.image_encoding_options import avif_crf, chosen_encoding, encoding_rows
+from dinkster_pack_helpers.media_dimensions import media_dimensions
 from dinkster_pack_helpers.media_output import media_output
 
 # Animated image formats: no sound, and they loop.
