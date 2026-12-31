@@ -14,7 +14,6 @@ from dinkster_workers import detect_bubblewrap
 
 PROBE = """
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from dinkster_api.v1 import Input, Node, NodeSchema, Output, TypeExpr
@@ -38,9 +37,13 @@ def register_types(registry):
     from dinkster_api.v1 import register_inference_types
     register_inference_types(registry)
     model_selections.initialize_inference_process = lambda: None
-    sys.modules['torch'] = SimpleNamespace(tensor=lambda value: value)
-    sys.modules['dinkster_inference.utils'] = SimpleNamespace(load_torch_file=load)
-    sys.modules['dinkster_inference.sd'] = SimpleNamespace(VAE=VAE, load_vae_patcher=object())
+    # Only the loader uses doubles. Worker startup needs real Torch and Kitchen.
+    modules = {
+        'torch': SimpleNamespace(tensor=lambda value: value),
+        'dinkster_inference.utils': SimpleNamespace(load_torch_file=load),
+        'dinkster_inference.sd': SimpleNamespace(VAE=VAE, load_vae_patcher=object()),
+    }
+    model_selections.importlib = SimpleNamespace(import_module=modules.__getitem__)
 
 class Inspect(Node):
     @classmethod

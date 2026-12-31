@@ -9,6 +9,8 @@ import torch
 from dinkster_api.v1 import Item, Members, Record, initialize_inference_process
 from dinkster_conditioning.reference_conditioning import ReferenceLatent, ReferenceMultiLatent
 
+from tests.lanczos import lanczos_pixels
+
 
 def test_reference_latent_appends_without_mutating_shared_conditioning() -> None:
     existing = torch.tensor([2.0, 5.0], dtype=torch.float64)
@@ -79,12 +81,10 @@ def test_encoded_references_follow_member_order_without_mutating_sources(resize:
         Record("resize", {"megapixels": 24 / 1024**2}) if resize else Record("keep resolution", {})
     )
     # The supported pixel-space VAE encodes RGB as 2 * pixels - 1 in BCHW.
-    # Lanczos uses 8-bit images, truncating these constant colors before resize.
-    first_size, second_size = ((4, 6), (7, 3)) if resize else ((2, 3), (4, 2))
-    encoded_first_rgb = torch.tensor([31, 95, 223]) / 255 if resize else first_rgb
-    encoded_second_rgb = torch.tensor([191, 63, 127]) / 255 if resize else second_rgb
-    expected_first = (2 * encoded_first_rgb - 1).reshape(1, 3, 1, 1).expand(1, 3, *first_size)
-    expected_second = (2 * encoded_second_rgb - 1).reshape(1, 3, 1, 1).expand(1, 3, *second_size)
+    a, b = first.movedim(-1, 1), second.movedim(-1, 1)
+    if resize:
+        a, b = lanczos_pixels(a, 4, 6), lanczos_pixels(b, 7, 3)
+    expected_first, expected_second = 2 * a - 1, 2 * b - 1
     for _ in range(2):
         result = ReferenceMultiLatent.execute(
             positive=positive, negative=negative, resolution=resolution, vae=vae, images=images

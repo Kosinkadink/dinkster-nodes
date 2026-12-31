@@ -1178,14 +1178,6 @@ class ProjectRunContext(ExecutionContext):
     job_ref: str | None = None
 
 
-@dataclass(frozen=True)
-class PartnerContext(ExecutionContext):
-    partner_operation: (
-        Callable[[str, Mapping[str, object], bytes], Awaitable[tuple[dict[str, object], bytes]]]
-        | None
-    ) = None
-
-
 @pytest.mark.parametrize("seed", [0, 37])
 @pytest.mark.parametrize("mode", ["initial", "poll", "lost", "refresh"])
 def test_same_invocation_continuation_preserves_submission_and_refreshes_credentials(
@@ -1678,15 +1670,15 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
             }
             refused = False
 
-            async def operation(
-                name: str,
+            async def partner_operation(
+                operation: str,
                 document: Mapping[str, object],
                 payload: bytes = b"",
             ) -> tuple[dict[str, object], bytes]:
                 assert document["gateway"] == gateway.base_url and payload == b""
                 if refused:
                     raise RuntimeError("synthetic-engine-private-canary")
-                if name == "submit":
+                if operation == "submit":
                     return {
                         "job": {
                             "jobId": "engine-job",
@@ -1694,11 +1686,11 @@ def test_engine_partner_operations_decode_outputs_without_bearer_fallback(
                             "outputs": {"image": descriptor},
                         }
                     }, b""
-                assert name == "read" and document["digest"] == digest
+                assert operation == "read" and document["digest"] == digest
                 offset = cast(int, document["offset"])
                 return {"size": len(data)}, data[offset : offset + 1024 * 1024]
 
-            context = PartnerContext("native", None, partner_operation=operation)
+            context = ExecutionContext("native", None, partner_operation=partner_operation)
             with use_execution_context(context):
                 result = await runtime.invoke(runtime.snapshot.schemas[0], {"prompt": "bound"})
                 assert cast(AssetRef, result["image"]).read_bytes() == data

@@ -17,6 +17,8 @@ from dinkster_schema import build_node_types, build_schemas
 from dinkster_values import TypeRegistry, register_core_types
 from dinkster_workers import InProcessWorker
 
+from tests.lanczos import lanczos_pixels
+
 
 def test_inversion_preserves_alpha_and_source_pixels() -> None:
     source = np.array([[[[0.0, 0.25, 0.75, 0.125], [1.0, 0.5, -0.5, 0.875]]]], dtype=np.float32)
@@ -87,11 +89,11 @@ def test_stitch_uses_selected_resize_method_only_when_matching_sizes() -> None:
                 (
                     mask,
                     torch.ones((1, height, 2)),
-                    torch.full((1, height, resized_width), 191 / 255),
+                    lanczos_pixels(small_mask[:, None], height, resized_width)[:, 0],
                 ),
                 dim=2,
             )
-            torch.testing.assert_close(matched_mask, expected_mask)
+            torch.testing.assert_close(matched_mask, expected_mask, rtol=0, atol=0)
 
 
 def test_stitch_mixed_inputs_follow_first_kind_and_preserve_pixels() -> None:

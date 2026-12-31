@@ -17,6 +17,8 @@ from dinkster_assets import digest_file
 from dinkster_image.ported.image_file_tools import Painter
 from PIL import Image
 
+from tests.lanczos import lanczos_pixels
+
 
 def test_painter_no_paint_uses_background_or_only_first_base_frame() -> None:
     result = Painter.execute(width=3, height=2, bg_color="#1950c8")
@@ -46,13 +48,10 @@ def test_painter_granted_rgba_retains_alpha_resize_and_base(tmp_path: Path, resi
     width, height = (5, 3) if resize else (3, 1)
     base = torch.linspace(0.1, 0.9, 2 * height * width * 3).reshape(2, height, width, 3)
     original = base.clone()
-    expected_paint = (
-        np.array(
-            painted.resize((width, height), Image.Resampling.LANCZOS) if resize else painted,
-            dtype=np.float32,
-        )
-        / 255
-    )
+    expected_paint = pixels.astype(np.float32) / 255
+    if resize:
+        planes = torch.from_numpy(expected_paint).movedim(-1, 0)[None]
+        expected_paint = lanczos_pixels(planes, height, width)[0].movedim(0, -1).numpy()
     alpha = expected_paint[..., 3:4]
     expected = expected_paint[..., :3] * alpha + base[0].numpy() * (1 - alpha)
     result = Painter.execute(
