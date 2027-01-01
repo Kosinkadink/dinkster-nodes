@@ -2,7 +2,18 @@
 
 This repository contains [Dinkster](https://github.com/Kosinkadink/Dinkster)'s
 first-party node packs and their [shared helpers](packages/dinkster-pack-helpers/).
-To run workflows, start with [Dinkster setup](https://github.com/Kosinkadink/Dinkster/blob/main/docs/install.md#install-from-pip).
+To run workflows, follow [Dinkster setup](https://github.com/Kosinkadink/Dinkster/blob/main/docs/install.md#install-from-pip).
+Choose NVIDIA CUDA on Windows x64 or Linux x86-64, or MPS on Apple Silicon
+with macOS 14 or newer. For CLI setup, run only the command for your computer:
+
+| Computer | Setup command |
+| --- | --- |
+| Windows with NVIDIA | `dinkster setup --variant win-nvidia` |
+| Linux with NVIDIA | `dinkster setup --variant linux-nvidia` |
+| Apple Silicon | `dinkster setup --variant mac-arm64` |
+
+Check [NVIDIA driver requirements](https://github.com/Kosinkadink/Dinkster/blob/main/docs/environments-and-updates.md#choosing-the-nvidia-variant)
+before choosing a CUDA build.
 Setup obtains compatible default packs and dependency locks from the registry.
 You do not need this checkout. Code on `main` can be ahead of published packs.
 
@@ -59,25 +70,14 @@ uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync pyright
 uv run --no-sync pyright --pythonplatform Windows
-CUDA_VISIBLE_DEVICES="" DINKSTER_ACCELERATOR=cpu uv run --no-sync pytest tests
-CUDA_VISIBLE_DEVICES="" DINKSTER_ACCELERATOR=cpu uv run --no-sync pytest packages/dinkster-nodes-*/tests
+uv run --no-sync pytest tests
+uv run --no-sync pytest packages/dinkster-nodes-*/tests
 ```
 
 Run root and package tests in separate processes because they reuse module names.
-The workspace selects CPU PyTorch wheels on Linux and Windows. Installed engine
-dependencies are ordinary wheels; local editable installs are limited to packs
-and the helper library in `packages/`.
-
-On Windows, set `CUDA_VISIBLE_DEVICES=-1` and `DINKSTER_ACCELERATOR=cpu` before
-starting the test interpreter. An empty CUDA mask does not hide Windows GPUs.
-CPU test children use the platform's hidden-device mask, and Windows CPU sessions
-refuse to run if installed Torch reports any CUDA devices. Environments without
-Torch do not need to install it for this check. Explicit GPU test sessions must
-use their claimed visibility mask and a non-CPU accelerator setting.
-
-Hosted pull-request and main checks use the same locked workspace. Root and
-package tests each run in two disjoint file shards. Shader tests use the CPU
-software renderer.
+The locked test workspace is separate from the managed runtime. Passing these
+tests does not verify CUDA or MPS execution. For the hosted test environment
+and file shards, see the [CI workflow](.github/workflows/ci.yml).
 
 ## Native MiniMax worker
 
