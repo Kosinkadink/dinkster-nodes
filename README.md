@@ -21,8 +21,7 @@ before bringing over a workflow. The optional [NVIDIA RTX](docs/packs/nvidia-rtx
 pack needs an NVIDIA RTX card and is not available on Apple Silicon.
 
 To work from a terminal instead, follow [Dinkster's CLI setup guide](https://github.com/Kosinkadink/Dinkster#install-and-start-with-the-cli)
-for installation and GPU selection. With CLI 0.0.28, explicitly select your
-NVIDIA card during setup.
+for installation and GPU selection.
 
 These guides describe this checkout. Your installed versions may differ.
 
